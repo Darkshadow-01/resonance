@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Resonance - App Flow Architecture</title>
+    <style>
+      :root {
+        --bg: #0a0a0a;
+        --surface: #171717;
+        --border: #262626;
+        --text-main: #ededed;
+        --text-muted: #a3a3a3;
+        --accent: #3b82f6;
+        --error: #ef4444;
+        --success: #22c55e;
+      }
+
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        background-color: var(--bg);
+        color: var(--text-main);
+        line-height: 1.6;
+        margin: 0;
+        padding: 40px;
+      }
+
+      h1,
+      h2,
+      h3 {
+        font-weight: 600;
+        letter-spacing: -0.02em;
+      }
+
+      .flow-container {
+        display: grid;
+        gap: 24px;
+        max-width: 900px;
+        margin: 0 auto;
+      }
+
+      .flow-step {
+        background-color: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 24px;
+      }
+
+      .flow-step h2 {
+        margin-top: 0;
+        color: var(--accent);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .flow-step ul {
+        margin: 0;
+        padding-left: 20px;
+        color: var(--text-muted);
+      }
+
+      .flow-step li {
+        margin-bottom: 8px;
+      }
+
+      .state-tag {
+        display: inline-block;
+        background: var(--border);
+        color: var(--text-main);
+        font-size: 0.75rem;
+        padding: 2px 8px;
+        border-radius: 99px;
+        margin-left: 8px;
+      }
+
+      .error-states {
+        background: #1c1111;
+        border: 1px solid #3b1111;
+        border-radius: 8px;
+        padding: 16px;
+        margin-top: 12px;
+      }
+
+      .error-states h4 {
+        color: var(--error);
+        margin-top: 0;
+        font-size: 0.9rem;
+      }
+
+      .error-states ul {
+        padding-left: 16px;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="flow-container">
+      <h1>App Flow Architecture</h1>
+      <p style="color: var(--text-muted); margin-top: -10px">
+        Mapping the user journey for Resonance — a premium, local-first Navidrome experience.
+      </p>
+
+      <div class="flow-step">
+        <h2>1. Onboarding & Login <span class="state-tag">Logged Out</span></h2>
+        <ul>
+          <li><strong>Splash Screen:</strong> Minimal logo fade-in (< 500ms).</li>
+          <li>
+            <strong>Server Configuration:</strong> Input fields for <code>Server URL</code>,
+            <code>Username</code>, <code>Password</code>.
+          </li>
+          <li>
+            <strong>Advanced Settings (Collapsible):</strong> Bypass SSL verification (for local IP
+            self-hosters).
+          </li>
+          <li>
+            <strong>Action:</strong> "Connect". Verifies via Subsonic API <code>/rest/ping</code>.
+          </li>
+          <li>
+            <strong>State:</strong> On success, generate auth token (<code
+              >md5(password + salt)</code
+            >), store token + salt + server URL securely via
+            <code>tauri-plugin-secure-storage</code>, discard plaintext password, proceed to Initial
+            Sync.
+          </li>
+        </ul>
+        <div class="error-states">
+          <h4>Error States & Recovery</h4>
+          <ul>
+            <li>
+              <strong>Invalid credentials:</strong> Inline error beneath password field: "Invalid
+              username or password. Please try again."
+            </li>
+            <li>
+              <strong>Server unreachable:</strong> Inline error beneath URL field: "Cannot reach
+              server. Check your URL and ensure Navidrome is running." + Retry button.
+            </li>
+            <li>
+              <strong>Invalid SSL certificate:</strong> Warning dialog: "This server uses an
+              untrusted certificate. Proceed at your own risk?" with "Advanced Settings" link to
+              enable SSL bypass.
+            </li>
+            <li>
+              <strong>Network timeout (> 10s):</strong> Toast notification: "Connection timed out.
+              Your server may be slow or unreachable." + Retry button.
+            </li>
+            <li>
+              <strong>Non-Subsonic server:</strong> Inline error: "This doesn't appear to be a
+              Navidrome/Subsonic server. Check the URL."
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <h2>2. Initial Sync & Home <span class="state-tag">Logged In</span></h2>
+        <ul>
+          <li>
+            <strong>Sync Overlay:</strong> Elegant progress ring showing metadata download (happens
+            once, fast). Shows "Syncing library... X artists, Y albums" with progress percentage.
+          </li>
+          <li>
+            <strong>OpenSubsonic Detection:</strong> On first connect, call
+            <code>getOpenSubsonicExtensions</code> to detect supported features (lyrics, API key
+            auth, etc.). Store results locally and adjust UI accordingly.
+          </li>
+          <li>
+            <strong>Home View:</strong>
+            <ul>
+              <li>"Recently Added" horizontal scroll carousel.</li>
+              <li>"Most Played" grid.</li>
+              <li>"Random Albums" discovery row.</li>
+              <li>"Starred Albums" row (if user has favorites).</li>
+            </ul>
+          </li>
+          <li>
+            <strong>Navigation:</strong> Bottom tab bar (Mobile, glassmorphism blur) / Left Sidebar
+            (Desktop): Home, Search, Library, Settings.
+          </li>
+        </ul>
+      </div>
+
+      <div class="flow-step">
+        <h2>3. Global Search Flow</h2>
+        <ul>
+          <li><strong>Entry:</strong> Tap Search tab. Keyboard auto-focuses.</li>
+          <li>
+            <strong>Interaction:</strong> Instant as-you-type fuzzy filtering from local SQLite FTS5
+            cache.
+          </li>
+          <li>
+            <strong>Results Layout:</strong> Top Result (Hero card), Tracks list, Albums grid,
+            Artists list.
+          </li>
+          <li>
+            <strong>Empty State:</strong> "No local results found. Search server?" → Fallback to
+            <code>search3</code> network query.
+          </li>
+        </ul>
+      </div>
+
+      <div class="flow-step">
+        <h2>4. Library & Detail Views</h2>
+        <ul>
+          <li>
+            <strong>Library Tab:</strong> Segmented control (Playlists, Artists, Albums, Songs,
+            Starred).
+          </li>
+          <li>
+            <strong>Album Detail:</strong> Hero artwork, Title, Artist, Year. "Play" / "Shuffle"
+            hero buttons. Tracklist. "Download" toggle icon. Star/Heart button on album header.
+          </li>
+          <li>
+            <strong>Artist Detail:</strong> Artist image, Bio (collapsible, from
+            <code>getArtistInfo2</code>), Top Tracks, Albums grid. Star/Heart button on artist
+            header.
+          </li>
+          <li>
+            <strong>Starred View:</strong> Dedicated tab in Library showing all starred tracks,
+            albums, and artists. Tapping heart/star icon on any entity calls <code>star</code>/<code
+              >unstar</code
+            >
+            API and updates optimistically in the local DB.
+          </li>
+        </ul>
+      </div>
+
+      <div class="flow-step">
+        <h2>5. Favorites / Starred Interaction <span class="state-tag">Cross-cutting</span></h2>
+        <ul>
+          <li>
+            <strong>Star Button Location:</strong> Heart icon appears on: track rows (inline), album
+            detail header, artist detail header, mini-player, and full-screen player.
+          </li>
+          <li>
+            <strong>Tap Behavior:</strong> Optimistic update — UI toggles immediately. Subsonic
+            <code>star</code>/<code>unstar</code> API call fires in the background. If the API call
+            fails, revert the UI state and show a brief toast: "Couldn't update favorite. Try
+            again."
+          </li>
+          <li>
+            <strong>Sync:</strong> On delta sync, <code>getStarred2</code> is called to reconcile
+            local starred state with server state.
+          </li>
+        </ul>
+      </div>
+
+      <div class="flow-step">
+        <h2>6. Playback & Now Playing</h2>
+        <ul>
+          <li>
+            <strong>Mini-Player:</strong> Persistent bar above navigation. Shows Album Art, Track
+            Title, Play/Pause, Next. Heart/Star icon for quick favoriting.
+          </li>
+          <li>
+            <strong>Full Player (Swipe up / Click):</strong>
+            <ul>
+              <li>Large, beautifully shadowed album art with blurred background bleed.</li>
+              <li>Scrubber/Seek bar with elapsed and remaining time.</li>
+              <li>Controls: Shuffle, Prev, Play/Pause, Next, Repeat.</li>
+              <li>Secondary Actions: Star/Heart, Add to Playlist, View Album, Download.</li>
+              <li>
+                Lyrics Panel (if OpenSubsonic lyrics extension is supported): Tap lyrics icon to
+                overlay synced/unsynced lyrics from <code>getLyricsBySongId</code>. Scrolling lyrics
+                view with current line highlighted. Semi-transparent dark overlay behind text for
+                readability.
+              </li>
+            </ul>
+          </li>
+          <li>
+            <strong>Queue View:</strong> Swipe up from Full Player to reveal "Up Next".
+            Drag-and-drop to reorder.
+          </li>
+        </ul>
+      </div>
+
+      <div class="flow-step">
+        <h2>7. Offline & Downloads</h2>
+        <ul>
+          <li>
+            <strong>Interaction:</strong> Tapping the "Download" cloud icon on an Album/Playlist
+            triggers background task via Rust download manager.
+          </li>
+          <li>
+            <strong>Offline Toggle:</strong> Global switch in Library view: "Show Downloaded Only".
+            Instantly filters the local DB.
+          </li>
+          <li>
+            <strong>Empty State (No Connection + Not Downloaded):</strong> Beautiful graphic stating
+            "You are offline. Showing downloaded music." with a "Browse Downloaded" action button.
+          </li>
+        </ul>
+      </div>
+
+      <div class="flow-step">
+        <h2>8. Settings & Account</h2>
+        <ul>
+          <li>
+            <strong>Storage:</strong> View cache usage (Visual bar chart), "Clear Cache" button.
+          </li>
+          <li>
+            <strong>Playback:</strong> Toggle gapless playback, set max bitrates (Wi-Fi vs
+            Cellular), enable/disable ReplayGain volume normalization.
+          </li>
+          <li><strong>Privacy:</strong> Opt-in/out of crash reporting.</li>
+          <li>
+            <strong>Server:</strong> Connected server info, Re-sync metadata button, Log Out.
+            Display server version and OpenSubsonic extension support status.
+          </li>
+          <li><strong>About:</strong> App version, open-source licenses, link to GitHub repo.</li>
+        </ul>
+      </div>
+    </div>
+  </body>
+</html>

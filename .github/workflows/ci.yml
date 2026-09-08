@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend:
+    name: Frontend (lint + typecheck + test + build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # ESLint — catches code quality issues, unused imports, unsafe patterns
+      - run: npm run lint
+
+      # Prettier — enforces consistent formatting
+      - run: npm run format:check
+
+      # svelte-check — full TypeScript type checking for Svelte components
+      - run: npm run check
+
+      # Vitest — unit tests for services, stores, types
+      - run: npm run test
+
+      # Vite build — ensures the frontend compiles cleanly
+      - run: npm run build
+
+      # Dependency audit — catch known vulnerabilities
+      - name: npm audit
+        run: npm audit --audit-level=high
+        continue-on-error: true
+
+  backend:
+    name: Backend (test + clippy + audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # Run all Rust unit tests
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test
+
+      # Clippy — lint for common Rust mistakes and anti-patterns
+      # -D warnings turns all clippy warnings into errors
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy -- -D warnings
+
+      # Check formatting (non-blocking for now, use --check after initial format pass)
+      - name: cargo fmt check
+        working-directory: src-tauri
+        run: cargo fmt -- --check || echo "Run 'cargo fmt' in src-tauri to fix formatting"
+
+      # Dependency audit — catch known vulnerabilities in Rust deps
+      - name: Install cargo-audit
+        run: cargo install cargo-audit
+      - name: cargo audit
+        working-directory: src-tauri
+        run: cargo audit
+        continue-on-error: true

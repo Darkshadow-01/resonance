@@ -1,0 +1,32 @@
+{
+  "docs/PRD.md": {
+    "size": 8057,
+    "mtime_ns": 1786862922836284443,
+    "indexed_at_ns": 1787922758737865817,
+    "word_count": 998
+  },
+  "docs/TRD.md": {
+    "size": 14502,
+    "mtime_ns": 1786862923211739153,
+    "indexed_at_ns": 1787922758739357128,
+    "word_count": 1677
+  },
+  "docs/app-flow.html": {
+    "size": 9779,
+    "mtime_ns": 1786862922649138141,
+    "indexed_at_ns": 1787922758740607826,
+    "word_count": 996
+  },
+  "docs/implementation-plan.md": {
+    "size": 9334,
+    "mtime_ns": 1786862922764139023,
+    "indexed_at_ns": 1787922758742027672,
+    "word_count": 1300
+  },
+  "docs/ui-ux-brief.html": {
+    "size": 8716,
+    "mtime_ns": 1786862923339399033,
+    "indexed_at_ns": 1787922758743649699,
+    "word_count": 899
+  }
+}

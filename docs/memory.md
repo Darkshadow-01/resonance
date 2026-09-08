@@ -1,0 +1,74 @@
+# Project Memory (Graphify / Obsidian-style)
+
+## Architecture & Decisions
+
+- **Phase 1 Goal**: Premium, local-first Subsonic (Navidrome) client for Desktop. Mobile is deferred to Phase 2 to derisk Tauri native audio first.
+- **Frontend Stack**: Tauri v2, Svelte 5 (Runes), TypeScript, TailwindCSS v4. No heavy component frameworks.
+- **Backend Stack**: Rust, rusqlite (bundled feature) for SQLite.
+- **State Management**: SQLite is the single source of truth for library metadata. Svelte reads via IPC. Network calls only fetch raw streams or delta sync data to DB.
+- **Auth Model**: Subsonic token auth (`spark-md5` to generate MD5 token). Passwords are never persisted after token generation. `tauri-plugin-secure-storage` used.
+- **Plugin Adoption (Graphify)**: Graphify installed via python virtual environment (`graphifyy`). Currently acting as the durable memory layer for the AI assistant context.
+- **Plugin Adoption (Ponytail)**: YAGNI-first code enforcement. ~54% avg LOC reduction. Installed via opencode.json plugin config.
+- **Plugin Adoption (UI/UX Pro Max)**: Design system generation with 192 industry-specific reasoning rules. Installed via uipro CLI.
+- **Plugin Adoption (RTK)**: Shell output compression for token savings (60-90%). Installed via install.sh script.
+- **Plugin Adoption (Impeccable)**: Design language for AI agents. 23 commands for frontend design polish. Installed via SKILL.md.
+- **Plugin Adoption (Taste)**: Anti-slop frontend skill. Brief inference, design-system map, three dials (VARIANCE/MOTION/DENSITY). Installed via SKILL.md.
+
+## Active Specs
+
+- **Phase 1 (Complete)**: Desktop MVP built. 5 vertical slices completed: Foundation, Auth, Data Sync, Library UI, and Playback logic. Core architecture (Rust SQLite backend + Svelte SPA frontend) validated.
+- **Phase 2 (Complete)**: Feature completeness for desktop spanning 12 vertical slices.
+  - [x] Ticket 1: Security & Config Hardening
+  - [x] Ticket 2: Artist Detail Page
+  - [x] Ticket 3: Sync Progress UI
+  - [x] Ticket 4: Error Discrimination
+  - [x] Ticket 5: Global Search (FTS5)
+  - [x] Ticket 6: Starred / Favorites
+  - [x] Ticket 7: Queue Management
+  - [x] Ticket 8: Home / Discovery View
+  - [x] Ticket 9: Settings Page
+  - [x] Ticket 10: Playlists
+  - [x] Ticket 11: UI Polish Pass
+  - [x] Ticket 12: Test Coverage & CI Gate
+- **Phase 3 (Complete)**: Offline downloads + delta sync. 10 vertical slices completed.
+  - [x] Ticket 13: Download Manager (Rust)
+  - [x] Ticket 14: Download Commands
+  - [x] Ticket 15: Frontend Download Store
+  - [x] Ticket 16: Download UI (buttons, indicators)
+  - [x] Ticket 17: Downloads Page
+  - [x] Ticket 18: Settings Storage UI
+  - [x] Ticket 19: Delta Sync
+  - [x] Ticket 20: Offline Playback
+  - [x] Ticket 21: Cache Management (LRU)
+  - [x] Ticket 22: Tests + Polish
+- **Phase 4 (Deferred)**: Gapless playback, scrobbling, lyrics, ReplayGain, system media controls.
+- **Phase 5 (Deferred)**: Beta hardening, store provisioning.
+
+## Key Decisions
+
+- Ensure FTS5 is used for search within rusqlite.
+- Stick to single `Mutex<Connection>` for SQLite.
+- **Audio playback** via HTML5 Audio element (not rodio). `AudioEngine` exists in Rust but is not the active path.
+- **Cover art** centralized via `getCoverArtUrl(auth, coverArt, size)` in `src/lib/services/coverart.ts` — takes auth as parameter, not global import.
+- **Player store** uses `QueuedTrack[]` directly (no lossy `TrackRow` conversion). `QueuedTrack` carries `cover_art` and `starred` for UI rendering.
+- **Shuffle** uses Fisher-Yates algorithm, preserves current track at queue start.
+- **Repeat** has 3 modes: off, all, one.
+- **Star/Unstar** lives in `star.rs` with its own Tauri command. Inner function takes `&Mutex<Connection>` for testability.
+- **Subsonic API** returns typed structs (`AlbumDetail`, `Playlist`, `AlbumSong`) — no raw `serde_json::Value` in sync engine.
+- **Playlists** fetched from local DB (populated during sync via `getPlaylists`/`getPlaylist` Subsonic endpoints).
+- **Sidebar navigation** for desktop (left sidebar, not bottom tabs).
+- **Lucide icons** (`@lucide/svelte`) used throughout — Svelte 5 compatible, ISC license.
+- **FullPlayer** opens as overlay from NowPlaying bar, includes queue panel and blurred album art background.
+- **Download atomicity**: Downloads use `.download` temp extension + rename to prevent corruption.
+- **LRU cache**: Default 5GB max, LRU eviction when 90% full. Configurable via settings.
+- **Delta sync**: Uses `getScanStatus` + `getIndexes` with `ifModifiedSince` timestamp stored in `sync_state` table.
+- **Offline playback**: Player checks download status before streaming. Downloads play from `file://` URL.
+
+## Known Constraints
+
+- Subsonic API has no webhooks; we must rely on polling/delta-syncs.
+- Tauri Mobile native audio is a recognized risk requiring mitigation in Phase 2.
+- SvelteKit must be configured with `adapter-static` (`ssr = false`, `fallback = 'index.html`).
+- HTML5 Audio does not support gapless playback. Requires Symphonia+cpal for gapless (Phase 4).
+- No system media controls yet (Phase 4).
+- Downloads are stored in `app_cache_dir()/downloads/`. LRU eviction manages disk usage.
