@@ -1,14 +1,7 @@
 import { buildSubsonicUrl } from './subsonic';
 
-export interface AuthCredentials {
-  serverUrl: string | null;
-  username: string | null;
-  token: string | null;
-  salt: string | null;
-}
-
 export function getCoverArtUrl(
-  auth: AuthCredentials,
+  auth: { serverUrl: string | null; username: string | null; token: string | null; salt: string | null },
   coverArt: string | null,
   size = '300',
 ): string | null {

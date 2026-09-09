@@ -3,7 +3,6 @@
   import { onMount } from 'svelte';
   import { getTracksByAlbum, getAllAlbums } from '$lib/services/queries';
   import type { TrackRow, AlbumRow } from '$lib/services/types';
-  import { handleError } from '$lib/services/error';
   import { player } from '$lib/stores/player.svelte';
   import { getCoverArtUrl, handleImageError } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
@@ -26,7 +25,7 @@
       album = allAlbums.find((a) => a.id === albumId) || null;
       tracks = await getTracksByAlbum(albumId);
     } catch (e: unknown) {
-      console.error(handleError(e));
+      console.error(e instanceof Error ? e.message : String(e));
     } finally {
       isLoading = false;
     }

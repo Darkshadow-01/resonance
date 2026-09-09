@@ -1,7 +1,7 @@
 use crate::commands::sync::AuthState;
 use crate::db::DbState;
 use crate::error::AppResult;
-use crate::subsonic_client::{chrono_now, AuthConfig, SubsonicApi};
+use crate::subsonic_client::{chrono_now, AuthConfig, StarApiClient};
 use rusqlite::Connection;
 use std::sync::Mutex;
 use tauri::State;
@@ -11,7 +11,7 @@ pub async fn star_entity(
     entity_type: String,
     star: bool,
     auth: &AuthConfig,
-    client: &impl SubsonicApi,
+    client: &impl StarApiClient,
     conn: &Mutex<Connection>,
 ) -> AppResult<()> {
     if star {
@@ -31,7 +31,7 @@ pub async fn star_entity(
         .lock()
         .map_err(|e| crate::error::AppError::System(e.to_string()))?;
     if star {
-        let now = chrono_now();
+        let now = chrono_now().to_string();
         conn.execute(
             &format!("UPDATE {} SET starred = ?1 WHERE id = ?2", table),
             rusqlite::params![now, id],
@@ -61,83 +61,12 @@ pub async fn star_entity_cmd(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::subsonic_client::{Album, Artist};
-    use async_trait::async_trait;
-
-    struct MockApi;
-
-    #[async_trait]
-    impl SubsonicApi for MockApi {
-        async fn get_artists(&self, _auth: &AuthConfig) -> AppResult<Vec<Artist>> {
-            Ok(vec![])
-        }
-        async fn get_album_list(
-            &self,
-            _auth: &AuthConfig,
-            _offset: u32,
-            _size: u32,
-        ) -> AppResult<Vec<Album>> {
-            Ok(vec![])
-        }
-        async fn get_album(
-            &self,
-            _auth: &AuthConfig,
-            _album_id: &str,
-        ) -> AppResult<crate::subsonic_client::AlbumDetail> {
-            unimplemented!()
-        }
-        async fn get_playlists(
-            &self,
-            _auth: &AuthConfig,
-        ) -> AppResult<Vec<crate::subsonic_client::Playlist>> {
-            Ok(vec![])
-        }
-        async fn get_playlist(
-            &self,
-            _auth: &AuthConfig,
-            _playlist_id: &str,
-        ) -> AppResult<Vec<crate::subsonic_client::AlbumSong>> {
-            Ok(vec![])
-        }
-        async fn star(&self, _auth: &AuthConfig, _id: &str) -> AppResult<()> {
-            Ok(())
-        }
-        async fn unstar(&self, _auth: &AuthConfig, _id: &str) -> AppResult<()> {
-            Ok(())
-        }
-        async fn get_scan_status(
-            &self,
-            _auth: &AuthConfig,
-        ) -> AppResult<crate::subsonic_client::ScanStatus> {
-            Ok(crate::subsonic_client::ScanStatus::default())
-        }
-        async fn get_indexes(
-            &self,
-            _auth: &AuthConfig,
-            _if_modified_since: Option<i64>,
-        ) -> AppResult<crate::subsonic_client::Indexes> {
-            Ok(crate::subsonic_client::Indexes::default())
-        }
-    }
+    use crate::db;
+    use crate::test_helpers::star_mocks::StarMockApi;
+    use crate::test_helpers::shared::test_auth;
 
     fn test_db() -> Mutex<Connection> {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE artists (id TEXT PRIMARY KEY, name TEXT, starred TEXT);
-             CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT, starred TEXT);
-             CREATE TABLE tracks (id TEXT PRIMARY KEY, title TEXT, starred TEXT);",
-        )
-        .unwrap();
-        Mutex::new(conn)
-    }
-
-    fn test_auth() -> AuthConfig {
-        AuthConfig {
-            server_url: "http://localhost:4533".into(),
-            username: "test".into(),
-            token: "abc".into(),
-            salt: "def".into(),
-        }
+        Mutex::new(db::in_memory_db())
     }
 
     #[tokio::test]
@@ -145,10 +74,10 @@ mod tests {
         let conn = test_db();
         conn.lock()
             .unwrap()
-            .execute("INSERT INTO tracks (id, title) VALUES ('tr-1', 'Song')", [])
+            .execute("INSERT INTO tracks (id, title, duration) VALUES ('tr-1', 'Song', 180)", [])
             .unwrap();
         let auth = test_auth();
-        let client = MockApi;
+        let client = StarMockApi;
         star_entity("tr-1".into(), "track".into(), true, &auth, &client, &conn)
             .await
             .unwrap();
@@ -168,12 +97,12 @@ mod tests {
         conn.lock()
             .unwrap()
             .execute(
-                "INSERT INTO tracks (id, title, starred) VALUES ('tr-1', 'Song', '2024-01-01')",
+                "INSERT INTO tracks (id, title, starred, duration) VALUES ('tr-1', 'Song', '2024-01-01', 180)",
                 [],
             )
             .unwrap();
         let auth = test_auth();
-        let client = MockApi;
+        let client = StarMockApi;
         star_entity("tr-1".into(), "track".into(), false, &auth, &client, &conn)
             .await
             .unwrap();
@@ -192,10 +121,14 @@ mod tests {
         let conn = test_db();
         conn.lock()
             .unwrap()
-            .execute("INSERT INTO albums (id, name) VALUES ('al-1', 'Album')", [])
+            .execute("INSERT INTO artists (id, name) VALUES ('ar-1', 'Artist')", [])
+            .unwrap();
+        conn.lock()
+            .unwrap()
+            .execute("INSERT INTO albums (id, name, artist, artist_id) VALUES ('al-1', 'Album', 'Artist', 'ar-1')", [])
             .unwrap();
         let auth = test_auth();
-        let client = MockApi;
+        let client = StarMockApi;
         star_entity("al-1".into(), "album".into(), true, &auth, &client, &conn)
             .await
             .unwrap();
@@ -220,7 +153,7 @@ mod tests {
             )
             .unwrap();
         let auth = test_auth();
-        let client = MockApi;
+        let client = StarMockApi;
         star_entity("ar-1".into(), "artist".into(), true, &auth, &client, &conn)
             .await
             .unwrap();
@@ -238,7 +171,7 @@ mod tests {
     async fn unknown_entity_type_is_noop() {
         let conn = test_db();
         let auth = test_auth();
-        let client = MockApi;
+        let client = StarMockApi;
         star_entity("x-1".into(), "playlist".into(), true, &auth, &client, &conn)
             .await
             .unwrap();

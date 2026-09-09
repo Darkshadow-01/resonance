@@ -36,7 +36,7 @@ pub fn build_url(auth: &AuthConfig, endpoint: &str) -> String {
 }
 
 #[async_trait]
-pub trait SubsonicApi {
+pub trait SyncApiClient {
     async fn get_artists(&self, auth: &AuthConfig) -> AppResult<Vec<Artist>>;
     async fn get_album_list(
         &self,
@@ -48,8 +48,6 @@ pub trait SubsonicApi {
     async fn get_playlists(&self, auth: &AuthConfig) -> AppResult<Vec<Playlist>>;
     async fn get_playlist(&self, auth: &AuthConfig, playlist_id: &str)
         -> AppResult<Vec<AlbumSong>>;
-    async fn star(&self, auth: &AuthConfig, id: &str) -> AppResult<()>;
-    async fn unstar(&self, auth: &AuthConfig, id: &str) -> AppResult<()>;
     async fn get_scan_status(&self, auth: &AuthConfig) -> AppResult<ScanStatus>;
     async fn get_indexes(
         &self,
@@ -58,16 +56,17 @@ pub trait SubsonicApi {
     ) -> AppResult<Indexes>;
 }
 
+#[async_trait]
+pub trait StarApiClient {
+    async fn star(&self, auth: &AuthConfig, id: &str) -> AppResult<()>;
+    async fn unstar(&self, auth: &AuthConfig, id: &str) -> AppResult<()>;
+}
+
 pub struct SubsonicClient {
     http: Client,
 }
 
-impl Default for SubsonicClient {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
+#[allow(clippy::new_without_default)]
 impl SubsonicClient {
     #[allow(clippy::expect_used)]
     pub fn new() -> Self {
@@ -82,7 +81,7 @@ impl SubsonicClient {
 }
 
 #[async_trait]
-impl SubsonicApi for SubsonicClient {
+impl SyncApiClient for SubsonicClient {
     async fn get_artists(&self, auth: &AuthConfig) -> AppResult<Vec<Artist>> {
         let url = build_url(auth, "getArtists");
         let res: SubsonicResponse<ArtistsData> = self.http.get(&url).send().await?.json().await?;
@@ -183,20 +182,6 @@ impl SubsonicApi for SubsonicClient {
             .unwrap_or_default())
     }
 
-    async fn star(&self, auth: &AuthConfig, id: &str) -> AppResult<()> {
-        let url = format!("{}&id={}", build_url(auth, "star"), id);
-        let res: serde_json::Value = self.http.get(&url).send().await?.json().await?;
-        check_status(&res, "star")?;
-        Ok(())
-    }
-
-    async fn unstar(&self, auth: &AuthConfig, id: &str) -> AppResult<()> {
-        let url = format!("{}&id={}", build_url(auth, "unstar"), id);
-        let res: serde_json::Value = self.http.get(&url).send().await?.json().await?;
-        check_status(&res, "unstar")?;
-        Ok(())
-    }
-
     async fn get_scan_status(&self, auth: &AuthConfig) -> AppResult<ScanStatus> {
         let url = build_url(auth, "getScanStatus");
         let res: SubsonicResponse<ScanStatusData> =
@@ -240,6 +225,23 @@ impl SubsonicApi for SubsonicClient {
             .data
             .map(|d| d.indexes)
             .unwrap_or_default())
+    }
+}
+
+#[async_trait]
+impl StarApiClient for SubsonicClient {
+    async fn star(&self, auth: &AuthConfig, id: &str) -> AppResult<()> {
+        let url = format!("{}&id={}", build_url(auth, "star"), id);
+        let res: serde_json::Value = self.http.get(&url).send().await?.json().await?;
+        check_status(&res, "star")?;
+        Ok(())
+    }
+
+    async fn unstar(&self, auth: &AuthConfig, id: &str) -> AppResult<()> {
+        let url = format!("{}&id={}", build_url(auth, "unstar"), id);
+        let res: serde_json::Value = self.http.get(&url).send().await?.json().await?;
+        check_status(&res, "unstar")?;
+        Ok(())
     }
 }
 
@@ -398,12 +400,11 @@ pub struct PlaylistEntries {
     pub entry: Vec<AlbumSong>,
 }
 
-pub fn chrono_now() -> String {
+pub fn chrono_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs()
-        .to_string()
+        .as_secs() as i64
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -462,4 +463,163 @@ pub struct IndexChild {
     #[serde(rename = "createdAt")]
     pub created_at: Option<String>,
     pub starred: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn auth() -> AuthConfig {
+        AuthConfig {
+            server_url: "http://localhost:4533".into(),
+            username: "test".into(),
+            token: "abc".into(),
+            salt: "def".into(),
+        }
+    }
+
+    const ARTISTS_JSON: &str = r#"{
+        "subsonic-response": {
+            "status": "ok",
+            "artists": {
+                "index": [
+                    {
+                        "name": "R",
+                        "artist": [
+                            {
+                                "id": "ar-1",
+                                "name": "Radiohead",
+                                "albumCount": 9,
+                                "coverArt": "ar-1",
+                                "artistImageUrl": "http://img",
+                                "starred": "2024-01-01"
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    }"#;
+
+    #[test]
+    fn deserialize_artists_happy_path() {
+        let res: SubsonicResponse<ArtistsData> = serde_json::from_str(ARTISTS_JSON).unwrap();
+        let env = res.subsonic_response;
+        assert_eq!(env.status, "ok");
+        let data = env.data.unwrap();
+        let artists = &data.artists.index[0].artist;
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0].id, "ar-1");
+        assert_eq!(artists[0].name, "Radiohead");
+        assert_eq!(artists[0].album_count, Some(9));
+        assert!(artists[0].starred.is_some());
+    }
+
+    #[test]
+    fn deserialize_artists_empty_index() {
+        let json = r#"{
+            "subsonic-response": {
+                "status": "ok",
+                "artists": { "index": [] }
+            }
+        }"#;
+        let res: SubsonicResponse<ArtistsData> = serde_json::from_str(json).unwrap();
+        let data = res.subsonic_response.data.unwrap();
+        assert!(data.artists.index.is_empty());
+    }
+
+    const ALBUM_LIST_JSON: &str = r#"{
+        "subsonic-response": {
+            "status": "ok",
+            "albumList2": {
+                "album": [
+                    {
+                        "id": "al-1",
+                        "name": "OK Computer",
+                        "artist": "Radiohead",
+                        "artistId": "ar-1",
+                        "songCount": 12,
+                        "duration": 2520,
+                        "created": "2024-01-01",
+                        "coverArt": "al-1",
+                        "year": 1997,
+                        "genre": "Rock"
+                    }
+                ]
+            }
+        }
+    }"#;
+
+    #[test]
+    fn deserialize_album_list_happy_path() {
+        let res: SubsonicResponse<AlbumListData> = serde_json::from_str(ALBUM_LIST_JSON).unwrap();
+        let data = res.subsonic_response.data.unwrap();
+        let albums = data.album_list2.album;
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].id, "al-1");
+        assert_eq!(albums[0].name, "OK Computer");
+        assert_eq!(albums[0].artist_id, "ar-1");
+        assert_eq!(albums[0].year, Some(1997));
+    }
+
+    #[test]
+    fn deserialize_album_list_empty() {
+        let json = r#"{
+            "subsonic-response": {
+                "status": "ok",
+                "albumList2": { "album": [] }
+            }
+        }"#;
+        let res: SubsonicResponse<AlbumListData> = serde_json::from_str(json).unwrap();
+        let data = res.subsonic_response.data.unwrap();
+        assert!(data.album_list2.album.is_empty());
+    }
+
+    #[test]
+    fn deserialize_error_response() {
+        let json = r#"{
+            "subsonic-response": {
+                "status": "failed",
+                "error": { "message": "Token mismatch" }
+            }
+        }"#;
+        let res: SubsonicResponse<ArtistsData> = serde_json::from_str(json).unwrap();
+        assert_eq!(res.subsonic_response.status, "failed");
+        assert_eq!(
+            res.subsonic_response.error.unwrap().message,
+            "Token mismatch"
+        );
+        assert!(res.subsonic_response.data.is_none());
+    }
+
+    #[test]
+    fn deserialize_playlists_empty() {
+        let json = r#"{
+            "subsonic-response": {
+                "status": "ok",
+                "playlists": { "playlist": [] }
+            }
+        }"#;
+        let res: SubsonicResponse<PlaylistsData> = serde_json::from_str(json).unwrap();
+        let data = res.subsonic_response.data.unwrap();
+        assert!(data.playlists.playlist.is_empty());
+    }
+
+    #[test]
+    fn build_url_encodes_params() {
+        let url = build_url(&auth(), "getArtists");
+        assert!(url.contains("u=test"));
+        assert!(url.contains("t=abc"));
+        assert!(url.contains("s=def"));
+        assert!(url.contains("/rest/getArtists"));
+        assert!(url.contains("f=json"));
+    }
+
+    #[test]
+    fn build_url_strips_trailing_slash() {
+        let mut a = auth();
+        a.server_url = "http://localhost:4533/".into();
+        let url = build_url(&a, "ping");
+        assert!(!url.contains("//rest"));
+    }
 }

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { auth } from '$lib/stores/auth.svelte';
-  import { triggerSync } from '$lib/services/sync';
+  import { runSync } from '$lib/services/sync-orchestrator';
   import { getAllAlbums, getAllArtists, getStarred } from '$lib/services/queries';
   import type { AlbumRow, ArtistRow as ArtistRowData, TrackRow } from '$lib/services/types';
-  import { handleError } from '$lib/services/error';
   import { listen } from '@tauri-apps/api/event';
+  import { syncProgress } from '$lib/stores/sync-progress.svelte';
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
   import ArtistRow from '$lib/components/Library/ArtistRow.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
@@ -40,7 +40,6 @@
       artists = await getAllArtists();
       await loadStarred();
 
-      // Generate random albums for discovery
       const shuffled = [...albums].sort(() => Math.random() - 0.5);
       randomAlbums = shuffled.slice(0, 12);
 
@@ -48,7 +47,7 @@
         await sync();
       }
     } catch (e: unknown) {
-      console.error('Failed to load library:', handleError(e));
+      console.error('Failed to load library:', e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -59,22 +58,22 @@
       starredArtists = starred.artists;
       starredTracks = starred.tracks;
     } catch (e: unknown) {
-      console.error('Failed to load starred:', handleError(e));
+      console.error('Failed to load starred:', e instanceof Error ? e.message : String(e));
     }
   }
 
   async function sync() {
-    if (!auth.serverUrl || !auth.username || !auth.token || !auth.salt) return;
     isSyncing = true;
     syncError = '';
     try {
-      await triggerSync();
-      albums = await getAllAlbums();
-      artists = await getAllArtists();
-      await loadStarred();
-    } catch (e: unknown) {
-      const err = handleError(e);
-      syncError = err.message || 'Sync failed';
+      await runSync({
+        onSuccess: async () => {
+          albums = await getAllAlbums();
+          artists = await getAllArtists();
+          await loadStarred();
+        },
+        onError: (msg) => { syncError = msg; },
+      });
     } finally {
       isSyncing = false;
     }

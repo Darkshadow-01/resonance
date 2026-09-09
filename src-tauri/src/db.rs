@@ -80,17 +80,6 @@ pub const SCHEMA: &str = "
         FOREIGN KEY(track_id) REFERENCES tracks(id) ON DELETE CASCADE
     );
 
-    CREATE TABLE IF NOT EXISTS download_queue (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        track_id TEXT NOT NULL,
-        priority INTEGER NOT NULL DEFAULT 0,
-        requested_at TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'queued',
-        error_message TEXT,
-        retry_count INTEGER NOT NULL DEFAULT 0,
-        FOREIGN KEY(track_id) REFERENCES tracks(id) ON DELETE CASCADE
-    );
-
     CREATE TABLE IF NOT EXISTS sync_state (
         key TEXT PRIMARY KEY,
         value TEXT
@@ -98,25 +87,24 @@ pub const SCHEMA: &str = "
 
     CREATE INDEX IF NOT EXISTS idx_track_downloads_status ON track_downloads(status);
     CREATE INDEX IF NOT EXISTS idx_track_downloads_last_played ON track_downloads(last_played_at);
-    CREATE INDEX IF NOT EXISTS idx_download_queue_status ON download_queue(status);
-    CREATE INDEX IF NOT EXISTS idx_download_queue_priority ON download_queue(priority DESC);
 ";
 
 pub const FTS_SCHEMA: &str = "
     CREATE VIRTUAL TABLE IF NOT EXISTS artists_fts USING fts5(
-        id UNINDEXED, name, content=\"artists\", content_rowid=\"rowid\"
+        id UNINDEXED, name
     );
     CREATE VIRTUAL TABLE IF NOT EXISTS albums_fts USING fts5(
-        id UNINDEXED, name, artist, genre, content=\"albums\", content_rowid=\"rowid\"
+        id UNINDEXED, name, artist, genre
     );
     CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts USING fts5(
-        id UNINDEXED, title, artist, album, genre, content=\"tracks\", content_rowid=\"rowid\"
+        id UNINDEXED, title, artist, album, genre
     );
     CREATE TRIGGER IF NOT EXISTS artists_fts_insert AFTER INSERT ON artists BEGIN
         INSERT INTO artists_fts(id, name) VALUES (new.id, new.name);
     END;
     CREATE TRIGGER IF NOT EXISTS artists_fts_update AFTER UPDATE ON artists BEGIN
-        UPDATE artists_fts SET name = new.name WHERE id = old.id;
+        DELETE FROM artists_fts WHERE id = old.id;
+        INSERT INTO artists_fts(id, name) VALUES (new.id, new.name);
     END;
     CREATE TRIGGER IF NOT EXISTS artists_fts_delete AFTER DELETE ON artists BEGIN
         DELETE FROM artists_fts WHERE id = old.id;
@@ -125,7 +113,8 @@ pub const FTS_SCHEMA: &str = "
         INSERT INTO albums_fts(id, name, artist, genre) VALUES (new.id, new.name, new.artist, new.genre);
     END;
     CREATE TRIGGER IF NOT EXISTS albums_fts_update AFTER UPDATE ON albums BEGIN
-        UPDATE albums_fts SET name = new.name, artist = new.artist, genre = new.genre WHERE id = old.id;
+        DELETE FROM albums_fts WHERE id = old.id;
+        INSERT INTO albums_fts(id, name, artist, genre) VALUES (new.id, new.name, new.artist, new.genre);
     END;
     CREATE TRIGGER IF NOT EXISTS albums_fts_delete AFTER DELETE ON albums BEGIN
         DELETE FROM albums_fts WHERE id = old.id;
@@ -134,7 +123,8 @@ pub const FTS_SCHEMA: &str = "
         INSERT INTO tracks_fts(id, title, artist, album, genre) VALUES (new.id, new.title, new.artist, new.album, new.genre);
     END;
     CREATE TRIGGER IF NOT EXISTS tracks_fts_update AFTER UPDATE ON tracks BEGIN
-        UPDATE tracks_fts SET title = new.title, artist = new.artist, album = new.album, genre = new.genre WHERE id = old.id;
+        DELETE FROM tracks_fts WHERE id = old.id;
+        INSERT INTO tracks_fts(id, title, artist, album, genre) VALUES (new.id, new.title, new.artist, new.album, new.genre);
     END;
     CREATE TRIGGER IF NOT EXISTS tracks_fts_delete AFTER DELETE ON tracks BEGIN
         DELETE FROM tracks_fts WHERE id = old.id;
@@ -146,6 +136,7 @@ pub fn in_memory_db() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
     conn.execute_batch(SCHEMA).unwrap();
+    conn.execute_batch(FTS_SCHEMA).unwrap();
     conn
 }
 
@@ -168,4 +159,201 @@ pub fn init_db(app_handle: &tauri::AppHandle) -> AppResult<Connection> {
     conn.execute_batch(FTS_SCHEMA)?;
 
     Ok(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fts_count(conn: &Connection, table: &str, id: &str) -> i64 {
+        conn.query_row(
+            &format!("SELECT COUNT(*) FROM {} WHERE id = ?1", table),
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn insert_artist_populates_fts() {
+        let conn = in_memory_db();
+        conn.execute(
+            "INSERT INTO artists (id, name) VALUES ('a1', 'Radiohead')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(fts_count(&conn, "artists_fts", "a1"), 1);
+    }
+
+    #[test]
+    fn update_artist_name_updates_fts() {
+        let conn = in_memory_db();
+        conn.execute(
+            "INSERT INTO artists (id, name) VALUES ('a1', 'Radiohead')",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE artists SET name = 'Thom Yorke' WHERE id = 'a1'", [])
+            .unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM artists_fts WHERE artists_fts MATCH 'Thom'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn delete_artist_removes_fts() {
+        let conn = in_memory_db();
+        conn.execute(
+            "INSERT INTO artists (id, name) VALUES ('a1', 'Radiohead')",
+            [],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM artists WHERE id = 'a1'", [])
+            .unwrap();
+        assert_eq!(fts_count(&conn, "artists_fts", "a1"), 0);
+    }
+
+    #[test]
+    fn insert_album_populates_fts() {
+        let conn = in_memory_db();
+        conn.execute(
+            "INSERT INTO artists (id, name) VALUES ('a1', 'Radiohead')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO albums (id, name, artist, artist_id) VALUES ('al1', 'OK Computer', 'Radiohead', 'a1')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(fts_count(&conn, "albums_fts", "al1"), 1);
+    }
+
+    #[test]
+    fn update_album_name_updates_fts() {
+        let conn = in_memory_db();
+        conn.execute(
+            "INSERT INTO artists (id, name) VALUES ('a1', 'Radiohead')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO albums (id, name, artist, artist_id) VALUES ('al1', 'OK Computer', 'Radiohead', 'a1')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE albums SET name = 'OK Computer (Remastered)' WHERE id = 'al1'",
+            [],
+        )
+        .unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM albums_fts WHERE albums_fts MATCH 'Remastered'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn delete_album_removes_fts() {
+        let conn = in_memory_db();
+        conn.execute(
+            "INSERT INTO artists (id, name) VALUES ('a1', 'Radiohead')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO albums (id, name, artist, artist_id) VALUES ('al1', 'OK Computer', 'Radiohead', 'a1')",
+            [],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM albums WHERE id = 'al1'", [])
+            .unwrap();
+        assert_eq!(fts_count(&conn, "albums_fts", "al1"), 0);
+    }
+
+    #[test]
+    fn insert_track_populates_fts() {
+        let conn = in_memory_db();
+        conn.execute(
+            "INSERT INTO artists (id, name) VALUES ('a1', 'Radiohead')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO albums (id, name, artist, artist_id) VALUES ('al1', 'OK Computer', 'Radiohead', 'a1')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tracks (id, title, album, artist, duration, album_id, artist_id) VALUES ('t1', 'Paranoid Android', 'OK Computer', 'Radiohead', 382, 'al1', 'a1')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(fts_count(&conn, "tracks_fts", "t1"), 1);
+    }
+
+    #[test]
+    fn update_track_title_updates_fts() {
+        let conn = in_memory_db();
+        conn.execute(
+            "INSERT INTO artists (id, name) VALUES ('a1', 'Radiohead')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO albums (id, name, artist, artist_id) VALUES ('al1', 'OK Computer', 'Radiohead', 'a1')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tracks (id, title, album, artist, duration, album_id, artist_id) VALUES ('t1', 'Paranoid Android', 'OK Computer', 'Radiohead', 382, 'al1', 'a1')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE tracks SET title = 'Paranoid Android (Live)' WHERE id = 't1'",
+            [],
+        )
+        .unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tracks_fts WHERE tracks_fts MATCH 'Live'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn delete_track_removes_fts() {
+        let conn = in_memory_db();
+        conn.execute(
+            "INSERT INTO artists (id, name) VALUES ('a1', 'Radiohead')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO albums (id, name, artist, artist_id) VALUES ('al1', 'OK Computer', 'Radiohead', 'a1')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tracks (id, title, album, artist, duration, album_id, artist_id) VALUES ('t1', 'Paranoid Android', 'OK Computer', 'Radiohead', 382, 'al1', 'a1')",
+            [],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM tracks WHERE id = 't1'", [])
+            .unwrap();
+        assert_eq!(fts_count(&conn, "tracks_fts", "t1"), 0);
+    }
 }

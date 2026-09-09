@@ -46,10 +46,6 @@ class ToastStore {
   info(title: string, message: string, timeout?: number) {
     return this.showToast({ type: 'info', title, message, timeout: timeout ?? 5000 });
   }
-
-  warning(title: string, message: string, timeout?: number) {
-    return this.showToast({ type: 'warning', title, message, timeout: timeout ?? 5000 });
-  }
 }
 
 export const toast = new ToastStore();

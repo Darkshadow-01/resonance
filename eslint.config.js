@@ -78,6 +78,12 @@ export default [
     },
   },
   {
+    files: ['**/keyboardShortcuts.ts'],
+    rules: {
+      'svelte/no-navigation-without-resolve': 'off',
+    },
+  },
+  {
     files: ['**/*.js', '**/*.mjs'],
     languageOptions: {
       globals: {

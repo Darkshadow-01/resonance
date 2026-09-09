@@ -1,12 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
-import { toast } from '$lib/stores/toast.svelte';
 
-export async function triggerSync(): Promise<void> {
+export async function triggerSync(): Promise<{ ok: boolean; error?: string }> {
   try {
     await invoke('start_sync');
-    toast.success('Sync complete', 'Library updated successfully');
+    return { ok: true };
   } catch (error) {
-    toast.error('Sync failed', 'Unable to update library');
-    throw error;
+    return { ok: false, error: String(error) };
   }
 }

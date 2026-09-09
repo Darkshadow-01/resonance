@@ -2,7 +2,6 @@
   import { auth } from '$lib/stores/auth.svelte';
   import { generateSalt, generateToken, saveCredentials, updateAuth } from '$lib/services/auth';
   import { pingServer } from '$lib/services/subsonic';
-  import { handleError } from '$lib/services/error';
   import { goto } from '$app/navigation';
   import { toast } from '$lib/stores/toast.svelte';
 
@@ -72,15 +71,15 @@
       await goto('/');
       toast.success('Login successful', 'Welcome back!');
     } catch (e: unknown) {
-      const err = handleError(e);
-      if (err.message?.includes('401')) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes('401')) {
         toast.error('Invalid credentials', 'Please check your username and password');
-      } else if (err.message?.includes('ECONNREFUSED')) {
+      } else if (msg.includes('ECONNREFUSED')) {
         toast.error('Unable to connect', 'Check server address and try again');
       } else {
         toast.error('Login failed', 'An unexpected error occurred');
       }
-      errorMessage = err.message || 'Failed to connect to server.';
+      errorMessage = msg || 'Failed to connect to server.';
       httpStep = 0;
     } finally {
       isLoading = false;

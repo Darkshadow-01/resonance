@@ -1,20 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   downloadTrack,
-  cancelDownload,
-  getDownloadStatus,
-  isTrackDownloaded,
   getDownloadedTracks,
   deleteDownload,
-  getCacheSize,
   clearCache,
   getStorageUsage,
-  getLruTracks,
   onDownloadProgress,
-  type DownloadStatusInfo,
   type DownloadedTrack,
   type StorageUsage,
-  type LruTrack,
 } from '../download';
 
 const mockInvoke = vi.fn();
@@ -37,46 +30,6 @@ describe('download service', () => {
       mockInvoke.mockResolvedValue(undefined);
       await downloadTrack('track-123');
       expect(mockInvoke).toHaveBeenCalledWith('download_track', { trackId: 'track-123' });
-    });
-  });
-
-  describe('cancelDownload', () => {
-    it('calls invoke with cancel_download command', async () => {
-      mockInvoke.mockResolvedValue(undefined);
-      await cancelDownload('track-123');
-      expect(mockInvoke).toHaveBeenCalledWith('cancel_download', { trackId: 'track-123' });
-    });
-  });
-
-  describe('getDownloadStatus', () => {
-    it('returns download status list', async () => {
-      const mockStatus: DownloadStatusInfo[] = [
-        {
-          track_id: 'track-1',
-          status: 'completed',
-          file_path: '/path/to/track1.mp3',
-          file_size: 1024,
-        },
-      ];
-      mockInvoke.mockResolvedValue(mockStatus);
-      const result = await getDownloadStatus();
-      expect(result).toEqual(mockStatus);
-      expect(mockInvoke).toHaveBeenCalledWith('get_download_status');
-    });
-  });
-
-  describe('isTrackDownloaded', () => {
-    it('returns true when track is downloaded', async () => {
-      mockInvoke.mockResolvedValue(true);
-      const result = await isTrackDownloaded('track-123');
-      expect(result).toBe(true);
-      expect(mockInvoke).toHaveBeenCalledWith('is_track_downloaded', { trackId: 'track-123' });
-    });
-
-    it('returns false when track is not downloaded', async () => {
-      mockInvoke.mockResolvedValue(false);
-      const result = await isTrackDownloaded('track-123');
-      expect(result).toBe(false);
     });
   });
 
@@ -107,15 +60,6 @@ describe('download service', () => {
     });
   });
 
-  describe('getCacheSize', () => {
-    it('returns cache size in bytes', async () => {
-      mockInvoke.mockResolvedValue(1048576);
-      const result = await getCacheSize();
-      expect(result).toBe(1048576);
-      expect(mockInvoke).toHaveBeenCalledWith('get_cache_size');
-    });
-  });
-
   describe('clearCache', () => {
     it('calls invoke with clear_cache command', async () => {
       mockInvoke.mockResolvedValue(undefined);
@@ -133,18 +77,6 @@ describe('download service', () => {
       mockInvoke.mockResolvedValue(mockUsage);
       const result = await getStorageUsage();
       expect(result).toEqual(mockUsage);
-    });
-  });
-
-  describe('getLruTracks', () => {
-    it('returns LRU tracks for eviction', async () => {
-      const mockTracks: LruTrack[] = [
-        { track_id: 'track-1', file_path: '/path/to/track1.mp3', file_size: 1024 },
-      ];
-      mockInvoke.mockResolvedValue(mockTracks);
-      const result = await getLruTracks(10);
-      expect(result).toEqual(mockTracks);
-      expect(mockInvoke).toHaveBeenCalledWith('get_lru_tracks', { count: 10 });
     });
   });
 

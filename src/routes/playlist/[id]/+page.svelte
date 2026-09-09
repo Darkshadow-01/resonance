@@ -3,7 +3,6 @@
   import { onMount } from 'svelte';
   import { getPlaylists, getPlaylistTracks } from '$lib/services/queries';
   import type { PlaylistRow, TrackRow } from '$lib/services/types';
-  import { handleError } from '$lib/services/error';
   import { formatDuration } from '$lib/utils/format';
   import { player } from '$lib/stores/player.svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
@@ -23,7 +22,7 @@
       playlist = allPlaylists.find((p) => p.id === playlistId) || null;
       tracks = await getPlaylistTracks(playlistId);
     } catch (e: unknown) {
-      console.error(handleError(e));
+      console.error(e instanceof Error ? e.message : String(e));
     } finally {
       isLoading = false;
     }

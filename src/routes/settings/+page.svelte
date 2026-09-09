@@ -2,9 +2,9 @@
   import { onMount } from 'svelte';
   import { auth } from '$lib/stores/auth.svelte';
   import { goto } from '$app/navigation';
-  import { triggerSync } from '$lib/services/sync';
-  import { handleError } from '$lib/services/error';
+  import { runSync } from '$lib/services/sync-orchestrator';
   import { downloads } from '$lib/stores/downloads.svelte';
+  import { formatBytes } from '$lib/utils/format';
   import { Settings, Server, LogOut, RefreshCw, HardDrive, Trash2 } from '@lucide/svelte';
 
   let isSyncing = $state(false);
@@ -17,15 +17,13 @@
   });
 
   async function sync() {
-    if (!auth.serverUrl || !auth.username || !auth.token || !auth.salt) return;
     isSyncing = true;
     syncMessage = '';
     try {
-      await triggerSync();
-      syncMessage = 'Sync complete';
-    } catch (e: unknown) {
-      const err = handleError(e);
-      syncMessage = err.message || 'Sync failed';
+      await runSync({
+        onSuccess: () => { syncMessage = 'Sync complete'; },
+        onError: (msg) => { syncMessage = msg; },
+      });
     } finally {
       isSyncing = false;
     }
@@ -34,14 +32,6 @@
   async function clearCache() {
     await downloads.clearCache();
     showClearConfirm = false;
-  }
-
-  function formatBytes(bytes: number): string {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
   }
 </script>
 

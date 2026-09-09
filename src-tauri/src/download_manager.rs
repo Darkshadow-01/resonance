@@ -25,9 +25,7 @@ pub struct DownloadManager {
 }
 
 struct DownloadTask {
-    track_id: String,
     bytes_downloaded: u64,
-    total_bytes: u64,
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -37,12 +35,10 @@ pub struct DownloadProgress {
     pub total_bytes: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize)]
-pub enum DownloadStatus {
-    Queued,
-    Downloading,
-    Completed,
-    Failed,
+#[derive(serde::Serialize)]
+pub struct StorageUsage {
+    pub cache_size_bytes: i64,
+    pub track_count: i64,
 }
 
 impl DownloadManager {
@@ -98,9 +94,7 @@ impl DownloadManager {
             active.insert(
                 track_id.to_string(),
                 DownloadTask {
-                    track_id: track_id.to_string(),
                     bytes_downloaded: 0,
-                    total_bytes: total_size,
                 },
             );
         }
@@ -140,18 +134,6 @@ impl DownloadManager {
 
     pub fn get_downloads_dir(&self) -> &PathBuf {
         &self.downloads_dir
-    }
-
-    pub async fn get_active_downloads(&self) -> Vec<DownloadProgress> {
-        let active = self.active.lock().await;
-        active
-            .values()
-            .map(|task| DownloadProgress {
-                track_id: task.track_id.clone(),
-                bytes_downloaded: task.bytes_downloaded,
-                total_bytes: task.total_bytes,
-            })
-            .collect()
     }
 
     pub fn ensure_downloads_dir(&self) -> AppResult<()> {
@@ -221,6 +203,125 @@ impl DownloadManager {
     pub async fn get_max_cache_size(&self) -> i64 {
         let size = self.max_cache_size.lock().await;
         *size
+    }
+
+    /// Acquire a connection lock, run the closure, return the result.
+    fn with_conn<F, T>(conn: &std::sync::Mutex<Connection>, f: F) -> AppResult<T>
+    where
+        F: FnOnce(&Connection) -> AppResult<T>,
+    {
+        let conn = conn
+            .lock()
+            .map_err(|e| AppError::System(e.to_string()))?;
+        f(&conn)
+    }
+
+    /// Download a single track and record it in the DB.
+    pub async fn download_track_recorded(
+        &self,
+        auth: &AuthConfig,
+        track_id: &str,
+        conn: &std::sync::Mutex<Connection>,
+    ) -> AppResult<()> {
+        let dest_path = self.get_downloads_dir().join(format!("{}.mp3", track_id));
+        self.download_track(auth, track_id, dest_path.clone())
+            .await?;
+
+        let file_size = std::fs::metadata(&dest_path)
+            .map(|m| m.len() as i64)
+            .unwrap_or(0);
+
+        Self::with_conn(conn, |c| {
+            update_download_status(
+                c,
+                track_id,
+                "completed",
+                &dest_path.to_string_lossy(),
+                file_size,
+            )
+        })
+    }
+
+    /// Download all tracks in an album, skipping already-downloaded ones.
+    pub async fn download_album_recorded(
+        &self,
+        auth: &AuthConfig,
+        album_id: &str,
+        conn: &std::sync::Mutex<Connection>,
+    ) -> AppResult<Vec<String>> {
+        let track_ids = Self::with_conn(conn, |c| {
+            let mut stmt = c.prepare("SELECT id FROM tracks WHERE album_id = ?1")?;
+            let ids: Vec<String> = stmt
+                .query_map(rusqlite::params![album_id], |row| row.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ids)
+        })?;
+
+        let mut enqueued = Vec::new();
+        for track_id in &track_ids {
+            let is_down = Self::with_conn(conn, |c| is_track_downloaded(c, track_id))?;
+            if !is_down {
+                self.download_track_recorded(auth, track_id, conn)
+                    .await?;
+                enqueued.push(track_id.clone());
+            }
+        }
+        Ok(enqueued)
+    }
+
+    /// Get all downloaded tracks.
+    pub fn get_all_downloaded(conn: &std::sync::Mutex<Connection>) -> AppResult<Vec<DownloadedTrack>> {
+        Self::with_conn(conn, get_downloaded_tracks)
+    }
+
+    /// Delete a downloaded file and its DB record.
+    pub fn delete_download_file(conn: &std::sync::Mutex<Connection>, track_id: &str) -> AppResult<()> {
+        Self::with_conn(conn, |c| {
+            let file_path: Option<String> = c
+                .query_row(
+                    "SELECT file_path FROM track_downloads WHERE track_id = ?1",
+                    rusqlite::params![track_id],
+                    |row| row.get(0),
+                )
+                .ok();
+            if let Some(path) = file_path {
+                let _ = std::fs::remove_file(&path);
+            }
+            remove_download(c, track_id)
+        })
+    }
+
+    /// Clear all cache: delete files + DB records.
+    pub fn clear_all_cache(conn: &std::sync::Mutex<Connection>) -> AppResult<()> {
+        Self::with_conn(conn, |c| {
+            let tracks = get_downloaded_tracks(c)?;
+            for track in &tracks {
+                let _ = std::fs::remove_file(&track.file_path);
+            }
+            c.execute("DELETE FROM track_downloads", [])?;
+            Ok(())
+        })
+    }
+
+    /// Get storage usage summary.
+    pub fn storage_usage(conn: &std::sync::Mutex<Connection>) -> AppResult<StorageUsage> {
+        Self::with_conn(conn, |c| {
+            let cache_size = get_cache_size(c)?;
+            let track_count: i64 = c.query_row(
+                "SELECT COUNT(*) FROM track_downloads WHERE status = 'completed'",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(StorageUsage {
+                cache_size_bytes: cache_size,
+                track_count,
+            })
+        })
+    }
+
+    /// Get LRU tracks for eviction.
+    pub fn lru_tracks(conn: &std::sync::Mutex<Connection>, count: i64) -> AppResult<Vec<LruTrack>> {
+        Self::with_conn(conn, |c| get_lru_tracks_for_eviction(c, count))
     }
 }
 
@@ -334,30 +435,12 @@ pub struct LruTrack {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::Connection;
+    use crate::db;
 
     fn setup_db() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE tracks (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                album TEXT,
-                artist TEXT
-            );
-            CREATE TABLE track_downloads (
-                track_id TEXT PRIMARY KEY,
-                file_path TEXT NOT NULL,
-                file_size INTEGER NOT NULL DEFAULT 0,
-                downloaded_at TEXT NOT NULL,
-                last_played_at TEXT,
-                status TEXT NOT NULL DEFAULT 'completed',
-                FOREIGN KEY(track_id) REFERENCES tracks(id) ON DELETE CASCADE
-            );",
-        )
-        .unwrap();
+        let conn = db::in_memory_db();
         conn.execute(
-            "INSERT INTO tracks (id, title, album, artist) VALUES ('t1', 'Song 1', 'Album 1', 'Artist 1')",
+            "INSERT INTO tracks (id, title, album, artist, duration) VALUES ('t1', 'Song 1', 'Album 1', 'Artist 1', 180)",
             [],
         )
         .unwrap();
@@ -403,6 +486,55 @@ mod tests {
         update_download_status(&conn, "t1", "completed", "/path/to/file1.mp3", 1024).unwrap();
         update_download_status(&conn, "t1", "completed", "/path/to/file2.mp3", 2048).unwrap();
         let tracks = get_lru_tracks_for_eviction(&conn, 10).unwrap();
+        assert_eq!(tracks.len(), 1);
+    }
+
+    #[test]
+    fn test_get_all_downloaded() {
+        let conn = setup_db();
+        update_download_status(&conn, "t1", "completed", "/path/to/file.mp3", 1024).unwrap();
+        let mutex_conn = std::sync::Mutex::new(conn);
+        let tracks = DownloadManager::get_all_downloaded(&mutex_conn).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].track_id, "t1");
+    }
+
+    #[test]
+    fn test_delete_download_file() {
+        let conn = setup_db();
+        update_download_status(&conn, "t1", "completed", "/path/to/file.mp3", 1024).unwrap();
+        let mutex_conn = std::sync::Mutex::new(conn);
+        DownloadManager::delete_download_file(&mutex_conn, "t1").unwrap();
+        let conn = mutex_conn.into_inner().unwrap();
+        assert!(!is_track_downloaded(&conn, "t1").unwrap());
+    }
+
+    #[test]
+    fn test_clear_all_cache() {
+        let conn = setup_db();
+        update_download_status(&conn, "t1", "completed", "/path/to/a.mp3", 1024).unwrap();
+        let mutex_conn = std::sync::Mutex::new(conn);
+        DownloadManager::clear_all_cache(&mutex_conn).unwrap();
+        let conn = mutex_conn.into_inner().unwrap();
+        assert!(!is_track_downloaded(&conn, "t1").unwrap());
+    }
+
+    #[test]
+    fn test_storage_usage() {
+        let conn = setup_db();
+        update_download_status(&conn, "t1", "completed", "/path/to/file.mp3", 1024).unwrap();
+        let mutex_conn = std::sync::Mutex::new(conn);
+        let usage = DownloadManager::storage_usage(&mutex_conn).unwrap();
+        assert_eq!(usage.cache_size_bytes, 1024);
+        assert_eq!(usage.track_count, 1);
+    }
+
+    #[test]
+    fn test_lru_tracks_via_struct() {
+        let conn = setup_db();
+        update_download_status(&conn, "t1", "completed", "/path/to/file.mp3", 1024).unwrap();
+        let mutex_conn = std::sync::Mutex::new(conn);
+        let tracks = DownloadManager::lru_tracks(&mutex_conn, 10).unwrap();
         assert_eq!(tracks.len(), 1);
     }
 }

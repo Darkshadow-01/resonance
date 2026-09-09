@@ -2,12 +2,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { secureStorage } from 'tauri-plugin-secure-storage-api';
 import SparkMD5 from 'spark-md5';
 
-export interface AuthState {
-  serverUrl: string | null;
-  username: string | null;
-  isAuthenticated: boolean;
-}
-
 /**
  * Generates a random 6-character salt for Subsonic token auth.
  * Uses the Web Crypto API (crypto.getRandomValues) for cryptographic randomness,

@@ -65,23 +65,32 @@ All requests include:
 
 ## Tauri IPC Commands
 
-17 commands registered:
+27 commands registered:
 
-1. `start_sync` — Trigger library sync
-2. `star_entity_cmd` — Star/unstar entity
-3. `get_all_artists` — List artists
-4. `get_artist` — Single artist
-5. `get_all_albums` — List albums
-6. `get_albums_by_artist` — Albums for artist
-7. `get_tracks_by_album` — Tracks for album
-8. `get_starred` — Starred items
-9. `get_playlists` — List playlists
-10. `get_playlist_tracks` — Playlist tracks
-11. `search_local` — FTS5 search
-12. `audio_play` — Play audio
-13. `audio_pause` — Pause
-14. `audio_resume` — Resume
-15. `audio_stop` — Stop
-16. `audio_seek` — Seek
-17. `audio_set_volume` — Set volume
-18. `audio_get_position` — Get position
+1. `start_sync` — Trigger full library sync
+2. `run_delta_sync` — Trigger incremental sync (returns DeltaSyncResult)
+3. `update_auth` — Store auth credentials in memory
+4. `star_entity_cmd` — Star/unstar entity
+5. `get_all_artists` — List artists
+6. `get_artist` — Single artist
+7. `get_all_albums` — List albums
+8. `get_albums_by_artist` — Albums for artist
+9. `get_tracks_by_album` — Tracks for album
+10. `get_starred` — Starred items
+11. `get_playlists` — List playlists
+12. `get_playlist_tracks` — Playlist tracks
+13. `search_local` — FTS5 search
+14. `download_track` — Download track for offline
+15. `cancel_download` — Cancel active download
+16. `get_download_status` — Check download status
+17. `is_track_downloaded` — Check if track is cached
+18. `get_downloaded_tracks` — List cached tracks
+19. `delete_download` — Remove cached track
+20. `get_cache_size` — Total cache size in bytes
+21. `clear_cache` — Remove all cached tracks
+22. `get_storage_usage` — Cache size + track count
+23. `get_lru_tracks` — Least recently used tracks
+24. `evict_cache` — Remove oldest tracks until under limit
+25. `set_max_cache_size` — Configure cache limit
+26. `get_max_cache_size` — Read cache limit
+27. `download_album_tracks` — Download all tracks in album

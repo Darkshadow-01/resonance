@@ -1,6 +1,7 @@
 import type { TrackRow } from '../services/types';
 import { QueueManager, type QueuedTrack, type RepeatMode } from './queue_manager';
 import { playbackRouter } from './playback_router';
+import type { AudioController } from './audio_controller';
 
 export type { RepeatMode, QueuedTrack } from './queue_manager';
 
@@ -14,56 +15,53 @@ export class PlayerStore {
   shuffle: boolean = $state(false);
   repeat: RepeatMode = $state('off');
 
-  audioElement: HTMLAudioElement | null = null;
+  private audio: AudioController | null = null;
   private qm = new QueueManager();
+  private router = playbackRouter;
 
-  init(audio: HTMLAudioElement) {
-    this.audioElement = audio;
-
-    audio.addEventListener('timeupdate', () => {
-      this.currentTime = audio.currentTime;
+  init(controller: AudioController) {
+    this.audio = controller;
+    controller.onTimeUpdate((t) => {
+      this.currentTime = t;
     });
-
-    audio.addEventListener('loadedmetadata', () => {
-      this.duration = audio.duration;
+    controller.onLoadedMetadata((d) => {
+      this.duration = d;
     });
-
-    audio.addEventListener('play', () => {
+    controller.onPlay(() => {
       this.isPlaying = true;
     });
-
-    audio.addEventListener('pause', () => {
+    controller.onPause(() => {
       this.isPlaying = false;
     });
-
-    audio.addEventListener('ended', () => {
+    controller.onEnded(() => {
       this.playNext();
     });
   }
 
   async playTrack(track: TrackRow, queue: TrackRow[] = []) {
-    if (!this.audioElement) return;
+    if (!this.audio) return;
 
-    const queuedTracks = queue.map((t) => playbackRouter.toQueuedTrack(t));
-    const target = playbackRouter.toQueuedTrack(track);
+    const { url } = await this.router.resolveSource(track);
+    const queuedTracks = queue.map((t) => this.router.toQueuedTrack(t));
+    const target = this.router.toQueuedTrack(track);
+    target.url = url;
     this.qm.playTrack(target, queuedTracks);
     this.syncState();
 
-    const { url } = await playbackRouter.resolveSource(track);
-    this.audioElement.src = url;
-    this.audioElement.play().catch(console.error);
+    this.audio.setSrc(url);
+    this.audio.play().catch(console.error);
   }
 
   playQueuedTrack(track: QueuedTrack, queue: QueuedTrack[] = []) {
-    if (!this.audioElement) return;
+    if (!this.audio) return;
     this.qm.playTrack(track, queue.length > 0 ? queue : [track]);
     this.syncState();
-    this.audioElement.src = playbackRouter.resolveQueuedSource(track);
-    this.audioElement.play().catch(console.error);
+    this.audio.setSrc(track.url);
+    this.audio.play().catch(console.error);
   }
 
   async playLocalFile(filePath: string, title: string, artist: string) {
-    if (!this.audioElement) return;
+    if (!this.audio) return;
 
     const queuedTrack: QueuedTrack = {
       id: 'local',
@@ -78,16 +76,16 @@ export class PlayerStore {
     this.qm.playTrack(queuedTrack, [queuedTrack]);
     this.syncState();
 
-    this.audioElement.src = `file://${filePath}`;
-    this.audioElement.play().catch(console.error);
+    this.audio.setSrc(`file://${filePath}`);
+    this.audio.play().catch(console.error);
   }
 
   togglePlay() {
-    if (!this.audioElement) return;
+    if (!this.audio) return;
     if (this.isPlaying) {
-      this.audioElement.pause();
+      this.audio.pause();
     } else {
-      this.audioElement.play().catch(console.error);
+      this.audio.play().catch(console.error);
     }
   }
 
@@ -99,10 +97,10 @@ export class PlayerStore {
   }
 
   playPrevious(seekThreshold = 3) {
-    if (!this.audioElement) return;
+    if (!this.audio) return;
 
-    if (this.audioElement.currentTime > seekThreshold) {
-      this.audioElement.currentTime = 0;
+    if (this.audio.currentTime > seekThreshold) {
+      this.audio.seek(0);
       return;
     }
 
@@ -127,25 +125,18 @@ export class PlayerStore {
   }
 
   seek(time: number) {
-    if (this.audioElement) {
-      this.audioElement.currentTime = time;
-    }
+    this.audio?.seek(time);
   }
 
   setVolume(vol: number) {
-    if (this.audioElement) {
-      this.audioElement.volume = vol;
+    if (this.audio) {
+      this.audio.setVolume(vol);
       this.volume = vol;
     }
   }
 
   removeFromQueue(index: number) {
     this.qm.removeFromQueue(index);
-    this.syncState();
-  }
-
-  reorderQueue(from: number, to: number) {
-    this.qm.reorderQueue(from, to);
     this.syncState();
   }
 

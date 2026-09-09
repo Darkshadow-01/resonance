@@ -1,30 +1,5 @@
 <script lang="ts">
   import { syncProgress } from '$lib/stores/sync-progress.svelte';
-  import { listen } from '@tauri-apps/api/event';
-  import { onMount } from 'svelte';
-
-  interface SyncProgressEvent {
-    albums_processed?: number;
-    albums_total?: number;
-    percent?: number;
-    message?: string;
-  }
-
-  onMount(() => {
-    const unlisten = listen<SyncProgressEvent>('sync-progress', (event) => {
-      const data = event.payload;
-      if (data.albums_total !== undefined && data.albums_total > 0 && !syncProgress.isSyncing) {
-        syncProgress.startSync(data.albums_total);
-      }
-      if (data.albums_processed !== undefined) {
-        syncProgress.updateProgress(data.albums_processed);
-      }
-    });
-
-    return () => {
-      unlisten.then((fn) => fn());
-    };
-  });
 </script>
 
 {#if syncProgress.isSyncing || syncProgress.error}
@@ -52,7 +27,7 @@
         </div>
       {:else if syncProgress.error}
         <div class="flex items-center gap-3 text-red-400">
-          <span>{'\u26A0'}</span>
+          <span>⚠</span>
           <span class="flex-1">Sync failed: {syncProgress.error}</span>
           <button
             onclick={() => syncProgress.failSync('')}

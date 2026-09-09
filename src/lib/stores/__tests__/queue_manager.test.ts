@@ -136,21 +136,6 @@ describe('QueueManager', () => {
     });
   });
 
-  describe('addToQueue', () => {
-    it('appends a track to the queue', () => {
-      const tracks = [track('1')];
-      qm.playTrack(track('1'), tracks);
-      qm.addToQueue(track('2'));
-      expect(qm.queue).toHaveLength(2);
-      expect(qm.queue[1]?.id).toBe('2');
-    });
-
-    it('sets currentIndex when queue was empty', () => {
-      qm.addToQueue(track('1'));
-      expect(qm.currentIndex).toBe(0);
-    });
-  });
-
   describe('removeFromQueue', () => {
     it('removes a track by index', () => {
       const tracks = [track('1'), track('2'), track('3')];
@@ -172,29 +157,6 @@ describe('QueueManager', () => {
       qm.playTrack(track('1'), tracks);
       qm.removeFromQueue(5);
       expect(qm.queue).toHaveLength(1);
-    });
-  });
-
-  describe('reorderQueue', () => {
-    it('moves a track from one position to another', () => {
-      const tracks = [track('1'), track('2'), track('3')];
-      qm.playTrack(track('1'), tracks);
-      qm.reorderQueue(0, 2);
-      expect(qm.queue.map((t) => t.id)).toEqual(['2', '3', '1']);
-    });
-
-    it('adjusts currentIndex when moving the current track', () => {
-      const tracks = [track('1'), track('2'), track('3')];
-      qm.playTrack(track('1'), tracks);
-      qm.reorderQueue(0, 2);
-      expect(qm.currentIndex).toBe(2);
-    });
-
-    it('does nothing for out-of-bounds indices', () => {
-      const tracks = [track('1'), track('2')];
-      qm.playTrack(track('1'), tracks);
-      qm.reorderQueue(0, 5);
-      expect(qm.queue.map((t) => t.id)).toEqual(['1', '2']);
     });
   });
 

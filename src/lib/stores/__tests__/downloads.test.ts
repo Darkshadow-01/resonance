@@ -103,23 +103,6 @@ describe('DownloadStore', () => {
     });
   });
 
-  describe('cancelDownload', () => {
-    it('removes track from active downloads', async () => {
-      mockListen.mockResolvedValue(vi.fn());
-      mockInvoke
-        .mockResolvedValueOnce([]) // init downloaded tracks
-        .mockResolvedValueOnce(null) // init storage
-        .mockResolvedValueOnce(undefined); // cancel
-
-      await store.init();
-      store.activeDownloads = [{ trackId: 'track-1', bytesDownloaded: 100, totalBytes: 1000 }];
-
-      await store.cancelDownload('track-1');
-
-      expect(store.activeDownloads).toHaveLength(0);
-    });
-  });
-
   describe('deleteDownload', () => {
     it('removes track and refreshes lists', async () => {
       mockListen.mockResolvedValue(vi.fn());
@@ -151,31 +134,6 @@ describe('DownloadStore', () => {
       await store.clearCache();
 
       expect(mockInvoke).toHaveBeenCalledWith('clear_cache');
-    });
-  });
-
-  describe('isTrackActive', () => {
-    it('returns true for active download', () => {
-      store.activeDownloads = [{ trackId: 'track-1', bytesDownloaded: 100, totalBytes: 1000 }];
-      expect(store.isTrackActive('track-1')).toBe(true);
-    });
-
-    it('returns false for inactive download', () => {
-      store.activeDownloads = [];
-      expect(store.isTrackActive('track-1')).toBe(false);
-    });
-  });
-
-  describe('getTrackProgress', () => {
-    it('returns progress for active track', () => {
-      const progress = { trackId: 'track-1', bytesDownloaded: 500, totalBytes: 1000 };
-      store.activeDownloads = [progress];
-      expect(store.getTrackProgress('track-1')).toEqual(progress);
-    });
-
-    it('returns undefined for inactive track', () => {
-      store.activeDownloads = [];
-      expect(store.getTrackProgress('track-1')).toBeUndefined();
     });
   });
 

@@ -3,7 +3,6 @@
   import { onMount } from 'svelte';
   import { getArtist, getAlbumsByArtist } from '$lib/services/queries';
   import type { ArtistRow, AlbumRow } from '$lib/services/types';
-  import { handleError } from '$lib/services/error';
   import { getCoverArtUrl, handleImageError } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
@@ -21,7 +20,7 @@
       artist = await getArtist(artistId);
       albums = await getAlbumsByArtist(artistId);
     } catch (e: unknown) {
-      console.error(handleError(e));
+      console.error(e instanceof Error ? e.message : String(e));
     } finally {
       isLoading = false;
     }

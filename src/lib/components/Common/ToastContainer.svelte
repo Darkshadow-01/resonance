@@ -43,7 +43,7 @@
         class="text-current opacity-50 hover:opacity-100"
         aria-label="Dismiss"
       >
-        {'\u2715'}
+        ✕
       </button>
     </div>
   {/each}

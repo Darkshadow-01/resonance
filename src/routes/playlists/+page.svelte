@@ -1,10 +1,9 @@
 <script lang="ts">
   import { auth } from '$lib/stores/auth.svelte';
   import { onMount } from 'svelte';
-  import { triggerSync } from '$lib/services/sync';
+  import { runSync } from '$lib/services/sync-orchestrator';
   import { getPlaylists } from '$lib/services/queries';
   import type { PlaylistRow } from '$lib/services/types';
-  import { handleError } from '$lib/services/error';
   import { formatDuration } from '$lib/utils/format';
   import { ListMusic, Music, Clock, RefreshCw } from '@lucide/svelte';
 
@@ -16,20 +15,16 @@
     try {
       playlists = await getPlaylists();
     } catch (e: unknown) {
-      console.error(handleError(e));
+      console.error(e instanceof Error ? e.message : String(e));
     } finally {
       isLoading = false;
     }
   }
 
   async function sync() {
-    if (!auth.serverUrl || !auth.username || !auth.token || !auth.salt) return;
     isSyncing = true;
     try {
-      await triggerSync();
-      await loadPlaylists();
-    } catch (e: unknown) {
-      console.error(handleError(e));
+      await runSync({ onSuccess: loadPlaylists });
     } finally {
       isSyncing = false;
     }

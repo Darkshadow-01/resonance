@@ -227,7 +227,7 @@ pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<Se
         });
     }
 
-    let fts_query = format!("{}*", query.trim());
+    let fts_query = format!("\"{}\"*", query.trim());
     let conn = db_state
         .conn
         .lock()
@@ -356,30 +356,25 @@ pub fn get_playlist_tracks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db;
     use rusqlite::Connection;
 
     fn test_db() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE artists (id TEXT PRIMARY KEY, name TEXT, album_count INTEGER, cover_art TEXT, artist_image_url TEXT, starred TEXT);
-             CREATE TABLE albums (id TEXT PRIMARY KEY, name TEXT, artist TEXT, artist_id TEXT, song_count INTEGER, duration INTEGER, created TEXT, cover_art TEXT, year INTEGER, genre TEXT, starred TEXT);
-             CREATE TABLE tracks (id TEXT PRIMARY KEY, title TEXT, album TEXT, artist TEXT, track INTEGER, year INTEGER, genre TEXT, cover_art TEXT, size INTEGER, duration INTEGER, bit_rate INTEGER, path TEXT, album_id TEXT, artist_id TEXT, starred TEXT);
-             CREATE TABLE playlists (id TEXT PRIMARY KEY, name TEXT, comment TEXT, owner TEXT, song_count INTEGER, duration INTEGER, created TEXT, cover_art TEXT);
-             CREATE TABLE playlist_tracks (playlist_id TEXT NOT NULL, track_id TEXT NOT NULL, position INTEGER NOT NULL);",
-        ).unwrap();
-        conn
+        db::in_memory_db()
     }
 
     fn seed_artists(conn: &Connection) {
         conn.execute_batch(
-            "INSERT INTO artists (id, name, album_count, starred) VALUES ('ar-1', 'Radiohead', 9, '2024-01-01');
-             INSERT INTO artists (id, name, album_count) VALUES ('ar-2', 'Björk', 5);",
+            "INSERT OR IGNORE INTO artists (id, name, album_count, starred) VALUES ('ar-1', 'Radiohead', 9, '2024-01-01');
+             INSERT OR IGNORE INTO artists (id, name, album_count) VALUES ('ar-2', 'Björk', 5);",
         ).unwrap();
     }
 
     fn seed_albums(conn: &Connection) {
         conn.execute_batch(
-            "INSERT INTO albums (id, name, artist, artist_id, song_count, year, genre, created, starred)
+            "INSERT OR IGNORE INTO artists (id, name, album_count, starred) VALUES ('ar-1', 'Radiohead', 9, '2024-01-01');
+             INSERT OR IGNORE INTO artists (id, name, album_count) VALUES ('ar-2', 'Björk', 5);
+             INSERT INTO albums (id, name, artist, artist_id, song_count, year, genre, created, starred)
              VALUES ('al-1', 'OK Computer', 'Radiohead', 'ar-1', 12, 1997, 'Alt Rock', '2024-01-01', '2024-01-01');
              INSERT INTO albums (id, name, artist, artist_id, song_count, year, created)
              VALUES ('al-2', 'Homogenic', 'Björk', 'ar-2', 10, 1997, '2024-06-01');",
@@ -388,7 +383,11 @@ mod tests {
 
     fn seed_tracks(conn: &Connection) {
         conn.execute_batch(
-            "INSERT INTO tracks (id, title, album, artist, track, duration, album_id, artist_id, starred)
+            "INSERT OR IGNORE INTO artists (id, name, album_count, starred) VALUES ('ar-1', 'Radiohead', 9, '2024-01-01');
+             INSERT OR IGNORE INTO artists (id, name, album_count) VALUES ('ar-2', 'Björk', 5);
+             INSERT OR IGNORE INTO albums (id, name, artist, artist_id, song_count, year, genre, created, starred)
+             VALUES ('al-1', 'OK Computer', 'Radiohead', 'ar-1', 12, 1997, 'Alt Rock', '2024-01-01', '2024-01-01');
+             INSERT INTO tracks (id, title, album, artist, track, duration, album_id, artist_id, starred)
              VALUES ('tr-1', 'Paranoid Android', 'OK Computer', 'Radiohead', 2, 382, 'al-1', 'ar-1', '2024-01-01');
              INSERT INTO tracks (id, title, album, artist, track, duration, album_id, artist_id)
              VALUES ('tr-2', 'Let Down', 'OK Computer', 'Radiohead', 5, 298, 'al-1', 'ar-1');",

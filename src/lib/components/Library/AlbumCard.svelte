@@ -2,8 +2,7 @@
   import type { AlbumRow } from '$lib/services/types';
   import { getCoverArtUrl, handleImageError } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
-  import { downloads } from '$lib/stores/downloads.svelte';
-  import { getTracksByAlbum } from '$lib/services/queries';
+  import { downloadAlbumTracks } from '$lib/services/download';
   import { Disc3, CloudDownload, Check } from '@lucide/svelte';
 
   let { album }: { album: AlbumRow } = $props();
@@ -17,10 +16,7 @@
     if (isDownloading) return;
     isDownloading = true;
     try {
-      const tracks = await getTracksByAlbum(album.id);
-      for (const track of tracks) {
-        await downloads.downloadTrack(track.id);
-      }
+      await downloadAlbumTracks(album.id);
     } catch (e) {
       console.error('Download failed:', e);
     } finally {

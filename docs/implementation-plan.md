@@ -67,8 +67,27 @@
   - Delta sync: `getScanStatus` + `getIndexes` for incremental updates
   - Offline playback: player checks download status, plays from `file://` URL
   - LRU cache eviction with configurable 5GB max
-  - 68 TypeScript tests + 29 Rust tests
+  - 100 TypeScript tests + 44 Rust tests
   - Design polish with impeccable/taste/ui-ux-pro-max skills
+
+## Phase 3.5: Hardening Sprint + Architecture Deepening (COMPLETE)
+
+**Goal:** Security hardening, tooling, and architectural improvements.
+
+- **Completed:**
+  - 5 security fixes: crypto.getRandomValues, sanitized errors, URL-encoded auth, mutex safety, reqwest timeouts
+  - ESLint + Prettier configured and applied (0 errors)
+  - GitHub Actions CI: frontend (lint/check/test/build) + backend (test/clippy/fmt)
+  - Tauri hardening: devtools disabled, CSP tightened
+  - Rust lints: unwrap_used/expect_used/panic = warn
+  - Release profile: strip + lto + opt-level = "s"
+  - Tracing + tracing-subscriber with env-filter
+  - LICENSE (MIT), SECURITY.md, CONTRIBUTING.md
+  - PlaybackRouter deepened with DI + 6 tests
+  - SubsonicClient deserialization tests (8 tests)
+  - Shared test helpers (SyncMockApi, StarMockApi)
+  - sync.ts inverted dependency fixed (returns result, no UI coupling)
+  - Root sync.rs folded into commands/sync.rs
 
 - **Dependencies:** Phase 2 (complete)
 - **Risks:** Large library download times. Cache size management.

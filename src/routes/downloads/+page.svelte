@@ -2,20 +2,13 @@
   import { onMount } from 'svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { player } from '$lib/stores/player.svelte';
+  import { formatBytes } from '$lib/utils/format';
   import { CloudDownload, Trash2, Play } from '@lucide/svelte';
 
   onMount(() => {
     downloads.init();
     return () => downloads.destroy();
   });
-
-  function formatBytes(bytes: number): string {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-  }
 
   async function playTrack(trackId: string) {
     const track = downloads.downloadedTracks.find((t) => t.track_id === trackId);

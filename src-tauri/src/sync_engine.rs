@@ -1,14 +1,14 @@
 use crate::error::AppResult;
-use crate::subsonic_client::{AuthConfig, SubsonicApi};
+use crate::subsonic_client::{AuthConfig, SyncApiClient};
 use rusqlite::Connection;
 use std::sync::Mutex;
 
-pub struct SyncEngine<'a, C: SubsonicApi> {
+pub struct SyncEngine<'a, C: SyncApiClient> {
     client: &'a C,
     auth: &'a AuthConfig,
 }
 
-impl<'a, C: SubsonicApi> SyncEngine<'a, C> {
+impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
     pub fn new(client: &'a C, auth: &'a AuthConfig) -> Self {
         Self { client, auth }
     }
@@ -106,18 +106,12 @@ impl<'a, C: SubsonicApi> SyncEngine<'a, C> {
             }
         }
 
-        let new_ts: i64 = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs() as i64;
+        let new_ts = crate::subsonic_client::chrono_now();
 
         {
             let conn = conn
                 .lock()
                 .map_err(|e| crate::error::AppError::System(e.to_string()))?;
-            conn.execute_batch(
-                "CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT)",
-            )?;
             conn.execute(
                 "INSERT OR REPLACE INTO sync_state (key, value) VALUES ('last_sync_ts', ?1)",
                 rusqlite::params![new_ts.to_string()],
@@ -247,31 +241,6 @@ impl<'a, C: SubsonicApi> SyncEngine<'a, C> {
     ) -> AppResult<()> {
         on_progress("Syncing Playlists...".to_string());
 
-        {
-            let conn = conn
-                .lock()
-                .map_err(|e| crate::error::AppError::System(e.to_string()))?;
-            conn.execute_batch(
-                "CREATE TABLE IF NOT EXISTS playlists (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    comment TEXT,
-                    owner TEXT,
-                    song_count INTEGER,
-                    duration INTEGER,
-                    created TEXT,
-                    cover_art TEXT
-                );",
-            )?;
-            conn.execute_batch(
-                "CREATE TABLE IF NOT EXISTS playlist_tracks (
-                    playlist_id TEXT NOT NULL,
-                    track_id TEXT NOT NULL,
-                    position INTEGER NOT NULL
-                );",
-            )?;
-        }
-
         let playlists = self.client.get_playlists(self.auth).await?;
 
         for pl in &playlists {
@@ -332,118 +301,20 @@ pub struct DeltaSyncResult {
     pub artists_updated: i32,
     pub albums_added: i32,
     pub albums_updated: i32,
-    pub tracks_added: i32,
-    pub tracks_updated: i32,
-    pub playlists_updated: i32,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db;
+    use crate::test_helpers::sync_mocks::SyncMockApi;
+    use crate::test_helpers::shared::{test_auth, in_memory_db};
     use crate::subsonic_client::{Album, AlbumDetail, AlbumSong, Artist, Playlist};
-    use async_trait::async_trait;
     use std::collections::HashMap;
     use std::sync::Mutex as StdMutex;
 
-    struct MockApi {
-        artists: Vec<Artist>,
-        albums: Vec<Album>,
-        album_details: HashMap<String, AlbumDetail>,
-        playlists: Vec<Playlist>,
-        playlist_entries: HashMap<String, Vec<AlbumSong>>,
-        scanning: bool,
-        indexes: crate::subsonic_client::Indexes,
-    }
-
-    impl MockApi {
-        fn empty() -> Self {
-            Self {
-                artists: vec![],
-                albums: vec![],
-                album_details: HashMap::new(),
-                playlists: vec![],
-                playlist_entries: HashMap::new(),
-                scanning: false,
-                indexes: crate::subsonic_client::Indexes::default(),
-            }
-        }
-    }
-
-    #[async_trait]
-    impl SubsonicApi for MockApi {
-        async fn get_artists(&self, _auth: &AuthConfig) -> AppResult<Vec<Artist>> {
-            Ok(self.artists.clone())
-        }
-        async fn get_album_list(
-            &self,
-            _auth: &AuthConfig,
-            _offset: u32,
-            _size: u32,
-        ) -> AppResult<Vec<Album>> {
-            Ok(self.albums.clone())
-        }
-        async fn get_album(&self, _auth: &AuthConfig, album_id: &str) -> AppResult<AlbumDetail> {
-            Ok(self
-                .album_details
-                .get(album_id)
-                .cloned()
-                .unwrap_or_default())
-        }
-        async fn get_playlists(&self, _auth: &AuthConfig) -> AppResult<Vec<Playlist>> {
-            Ok(self.playlists.clone())
-        }
-        async fn get_playlist(
-            &self,
-            _auth: &AuthConfig,
-            playlist_id: &str,
-        ) -> AppResult<Vec<AlbumSong>> {
-            Ok(self
-                .playlist_entries
-                .get(playlist_id)
-                .cloned()
-                .unwrap_or_default())
-        }
-        async fn star(&self, _auth: &AuthConfig, _id: &str) -> AppResult<()> {
-            Ok(())
-        }
-        async fn unstar(&self, _auth: &AuthConfig, _id: &str) -> AppResult<()> {
-            Ok(())
-        }
-        async fn get_scan_status(
-            &self,
-            _auth: &AuthConfig,
-        ) -> AppResult<crate::subsonic_client::ScanStatus> {
-            Ok(crate::subsonic_client::ScanStatus {
-                scanning: self.scanning,
-                count: None,
-            })
-        }
-        async fn get_indexes(
-            &self,
-            _auth: &AuthConfig,
-            _if_modified_since: Option<i64>,
-        ) -> AppResult<crate::subsonic_client::Indexes> {
-            Ok(self.indexes.clone())
-        }
-    }
-
-    fn test_auth() -> AuthConfig {
-        AuthConfig {
-            server_url: "http://localhost:4533".into(),
-            username: "test".into(),
-            token: "abc".into(),
-            salt: "def".into(),
-        }
-    }
-
-    fn in_memory_db() -> Mutex<Connection> {
-        Mutex::new(db::in_memory_db())
-    }
-
     #[tokio::test]
     async fn sync_artists_inserts_into_db() {
-        let mock = MockApi {
+        let mock = SyncMockApi {
             artists: vec![Artist {
                 id: "ar-1".into(),
                 name: "Radiohead".into(),
@@ -452,7 +323,7 @@ mod tests {
                 artist_image_url: None,
                 starred: None,
             }],
-            ..MockApi::empty()
+            ..SyncMockApi::empty()
         };
         let conn = in_memory_db();
         let auth = test_auth();
@@ -481,7 +352,7 @@ mod tests {
 
     #[tokio::test]
     async fn sync_albums_inserts_into_db() {
-        let mock = MockApi {
+        let mock = SyncMockApi {
             artists: vec![Artist {
                 id: "ar-1".into(),
                 name: "Radiohead".into(),
@@ -503,7 +374,7 @@ mod tests {
                 genre: Some("Alternative Rock".into()),
                 starred: None,
             }],
-            ..MockApi::empty()
+            ..SyncMockApi::empty()
         };
         let conn = in_memory_db();
         let auth = test_auth();
@@ -555,7 +426,7 @@ mod tests {
                 }],
             },
         );
-        let mock = MockApi {
+        let mock = SyncMockApi {
             artists: vec![Artist {
                 id: "ar-1".into(),
                 name: "Radiohead".into(),
@@ -578,7 +449,7 @@ mod tests {
                 starred: None,
             }],
             album_details,
-            ..MockApi::empty()
+            ..SyncMockApi::empty()
         };
         let conn = in_memory_db();
         let auth = test_auth();
@@ -622,7 +493,7 @@ mod tests {
                 starred: None,
             }],
         );
-        let mock = MockApi {
+        let mock = SyncMockApi {
             playlists: vec![Playlist {
                 id: "pl-1".into(),
                 name: "Favorites".into(),
@@ -634,7 +505,7 @@ mod tests {
                 cover_art: None,
             }],
             playlist_entries,
-            ..MockApi::empty()
+            ..SyncMockApi::empty()
         };
         let conn = in_memory_db();
         let auth = test_auth();
@@ -655,7 +526,7 @@ mod tests {
 
     #[tokio::test]
     async fn sync_all_emits_progress() {
-        let mock = MockApi::empty();
+        let mock = SyncMockApi::empty();
         let conn = in_memory_db();
         let auth = test_auth();
         let engine = SyncEngine::new(&mock, &auth);
@@ -678,9 +549,9 @@ mod tests {
 
     #[tokio::test]
     async fn delta_sync_returns_default_when_scanning() {
-        let mock = MockApi {
+        let mock = SyncMockApi {
             scanning: true,
-            ..MockApi::empty()
+            ..SyncMockApi::empty()
         };
         let conn = in_memory_db();
         let auth = test_auth();
@@ -724,9 +595,9 @@ mod tests {
                 }],
             }],
         };
-        let mock = MockApi {
+        let mock = SyncMockApi {
             indexes,
-            ..MockApi::empty()
+            ..SyncMockApi::empty()
         };
         let conn = in_memory_db();
         let auth = test_auth();
@@ -791,9 +662,9 @@ mod tests {
                 }],
             }],
         };
-        let mock = MockApi {
+        let mock = SyncMockApi {
             indexes,
-            ..MockApi::empty()
+            ..SyncMockApi::empty()
         };
         let auth = test_auth();
         let engine = SyncEngine::new(&mock, &auth);
@@ -808,7 +679,7 @@ mod tests {
 
     #[tokio::test]
     async fn delta_sync_stores_last_sync_timestamp() {
-        let mock = MockApi::empty();
+        let mock = SyncMockApi::empty();
         let conn = in_memory_db();
         let auth = test_auth();
         let engine = SyncEngine::new(&mock, &auth);
@@ -838,7 +709,7 @@ mod tests {
             .unwrap();
         }
 
-        let mock = MockApi::empty();
+        let mock = SyncMockApi::empty();
         let auth = test_auth();
         let engine = SyncEngine::new(&mock, &auth);
 
@@ -862,9 +733,9 @@ mod tests {
                 }],
             }],
         };
-        let mock = MockApi {
+        let mock = SyncMockApi {
             indexes,
-            ..MockApi::empty()
+            ..SyncMockApi::empty()
         };
         let conn = in_memory_db();
         let auth = test_auth();

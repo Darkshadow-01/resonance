@@ -86,18 +86,6 @@ export class QueueManager {
     else this.repeat = 'off';
   }
 
-  addToQueue(track: QueuedTrack): void {
-    this.originalQueue.push(track);
-    if (this.shuffle) {
-      this.queue.push(track);
-    } else {
-      if (this.currentIndex === -1) {
-        this.currentIndex = this.queue.length;
-      }
-      this.queue.push(track);
-    }
-  }
-
   removeFromQueue(index: number): void {
     if (index < 0 || index >= this.queue.length) return;
 
@@ -111,21 +99,6 @@ export class QueueManager {
       if (this.currentIndex >= this.queue.length) {
         this.currentIndex = this.queue.length - 1;
       }
-    }
-  }
-
-  reorderQueue(from: number, to: number): void {
-    if (from < 0 || from >= this.queue.length || to < 0 || to >= this.queue.length) return;
-
-    const [item] = this.queue.splice(from, 1);
-    this.queue.splice(to, 0, item!);
-
-    if (this.currentIndex === from) {
-      this.currentIndex = to;
-    } else if (from < this.currentIndex && to >= this.currentIndex) {
-      this.currentIndex--;
-    } else if (from > this.currentIndex && to <= this.currentIndex) {
-      this.currentIndex++;
     }
   }
 

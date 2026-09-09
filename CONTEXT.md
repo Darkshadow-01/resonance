@@ -42,7 +42,7 @@ _Avoid_: Audio URL, playback URL
 
 **Cover art**:
 Artwork associated with an Album or Track. Fetched from the Subsonic server via a constructed URL. Centralized in one helper function.
-_Aavoid_: Image, artwork, thumbnail
+_Avoid_: Image, artwork, thumbnail
 
 **Subsonic server**:
 The remote music server (typically Navidrome) exposing the Subsonic API. The source of audio streams and the authority for playlists and starred items.
@@ -51,7 +51,7 @@ _Avoid_: Server, backend, Navidrome (use Subsonic server since the protocol is S
 ## Architecture
 
 **SubsonicClient**:
-A concrete Rust module that wraps the Subsonic HTTP API. Builds authenticated URLs, defines deserialization structs for API responses, and executes requests. One adapter — not behind a trait.
+A concrete Rust module that wraps the Subsonic HTTP API. Builds authenticated URLs, defines deserialization structs for API responses, and executes requests. Implements `SyncApiClient` and `StarApiClient` traits — adapters for sync and star operations respectively.
 _Avoid_: SubsonicService, ApiClient
 
 **SyncEngine**:
@@ -69,3 +69,7 @@ _Avoid_: QueueItem, PlaybackTrack
 **AudioEngine**:
 A Rust struct wrapping `rodio::Player`. Managed as Tauri state (not a global singleton). Handles decode + output. Commands (`play`, `pause`, `resume`, `stop`, `seek`, `set_volume`) are Tauri IPC handlers that take `State<'_, AudioEngine>`.
 _Avoid_: AudioPlayer, PlaybackEngine
+
+**PlaybackRouter**:
+A TypeScript module that resolves playback sources (local file vs remote stream) and builds authenticated Subsonic stream URLs. Accepts `AuthLike` and `DownloadsLike` dependencies via constructor (dependency injection). Maps `TrackRow` → `QueuedTrack`. Does not import singletons directly — testable via injected seams.
+_Avoid_: StreamResolver, UrlBuilder

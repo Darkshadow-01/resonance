@@ -5,8 +5,10 @@ pub mod error;
 pub mod queries;
 pub mod star;
 pub mod subsonic_client;
-pub mod sync;
 pub mod sync_engine;
+
+#[cfg(test)]
+pub mod test_helpers;
 
 use commands::download as download_cmds;
 use commands::sync::{self as sync_cmds, AuthState};
@@ -53,7 +55,7 @@ pub fn run() {
         .plugin(tauri_plugin_secure_storage::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
-            sync::start_sync,
+            sync_cmds::start_sync,
             star::star_entity_cmd,
             queries::get_all_artists,
             queries::get_artist,
@@ -65,15 +67,10 @@ pub fn run() {
             queries::get_playlist_tracks,
             queries::search_local,
             download_cmds::download_track,
-            download_cmds::cancel_download,
-            download_cmds::get_download_status,
-            download_cmds::is_track_downloaded,
             download_cmds::get_downloaded_tracks,
             download_cmds::delete_download,
-            download_cmds::get_cache_size,
             download_cmds::clear_cache,
             download_cmds::get_storage_usage,
-            download_cmds::get_lru_tracks,
             download_cmds::evict_cache,
             download_cmds::set_max_cache_size,
             download_cmds::get_max_cache_size,

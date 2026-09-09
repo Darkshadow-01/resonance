@@ -3,18 +3,13 @@ use crate::error::AppResult;
 use crate::subsonic_client::{AuthConfig, SubsonicClient};
 use crate::sync_engine::{DeltaSyncResult, SyncEngine};
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 pub struct AuthState {
     pub inner: Mutex<Option<AuthConfig>>,
 }
 
-impl Default for AuthState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
+#[allow(clippy::new_without_default)]
 impl AuthState {
     pub fn new() -> Self {
         Self {
@@ -69,4 +64,22 @@ pub async fn run_delta_sync(
         .await?;
 
     Ok(result)
+}
+
+#[tauri::command]
+pub async fn start_sync(
+    db_state: State<'_, DbState>,
+    auth_state: State<'_, AuthState>,
+    app_handle: AppHandle,
+) -> AppResult<()> {
+    let auth = auth_state.get()?;
+    let client = SubsonicClient::new();
+    let engine = SyncEngine::new(&client, &auth);
+
+    let conn = &db_state.conn;
+    engine
+        .sync_all(conn, &|msg| {
+            app_handle.emit("sync-progress", msg).unwrap_or_default();
+        })
+        .await
 }

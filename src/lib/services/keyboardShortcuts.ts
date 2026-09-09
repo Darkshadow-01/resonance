@@ -44,8 +44,6 @@ const shortcuts: Shortcut[] = [
 const sequenceShortcuts: Record<string, Shortcut[]> = {
   g: [
     { key: 'l', description: 'Go to Library', action: () => goto('/') },
-    // eslint-disable-next-line svelte/no-navigation-without-resolve
-    { key: 'q', description: 'Go to Queue', action: () => goto('/queue') },
   ],
 };
 

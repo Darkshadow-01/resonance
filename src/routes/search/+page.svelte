@@ -1,7 +1,6 @@
 <script lang="ts">
   import { searchLocal } from '$lib/services/queries';
   import type { SearchResults } from '$lib/services/types';
-  import { handleError } from '$lib/services/error';
   import { getCoverArtUrl, handleImageError } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
@@ -26,7 +25,7 @@
       try {
         results = await searchLocal(q);
       } catch (e: unknown) {
-        console.error(handleError(e));
+        console.error(e instanceof Error ? e.message : String(e));
       } finally {
         isSearching = false;
       }

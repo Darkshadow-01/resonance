@@ -142,3 +142,47 @@ Context: Reduce LLM token consumption by 60-90% on common dev commands.
 Consequences: Shell commands auto-rewritten to rtk equivalents. Lower cost, faster responses.
 Affected areas: ~/.config/opencode/plugins/rtk.ts, all shell commands
 Source: Tool installation
+
+## [D014] PlaybackRouter with dependency injection
+
+Status: active
+Date: 2025-09-09
+
+Decision: PlaybackRouter accepts `AuthLike` and `DownloadsLike` via constructor instead of importing singletons. Removes `resolveQueuedSource` (pure passthrough).
+Context: Architecture review identified PlaybackRouter as shallow (3 responsibilities, 0 tests, coupled to globals). DI enables test seams.
+Consequences: Router testable via injected fakes. Singleton `playbackRouter` wired with real deps. 6 tests added.
+Affected areas: src/lib/stores/playback_router.ts, src/lib/stores/player.svelte.ts
+Source: Architecture deepening sprint
+
+## [D015] SubsonicClient trait split + deserialization tests
+
+Status: active
+Date: 2025-09-09
+
+Decision: Split `SubsonicApi` trait into `SyncApiClient` (7 methods) and `StarApiClient` (2 methods). Added 8 deserialization tests with JSON fixtures.
+Context: Single trait violated ISP. 472-line file with ~20 serde structs and zero tests — highest risk gap in codebase.
+Consequences: SyncEngine generic over SyncApiClient, star.rs generic over StarApiClient. Silent deserialization failures now caught by tests.
+Affected areas: src-tauri/src/subsonic_client.rs, src-tauri/src/sync_engine.rs, src-tauri/src/star.rs
+Source: Architecture deepening sprint
+
+## [D016] Fold root sync.rs into commands/sync.rs
+
+Status: active
+Date: 2025-09-09
+
+Decision: Move `start_sync` from root `sync.rs` (24-line passthrough) into `commands/sync.rs`. Delete root file.
+Context: ADR-0001 created commands/sync.rs but left root sync.rs behind. Two files for one concern = bouncing between modules.
+Consequences: All sync commands in one module. One fewer file in module tree. `AuthState` remains in commands/sync.rs (cross-cutting, but pragmatic).
+Affected areas: src-tauri/src/sync.rs (deleted), src-tauri/src/commands/sync.rs, src-tauri/src/lib.rs
+Source: Architecture deepening sprint
+
+## [D017] sync.ts returns result, not UI state
+
+Status: active
+Date: 2025-09-09
+
+Decision: `triggerSync()` returns `{ ok: boolean; error?: string }` instead of updating toast/syncProgress stores directly.
+Context: Service layer was importing UI stores (inverted dependency). Caller should own UI response.
+Consequences: sync.ts has zero UI imports. +page.svelte handles toast and progress updates. Cleaner separation.
+Affected areas: src/lib/services/sync.ts, src/routes/+page.svelte
+Source: Architecture deepening sprint

@@ -1,7 +1,5 @@
 import {
   downloadTrack as downloadTrackService,
-  cancelDownload as cancelDownloadService,
-  isTrackDownloaded as isTrackDownloadedService,
   getDownloadedTracks as getDownloadedTracksService,
   deleteDownload as deleteDownloadService,
   getStorageUsage as getStorageUsageService,
@@ -61,13 +59,16 @@ export class DownloadStore {
     }
   }
 
-  async cancelDownload(trackId: string): Promise<void> {
-    await cancelDownloadService(trackId);
-    this.activeDownloads = this.activeDownloads.filter((d) => d.trackId !== trackId);
+  async deleteDownload(trackId: string): Promise<void> {
+    await deleteDownloadService(trackId);
+    await this.refreshDownloadedTracks();
+    await this.refreshStorageUsage();
   }
 
-  async isTrackDownloaded(trackId: string): Promise<boolean> {
-    return await isTrackDownloadedService(trackId);
+  async clearCache(): Promise<void> {
+    await clearCacheService();
+    await this.refreshDownloadedTracks();
+    await this.refreshStorageUsage();
   }
 
   async refreshDownloadedTracks(): Promise<void> {
@@ -84,26 +85,6 @@ export class DownloadStore {
     } catch (e) {
       console.error('Failed to load storage usage:', e);
     }
-  }
-
-  async deleteDownload(trackId: string): Promise<void> {
-    await deleteDownloadService(trackId);
-    await this.refreshDownloadedTracks();
-    await this.refreshStorageUsage();
-  }
-
-  async clearCache(): Promise<void> {
-    await clearCacheService();
-    await this.refreshDownloadedTracks();
-    await this.refreshStorageUsage();
-  }
-
-  isTrackActive(trackId: string): boolean {
-    return this.activeDownloads.some((d) => d.trackId === trackId);
-  }
-
-  getTrackProgress(trackId: string): ActiveDownload | undefined {
-    return this.activeDownloads.find((d) => d.trackId === trackId);
   }
 
   getFilePath(trackId: string): string | null {

@@ -11,8 +11,8 @@
 
 ```bash
 # Clone the repo
-git clone https://github.com/your-org/aurora.git
-cd aurora
+git clone https://github.com/aurora/client.git
+cd client
 
 # Install JS dependencies
 npm ci

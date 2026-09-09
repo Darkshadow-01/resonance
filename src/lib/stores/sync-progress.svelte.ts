@@ -1,14 +1,12 @@
-export interface SyncProgress {
-  isSyncing: boolean;
-  albumsProcessed: number;
-  albumsTotal: number;
-  percent: number;
-  lastSyncedAt: number | null;
-  error: string | null;
-}
-
 class SyncProgressStore {
-  private state: SyncProgress = $state({
+  private state: {
+    isSyncing: boolean;
+    albumsProcessed: number;
+    albumsTotal: number;
+    percent: number;
+    lastSyncedAt: number | null;
+    error: string | null;
+  } = $state({
     isSyncing: false,
     albumsProcessed: 0,
     albumsTotal: 0,

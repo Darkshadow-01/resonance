@@ -18,3 +18,11 @@ We split `sync.rs` (548-line god module) into three focused modules and extract 
 - `QueuedTrack`: minimal type `{ id, url, title, artist, duration }`.
 - URL construction stays in PlayerStore (reads auth, maps `TrackRow` → `QueuedTrack`).
 - QueuePanel works through PlayerStore (one dependency path).
+
+## Subsequent Changes (2025-09-09)
+
+- **sync.rs folded into commands/sync.rs**: Root `sync.rs` (24-line passthrough) was deleted. `start_sync` now lives in `commands/sync.rs` alongside `run_delta_sync` and `update_auth`. `AuthState` remains in `commands/sync.rs` (cross-cutting but pragmatic).
+- **SubsonicApi split into SyncApiClient + StarApiClient**: Single `SubsonicApi` trait violated ISP. `SyncApiClient` (7 methods) is used by `SyncEngine`. `StarApiClient` (2 methods) is used by `star.rs`. `SubsonicClient` implements both via separate `impl` blocks.
+- **Shared test mocks**: `test_helpers.rs` provides `SyncMockApi` and `StarMockApi` shared across `sync_engine.rs` and `star.rs` test modules.
+- **PlaybackRouter deepened**: Accepts `AuthLike`/`DownloadsLike` via constructor (dependency injection). Removed `resolveQueuedSource` (pure passthrough). 6 tests added.
+- **SubsonicClient deserialization tests**: 8 tests with JSON fixtures covering artists, album list, playlists, error responses, and `build_url`.
