@@ -12,12 +12,12 @@
 
 <div class="w-full max-w-md mx-auto h-full flex flex-col">
   <div class="flex items-center justify-between mb-4">
-    <h3 class="text-lg font-bold">Up Next</h3>
-    <span class="text-sm text-zinc-500">{player.queue.length} tracks</span>
+    <h3 class="text-lg font-bold" style="color: var(--text-primary);">Up Next</h3>
+    <span class="text-sm" style="color: var(--text-tertiary);">{player.queue.length} tracks</span>
   </div>
 
   {#if player.queue.length === 0}
-    <div class="flex-1 flex flex-col items-center justify-center text-zinc-600">
+    <div class="flex-1 flex flex-col items-center justify-center" style="color: var(--text-muted);">
       <Music size={32} class="mb-3" />
       <p class="text-sm">Queue is empty</p>
     </div>
@@ -27,35 +27,40 @@
         {@const isCurrent = player.currentTrack?.id === track.id}
         {@const trackCover = getCoverArtUrl(auth, track.cover_art, '60')}
         <div
-          class="flex items-center gap-3 p-2 rounded-lg {isCurrent
-            ? 'bg-zinc-800/50'
-            : 'hover:bg-zinc-800/30'} transition-colors group"
+          class="flex items-center gap-3 p-2 rounded-lg transition-colors group"
+          role="listitem"
+          style={isCurrent
+            ? 'background: var(--track-row-bg-active);'
+            : 'background: transparent;'}
+          onmouseenter={(e) => { if (!isCurrent) e.currentTarget.style.background = 'var(--track-row-bg-hover)'; }}
+          onmouseleave={(e) => { if (!isCurrent) e.currentTarget.style.background = 'transparent'; }}
         >
           <div class="w-6 text-center">
             {#if isCurrent && player.isPlaying}
               <div class="flex items-center justify-center gap-0.5">
-                <div class="w-0.5 h-3 bg-blue-500 rounded-full animate-pulse"></div>
+                <div class="w-0.5 h-3 rounded-full animate-pulse" style="background: var(--accent);"></div>
                 <div
-                  class="w-0.5 h-4 bg-blue-500 rounded-full animate-pulse"
-                  style="animation-delay: 0.15s"
+                  class="w-0.5 h-4 rounded-full animate-pulse"
+                  style="background: var(--accent); animation-delay: 0.15s;"
                 ></div>
                 <div
-                  class="w-0.5 h-2 bg-blue-500 rounded-full animate-pulse"
-                  style="animation-delay: 0.3s"
+                  class="w-0.5 h-2 rounded-full animate-pulse"
+                  style="background: var(--accent); animation-delay: 0.3s;"
                 ></div>
               </div>
             {:else}
-              <span class="text-xs text-zinc-500">{i + 1}</span>
+              <span class="text-xs" style="color: var(--text-muted);">{i + 1}</span>
             {/if}
           </div>
 
           <div
-            class="w-9 h-9 rounded bg-zinc-800 overflow-hidden shrink-0 flex items-center justify-center"
+            class="w-9 h-9 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
+            style="background: var(--bg-elevated);"
           >
             {#if trackCover}
               <img src={trackCover} alt="" class="w-full h-full object-cover" loading="lazy" />
             {:else}
-              <Music size={12} class="text-zinc-600" />
+              <Music size={12} style="color: var(--text-muted);" />
             {/if}
           </div>
 
@@ -63,19 +68,25 @@
             onclick={() => player.playQueuedTrack(track, player.queue)}
             class="flex-1 min-w-0 text-left"
           >
-            <p class="text-sm truncate {isCurrent ? 'text-blue-400 font-medium' : 'text-white'}">
+            <p
+              class="text-sm truncate"
+              style={isCurrent
+                ? 'color: var(--accent-light); font-weight: 500;'
+                : 'color: var(--text-primary);'}
+            >
               {track.title}
             </p>
-            <p class="text-xs text-zinc-500 truncate">{track.artist || ''}</p>
+            <p class="text-xs truncate" style="color: var(--text-tertiary);">{track.artist || ''}</p>
           </button>
 
-          <span class="text-xs text-zinc-600 tabular-nums shrink-0"
-            >{formatDuration(track.duration)}</span
-          >
+          <span class="text-xs tabular-nums shrink-0" style="color: var(--text-muted);">
+            {formatDuration(track.duration)}
+          </span>
 
           <button
             onclick={() => removeFromQueue(i)}
-            class="opacity-0 group-hover:opacity-100 text-zinc-500 hover:text-white transition-all shrink-0"
+            class="opacity-0 group-hover:opacity-100 transition-all shrink-0"
+            style="color: var(--text-tertiary);"
             aria-label="Remove from queue"
           >
             <X size={14} />

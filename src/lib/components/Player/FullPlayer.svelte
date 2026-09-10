@@ -31,7 +31,7 @@
   });
 </script>
 
-<div class="fixed inset-0 z-50 bg-zinc-950 flex flex-col">
+<div class="fixed inset-0 z-50 flex flex-col" style="background: var(--bg);">
   <!-- Background blur -->
   {#if coverUrl}
     <div class="absolute inset-0 overflow-hidden pointer-events-none">
@@ -47,15 +47,22 @@
   <div class="relative flex items-center justify-between px-6 py-4">
     <button
       onclick={onClose}
-      class="text-zinc-400 hover:text-white transition-colors"
+      class="transition-colors"
+      style="color: var(--text-secondary);"
       aria-label="Close player"
     >
       <ChevronDown size={24} />
     </button>
-    <p class="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Now Playing</p>
+    <p
+      class="text-xs font-semibold uppercase tracking-wider"
+      style="color: var(--text-secondary); font-family: var(--font-heading);"
+    >
+      Now Playing
+    </p>
     <button
       onclick={() => (showQueue = !showQueue)}
-      class="text-zinc-400 hover:text-white transition-colors"
+      class="transition-colors"
+      style="color: var(--text-secondary);"
       aria-label="Toggle queue"
     >
       <ListMusic size={20} />
@@ -70,7 +77,8 @@
       {:else}
         <!-- Album Art -->
         <div
-          class="w-72 h-72 md:w-80 md:h-80 rounded-xl overflow-hidden bg-zinc-800 shadow-2xl mb-10 shrink-0"
+          class="w-72 h-72 md:w-80 md:h-80 rounded-xl overflow-hidden shadow-2xl mb-10 shrink-0"
+          style="background: var(--bg-elevated);"
         >
           {#if coverUrl}
             <img
@@ -81,24 +89,30 @@
             />
           {:else}
             <div class="w-full h-full flex items-center justify-center">
-              <Music size={64} class="text-zinc-600" />
+              <Music size={64} style="color: var(--text-muted);" />
             </div>
           {/if}
         </div>
 
         <!-- Track Info -->
         <div class="w-full max-w-md text-center mb-6">
-          <h2 class="text-2xl font-bold tracking-tight text-white truncate">
+          <h2
+            class="text-2xl font-bold tracking-tight truncate"
+            style="color: var(--text-primary); font-family: var(--font-heading);"
+          >
             {player.currentTrack.title}
           </h2>
-          <p class="text-zinc-400 mt-1 truncate">{player.currentTrack.artist}</p>
+          <p class="mt-1 truncate" style="color: var(--text-secondary);">
+            {player.currentTrack.artist}
+          </p>
         </div>
 
         <!-- Seek Bar -->
         <div class="w-full max-w-md mb-8">
           <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
           <div
-            class="relative h-1 bg-zinc-700 rounded-full cursor-pointer group"
+            class="relative h-1 rounded-full cursor-pointer group"
+            style="background: var(--range-track);"
             onclick={(e) => {
               const rect = e.currentTarget.getBoundingClientRect();
               const pct = (e.clientX - rect.left) / rect.width;
@@ -106,21 +120,21 @@
             }}
           >
             <div
-              class="absolute left-0 top-0 h-full bg-white rounded-full transition-all"
-              style="width: {progressPercent}%"
+              class="absolute left-0 top-0 h-full rounded-full transition-all"
+              style="background: var(--color-white); width: {progressPercent}%;"
             ></div>
             <div
-              class="absolute top-1/2 -translate-y-1/2 w-3 h-3 bg-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
-              style="left: calc({progressPercent}% - 6px)"
+              class="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+              style="background: var(--color-white); left: calc({progressPercent}% - 6px);"
             ></div>
           </div>
           <div class="flex justify-between mt-2">
-            <span class="text-xs text-zinc-500 tabular-nums"
-              >{formatDuration(player.currentTime)}</span
-            >
-            <span class="text-xs text-zinc-500 tabular-nums"
-              >-{formatDuration(player.duration - player.currentTime)}</span
-            >
+            <span class="text-xs tabular-nums" style="color: var(--text-muted);">
+              {formatDuration(player.currentTime)}
+            </span>
+            <span class="text-xs tabular-nums" style="color: var(--text-muted);">
+              -{formatDuration(player.duration - player.currentTime)}
+            </span>
           </div>
         </div>
 
@@ -128,23 +142,24 @@
         <div class="flex items-center gap-8">
           <button
             onclick={() => player.toggleShuffle()}
-            class="transition-colors {player.shuffle
-              ? 'text-white'
-              : 'text-zinc-400 hover:text-white'}"
+            class="transition-colors"
+            style="color: {player.shuffle ? 'var(--text-primary)' : 'var(--text-secondary)'};"
             aria-label="Shuffle"
           >
             <Shuffle size={20} />
           </button>
           <button
             onclick={() => player.playPrevious()}
-            class="text-zinc-300 hover:text-white transition-colors"
+            class="transition-colors"
+            style="color: var(--text-secondary);"
             aria-label="Previous"
           >
             <SkipBack size={24} fill="currentColor" />
           </button>
           <button
             onclick={() => player.togglePlay()}
-            class="w-16 h-16 rounded-full bg-white text-zinc-950 flex items-center justify-center hover:scale-105 transition-transform shadow-lg"
+            class="w-16 h-16 rounded-full flex items-center justify-center hover:scale-105 transition-transform shadow-lg"
+            style="background: var(--color-white); color: var(--color-zinc-950);"
             aria-label={player.isPlaying ? 'Pause' : 'Play'}
           >
             {#if player.isPlaying}
@@ -155,16 +170,16 @@
           </button>
           <button
             onclick={() => player.playNext()}
-            class="text-zinc-300 hover:text-white transition-colors"
+            class="transition-colors"
+            style="color: var(--text-secondary);"
             aria-label="Next"
           >
             <SkipForward size={24} fill="currentColor" />
           </button>
           <button
             onclick={() => player.toggleRepeat()}
-            class="transition-colors {player.repeat !== 'off'
-              ? 'text-white'
-              : 'text-zinc-400 hover:text-white'}"
+            class="transition-colors"
+            style="color: {player.repeat !== 'off' ? 'var(--text-primary)' : 'var(--text-secondary)'};"
             aria-label="Repeat"
           >
             {#if player.repeat === 'one'}
@@ -185,7 +200,7 @@
         </div>
       {/if}
     {:else}
-      <div class="text-zinc-500 flex flex-col items-center">
+      <div class="flex flex-col items-center" style="color: var(--text-muted);">
         <Music size={48} class="mb-4" />
         <p>No track playing</p>
       </div>

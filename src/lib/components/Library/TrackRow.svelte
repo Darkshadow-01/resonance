@@ -20,33 +20,44 @@
 
 <button
   onclick={() => player.playTrack(track, queue.length > 0 ? queue : [track])}
-  class="group grid grid-cols-[auto_1fr_auto] gap-4 px-4 py-3 rounded-lg hover:bg-zinc-800/50 transition-colors text-left items-center w-full {isCurrent
-    ? 'bg-zinc-800/30'
-    : ''}"
+  class="group grid grid-cols-[auto_1fr_auto] gap-4 px-4 py-2.5 rounded-lg transition-all duration-150 text-left items-center w-full"
+  style={isCurrent
+    ? 'background: var(--track-row-bg-active);'
+    : 'background: transparent;'}
+  onmouseenter={(e) => { if (!isCurrent) e.currentTarget.style.background = 'var(--track-row-bg-hover)'; }}
+  onmouseleave={(e) => { if (!isCurrent) e.currentTarget.style.background = 'transparent'; }}
   aria-label="Play {track.title}"
 >
+  <!-- Track number / playing indicator -->
   <div
-    class="w-8 text-center text-sm {isCurrent
-      ? 'text-blue-500 font-medium'
-      : 'text-zinc-500 group-hover:text-white'}"
+    class="w-8 text-center text-sm tabular-nums transition-colors duration-150"
+    style={isCurrent
+      ? 'color: var(--accent); font-weight: 500;'
+      : 'color: var(--text-muted);'}
   >
     {#if isCurrent && player.isPlaying}
       <svg
         xmlns="http://www.w3.org/2000/svg"
-        width="16"
-        height="16"
+        width="14"
+        height="14"
         viewBox="0 0 24 24"
         fill="currentColor"
         class="mx-auto"
-        ><rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" /></svg
       >
+        <rect x="6" y="4" width="4" height="16" />
+        <rect x="14" y="4" width="4" height="16" />
+      </svg>
     {:else}
-      {index !== undefined ? index + 1 : track.track || '—'}
+      <span class="group-hover:hidden">{index !== undefined ? index + 1 : track.track || '—'}</span>
+      <span class="hidden group-hover:inline" style="color: var(--text-primary);">▶</span>
     {/if}
   </div>
+
+  <!-- Cover art + title/artist -->
   <div class="min-w-0 flex items-center gap-3">
     <div
-      class="w-9 h-9 rounded bg-zinc-800 overflow-hidden shrink-0 flex items-center justify-center"
+      class="w-9 h-9 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
+      style="background: var(--bg-elevated);"
     >
       {#if coverUrl}
         <img
@@ -57,18 +68,32 @@
           onerror={handleImageError}
         />
       {:else}
-        <Music size={14} class="text-zinc-600" />
+        <Music size={14} style="color: var(--text-muted);" />
       {/if}
     </div>
     <div class="min-w-0">
-      <p class="text-sm truncate {isCurrent ? 'text-blue-500 font-medium' : 'text-white'}">
+      <p
+        class="text-sm truncate leading-snug transition-colors duration-150"
+        style={isCurrent
+          ? 'color: var(--accent); font-weight: 500;'
+          : 'color: var(--text-primary);'}
+      >
         {track.title}
       </p>
-      <p class="text-xs text-zinc-500 truncate">{track.artist || ''}</p>
+      <p class="text-xs truncate leading-snug mt-0.5" style="color: var(--text-tertiary);">
+        {track.artist || ''}
+      </p>
     </div>
     {#if isDownloaded}
-      <CloudCheck size={14} class="text-emerald-400 shrink-0" />
+      <CloudCheck size={14} class="shrink-0" style="color: var(--success-light);" />
     {/if}
   </div>
-  <span class="text-sm text-zinc-500 tabular-nums">{formatDuration(track.duration)}</span>
+
+  <!-- Duration -->
+  <span
+    class="text-sm tabular-nums tabular-nums"
+    style="color: var(--text-muted);"
+  >
+    {formatDuration(track.duration)}
+  </span>
 </button>

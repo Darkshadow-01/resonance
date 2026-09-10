@@ -17,10 +17,16 @@
 </script>
 
 <aside
-  class="w-56 shrink-0 bg-zinc-950 border-r border-zinc-800/50 flex flex-col h-screen sticky top-0"
+  class="w-56 shrink-0 flex flex-col h-screen sticky top-0"
+  style="background: var(--sidebar-bg); border-right: 1px solid var(--sidebar-border);"
 >
   <div class="px-5 py-5">
-    <h1 class="text-lg font-bold tracking-tight text-white">Aurora</h1>
+    <h1
+      class="text-xl font-bold tracking-wide"
+      style="font-family: var(--font-display); color: var(--text-primary);"
+    >
+      Aurora
+    </h1>
   </div>
 
   <nav class="flex-1 px-3">
@@ -28,9 +34,12 @@
       {@const active = isActive(item.href, $page.url.pathname)}
       <a
         href={item.href}
-        class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors {active
-          ? 'bg-zinc-800 text-white'
-          : 'text-zinc-400 hover:text-white hover:bg-zinc-800/50'}"
+        class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors"
+        style={active
+          ? 'background: var(--sidebar-item-bg-active); color: var(--sidebar-item-text-active);'
+          : 'color: var(--sidebar-item-text);'}
+        onmouseenter={(e) => { if (!active) e.currentTarget.style.background = 'var(--sidebar-item-bg-hover)'; }}
+        onmouseleave={(e) => { if (!active) e.currentTarget.style.background = 'transparent'; }}
       >
         <item.icon size={18} strokeWidth={active ? 2 : 1.5} />
         {item.label}
@@ -38,7 +47,7 @@
     {/each}
   </nav>
 
-  <div class="px-5 py-4 border-t border-zinc-800/50">
-    <p class="text-xs text-zinc-600">Aurora v0.1.0</p>
+  <div class="px-5 py-4" style="border-top: 1px solid var(--sidebar-border);">
+    <p class="text-xs" style="color: var(--text-muted);">Aurora v0.1.0</p>
   </div>
 </aside>

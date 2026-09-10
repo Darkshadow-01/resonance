@@ -15,24 +15,28 @@
   }
 
   function getStyles(type: Toast['type']) {
-    const base =
-      'border-l-4 rounded-lg shadow-lg p-4 mb-2 flex items-start gap-3 min-w-[300px] max-w-[400px]';
+    const base = 'border-l-4 rounded-lg shadow-lg p-4 mb-2 flex items-start gap-3 min-w-[300px] max-w-[400px]';
     switch (type) {
       case 'success':
-        return `${base} bg-green-900/90 border-green-500 text-green-100`;
+        return { className: base, bg: 'var(--toast-success-bg)', border: 'var(--toast-success-border)', text: 'var(--color-green-100)' };
       case 'error':
-        return `${base} bg-red-900/90 border-red-500 text-red-100`;
+        return { className: base, bg: 'var(--toast-error-bg)', border: 'var(--toast-error-border)', text: 'var(--color-red-100)' };
       case 'warning':
-        return `${base} bg-yellow-900/90 border-yellow-500 text-yellow-100`;
+        return { className: base, bg: 'var(--toast-warning-bg)', border: 'var(--toast-warning-border)', text: 'var(--color-yellow-100)' };
       case 'info':
-        return `${base} bg-blue-900/90 border-blue-500 text-blue-100`;
+        return { className: base, bg: 'var(--accent-muted)', border: 'var(--accent)', text: 'var(--color-blue-100)' };
     }
   }
 </script>
 
 <div class="fixed top-4 right-4 z-50 flex flex-col gap-2">
   {#each toast.toasts as t (t.id)}
-    <div class={getStyles(t.type)} role="alert">
+    {@const styles = getStyles(t.type)}
+    <div
+      class={styles.className}
+      style="background: {styles.bg}; border-left-color: {styles.border}; color: {styles.text};"
+      role="alert"
+    >
       <div class="text-lg font-bold">{getIcon(t.type)}</div>
       <div class="flex-1">
         <div class="font-semibold">{t.title}</div>

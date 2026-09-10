@@ -6,43 +6,64 @@
 </script>
 
 {#if open}
-  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onclick={() => (open = false)} role="dialog" aria-modal="true" tabindex="-1">
+  <div
+    class="fixed inset-0 z-50 flex items-center justify-center"
+    style="background: rgba(0, 0, 0, 0.5);"
+    onclick={() => (open = false)}
+    role="dialog"
+    aria-modal="true"
+    tabindex="-1"
+  >
     <div
-      class="bg-zinc-900 rounded-xl p-6 max-w-md w-full mx-4 border border-zinc-800"
+      class="rounded-xl p-6 max-w-md w-full mx-4"
+      style="background: var(--bg-surface); border: 1px solid var(--border);"
       onclick={(e) => e.stopPropagation()}
       role="document"
     >
       <div class="flex justify-between items-center mb-4">
-        <h2 class="text-lg font-bold text-white">Keyboard Shortcuts</h2>
-        <button onclick={() => (open = false)} class="text-zinc-400 hover:text-white">
-          ✕
-        </button>
+        <h2 class="text-lg font-bold" style="color: var(--text-primary);">Keyboard Shortcuts</h2>
+        <button onclick={() => (open = false)} style="color: var(--text-secondary);">✕</button>
       </div>
 
       <div class="space-y-2">
         {#each shortcuts as shortcut (shortcut.key)}
           <div class="flex justify-between items-center py-1">
-            <span class="text-zinc-300">{shortcut.description}</span>
-            <kbd class="px-2 py-1 bg-zinc-800 rounded text-sm text-zinc-400">
+            <span style="color: var(--text-secondary);">{shortcut.description}</span>
+            <kbd
+              class="px-2 py-1 rounded text-sm"
+              style="background: var(--bg-elevated); color: var(--text-secondary);"
+            >
               {shortcut.key === 'Space' ? 'Space' : shortcut.key.replace('Key', '').replace('Arrow', '')}
             </kbd>
           </div>
         {/each}
 
-        <div class="border-t border-zinc-800 mt-4 pt-4">
-          <div class="text-sm text-zinc-500 mb-2">Sequences:</div>
+        <div class="mt-4 pt-4" style="border-top: 1px solid var(--border);">
+          <div class="text-sm mb-2" style="color: var(--text-muted);">Sequences:</div>
           <div class="flex justify-between items-center py-1">
-            <span class="text-zinc-300">Go to Library</span>
+            <span style="color: var(--text-secondary);">Go to Library</span>
             <div class="flex gap-1">
-              <kbd class="px-2 py-1 bg-zinc-800 rounded text-sm text-zinc-400">g</kbd>
-              <kbd class="px-2 py-1 bg-zinc-800 rounded text-sm text-zinc-400">l</kbd>
+              <kbd
+                class="px-2 py-1 rounded text-sm"
+                style="background: var(--bg-elevated); color: var(--text-secondary);"
+              >g</kbd>
+              <kbd
+                class="px-2 py-1 rounded text-sm"
+                style="background: var(--bg-elevated); color: var(--text-secondary);"
+              >l</kbd>
             </div>
           </div>
           <div class="flex justify-between items-center py-1">
-            <span class="text-zinc-300">Go to Queue</span>
+            <span style="color: var(--text-secondary);">Go to Queue</span>
             <div class="flex gap-1">
-              <kbd class="px-2 py-1 bg-zinc-800 rounded text-sm text-zinc-400">g</kbd>
-              <kbd class="px-2 py-1 bg-zinc-800 rounded text-sm text-zinc-400">q</kbd>
+              <kbd
+                class="px-2 py-1 rounded text-sm"
+                style="background: var(--bg-elevated); color: var(--text-secondary);"
+              >g</kbd>
+              <kbd
+                class="px-2 py-1 rounded text-sm"
+                style="background: var(--bg-elevated); color: var(--text-secondary);"
+              >q</kbd>
             </div>
           </div>
         </div>

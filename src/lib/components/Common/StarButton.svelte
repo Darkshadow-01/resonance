@@ -42,9 +42,8 @@
 <button
   onclick={toggle}
   disabled={isUpdating}
-  class="transition-colors {isStarred
-    ? 'text-red-500 hover:text-red-400'
-    : 'text-zinc-500 hover:text-white'}"
+  class="transition-colors"
+  style="color: {isStarred ? 'var(--error)' : 'var(--text-tertiary)'};"
   aria-label={isStarred ? 'Remove from favorites' : 'Add to favorites'}
 >
   <Heart size={18} fill={isStarred ? 'currentColor' : 'none'} />

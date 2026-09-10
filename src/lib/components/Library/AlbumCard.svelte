@@ -25,37 +25,55 @@
   }
 </script>
 
-<a href="/album/{album.id}" class="group flex flex-col gap-2">
-  <div class="relative aspect-square rounded-lg overflow-hidden bg-zinc-800">
+<a href="/album/{album.id}" class="group block">
+  <div class="relative aspect-square rounded-xl overflow-hidden mb-3" style="background: var(--bg-elevated);">
     {#if coverUrl}
       <img
         src={coverUrl}
         alt={album.name}
-        class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+        class="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
         loading="lazy"
         onerror={handleImageError}
       />
     {:else}
-      <div class="w-full h-full flex items-center justify-center text-zinc-600">
-        <Disc3 size={48} />
+      <div class="w-full h-full flex items-center justify-center" style="color: var(--text-muted);">
+        <Disc3 size={40} strokeWidth={1.5} />
       </div>
     {/if}
+
+    <!-- Download button -->
     <button
       onclick={downloadAlbum}
       disabled={isDownloading}
-      class="absolute top-2 right-2 p-2 rounded-full bg-black/70 backdrop-blur-sm text-white opacity-0 group-hover:opacity-100 transition-all hover:bg-black/90 disabled:opacity-50 border border-white/10"
+      class="absolute top-3 right-3 p-2.5 rounded-full opacity-0 group-hover:opacity-100 transition-all duration-200 disabled:opacity-50"
+      style="background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.08); color: var(--text-primary);"
       aria-label="Download album"
     >
       {#if isDownloading}
-        <Check size={14} class="text-emerald-400" />
+        <Check size={14} style="color: var(--success-light);" />
       {:else}
         <CloudDownload size={14} />
       {/if}
     </button>
+
+    <!-- Subtle gradient overlay at bottom -->
+    <div
+      class="absolute inset-x-0 bottom-0 h-12 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-300"
+      style="background: linear-gradient(to top, rgba(0, 0, 0, 0.5), transparent);"
+    ></div>
   </div>
-  <div class="min-w-0">
-    <p class="text-sm font-medium text-white truncate">{album.name}</p>
-    <p class="text-xs text-zinc-400 truncate">
+
+  <div class="min-w-0 px-0.5">
+    <p
+      class="text-sm font-medium truncate leading-snug mb-0.5 transition-colors duration-200"
+      style="color: var(--text-primary);"
+    >
+      {album.name}
+    </p>
+    <p
+      class="text-xs truncate leading-snug"
+      style="color: var(--text-tertiary);"
+    >
       {album.artist}{album.year ? ` · ${album.year}` : ''}
     </p>
   </div>

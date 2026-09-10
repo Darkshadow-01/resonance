@@ -6,15 +6,31 @@
 
 <a
   href="/artist/{artist.id}"
-  class="flex items-center gap-3 p-3 rounded-lg hover:bg-zinc-800/50 transition-colors"
+  class="group flex items-center gap-4 p-3 rounded-xl transition-all duration-150"
+  style="background: transparent;"
+  onmouseenter={(e) => e.currentTarget.style.background = 'var(--track-row-bg-hover)'}
+  onmouseleave={(e) => e.currentTarget.style.background = 'transparent'}
 >
-  <div class="w-12 h-12 rounded-full bg-zinc-800 flex items-center justify-center shrink-0">
-    <span class="text-lg font-semibold text-zinc-400">{artist.name[0]?.toUpperCase()}</span>
+  <div
+    class="w-12 h-12 rounded-full flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105"
+    style="background: var(--bg-elevated);"
+  >
+    <span
+      class="text-lg font-semibold"
+      style="color: var(--text-secondary);"
+    >
+      {artist.name[0]?.toUpperCase()}
+    </span>
   </div>
   <div class="min-w-0">
-    <p class="text-sm font-medium text-white truncate">{artist.name}</p>
+    <p
+      class="text-sm font-medium truncate leading-snug"
+      style="color: var(--text-primary);"
+    >
+      {artist.name}
+    </p>
     {#if artist.album_count}
-      <p class="text-xs text-zinc-500">
+      <p class="text-xs truncate mt-0.5" style="color: var(--text-tertiary);">
         {artist.album_count} album{artist.album_count !== 1 ? 's' : ''}
       </p>
     {/if}
