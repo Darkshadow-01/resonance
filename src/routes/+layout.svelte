@@ -53,7 +53,7 @@
 <ToastContainer />
 <SyncProgressBar />
 
-<div class="flex h-screen bg-zinc-950 text-white">
+<div class="flex h-screen" style="background: var(--bg); color: var(--text-primary);">
   {#if auth.isAuthenticated && !isLoginPage}
     <Sidebar />
   {/if}

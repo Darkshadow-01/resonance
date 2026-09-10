@@ -12,7 +12,8 @@
 <div class="min-h-[60vh] flex items-center justify-center p-4">
   <div class="max-w-md w-full text-center">
     <div
-      class="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto mb-6"
+      class="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-6"
+      style="background: var(--error-muted); border: 1px solid var(--error);"
     >
       <svg
         xmlns="http://www.w3.org/2000/svg"
@@ -24,7 +25,7 @@
         stroke-width="2"
         stroke-linecap="round"
         stroke-linejoin="round"
-        class="text-red-400"
+        style="color: var(--error-light);"
       >
         <circle cx="12" cy="12" r="10" />
         <line x1="12" y1="8" x2="12" y2="12" />
@@ -32,24 +33,26 @@
       </svg>
     </div>
 
-    <h2 class="text-xl font-bold text-white mb-2">Something went wrong</h2>
+    <h2 class="text-xl font-bold mb-2" style="color: var(--text-primary);">Something went wrong</h2>
 
     {#if error?.message}
-      <p class="text-zinc-400 text-sm mb-6">{error.message}</p>
+      <p class="text-sm mb-6" style="color: var(--text-secondary);">{error.message}</p>
     {:else}
-      <p class="text-zinc-400 text-sm mb-6">An unexpected error occurred. Please try again.</p>
+      <p class="text-sm mb-6" style="color: var(--text-secondary);">An unexpected error occurred. Please try again.</p>
     {/if}
 
     <div class="flex gap-3 justify-center">
       <button
         onclick={retry}
-        class="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium rounded-lg transition-colors"
+        class="px-5 py-2.5 text-sm font-medium rounded-lg transition-colors"
+        style="background: var(--accent); color: var(--color-white);"
       >
         Try Again
       </button>
       <a
         href="/"
-        class="px-5 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm font-medium rounded-lg transition-colors"
+        class="px-5 py-2.5 text-sm font-medium rounded-lg transition-colors"
+        style="background: var(--bg-elevated); color: var(--text-secondary);"
       >
         Go Home
       </a>
