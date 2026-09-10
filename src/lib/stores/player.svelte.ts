@@ -1,9 +1,17 @@
 import type { TrackRow } from '../services/types';
 import { QueueManager, type QueuedTrack, type RepeatMode } from './queue_manager';
-import { playbackRouter } from './playback_router';
+import { playbackRouter as defaultPlaybackRouter } from './playback_router';
 import type { AudioController } from './audio_controller';
 
 export type { RepeatMode, QueuedTrack } from './queue_manager';
+
+export interface PlayerDependencies {
+  queueManager?: QueueManager;
+  playbackRouter?: {
+    resolveSource(track: TrackRow): Promise<{ url: string; isLocal: boolean }>;
+    toQueuedTrack(track: TrackRow): QueuedTrack;
+  };
+}
 
 export class PlayerStore {
   currentTrack: QueuedTrack | null = $state(null);
@@ -16,8 +24,16 @@ export class PlayerStore {
   repeat: RepeatMode = $state('off');
 
   private audio: AudioController | null = null;
-  private qm = new QueueManager();
-  private router = playbackRouter;
+  private readonly qm: QueueManager;
+  private readonly router: {
+    resolveSource(track: TrackRow): Promise<{ url: string; isLocal: boolean }>;
+    toQueuedTrack(track: TrackRow): QueuedTrack;
+  };
+
+  constructor(deps: PlayerDependencies = {}) {
+    this.qm = deps.queueManager ?? new QueueManager();
+    this.router = deps.playbackRouter ?? defaultPlaybackRouter;
+  }
 
   init(controller: AudioController) {
     this.audio = controller;
@@ -42,7 +58,7 @@ export class PlayerStore {
     if (!this.audio) return;
 
     const { url } = await this.router.resolveSource(track);
-    const queuedTracks = queue.map((t) => this.router.toQueuedTrack(t));
+    const queuedTracks = (queue.length > 0 ? queue : [track]).map((t) => this.router.toQueuedTrack(t));
     const target = this.router.toQueuedTrack(track);
     target.url = url;
     this.qm.playTrack(target, queuedTracks);

@@ -1,7 +1,52 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { PlayerStore } from './player.svelte';
 import type { AudioController } from './audio_controller';
-import type { QueuedTrack } from './queue_manager';
+import { QueueManager, type QueuedTrack } from './queue_manager';
+import type { TrackRow } from '../services/types';
+
+function makeTrack(overrides: Partial<TrackRow> = {}): TrackRow {
+  return {
+    id: 'track-1',
+    title: 'Test Song',
+    album: 'Test Album',
+    artist: 'Test Artist',
+    track: 1,
+    year: 2024,
+    genre: 'Rock',
+    cover_art: null,
+    size: 1024,
+    duration: 180,
+    bit_rate: 320,
+    path: null,
+    album_id: 'album-1',
+    artist_id: 'artist-1',
+    starred: null,
+    ...overrides,
+  };
+}
+
+class FakePlaybackRouter {
+  resolveSourceCalls: TrackRow[] = [];
+  resolvedUrl = 'http://fake/stream';
+  resolvedIsLocal = false;
+
+  async resolveSource(track: TrackRow): Promise<{ url: string; isLocal: boolean }> {
+    this.resolveSourceCalls.push(track);
+    return { url: this.resolvedUrl, isLocal: this.resolvedIsLocal };
+  }
+
+  toQueuedTrack(track: TrackRow): QueuedTrack {
+    return {
+      id: track.id,
+      url: this.resolvedUrl,
+      title: track.title,
+      artist: track.artist ?? '',
+      duration: track.duration,
+      cover_art: track.cover_art,
+      starred: track.starred,
+    };
+  }
+}
 
 class MockAudioController implements AudioController {
   src = '';
@@ -139,5 +184,105 @@ describe('PlayerStore', () => {
     store.playQueuedTrack(track, [track]);
     audio.emitEnded();
     expect(store.currentTrack?.id).toBe('t1');
+  });
+
+  describe('playTrack', () => {
+    it('resolves source through injected PlaybackRouter', async () => {
+      const router = new FakePlaybackRouter();
+      const s = new PlayerStore({
+        queueManager: new QueueManager(),
+        playbackRouter: router,
+      });
+      const a = new MockAudioController();
+      s.init(a);
+
+      const track = makeTrack({ id: 't1' });
+      await s.playTrack(track, []);
+
+      expect(router.resolveSourceCalls).toHaveLength(1);
+      expect(router.resolveSourceCalls[0]?.id).toBe('t1');
+    });
+
+    it('passes resolved URL to audio.setSrc', async () => {
+      const router = new FakePlaybackRouter();
+      router.resolvedUrl = 'http://remote/stream?id=t1';
+      const s = new PlayerStore({
+        queueManager: new QueueManager(),
+        playbackRouter: router,
+      });
+      const a = new MockAudioController();
+      s.init(a);
+
+      await s.playTrack(makeTrack({ id: 't1' }), []);
+
+      expect(a.src).toBe('http://remote/stream?id=t1');
+    });
+
+    it('handles local file source', async () => {
+      const router = new FakePlaybackRouter();
+      router.resolvedUrl = 'file:///downloads/t1.mp3';
+      router.resolvedIsLocal = true;
+      const s = new PlayerStore({
+        queueManager: new QueueManager(),
+        playbackRouter: router,
+      });
+      const a = new MockAudioController();
+      s.init(a);
+
+      await s.playTrack(makeTrack({ id: 't1' }), []);
+
+      expect(a.src).toBe('file:///downloads/t1.mp3');
+      expect(s.currentTrack?.id).toBe('t1');
+    });
+
+    it('sets currentTrack from resolved track', async () => {
+      const router = new FakePlaybackRouter();
+      const s = new PlayerStore({
+        queueManager: new QueueManager(),
+        playbackRouter: router,
+      });
+      const a = new MockAudioController();
+      s.init(a);
+
+      await s.playTrack(makeTrack({ id: 't42', title: 'My Song' }), []);
+
+      expect(s.currentTrack?.id).toBe('t42');
+      expect(s.currentTrack?.title).toBe('My Song');
+    });
+
+    it('does nothing when audio is not initialized', async () => {
+      const router = new FakePlaybackRouter();
+      const s = new PlayerStore({
+        queueManager: new QueueManager(),
+        playbackRouter: router,
+      });
+
+      await s.playTrack(makeTrack(), []);
+
+      expect(router.resolveSourceCalls).toHaveLength(0);
+    });
+  });
+
+  describe('injected QueueManager', () => {
+    it('uses the injected QueueManager instance', () => {
+      const qm = new QueueManager();
+      const s = new PlayerStore({ queueManager: qm });
+      const a = new MockAudioController();
+      s.init(a);
+
+      const track: QueuedTrack = {
+        id: 't1',
+        url: 'url1',
+        title: 'A',
+        artist: 'X',
+        duration: 100,
+        cover_art: null,
+        starred: null,
+      };
+      s.playQueuedTrack(track, [track]);
+
+      expect(qm.queue).toHaveLength(1);
+      expect(qm.currentTrack?.id).toBe('t1');
+    });
   });
 });
