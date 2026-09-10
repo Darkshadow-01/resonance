@@ -1,0 +1,326 @@
+/* ============================================================
+   Aurora Design Tokens — Three-Layer Architecture
+   Primitive → Semantic → Component
+   ============================================================ */
+
+/* ============================================================
+   Layer 1: Primitive Tokens (raw values)
+   ============================================================ */
+:root {
+  /* Zinc scale (neutral) */
+  --color-zinc-50: #fafafa;
+  --color-zinc-100: #f4f4f5;
+  --color-zinc-200: #e4e4e7;
+  --color-zinc-300: #d4d4d8;
+  --color-zinc-400: #a1a1aa;
+  --color-zinc-500: #71717a;
+  --color-zinc-600: #52525b;
+  --color-zinc-700: #3f3f46;
+  --color-zinc-800: #27272a;
+  --color-zinc-850: #1e1e22;
+  --color-zinc-900: #18181b;
+  --color-zinc-950: #09090b;
+
+  /* Indigo scale (brand primary) */
+  --color-indigo-400: #818cf8;
+  --color-indigo-500: #6366f1;
+  --color-indigo-600: #4f46e5;
+  --color-indigo-700: #4338ca;
+  --color-indigo-800: #3730a3;
+  --color-indigo-900: #312e81;
+
+  /* Blue scale (accent) */
+  --color-blue-400: #60a5fa;
+  --color-blue-500: #3b82f6;
+  --color-blue-600: #2563eb;
+
+  /* Green scale (success/play) */
+  --color-green-400: #4ade80;
+  --color-green-500: #22c55e;
+  --color-green-600: #16a34a;
+  --color-green-900: #14532d;
+
+  /* Red scale (error/destructive) */
+  --color-red-300: #fca5a5;
+  --color-red-400: #f87171;
+  --color-red-500: #ef4444;
+  --color-red-600: #dc2626;
+  --color-red-700: #b91c1c;
+
+  /* Yellow scale (warning) */
+  --color-yellow-400: #facc15;
+  --color-yellow-500: #eab308;
+  --color-yellow-600: #ca8a04;
+  --color-yellow-900: #713f12;
+
+  /* Emerald (secondary success) */
+  --color-emerald-400: #34d399;
+
+  /* White/Black */
+  --color-white: #ffffff;
+  --color-black: #000000;
+
+  /* Typography — Music-focused pairing */
+  --font-display: 'Righteous', cursive;
+  --font-heading: 'Poppins', sans-serif;
+  --font-sans: 'Poppins', -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
+  --font-mono: 'SF Mono', 'Fira Code', 'Fira Mono', 'Roboto Mono', monospace;
+
+  /* Font sizes */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+  --text-4xl: 2.25rem;
+
+  /* Font weights */
+  --weight-light: 300;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* Line heights */
+  --leading-tight: 1.25;
+  --leading-snug: 1.375;
+  --leading-normal: 1.5;
+  --leading-relaxed: 1.625;
+
+  /* Letter spacing */
+  --tracking-tight: -0.025em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.025em;
+
+  /* Spacing scale */
+  --space-0: 0;
+  --space-0\.5: 0.125rem;
+  --space-1: 0.25rem;
+  --space-1\.5: 0.375rem;
+  --space-2: 0.5rem;
+  --space-2\.5: 0.625rem;
+  --space-3: 0.75rem;
+  --space-3\.5: 0.875rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+  --space-24: 6rem;
+
+  /* Border radius */
+  --radius-none: 0;
+  --radius-sm: 0.125rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+  --radius-full: 9999px;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+  --shadow-glow: 0 0 20px rgba(99, 102, 241, 0.15);
+
+  /* Transitions */
+  --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-base: 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-slow: 300ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ============================================================
+   Layer 2: Semantic Tokens (purpose aliases)
+   ============================================================ */
+:root {
+  /* Background */
+  --bg: var(--color-zinc-950);
+  --bg-surface: var(--color-zinc-900);
+  --bg-elevated: var(--color-zinc-800);
+  --bg-hover: var(--color-zinc-800);
+  --bg-active: var(--color-zinc-700);
+  --bg-muted: var(--color-zinc-850);
+
+  /* Border */
+  --border: var(--color-zinc-800);
+  --border-subtle: var(--color-zinc-850);
+  --border-strong: var(--color-zinc-700);
+  --border-focus: var(--color-indigo-500);
+
+  /* Text */
+  --text-primary: var(--color-white);
+  --text-secondary: var(--color-zinc-400);
+  --text-tertiary: var(--color-zinc-500);
+  --text-muted: var(--color-zinc-600);
+  --text-disabled: var(--color-zinc-700);
+  --text-inverse: var(--color-zinc-950);
+
+  /* Accent (primary brand — indigo) */
+  --accent: var(--color-indigo-500);
+  --accent-hover: var(--color-indigo-600);
+  --accent-light: var(--color-indigo-400);
+  --accent-muted: rgba(99, 102, 241, 0.15);
+
+  /* Secondary accent (blue) */
+  --secondary: var(--color-blue-500);
+  --secondary-hover: var(--color-blue-600);
+
+  /* Play action (green) */
+  --play: var(--color-green-500);
+  --play-hover: var(--color-green-600);
+  --play-light: var(--color-green-400);
+
+  /* Error / Destructive */
+  --error: var(--color-red-500);
+  --error-hover: var(--color-red-600);
+  --error-light: var(--color-red-400);
+  --error-muted: rgba(239, 68, 68, 0.15);
+
+  /* Success */
+  --success: var(--color-green-500);
+  --success-light: var(--color-green-400);
+  --success-muted: rgba(34, 197, 94, 0.15);
+
+  /* Warning */
+  --warning: var(--color-yellow-500);
+  --warning-light: var(--color-yellow-400);
+  --warning-muted: rgba(234, 179, 8, 0.15);
+
+  /* Scrollbar */
+  --scrollbar-track: transparent;
+  --scrollbar-thumb: var(--color-zinc-700);
+  --scrollbar-thumb-hover: var(--color-zinc-600);
+
+  /* Input range */
+  --range-track: var(--color-zinc-700);
+  --range-thumb: var(--color-white);
+}
+
+/* ============================================================
+   Layer 3: Component Tokens
+   ============================================================ */
+
+/* Button */
+:root {
+  --button-primary-bg: var(--accent);
+  --button-primary-bg-hover: var(--accent-hover);
+  --button-primary-text: var(--color-white);
+  --button-primary-border: transparent;
+
+  --button-secondary-bg: transparent;
+  --button-secondary-bg-hover: var(--bg-hover);
+  --button-secondary-text: var(--text-secondary);
+  --button-secondary-border: var(--border);
+
+  --button-ghost-bg: transparent;
+  --button-ghost-bg-hover: var(--bg-hover);
+  --button-ghost-text: var(--text-secondary);
+
+  --button-danger-bg: var(--error);
+  --button-danger-bg-hover: var(--error-hover);
+  --button-danger-text: var(--color-white);
+}
+
+/* Card */
+:root {
+  --card-bg: var(--bg-elevated);
+  --card-bg-hover: var(--bg-hover);
+  --card-border: var(--border);
+  --card-radius: var(--radius-xl);
+  --card-padding: var(--space-4);
+}
+
+/* Input */
+:root {
+  --input-bg: var(--bg-surface);
+  --input-bg-focus: var(--bg-surface);
+  --input-border: var(--border);
+  --input-border-focus: var(--border-focus);
+  --input-text: var(--text-primary);
+  --input-placeholder: var(--text-muted);
+  --input-radius: var(--radius-lg);
+}
+
+/* Sidebar */
+:root {
+  --sidebar-bg: var(--bg-surface);
+  --sidebar-border: var(--border);
+  --sidebar-item-bg-hover: var(--bg-hover);
+  --sidebar-item-bg-active: var(--bg-active);
+  --sidebar-item-text: var(--text-secondary);
+  --sidebar-item-text-active: var(--text-primary);
+  --sidebar-width: 15rem;
+}
+
+/* Player */
+:root {
+  --player-bg: var(--bg-surface);
+  --player-border: var(--border);
+  --player-progress-bg: var(--range-track);
+  --player-progress-fill: var(--accent);
+  --player-text: var(--text-primary);
+  --player-text-secondary: var(--text-secondary);
+}
+
+/* Toast */
+:root {
+  --toast-bg: var(--bg-elevated);
+  --toast-border: var(--border);
+  --toast-text: var(--text-primary);
+  --toast-success-bg: var(--success-muted);
+  --toast-success-border: var(--success);
+  --toast-error-bg: var(--error-muted);
+  --toast-error-border: var(--error);
+  --toast-warning-bg: var(--warning-muted);
+  --toast-warning-border: var(--warning);
+}
+
+/* Track row */
+:root {
+  --track-row-bg: transparent;
+  --track-row-bg-hover: var(--bg-hover);
+  --track-row-bg-active: var(--bg-active);
+  --track-row-text: var(--text-primary);
+  --track-row-text-secondary: var(--text-secondary);
+  --track-row-border: var(--border);
+}
+
+/* Album card */
+:root {
+  --album-card-bg: transparent;
+  --album-card-bg-hover: var(--bg-hover);
+  --album-card-text: var(--text-primary);
+  --album-card-text-secondary: var(--text-secondary);
+  --album-card-radius: var(--radius-xl);
+  --album-card-shadow: var(--shadow-md);
+}
+
+/* Badge / Tag */
+:root {
+  --badge-bg: var(--bg-muted);
+  --badge-text: var(--text-secondary);
+  --badge-border: var(--border);
+}
+
+/* Scrollbar (global) */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius-full);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}

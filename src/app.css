@@ -1,11 +1,9 @@
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=Righteous&display=swap');
 @import 'tailwindcss';
+@import './design-tokens.css';
 
-:root {
-  --bg: #000000;
-  --surface: #111111;
-  --border: #222222;
-  --text-primary: #ffffff;
-  --text-secondary: #888888;
+@theme {
+  --color-zinc-850: #1e1e22;
 }
 
 * {
@@ -16,26 +14,9 @@ body {
   margin: 0;
   background-color: var(--bg);
   color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', system-ui, sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-}
-
-::-webkit-scrollbar {
-  width: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #333;
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #444;
 }
 
 input[type='range'] {
@@ -47,8 +28,8 @@ input[type='range'] {
 
 input[type='range']::-webkit-slider-runnable-track {
   height: 4px;
-  background: #333;
-  border-radius: 2px;
+  background: var(--range-track);
+  border-radius: var(--radius-full);
 }
 
 input[type='range']::-webkit-slider-thumb {
@@ -56,22 +37,22 @@ input[type='range']::-webkit-slider-thumb {
   appearance: none;
   width: 12px;
   height: 12px;
-  background: white;
-  border-radius: 50%;
+  background: var(--range-thumb);
+  border-radius: var(--radius-full);
   margin-top: -4px;
 }
 
 input[type='range']::-moz-range-track {
   height: 4px;
-  background: #333;
-  border-radius: 2px;
+  background: var(--range-track);
+  border-radius: var(--radius-full);
 }
 
 input[type='range']::-moz-range-thumb {
   width: 12px;
   height: 12px;
-  background: white;
-  border-radius: 50%;
+  background: var(--range-thumb);
+  border-radius: var(--radius-full);
   border: none;
 }
 
