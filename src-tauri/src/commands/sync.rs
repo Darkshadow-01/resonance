@@ -52,10 +52,10 @@ pub async fn update_auth(
 pub async fn run_delta_sync(
     db: State<'_, DbState>,
     auth_state: State<'_, AuthState>,
+    client: State<'_, SubsonicClient>,
 ) -> AppResult<DeltaSyncResult> {
     let auth = auth_state.get()?;
-    let client = SubsonicClient::new();
-    let engine = SyncEngine::new(&client, &auth);
+    let engine = SyncEngine::new(&*client, &auth);
 
     let result = engine
         .delta_sync(&db.conn, &|msg| {
@@ -70,11 +70,11 @@ pub async fn run_delta_sync(
 pub async fn start_sync(
     db_state: State<'_, DbState>,
     auth_state: State<'_, AuthState>,
+    client: State<'_, SubsonicClient>,
     app_handle: AppHandle,
 ) -> AppResult<()> {
     let auth = auth_state.get()?;
-    let client = SubsonicClient::new();
-    let engine = SyncEngine::new(&client, &auth);
+    let engine = SyncEngine::new(&*client, &auth);
 
     let conn = &db_state.conn;
     engine

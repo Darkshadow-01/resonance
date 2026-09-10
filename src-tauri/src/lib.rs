@@ -14,6 +14,7 @@ use commands::download as download_cmds;
 use commands::sync::{self as sync_cmds, AuthState};
 use db::{init_db, DbState};
 use download_manager::DownloadManager;
+use subsonic_client::SubsonicClient;
 use std::sync::Mutex;
 use tauri::Manager;
 
@@ -39,6 +40,7 @@ pub fn run() {
                 conn: Mutex::new(conn),
             });
             app.manage(AuthState::new());
+            app.manage(SubsonicClient::new());
 
             let dm = DownloadManager::new(app.handle().clone());
             dm.ensure_downloads_dir()

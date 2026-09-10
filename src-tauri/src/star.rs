@@ -52,10 +52,10 @@ pub async fn star_entity_cmd(
     star: bool,
     auth_state: State<'_, AuthState>,
     db_state: State<'_, DbState>,
+    client: State<'_, crate::subsonic_client::SubsonicClient>,
 ) -> AppResult<()> {
     let auth = auth_state.get()?;
-    let client = crate::subsonic_client::SubsonicClient::new();
-    star_entity(id, entity_type, star, &auth, &client, &db_state.conn).await
+    star_entity(id, entity_type, star, &auth, &*client, &db_state.conn).await
 }
 
 #[cfg(test)]
