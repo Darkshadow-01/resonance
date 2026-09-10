@@ -4,7 +4,6 @@
   import { getAllAlbums, getAllArtists, getStarred } from '$lib/services/queries';
   import type { AlbumRow, ArtistRow as ArtistRowData, TrackRow } from '$lib/services/types';
   import { listen } from '@tauri-apps/api/event';
-  import { syncProgress } from '$lib/stores/sync-progress.svelte';
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
   import ArtistRow from '$lib/components/Library/ArtistRow.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';

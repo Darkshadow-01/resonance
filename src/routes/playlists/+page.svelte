@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { auth } from '$lib/stores/auth.svelte';
   import { onMount } from 'svelte';
   import { runSync } from '$lib/services/sync-orchestrator';
   import { getPlaylists } from '$lib/services/queries';
