@@ -34,11 +34,12 @@
 
 <div class="p-6 max-w-5xl mx-auto">
   <div class="flex items-center justify-between mb-8">
-    <h1 class="text-2xl font-bold tracking-tight">Playlists</h1>
+    <h1 class="text-2xl font-bold tracking-tight" style="color: var(--text-primary);">Playlists</h1>
     <button
       onclick={sync}
       disabled={isSyncing}
-      class="flex items-center gap-2 text-xs text-zinc-400 hover:text-white px-3 py-1.5 rounded-lg border border-zinc-800 hover:border-zinc-600 transition-colors disabled:opacity-50"
+      class="flex items-center gap-2 text-xs px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50"
+      style="color: var(--text-secondary); border: 1px solid var(--border);"
     >
       <RefreshCw size={14} class={isSyncing ? 'animate-spin' : ''} />
       {isSyncing ? 'Syncing...' : 'Sync'}
@@ -47,10 +48,13 @@
 
   {#if isLoading}
     <div class="flex justify-center py-24">
-      <div class="w-8 h-8 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+      <div
+        class="w-8 h-8 border-2 rounded-full animate-spin"
+        style="border-color: rgba(255,255,255,0.3); border-top-color: var(--color-white);"
+      ></div>
     </div>
   {:else if playlists.length === 0}
-    <div class="flex flex-col items-center justify-center py-24 text-zinc-600">
+    <div class="flex flex-col items-center justify-center py-24" style="color: var(--text-muted);">
       <ListMusic size={48} class="mb-4" />
       <p class="text-lg">No playlists found</p>
       <p class="text-sm mt-1">Create playlists in Navidrome to see them here</p>
@@ -60,18 +64,26 @@
       {#each playlists as playlist (playlist.id)}
         <a
           href="/playlist/{playlist.id}"
-          class="flex items-center gap-4 p-4 rounded-xl hover:bg-zinc-800/50 transition-colors group"
+          class="flex items-center gap-4 p-4 rounded-xl transition-colors group"
+          style="background: transparent;"
+          onmouseenter={(e) => e.currentTarget.style.background = 'var(--track-row-bg-hover)'}
+          onmouseleave={(e) => e.currentTarget.style.background = 'transparent'}
         >
-          <div class="w-14 h-14 rounded-lg bg-zinc-800 flex items-center justify-center shrink-0">
+          <div
+            class="w-14 h-14 rounded-lg flex items-center justify-center shrink-0"
+            style="background: var(--bg-elevated);"
+          >
             {#if playlist.cover_art}
-              <Music size={20} class="text-zinc-500" />
+              <Music size={20} style="color: var(--text-tertiary);" />
             {:else}
-              <ListMusic size={20} class="text-zinc-500" />
+              <ListMusic size={20} style="color: var(--text-tertiary);" />
             {/if}
           </div>
           <div class="flex-1 min-w-0">
-            <p class="text-sm font-medium text-white truncate">{playlist.name}</p>
-            <div class="flex items-center gap-2 text-xs text-zinc-500">
+            <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
+              {playlist.name}
+            </p>
+            <div class="flex items-center gap-2 text-xs" style="color: var(--text-tertiary);">
               {#if playlist.song_count}
                 <span>{playlist.song_count} tracks</span>
               {/if}

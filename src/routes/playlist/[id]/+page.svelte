@@ -45,35 +45,49 @@
 
 <div class="p-6 max-w-5xl mx-auto">
   <header class="flex items-center gap-4 mb-6">
-    <a href="/playlists" class="text-zinc-400 hover:text-white transition-colors">
+    <a href="/playlists" class="transition-colors" style="color: var(--text-secondary);">
       <ArrowLeft size={20} />
     </a>
-    <h1 class="text-lg font-bold tracking-tight truncate">
+    <h1 class="text-lg font-bold tracking-tight truncate" style="color: var(--text-primary);">
       {playlist ? playlist.name : 'Loading...'}
     </h1>
   </header>
 
   {#if isLoading}
     <div class="flex justify-center py-24">
-      <div class="w-8 h-8 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+      <div
+        class="w-8 h-8 border-2 rounded-full animate-spin"
+        style="border-color: rgba(255,255,255,0.3); border-top-color: var(--color-white);"
+      ></div>
     </div>
   {:else if playlist}
     <div class="flex items-center gap-6 mb-8">
       <div
-        class="w-40 h-40 rounded-xl bg-zinc-800 flex items-center justify-center shrink-0 shadow-xl"
+        class="w-40 h-40 rounded-xl flex items-center justify-center shrink-0 shadow-xl"
+        style="background: var(--bg-elevated);"
       >
-        <ListMusic size={40} class="text-zinc-600" />
+        <ListMusic size={40} style="color: var(--text-muted);" />
       </div>
       <div>
-        <p class="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2">Playlist</p>
-        <h2 class="text-4xl font-bold tracking-tight mb-2">{playlist.name}</h2>
-        <p class="text-sm text-zinc-500">
+        <p
+          class="text-xs font-semibold uppercase tracking-wider mb-2"
+          style="color: var(--text-secondary);"
+        >
+          Playlist
+        </p>
+        <h2
+          class="text-4xl font-bold tracking-tight mb-2"
+          style="color: var(--text-primary); font-family: var(--font-heading);"
+        >
+          {playlist.name}
+        </h2>
+        <p class="text-sm" style="color: var(--text-tertiary);">
           {playlist.song_count || tracks.length} tracks{playlist.duration
             ? ` · ${formatDuration(playlist.duration, 'long')}`
             : ''}
         </p>
         {#if playlist.comment}
-          <p class="text-sm text-zinc-400 mt-1">{playlist.comment}</p>
+          <p class="text-sm mt-1" style="color: var(--text-secondary);">{playlist.comment}</p>
         {/if}
         <div class="mt-4 flex items-center gap-3">
           <button
@@ -81,7 +95,8 @@
               const first = tracks[0];
               if (first) player.playTrack(first, tracks);
             }}
-            class="bg-white text-zinc-950 rounded-full p-3 transition-transform hover:scale-105 shadow-lg flex items-center justify-center"
+            class="rounded-full p-3 transition-transform hover:scale-105 shadow-lg flex items-center justify-center"
+            style="background: var(--color-white); color: var(--color-zinc-950);"
             aria-label="Play playlist"
           >
             <Play size={20} fill="currentColor" />
@@ -89,11 +104,12 @@
           <button
             onclick={downloadPlaylist}
             disabled={isDownloading}
-            class="bg-zinc-800 text-zinc-300 rounded-full p-3 transition-colors hover:bg-zinc-700 shadow-lg flex items-center justify-center disabled:opacity-50"
+            class="rounded-full p-3 transition-colors shadow-lg flex items-center justify-center disabled:opacity-50"
+            style="background: var(--bg-elevated); color: var(--text-secondary);"
             aria-label="Download playlist"
           >
             {#if isDownloading}
-              <Check size={18} />
+              <Check size={18} style="color: var(--success-light);" />
             {:else}
               <CloudDownload size={18} />
             {/if}
@@ -109,9 +125,9 @@
         {/each}
       </div>
     {:else}
-      <p class="text-zinc-500 text-center py-12">This playlist is empty</p>
+      <p class="text-center py-12" style="color: var(--text-tertiary);">This playlist is empty</p>
     {/if}
   {:else}
-    <p class="text-center text-zinc-500 py-24">Playlist not found</p>
+    <p class="text-center py-24" style="color: var(--text-tertiary);">Playlist not found</p>
   {/if}
 </div>
