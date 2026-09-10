@@ -92,34 +92,47 @@
   }
 </script>
 
-<div class="min-h-screen flex items-center justify-center bg-zinc-950 text-white p-4">
-  <div class="max-w-md w-full bg-zinc-900 rounded-xl p-8 shadow-2xl border border-zinc-800">
+<div class="min-h-screen flex items-center justify-center p-4" style="background: var(--bg); color: var(--text-primary);">
+  <div
+    class="max-w-md w-full rounded-xl p-8 shadow-2xl"
+    style="background: var(--bg-surface); border: 1px solid var(--border);"
+  >
     <div class="text-center mb-8">
-      <h1 class="text-3xl font-bold tracking-tight mb-2">
+      <h1
+        class="text-3xl font-bold tracking-tight mb-2"
+        style="font-family: var(--font-display);"
+      >
         Aurora
-        <span class="ml-2 px-2 py-0.5 text-xs bg-blue-500/20 text-blue-400 rounded-full border border-blue-500/30">
+        <span
+          class="ml-2 px-2 py-0.5 text-xs rounded-full"
+          style="background: var(--accent-muted); color: var(--accent-light); border: 1px solid var(--accent-muted);"
+        >
           Beta
         </span>
       </h1>
-      <p class="text-zinc-400 text-sm">Connect to your Navidrome server</p>
+      <p class="text-sm" style="color: var(--text-secondary);">Connect to your Navidrome server</p>
     </div>
 
     {#if errorMessage}
-      <div class="bg-red-500/10 border border-red-500/50 text-red-400 p-3 rounded-lg mb-6 text-sm">
+      <div
+        class="p-3 rounded-lg mb-6 text-sm"
+        style="background: var(--error-muted); border: 1px solid var(--error); color: var(--error-light);"
+      >
         {errorMessage}
       </div>
     {/if}
 
     {#if httpStep === 1}
       <div
-        class="bg-yellow-500/10 border border-yellow-500/50 text-yellow-400 p-4 rounded-lg mb-6 text-sm"
+        class="p-4 rounded-lg mb-6 text-sm"
+        style="background: var(--warning-muted); border: 1px solid var(--warning); color: var(--warning-light);"
       >
         <p class="font-medium mb-2">Insecure Connection Warning</p>
         <p class="mb-3">
           You are about to connect over unencrypted HTTP. Your credentials (MD5 token) will be
           transmitted in plaintext. This is only safe on a trusted local network.
         </p>
-        <p class="text-xs text-yellow-500/70 mb-3">
+        <p class="text-xs mb-3" style="opacity: 0.7;">
           We strongly recommend using HTTPS. Most Navidrome servers support it via Let's Encrypt or
           reverse proxy.
         </p>
@@ -127,13 +140,15 @@
           <button
             onclick={handleLogin}
             disabled={isLoading}
-            class="flex-1 bg-yellow-600 hover:bg-yellow-500 text-white font-medium py-2 rounded-lg transition-colors text-sm"
+            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm"
+            style="background: var(--color-yellow-600); color: var(--color-white);"
           >
             Connect Anyway
           </button>
           <button
             onclick={cancelHttp}
-            class="flex-1 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-medium py-2 rounded-lg transition-colors text-sm"
+            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm"
+            style="background: var(--bg-elevated); color: var(--text-secondary);"
           >
             Go Back
           </button>
@@ -146,15 +161,18 @@
         <div>
           <label
             for="serverUrl"
-            class="block text-xs font-medium text-zinc-400 uppercase tracking-wider mb-1"
-            >Server URL</label
+            class="block text-xs font-medium uppercase tracking-wider mb-1"
+            style="color: var(--text-secondary);"
           >
+            Server URL
+          </label>
           <input
             id="serverUrl"
             type="url"
             bind:value={serverUrl}
             placeholder="https://music.yourdomain.com"
-            class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-2.5 text-white placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+            class="w-full rounded-lg px-4 py-2.5 transition-all"
+            style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
             required
           />
         </div>
@@ -162,14 +180,17 @@
         <div>
           <label
             for="username"
-            class="block text-xs font-medium text-zinc-400 uppercase tracking-wider mb-1"
-            >Username</label
+            class="block text-xs font-medium uppercase tracking-wider mb-1"
+            style="color: var(--text-secondary);"
           >
+            Username
+          </label>
           <input
             id="username"
             type="text"
             bind:value={username}
-            class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-2.5 text-white placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+            class="w-full rounded-lg px-4 py-2.5 transition-all"
+            style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
             required
           />
         </div>
@@ -177,14 +198,17 @@
         <div>
           <label
             for="password"
-            class="block text-xs font-medium text-zinc-400 uppercase tracking-wider mb-1"
-            >Password</label
+            class="block text-xs font-medium uppercase tracking-wider mb-1"
+            style="color: var(--text-secondary);"
           >
+            Password
+          </label>
           <input
             id="password"
             type="password"
             bind:value={password}
-            class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-2.5 text-white placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+            class="w-full rounded-lg px-4 py-2.5 transition-all"
+            style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
             required
           />
         </div>
@@ -192,11 +216,13 @@
         <button
           type="submit"
           disabled={isLoading}
-          class="w-full bg-blue-600 hover:bg-blue-500 text-white font-medium py-2.5 rounded-lg transition-colors mt-6 disabled:opacity-50 disabled:cursor-not-allowed flex justify-center"
+          class="w-full font-medium py-2.5 rounded-lg transition-colors mt-6 disabled:opacity-50 disabled:cursor-not-allowed flex justify-center"
+          style="background: var(--accent); color: var(--color-white);"
         >
           {#if isLoading}
             <div
-              class="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"
+              class="w-5 h-5 border-2 rounded-full animate-spin"
+              style="border-color: rgba(255,255,255,0.3); border-top-color: var(--color-white);"
             ></div>
           {:else}
             Connect
