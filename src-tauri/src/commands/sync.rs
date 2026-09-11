@@ -131,11 +131,14 @@ pub async fn ping_server(
         .unwrap_or("failed");
 
     if status == "failed" {
-        let msg = data
+        let server_msg = data
             .pointer("/subsonic-response/error/message")
             .and_then(|v| v.as_str())
-            .unwrap_or("Authentication failed");
-        return Err(crate::error::AppError::Authentication(msg.into()));
+            .unwrap_or("unknown");
+        tracing::debug!(target: "auth", server_msg = %server_msg, "ping failed");
+        return Err(crate::error::AppError::Authentication(
+            "Authentication failed".into(),
+        ));
     }
 
     Ok(())

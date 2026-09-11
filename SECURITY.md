@@ -16,7 +16,7 @@ The raw password is **never** stored. Only the MD5 token, salt, username, and se
 - No telemetry, analytics, or crash reporting.
 - Login rate limiting: 3 failed attempts → 30s lockout (client-side, `sessionStorage`-based, resets when app window is closed).
 - "Require HTTPS" setting (default: off) rejects HTTP URLs at login when enabled.
-- Auth-related server probing (`pingServer`) goes through Rust IPC — the webview never constructs or handles auth-bearing URLs for server connectivity checks.
+- Auth-related server probing (`pingServer`) goes through Rust IPC — the webview never constructs or handles auth-bearing URLs for server connectivity checks. Subsonic server error messages are sanitized; the frontend always receives a generic "Authentication failed" message.
 - Media streams and cover art are loaded directly by the webview via `<audio>` and `<img>` elements — these do not go through Rust IPC, as they require no credential handling beyond the Subsonic query params.
 
 ## Content Security Policy
