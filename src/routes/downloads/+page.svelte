@@ -21,7 +21,9 @@
 <div class="p-6 max-w-5xl mx-auto">
   <header class="flex items-center justify-between mb-8">
     <div>
-      <h1 class="text-2xl font-bold tracking-tight" style="color: var(--text-primary);">Downloads</h1>
+      <h1 class="text-2xl font-bold tracking-tight" style="color: var(--text-primary);">
+        Downloads
+      </h1>
       <p class="text-sm mt-1" style="color: var(--text-tertiary);">Offline music library</p>
     </div>
     {#if downloads.storageUsage && downloads.storageUsage.track_count > 0}
@@ -56,10 +58,14 @@
                 {formatBytes(download.bytesDownloaded)} / {formatBytes(download.totalBytes)}
               </span>
             </div>
-            <div class="w-full rounded-full h-1.5 overflow-hidden" style="background: var(--bg-elevated);">
+            <div
+              class="w-full rounded-full h-1.5 overflow-hidden"
+              style="background: var(--bg-elevated);"
+            >
               <div
                 class="h-1.5 rounded-full transition-all duration-300 ease-out"
-                style="background: linear-gradient(to right, var(--accent), var(--accent-light)); width: {download.totalBytes > 0
+                style="background: linear-gradient(to right, var(--accent), var(--accent-light)); width: {download.totalBytes >
+                0
                   ? (download.bytesDownloaded / download.totalBytes) * 100
                   : 0}%;"
               ></div>
@@ -98,8 +104,8 @@
             class="group grid grid-cols-[1fr_auto_auto] gap-4 px-4 py-3 rounded-xl transition-colors items-center"
             role="listitem"
             style="background: transparent;"
-            onmouseenter={(e) => e.currentTarget.style.background = 'var(--track-row-bg-hover)'}
-            onmouseleave={(e) => e.currentTarget.style.background = 'transparent'}
+            onmouseenter={(e) => (e.currentTarget.style.background = 'var(--track-row-bg-hover)')}
+            onmouseleave={(e) => (e.currentTarget.style.background = 'transparent')}
           >
             <div class="min-w-0">
               <p class="text-sm truncate font-medium" style="color: var(--text-primary);">

@@ -21,10 +21,7 @@
                 {syncProgress.albumsProcessed} of {syncProgress.albumsTotal} albums
               </span>
             </div>
-            <div
-              class="w-full rounded-full h-2"
-              style="background: var(--bg-elevated);"
-            >
+            <div class="w-full rounded-full h-2" style="background: var(--bg-elevated);">
               <div
                 class="h-2 rounded-full transition-all duration-300"
                 style="background: var(--accent); width: {syncProgress.percent}%;"

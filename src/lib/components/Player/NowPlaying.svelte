@@ -3,17 +3,24 @@
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import { formatDuration } from '$lib/utils/format';
-  import {
-    Play,
-    Pause,
-    SkipBack,
-    SkipForward,
-    Music,
-  } from '@lucide/svelte';
+  import { Play, Pause, SkipBack, SkipForward, Music } from '@lucide/svelte';
+
+  let isDragging = $state(false);
+  let dragTime = $state(0);
 
   const coverUrl = $derived(
     player.currentTrack ? getCoverArtUrl(auth, player.currentTrack.cover_art, '100') : null,
   );
+
+  const displayTime = $derived(isDragging ? dragTime : player.currentTime);
+
+  const bufferedPercents = $derived.by(() => {
+    if (!player.duration || player.buffered.length === 0) return [];
+    return player.buffered.map((range) => ({
+      start: (range.start / player.duration) * 100,
+      end: (range.end / player.duration) * 100,
+    }));
+  });
 </script>
 
 {#if player.currentTrack}
@@ -50,8 +57,8 @@
           onclick={() => player.playPrevious()}
           class="transition-colors duration-150"
           style="color: inherit;"
-          onmouseenter={(e) => e.currentTarget.style.color = 'var(--text-primary)'}
-          onmouseleave={(e) => e.currentTarget.style.color = 'var(--text-secondary)'}
+          onmouseenter={(e) => (e.currentTarget.style.color = 'var(--text-primary)')}
+          onmouseleave={(e) => (e.currentTarget.style.color = 'var(--text-secondary)')}
           aria-label="Previous track"
         >
           <SkipBack size={18} />
@@ -74,8 +81,8 @@
           onclick={() => player.playNext()}
           class="transition-colors duration-150"
           style="color: inherit;"
-          onmouseenter={(e) => e.currentTarget.style.color = 'var(--text-primary)'}
-          onmouseleave={(e) => e.currentTarget.style.color = 'var(--text-secondary)'}
+          onmouseenter={(e) => (e.currentTarget.style.color = 'var(--text-primary)')}
+          onmouseleave={(e) => (e.currentTarget.style.color = 'var(--text-secondary)')}
           aria-label="Next track"
         >
           <SkipForward size={18} />
@@ -84,25 +91,41 @@
 
       <!-- Scrubber -->
       <div class="flex items-center gap-3 w-full max-w-md">
-        <span
-          class="text-xs tabular-nums w-10 text-right"
-          style="color: var(--text-muted);"
-        >
-          {formatDuration(player.currentTime)}
+        <span class="text-xs tabular-nums w-10 text-right" style="color: var(--text-muted);">
+          {formatDuration(displayTime)}
         </span>
-        <input
-          type="range"
-          min="0"
-          max={player.duration || 100}
-          value={player.currentTime}
-          oninput={(e) => player.seek(Number(e.currentTarget.value))}
-          class="flex-1 h-1 rounded-full appearance-none cursor-pointer"
-          style="background: var(--range-track);"
-        />
-        <span
-          class="text-xs tabular-nums w-10"
-          style="color: var(--text-muted);"
-        >
+        <div class="relative flex-1 h-1">
+          {#each bufferedPercents as range (range.start)}
+            <div
+              class="absolute top-0 h-full"
+              style="background: var(--color-white); opacity: 0.3; left: {range.start}%; width: {range.end -
+                range.start}%;"
+            ></div>
+          {/each}
+          <input
+            type="range"
+            min="0"
+            max={player.duration || 100}
+            value={isDragging ? dragTime : player.currentTime}
+            onpointerdown={() => {
+              isDragging = true;
+            }}
+            oninput={(e) => {
+              const val = Number(e.currentTarget.value);
+              dragTime = val;
+              player.seek(val);
+            }}
+            onpointerup={() => {
+              isDragging = false;
+            }}
+            onlostpointercapture={() => {
+              isDragging = false;
+            }}
+            class="absolute inset-0 w-full h-full rounded-full appearance-none cursor-pointer"
+            style="background: var(--range-track);"
+          />
+        </div>
+        <span class="text-xs tabular-nums w-10" style="color: var(--text-muted);">
           {formatDuration(player.duration)}
         </span>
       </div>

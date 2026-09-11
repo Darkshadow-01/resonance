@@ -10,10 +10,15 @@
     class="fixed inset-0 z-50 flex items-center justify-center"
     style="background: rgba(0, 0, 0, 0.5);"
     onclick={() => (open = false)}
+    onkeydown={(e) => {
+      if (e.key === 'Escape') open = false;
+    }}
     role="dialog"
     aria-modal="true"
     tabindex="-1"
   >
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
       class="rounded-xl p-6 max-w-md w-full mx-4"
       style="background: var(--bg-surface); border: 1px solid var(--border);"
@@ -33,7 +38,9 @@
               class="px-2 py-1 rounded text-sm"
               style="background: var(--bg-elevated); color: var(--text-secondary);"
             >
-              {shortcut.key === 'Space' ? 'Space' : shortcut.key.replace('Key', '').replace('Arrow', '')}
+              {shortcut.key === 'Space'
+                ? 'Space'
+                : shortcut.key.replace('Key', '').replace('Arrow', '')}
             </kbd>
           </div>
         {/each}
@@ -45,12 +52,12 @@
             <div class="flex gap-1">
               <kbd
                 class="px-2 py-1 rounded text-sm"
-                style="background: var(--bg-elevated); color: var(--text-secondary);"
-              >g</kbd>
+                style="background: var(--bg-elevated); color: var(--text-secondary);">g</kbd
+              >
               <kbd
                 class="px-2 py-1 rounded text-sm"
-                style="background: var(--bg-elevated); color: var(--text-secondary);"
-              >l</kbd>
+                style="background: var(--bg-elevated); color: var(--text-secondary);">l</kbd
+              >
             </div>
           </div>
           <div class="flex justify-between items-center py-1">
@@ -58,12 +65,12 @@
             <div class="flex gap-1">
               <kbd
                 class="px-2 py-1 rounded text-sm"
-                style="background: var(--bg-elevated); color: var(--text-secondary);"
-              >g</kbd>
+                style="background: var(--bg-elevated); color: var(--text-secondary);">g</kbd
+              >
               <kbd
                 class="px-2 py-1 rounded text-sm"
-                style="background: var(--bg-elevated); color: var(--text-secondary);"
-              >q</kbd>
+                style="background: var(--bg-elevated); color: var(--text-secondary);">q</kbd
+              >
             </div>
           </div>
         </div>

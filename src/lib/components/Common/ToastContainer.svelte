@@ -15,16 +15,37 @@
   }
 
   function getStyles(type: Toast['type']) {
-    const base = 'border-l-4 rounded-lg shadow-lg p-4 mb-2 flex items-start gap-3 min-w-[300px] max-w-[400px]';
+    const base =
+      'border-l-4 rounded-lg shadow-lg p-4 mb-2 flex items-start gap-3 min-w-[300px] max-w-[400px]';
     switch (type) {
       case 'success':
-        return { className: base, bg: 'var(--toast-success-bg)', border: 'var(--toast-success-border)', text: 'var(--color-green-100)' };
+        return {
+          className: base,
+          bg: 'var(--toast-success-bg)',
+          border: 'var(--toast-success-border)',
+          text: 'var(--color-green-100)',
+        };
       case 'error':
-        return { className: base, bg: 'var(--toast-error-bg)', border: 'var(--toast-error-border)', text: 'var(--color-red-100)' };
+        return {
+          className: base,
+          bg: 'var(--toast-error-bg)',
+          border: 'var(--toast-error-border)',
+          text: 'var(--color-red-100)',
+        };
       case 'warning':
-        return { className: base, bg: 'var(--toast-warning-bg)', border: 'var(--toast-warning-border)', text: 'var(--color-yellow-100)' };
+        return {
+          className: base,
+          bg: 'var(--toast-warning-bg)',
+          border: 'var(--toast-warning-border)',
+          text: 'var(--color-yellow-100)',
+        };
       case 'info':
-        return { className: base, bg: 'var(--accent-muted)', border: 'var(--accent)', text: 'var(--color-blue-100)' };
+        return {
+          className: base,
+          bg: 'var(--accent-muted)',
+          border: 'var(--accent)',
+          text: 'var(--color-blue-100)',
+        };
     }
   }
 </script>

@@ -71,7 +71,9 @@
           artists = await getAllArtists();
           await loadStarred();
         },
-        onError: (msg) => { syncError = msg; },
+        onError: (msg) => {
+          syncError = msg;
+        },
       });
     } finally {
       isSyncing = false;
@@ -151,7 +153,10 @@
     {/if}
 
     {#if isSyncing && albums.length === 0}
-      <div class="flex flex-col items-center justify-center py-24" style="color: var(--text-tertiary);">
+      <div
+        class="flex flex-col items-center justify-center py-24"
+        style="color: var(--text-tertiary);"
+      >
         <div
           class="w-10 h-10 border-2 rounded-full animate-spin mb-4"
           style="border-color: var(--border-strong); border-top-color: var(--color-white);"
@@ -160,7 +165,9 @@
       </div>
     {:else if activeTab === 'discover'}
       {#if albums.length === 0}
-        <p class="text-center py-24" style="color: var(--text-tertiary);">No albums found. Try syncing.</p>
+        <p class="text-center py-24" style="color: var(--text-tertiary);">
+          No albums found. Try syncing.
+        </p>
       {:else}
         <!-- Recently Added -->
         <section class="mb-10">
@@ -219,7 +226,9 @@
       {/if}
     {:else if activeTab === 'albums'}
       {#if albums.length === 0}
-        <p class="text-center py-24" style="color: var(--text-tertiary);">No albums found. Try syncing.</p>
+        <p class="text-center py-24" style="color: var(--text-tertiary);">
+          No albums found. Try syncing.
+        </p>
       {:else}
         <div
           class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
@@ -231,7 +240,9 @@
       {/if}
     {:else if activeTab === 'artists'}
       {#if artists.length === 0}
-        <p class="text-center py-24" style="color: var(--text-tertiary);">No artists found. Try syncing.</p>
+        <p class="text-center py-24" style="color: var(--text-tertiary);">
+          No artists found. Try syncing.
+        </p>
       {:else}
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1">
           {#each artists as artist (artist.id)}
@@ -241,7 +252,10 @@
       {/if}
     {:else if activeTab === 'starred'}
       {#if starredAlbums.length === 0 && starredArtists.length === 0 && starredTracks.length === 0}
-        <div class="flex flex-col items-center justify-center py-24" style="color: var(--text-muted);">
+        <div
+          class="flex flex-col items-center justify-center py-24"
+          style="color: var(--text-muted);"
+        >
           <Heart size={48} class="mb-4" />
           <p class="text-lg">No starred items yet</p>
           <p class="text-sm mt-1">Tap the heart icon on any album, artist, or track</p>

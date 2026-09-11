@@ -5,7 +5,7 @@
   import { page } from '$app/stores';
   import { player } from '$lib/stores/player.svelte';
   import { auth } from '$lib/stores/auth.svelte';
-  import { HtmlAudioController } from '$lib/stores/audio_controller';
+  import { HtmlAudioController, NativeAudioController } from '$lib/stores/audio_controller';
   import { syncProgress } from '$lib/stores/sync-progress.svelte';
   import NowPlaying from '$lib/components/Player/NowPlaying.svelte';
   import FullPlayer from '$lib/components/Player/FullPlayer.svelte';
@@ -28,7 +28,12 @@
   });
 
   onMount(() => {
-    player.init(new HtmlAudioController(audioRef));
+    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    if (isMobile) {
+      player.init(new NativeAudioController());
+    } else {
+      player.init(new HtmlAudioController(audioRef));
+    }
     const cleanupShortcuts = initKeyboardShortcuts();
 
     const unlistenPromise = listen<string>('sync-progress', (event) => {
@@ -64,10 +69,13 @@
 </div>
 
 {#if auth.isAuthenticated}
-  <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
-  <div onclick={() => (showFullPlayer = true)}>
+  <button
+    type="button"
+    onclick={() => (showFullPlayer = true)}
+    class="w-full text-left border-0 bg-transparent p-0 cursor-pointer"
+  >
     <NowPlaying />
-  </div>
+  </button>
 {/if}
 
 {#if showFullPlayer}

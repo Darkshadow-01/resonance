@@ -1,9 +1,34 @@
 import type { TrackRow } from '../services/types';
 import { QueueManager, type QueuedTrack, type RepeatMode } from './queue_manager';
 import { playbackRouter as defaultPlaybackRouter } from './playback_router';
-import type { AudioController } from './audio_controller';
+import type { AudioController, BufferedRange } from './audio_controller';
+import {
+  saveQueueState,
+  loadQueueState,
+  loadQueueTrackJson,
+  pruneStaleQueueState,
+} from '../services/queries';
+import {
+  getRestoreQueueOnStartup,
+  getVolume,
+  setVolumePreference,
+  getPlaybackSpeed,
+  setPlaybackSpeedPreference,
+} from '../services/prefs';
+import type { QueuedTrackDto } from '../services/types';
 
 export type { RepeatMode, QueuedTrack } from './queue_manager';
+
+function debounce(fn: () => void, ms: number): () => void {
+  let id: ReturnType<typeof setTimeout> | null = null;
+  return () => {
+    if (id !== null) clearTimeout(id);
+    id = setTimeout(() => {
+      id = null;
+      fn();
+    }, ms);
+  };
+}
 
 export interface PlayerDependencies {
   queueManager?: QueueManager;
@@ -18,8 +43,10 @@ export class PlayerStore {
   queue: QueuedTrack[] = $state([]);
   isPlaying: boolean = $state(false);
   volume: number = $state(1);
+  playbackRate: number = $state(1);
   currentTime: number = $state(0);
   duration: number = $state(0);
+  buffered: BufferedRange[] = $state([]);
   shuffle: boolean = $state(false);
   repeat: RepeatMode = $state('off');
 
@@ -29,10 +56,20 @@ export class PlayerStore {
     resolveSource(track: TrackRow): Promise<{ url: string; isLocal: boolean }>;
     toQueuedTrack(track: TrackRow): QueuedTrack;
   };
+  private _debouncedPersist: () => void;
+  private _flushPersist: () => void;
+  private _onVisibilityChange: (() => void) | null = null;
+  private _onBeforeUnload: ((e: BeforeUnloadEvent) => void) | null = null;
 
   constructor(deps: PlayerDependencies = {}) {
     this.qm = deps.queueManager ?? new QueueManager();
     this.router = deps.playbackRouter ?? defaultPlaybackRouter;
+
+    const doPersist = () => this.persistQueue();
+    this._debouncedPersist = debounce(doPersist, 300);
+    this._flushPersist = () => {
+      doPersist();
+    };
   }
 
   init(controller: AudioController) {
@@ -52,13 +89,41 @@ export class PlayerStore {
     controller.onEnded(() => {
       this.playNext();
     });
+    controller.onProgress((buffered) => {
+      this.buffered = buffered;
+    });
+
+    this.qm.onChange(() => this._debouncedPersist());
+
+    this._onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') this._flushPersist();
+    };
+    this._onBeforeUnload = () => {
+      this._flushPersist();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this._onVisibilityChange);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('beforeunload', this._onBeforeUnload);
+    }
+
+    this.setVolume(getVolume());
+
+    this.setPlaybackRate(getPlaybackSpeed());
+
+    if (getRestoreQueueOnStartup()) {
+      this.restoreQueue();
+    }
   }
 
   async playTrack(track: TrackRow, queue: TrackRow[] = []) {
     if (!this.audio) return;
 
     const { url } = await this.router.resolveSource(track);
-    const queuedTracks = (queue.length > 0 ? queue : [track]).map((t) => this.router.toQueuedTrack(t));
+    const queuedTracks = (queue.length > 0 ? queue : [track]).map((t) =>
+      this.router.toQueuedTrack(t),
+    );
     const target = this.router.toQueuedTrack(track);
     target.url = url;
     this.qm.playTrack(target, queuedTracks);
@@ -145,10 +210,21 @@ export class PlayerStore {
   }
 
   setVolume(vol: number) {
+    const clamped = Math.max(0, Math.min(1, vol));
     if (this.audio) {
-      this.audio.setVolume(vol);
-      this.volume = vol;
+      this.audio.setVolume(clamped);
+      this.volume = clamped;
     }
+    setVolumePreference(clamped);
+  }
+
+  setPlaybackRate(rate: number) {
+    const valid = [0.5, 1, 1.5, 2].includes(rate) ? rate : 1;
+    if (this.audio) {
+      this.audio.setPlaybackRate(valid);
+    }
+    this.playbackRate = valid;
+    setPlaybackSpeedPreference(valid);
   }
 
   removeFromQueue(index: number) {
@@ -156,10 +232,104 @@ export class PlayerStore {
     this.syncState();
   }
 
+  moveTrack(fromIndex: number, toIndex: number) {
+    this.qm.moveTrack(fromIndex, toIndex);
+    this.syncState();
+  }
+
+  async addToQueue(track: TrackRow) {
+    if (!this.audio) return;
+    const { url } = await this.router.resolveSource(track);
+    const queued = this.router.toQueuedTrack(track);
+    queued.url = url;
+    this.qm.addToQueue(queued);
+    this.syncState();
+  }
+
+  clearQueue() {
+    if (this.audio) {
+      this.audio.pause();
+    }
+    this.qm.clear();
+    this.syncState();
+    this.currentTrack = null;
+    this.isPlaying = false;
+  }
+
+  playTrackInQueue(index: number) {
+    const track = this.qm.jumpTo(index);
+    if (track) {
+      this.syncState();
+      this.audio?.setSrc(track.url);
+      this.audio?.play().catch(console.error);
+    }
+  }
+
   private syncState() {
     this.queue = this.qm.queue;
     if (this.qm.currentTrack) {
       this.currentTrack = this.qm.currentTrack;
+    }
+  }
+
+  private async persistQueue() {
+    try {
+      const tracks: QueuedTrackDto[] = this.qm.queue.map((t) => ({
+        id: t.id,
+        url: t.url,
+        title: t.title,
+        artist: t.artist,
+        duration: t.duration,
+        cover_art: t.cover_art,
+        starred: t.starred,
+      }));
+      await saveQueueState(tracks, this.qm.currentIndex, this.qm.shuffle, this.qm.repeat);
+    } catch (e) {
+      console.error('Failed to persist queue:', e);
+    }
+  }
+
+  private async restoreQueue() {
+    try {
+      const state = await loadQueueState();
+      if (!state || state.tracks.length === 0) return;
+
+      const rawJson = await loadQueueTrackJson();
+      if (rawJson) {
+        const prunedJson = await pruneStaleQueueState(rawJson);
+        if (prunedJson !== rawJson) {
+          const prunedTracks: QueuedTrackDto[] = JSON.parse(prunedJson);
+          await saveQueueState(prunedTracks, state.index, state.shuffle, state.repeat_mode);
+          state.tracks = prunedTracks;
+        }
+      }
+
+      const validTracks: QueuedTrack[] = state.tracks
+        .filter((t) => t.id && t.url)
+        .map((t) => ({
+          id: t.id,
+          url: t.url,
+          title: t.title,
+          artist: t.artist,
+          duration: t.duration,
+          cover_art: t.cover_art,
+          starred: t.starred,
+        }));
+
+      if (validTracks.length === 0) return;
+
+      const targetIndex = Math.min(Math.max(state.index, 0), validTracks.length - 1);
+
+      this.qm.queue = validTracks;
+      this.qm.currentIndex = targetIndex;
+      this.qm.shuffle = state.shuffle;
+      this.qm.repeat = state.repeat_mode as RepeatMode;
+
+      this.shuffle = this.qm.shuffle;
+      this.repeat = this.qm.repeat;
+      this.syncState();
+    } catch (e) {
+      console.error('Failed to restore queue:', e);
     }
   }
 }

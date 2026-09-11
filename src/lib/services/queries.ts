@@ -6,6 +6,7 @@ import type {
   PlaylistRow,
   SearchResults,
   StarredResults,
+  QueueState,
 } from './types';
 
 export async function getAllArtists(): Promise<ArtistRow[]> {
@@ -42,4 +43,38 @@ export async function getPlaylists(): Promise<PlaylistRow[]> {
 
 export async function getPlaylistTracks(playlistId: string): Promise<TrackRow[]> {
   return await invoke('get_playlist_tracks', { playlistId });
+}
+
+export async function saveQueueState(
+  tracks: {
+    id: string;
+    url: string;
+    title: string;
+    artist: string;
+    duration: number;
+    cover_art: string | null;
+    starred: string | null;
+  }[],
+  index: number,
+  shuffle: boolean,
+  repeatMode: string,
+): Promise<void> {
+  await invoke('save_queue_state', {
+    trackJson: JSON.stringify(tracks),
+    queueIndex: index,
+    shuffle,
+    repeatMode,
+  });
+}
+
+export async function loadQueueState(): Promise<QueueState | null> {
+  return await invoke<QueueState | null>('load_queue_state');
+}
+
+export async function loadQueueTrackJson(): Promise<string | null> {
+  return await invoke<string | null>('load_queue_track_json');
+}
+
+export async function pruneStaleQueueState(trackJson: string): Promise<string> {
+  return await invoke<string>('prune_stale_queue_state', { trackJson });
 }

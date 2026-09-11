@@ -42,9 +42,7 @@ const shortcuts: Shortcut[] = [
 ];
 
 const sequenceShortcuts: Record<string, Shortcut[]> = {
-  g: [
-    { key: 'l', description: 'Go to Library', action: () => goto('/') },
-  ],
+  g: [{ key: 'l', description: 'Go to Library', action: () => goto('/') }],
 };
 
 let currentSequence: string | null = null;
@@ -86,9 +84,7 @@ function handleKeydown(event: KeyboardEvent) {
 
   const shortcut = shortcuts.find((s) => {
     const keyMatch = s.key === event.code;
-    const ctrlMatch = s.ctrl
-      ? event.ctrlKey || event.metaKey
-      : !(event.ctrlKey || event.metaKey);
+    const ctrlMatch = s.ctrl ? event.ctrlKey || event.metaKey : !(event.ctrlKey || event.metaKey);
     const shiftMatch = s.shift ? event.shiftKey : !event.shiftKey;
     const altMatch = s.alt ? event.altKey : !event.altKey;
     return keyMatch && ctrlMatch && shiftMatch && altMatch;

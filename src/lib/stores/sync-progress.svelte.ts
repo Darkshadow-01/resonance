@@ -49,9 +49,7 @@ class SyncProgressStore {
     if (!this.state.isSyncing) return;
 
     const percent =
-      this.state.albumsTotal > 0
-        ? Math.round((processed / this.state.albumsTotal) * 100)
-        : 0;
+      this.state.albumsTotal > 0 ? Math.round((processed / this.state.albumsTotal) * 100) : 0;
 
     this.state = {
       ...this.state,

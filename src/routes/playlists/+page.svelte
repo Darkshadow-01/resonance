@@ -66,8 +66,8 @@
           href="/playlist/{playlist.id}"
           class="flex items-center gap-4 p-4 rounded-xl transition-colors group"
           style="background: transparent;"
-          onmouseenter={(e) => e.currentTarget.style.background = 'var(--track-row-bg-hover)'}
-          onmouseleave={(e) => e.currentTarget.style.background = 'transparent'}
+          onmouseenter={(e) => (e.currentTarget.style.background = 'var(--track-row-bg-hover)')}
+          onmouseleave={(e) => (e.currentTarget.style.background = 'transparent')}
         >
           <div
             class="w-14 h-14 rounded-lg flex items-center justify-center shrink-0"

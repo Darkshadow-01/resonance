@@ -141,12 +141,13 @@
 
     <div class="mt-8">
       <div
-        class="grid grid-cols-[auto_1fr_auto] gap-4 px-4 py-2 text-xs font-medium uppercase tracking-wider"
+        class="grid grid-cols-[auto_1fr_auto_auto] gap-4 px-4 py-2 text-xs font-medium uppercase tracking-wider"
         style="border-bottom: 1px solid var(--border); color: var(--text-secondary);"
       >
         <div class="w-8 text-center">#</div>
         <div>Title</div>
         <div class="w-16 text-right">Duration</div>
+        <div class="w-8"></div>
       </div>
 
       <div class="mt-2 flex flex-col gap-0.5">

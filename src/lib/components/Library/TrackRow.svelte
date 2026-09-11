@@ -5,7 +5,8 @@
   import { getCoverArtUrl, handleImageError } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import { formatDuration } from '$lib/utils/format';
-  import { Music, CloudCheck } from '@lucide/svelte';
+  import { Music, CloudCheck, ListPlus } from '@lucide/svelte';
+  import StarButton from '$lib/components/Common/StarButton.svelte';
 
   let {
     track,
@@ -18,22 +19,30 @@
   const isDownloaded = $derived(downloads.downloadedTracks.some((t) => t.track_id === track.id));
 </script>
 
-<button
+<div
+  role="button"
+  tabindex="0"
   onclick={() => player.playTrack(track, queue.length > 0 ? queue : [track])}
-  class="group grid grid-cols-[auto_1fr_auto] gap-4 px-4 py-2.5 rounded-lg transition-all duration-150 text-left items-center w-full"
-  style={isCurrent
-    ? 'background: var(--track-row-bg-active);'
-    : 'background: transparent;'}
-  onmouseenter={(e) => { if (!isCurrent) e.currentTarget.style.background = 'var(--track-row-bg-hover)'; }}
-  onmouseleave={(e) => { if (!isCurrent) e.currentTarget.style.background = 'transparent'; }}
+  onkeydown={(e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      player.playTrack(track, queue.length > 0 ? queue : [track]);
+    }
+  }}
+  class="group grid grid-cols-[auto_1fr_auto_auto] gap-4 px-4 py-2.5 rounded-lg transition-all duration-150 text-left items-center w-full cursor-pointer"
+  style={isCurrent ? 'background: var(--track-row-bg-active);' : 'background: transparent;'}
+  onmouseenter={(e) => {
+    if (!isCurrent) e.currentTarget.style.background = 'var(--track-row-bg-hover)';
+  }}
+  onmouseleave={(e) => {
+    if (!isCurrent) e.currentTarget.style.background = 'transparent';
+  }}
   aria-label="Play {track.title}"
 >
   <!-- Track number / playing indicator -->
   <div
     class="w-8 text-center text-sm tabular-nums transition-colors duration-150"
-    style={isCurrent
-      ? 'color: var(--accent); font-weight: 500;'
-      : 'color: var(--text-muted);'}
+    style={isCurrent ? 'color: var(--accent); font-weight: 500;' : 'color: var(--text-muted);'}
   >
     {#if isCurrent && player.isPlaying}
       <svg
@@ -90,10 +99,25 @@
   </div>
 
   <!-- Duration -->
-  <span
-    class="text-sm tabular-nums tabular-nums"
-    style="color: var(--text-muted);"
-  >
+  <span class="text-sm tabular-nums tabular-nums" style="color: var(--text-muted);">
     {formatDuration(track.duration)}
   </span>
-</button>
+
+  <!-- Star + Add to queue -->
+  <div
+    class="flex items-center gap-1"
+    role="none"
+    onclick={(e) => e.stopPropagation()}
+    onkeydown={(e) => e.stopPropagation()}
+  >
+    <button
+      onclick={() => player.addToQueue(track)}
+      class="p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity"
+      style="color: var(--text-tertiary);"
+      aria-label="Add {track.title} to queue"
+    >
+      <ListPlus size={14} />
+    </button>
+    <StarButton id={track.id} type="track" starred={!!track.starred} />
+  </div>
+</div>

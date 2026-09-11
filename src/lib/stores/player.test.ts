@@ -1,4 +1,19 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+const lsStore: Record<string, string> = {};
+vi.stubGlobal('localStorage', {
+  getItem: (key: string) => lsStore[key] ?? null,
+  setItem: (key: string, value: string) => {
+    lsStore[key] = value;
+  },
+  removeItem: (key: string) => {
+    delete lsStore[key];
+  },
+  clear: () => {
+    for (const k of Object.keys(lsStore)) delete lsStore[k];
+  },
+});
+
 import { PlayerStore } from './player.svelte';
 import type { AudioController } from './audio_controller';
 import { QueueManager, type QueuedTrack } from './queue_manager';
@@ -50,6 +65,8 @@ class FakePlaybackRouter {
 
 class MockAudioController implements AudioController {
   src = '';
+  lastVolume = 1;
+  lastPlaybackRate = 1;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private listeners: Record<string, ((...args: any[]) => void)[]> = {};
 
@@ -66,7 +83,11 @@ class MockAudioController implements AudioController {
   }
 
   setVolume(vol: number) {
-    void vol;
+    this.lastVolume = vol;
+  }
+
+  setPlaybackRate(rate: number) {
+    this.lastPlaybackRate = rate;
   }
 
   onTimeUpdate(cb: (time: number) => void) {
@@ -99,6 +120,12 @@ class MockAudioController implements AudioController {
     return () => {};
   }
 
+  onProgress(cb: (buffered: import('./audio_controller').BufferedRange[]) => void) {
+    this.listeners.progress = this.listeners.progress || [];
+    this.listeners.progress.push(cb);
+    return () => {};
+  }
+
   get currentTime() {
     return 0;
   }
@@ -114,6 +141,10 @@ class MockAudioController implements AudioController {
   emitEnded() {
     this.listeners.ended?.forEach((cb) => cb());
   }
+
+  emitProgress(buffered: import('./audio_controller').BufferedRange[]) {
+    this.listeners.progress?.forEach((cb) => cb(buffered));
+  }
 }
 
 describe('PlayerStore', () => {
@@ -121,6 +152,7 @@ describe('PlayerStore', () => {
   let audio: MockAudioController;
 
   beforeEach(() => {
+    localStorage.clear();
     store = new PlayerStore();
     audio = new MockAudioController();
     store.init(audio);
@@ -283,6 +315,365 @@ describe('PlayerStore', () => {
 
       expect(qm.queue).toHaveLength(1);
       expect(qm.currentTrack?.id).toBe('t1');
+    });
+  });
+
+  describe('volume persistence', () => {
+    it('defaults to 1.0 when no saved volume', () => {
+      expect(store.volume).toBe(1);
+      expect(audio.lastVolume).toBe(1);
+    });
+
+    it('restores saved volume on init', () => {
+      localStorage.setItem('aurora.volume', '0.5');
+      const s = new PlayerStore();
+      const a = new MockAudioController();
+      s.init(a);
+
+      expect(s.volume).toBe(0.5);
+      expect(a.lastVolume).toBe(0.5);
+    });
+
+    it('clamps saved volume > 1 to 1', () => {
+      localStorage.setItem('aurora.volume', '1.5');
+      const s = new PlayerStore();
+      const a = new MockAudioController();
+      s.init(a);
+
+      expect(s.volume).toBe(1);
+      expect(a.lastVolume).toBe(1);
+    });
+
+    it('clamps saved volume < 0 to 0', () => {
+      localStorage.setItem('aurora.volume', '-0.3');
+      const s = new PlayerStore();
+      const a = new MockAudioController();
+      s.init(a);
+
+      expect(s.volume).toBe(0);
+      expect(a.lastVolume).toBe(0);
+    });
+
+    it('defaults to 1.0 for NaN saved volume', () => {
+      localStorage.setItem('aurora.volume', 'banana');
+      const s = new PlayerStore();
+      const a = new MockAudioController();
+      s.init(a);
+
+      expect(s.volume).toBe(1);
+      expect(a.lastVolume).toBe(1);
+    });
+
+    it('persists volume on setVolume', () => {
+      store.setVolume(0.3);
+      expect(store.volume).toBe(0.3);
+      expect(audio.lastVolume).toBe(0.3);
+      expect(localStorage.getItem('aurora.volume')).toBe('0.3');
+    });
+
+    it('clamps volume on setVolume', () => {
+      store.setVolume(1.5);
+      expect(store.volume).toBe(1);
+      expect(localStorage.getItem('aurora.volume')).toBe('1');
+
+      store.setVolume(-0.5);
+      expect(store.volume).toBe(0);
+      expect(localStorage.getItem('aurora.volume')).toBe('0');
+    });
+  });
+
+  describe('buffered ranges', () => {
+    it('starts with empty buffered array', () => {
+      expect(store.buffered).toEqual([]);
+    });
+
+    it('updates buffered on progress event', () => {
+      const ranges = [
+        { start: 0, end: 30 },
+        { start: 60, end: 90 },
+      ];
+      audio.emitProgress(ranges);
+      expect(store.buffered).toEqual(ranges);
+    });
+
+    it('handles empty buffered ranges', () => {
+      audio.emitProgress([]);
+      expect(store.buffered).toEqual([]);
+    });
+
+    it('replaces previous buffered ranges on new progress event', () => {
+      audio.emitProgress([{ start: 0, end: 30 }]);
+      expect(store.buffered).toEqual([{ start: 0, end: 30 }]);
+
+      audio.emitProgress([{ start: 0, end: 60 }]);
+      expect(store.buffered).toEqual([{ start: 0, end: 60 }]);
+    });
+  });
+
+  describe('playback speed', () => {
+    it('defaults to 1.0x', () => {
+      expect(store.playbackRate).toBe(1);
+      expect(audio.lastPlaybackRate).toBe(1);
+    });
+
+    it('restores saved speed on init', () => {
+      localStorage.setItem('aurora.playback_speed', '1.5');
+      const s = new PlayerStore();
+      const a = new MockAudioController();
+      s.init(a);
+
+      expect(s.playbackRate).toBe(1.5);
+      expect(a.lastPlaybackRate).toBe(1.5);
+    });
+
+    it('persists speed on setPlaybackRate', () => {
+      store.setPlaybackRate(2);
+      expect(store.playbackRate).toBe(2);
+      expect(audio.lastPlaybackRate).toBe(2);
+      expect(localStorage.getItem('aurora.playback_speed')).toBe('2');
+    });
+
+    it('clamps invalid speed to 1', () => {
+      store.setPlaybackRate(1.3);
+      expect(store.playbackRate).toBe(1);
+      expect(audio.lastPlaybackRate).toBe(1);
+    });
+
+    it('cycles through valid speeds', () => {
+      store.setPlaybackRate(0.5);
+      expect(store.playbackRate).toBe(0.5);
+
+      store.setPlaybackRate(1.5);
+      expect(store.playbackRate).toBe(1.5);
+
+      store.setPlaybackRate(2);
+      expect(store.playbackRate).toBe(2);
+    });
+  });
+
+  describe('addToQueue', () => {
+    it('appends a resolved track to the queue', async () => {
+      const router = new FakePlaybackRouter();
+      const s = new PlayerStore({
+        queueManager: new QueueManager(),
+        playbackRouter: router,
+      });
+      const a = new MockAudioController();
+      s.init(a);
+
+      await s.addToQueue(makeTrack({ id: 't1' }));
+      expect(s.queue).toHaveLength(1);
+      expect(s.queue[0]?.id).toBe('t1');
+    });
+
+    it('does not change currentTrack when queue is empty', async () => {
+      const router = new FakePlaybackRouter();
+      const s = new PlayerStore({
+        queueManager: new QueueManager(),
+        playbackRouter: router,
+      });
+      const a = new MockAudioController();
+      s.init(a);
+
+      await s.addToQueue(makeTrack({ id: 't1' }));
+      expect(s.currentTrack).toBeNull();
+    });
+
+    it('appends after existing queue without replacing', async () => {
+      const router = new FakePlaybackRouter();
+      const s = new PlayerStore({
+        queueManager: new QueueManager(),
+        playbackRouter: router,
+      });
+      const a = new MockAudioController();
+      s.init(a);
+
+      s.playQueuedTrack(
+        {
+          id: 't1',
+          url: 'url1',
+          title: 'A',
+          artist: 'X',
+          duration: 100,
+          cover_art: null,
+          starred: null,
+        },
+        [
+          {
+            id: 't1',
+            url: 'url1',
+            title: 'A',
+            artist: 'X',
+            duration: 100,
+            cover_art: null,
+            starred: null,
+          },
+        ],
+      );
+      await s.addToQueue(makeTrack({ id: 't2' }));
+
+      expect(s.queue).toHaveLength(2);
+      expect(s.queue[0]?.id).toBe('t1');
+      expect(s.queue[1]?.id).toBe('t2');
+      expect(s.currentTrack?.id).toBe('t1');
+    });
+
+    it('does nothing when audio is not initialized', async () => {
+      const router = new FakePlaybackRouter();
+      const s = new PlayerStore({
+        queueManager: new QueueManager(),
+        playbackRouter: router,
+      });
+
+      await s.addToQueue(makeTrack({ id: 't1' }));
+      expect(s.queue).toHaveLength(0);
+    });
+  });
+
+  describe('clearQueue', () => {
+    it('empties the queue', () => {
+      store.playQueuedTrack(
+        {
+          id: 't1',
+          url: 'url1',
+          title: 'A',
+          artist: 'X',
+          duration: 100,
+          cover_art: null,
+          starred: null,
+        },
+        [
+          {
+            id: 't1',
+            url: 'url1',
+            title: 'A',
+            artist: 'X',
+            duration: 100,
+            cover_art: null,
+            starred: null,
+          },
+          {
+            id: 't2',
+            url: 'url2',
+            title: 'B',
+            artist: 'Y',
+            duration: 200,
+            cover_art: null,
+            starred: null,
+          },
+        ],
+      );
+      store.clearQueue();
+      expect(store.queue).toHaveLength(0);
+    });
+
+    it('stops playback', () => {
+      store.playQueuedTrack(
+        {
+          id: 't1',
+          url: 'url1',
+          title: 'A',
+          artist: 'X',
+          duration: 100,
+          cover_art: null,
+          starred: null,
+        },
+        [
+          {
+            id: 't1',
+            url: 'url1',
+            title: 'A',
+            artist: 'X',
+            duration: 100,
+            cover_art: null,
+            starred: null,
+          },
+        ],
+      );
+      store.clearQueue();
+      expect(store.isPlaying).toBe(false);
+    });
+
+    it('clears currentTrack', () => {
+      store.playQueuedTrack(
+        {
+          id: 't1',
+          url: 'url1',
+          title: 'A',
+          artist: 'X',
+          duration: 100,
+          cover_art: null,
+          starred: null,
+        },
+        [
+          {
+            id: 't1',
+            url: 'url1',
+            title: 'A',
+            artist: 'X',
+            duration: 100,
+            cover_art: null,
+            starred: null,
+          },
+        ],
+      );
+      store.clearQueue();
+      expect(store.currentTrack).toBeNull();
+    });
+  });
+
+  describe('playTrackInQueue', () => {
+    it('jumps to the track at the given index and plays it', () => {
+      const tracks: QueuedTrack[] = [
+        {
+          id: 't1',
+          url: 'url1',
+          title: 'A',
+          artist: 'X',
+          duration: 100,
+          cover_art: null,
+          starred: null,
+        },
+        {
+          id: 't2',
+          url: 'url2',
+          title: 'B',
+          artist: 'Y',
+          duration: 200,
+          cover_art: null,
+          starred: null,
+        },
+        {
+          id: 't3',
+          url: 'url3',
+          title: 'C',
+          artist: 'Z',
+          duration: 300,
+          cover_art: null,
+          starred: null,
+        },
+      ];
+      store.playQueuedTrack(tracks[0]!, tracks);
+      store.playTrackInQueue(2);
+
+      expect(store.currentTrack?.id).toBe('t3');
+      expect(audio.src).toBe('url3');
+    });
+
+    it('does nothing for out-of-bounds index', () => {
+      const track: QueuedTrack = {
+        id: 't1',
+        url: 'url1',
+        title: 'A',
+        artist: 'X',
+        duration: 100,
+        cover_art: null,
+        starred: null,
+      };
+      store.playQueuedTrack(track, [track]);
+      store.playTrackInQueue(5);
+
+      expect(store.currentTrack?.id).toBe('t1');
     });
   });
 });

@@ -17,6 +17,15 @@ export class QueueManager {
   repeat: RepeatMode = 'off';
 
   private originalQueue: QueuedTrack[] = [];
+  private _onChange: (() => void) | null = null;
+
+  onChange(cb: () => void) {
+    this._onChange = cb;
+  }
+
+  private notifyChange() {
+    this._onChange?.();
+  }
 
   get currentTrack(): QueuedTrack | null {
     if (this.currentIndex >= 0 && this.currentIndex < this.queue.length) {
@@ -32,6 +41,7 @@ export class QueueManager {
     if (this.currentIndex === -1 && this.queue.length > 0) {
       this.currentIndex = 0;
     }
+    this.notifyChange();
   }
 
   next(): QueuedTrack | null {
@@ -78,12 +88,14 @@ export class QueueManager {
         this.currentIndex = this.queue.findIndex((t) => t.id === current.id);
       }
     }
+    this.notifyChange();
   }
 
   toggleRepeat(): void {
     if (this.repeat === 'off') this.repeat = 'all';
     else if (this.repeat === 'all') this.repeat = 'one';
     else this.repeat = 'off';
+    this.notifyChange();
   }
 
   removeFromQueue(index: number): void {
@@ -100,6 +112,50 @@ export class QueueManager {
         this.currentIndex = this.queue.length - 1;
       }
     }
+    this.notifyChange();
+  }
+
+  addToQueue(track: QueuedTrack): void {
+    this.queue.push(track);
+    this.originalQueue.push(track);
+    this.notifyChange();
+  }
+
+  jumpTo(index: number): QueuedTrack | null {
+    if (index < 0 || index >= this.queue.length) return null;
+    this.currentIndex = index;
+    this.notifyChange();
+    return this.currentTrack;
+  }
+
+  clear(): void {
+    this.queue = [];
+    this.originalQueue = [];
+    this.currentIndex = -1;
+    this.notifyChange();
+  }
+
+  moveTrack(fromIndex: number, toIndex: number): void {
+    if (fromIndex === toIndex) return;
+    if (fromIndex < 0 || fromIndex >= this.queue.length) return;
+    if (toIndex < 0 || toIndex >= this.queue.length) return;
+
+    const track = this.queue[fromIndex]!;
+    const isCurrentTrack = this.currentIndex === fromIndex;
+
+    this.queue.splice(fromIndex, 1);
+    this.queue.splice(toIndex, 0, track);
+
+    if (isCurrentTrack) {
+      this.currentIndex = toIndex;
+    } else if (fromIndex < this.currentIndex && toIndex >= this.currentIndex) {
+      this.currentIndex--;
+    } else if (fromIndex > this.currentIndex && toIndex <= this.currentIndex) {
+      this.currentIndex++;
+    }
+
+    this.originalQueue = [...this.queue];
+    this.notifyChange();
   }
 
   private shuffleArray(arr: QueuedTrack[]): QueuedTrack[] {

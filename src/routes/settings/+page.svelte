@@ -5,12 +5,22 @@
   import { runSync } from '$lib/services/sync-orchestrator';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { formatBytes } from '$lib/utils/format';
-  import { Settings, Server, LogOut, RefreshCw, HardDrive, Trash2 } from '@lucide/svelte';
+  import { getRestoreQueueOnStartup, setRestoreQueueOnStartup } from '$lib/services/prefs';
+  import {
+    Settings,
+    Server,
+    LogOut,
+    RefreshCw,
+    HardDrive,
+    Trash2,
+    ListMusic,
+  } from '@lucide/svelte';
 
   let isSyncing = $state(false);
   let syncMessage = $state('');
   let showClearConfirm = $state(false);
   let showSignOutConfirm = $state(false);
+  let restoreQueue = $state(getRestoreQueueOnStartup());
 
   onMount(() => {
     downloads.refreshStorageUsage();
@@ -21,8 +31,12 @@
     syncMessage = '';
     try {
       await runSync({
-        onSuccess: () => { syncMessage = 'Sync complete'; },
-        onError: (msg) => { syncMessage = msg; },
+        onSuccess: () => {
+          syncMessage = 'Sync complete';
+        },
+        onError: (msg) => {
+          syncMessage = msg;
+        },
       });
     } finally {
       isSyncing = false;
@@ -36,7 +50,9 @@
 </script>
 
 <div class="p-6 max-w-3xl mx-auto">
-  <h1 class="text-2xl font-bold tracking-tight mb-8" style="color: var(--text-primary);">Settings</h1>
+  <h1 class="text-2xl font-bold tracking-tight mb-8" style="color: var(--text-primary);">
+    Settings
+  </h1>
 
   {#if auth.isAuthenticated}
     <!-- Server -->
@@ -54,7 +70,8 @@
       >
         <div class="flex justify-between items-center">
           <span class="text-sm" style="color: var(--text-secondary);">URL</span>
-          <span class="text-sm font-mono" style="color: var(--text-primary);">{auth.serverUrl}</span>
+          <span class="text-sm font-mono" style="color: var(--text-primary);">{auth.serverUrl}</span
+          >
         </div>
         <div class="flex justify-between items-center">
           <span class="text-sm" style="color: var(--text-secondary);">Username</span>
@@ -126,13 +143,52 @@
       {#if syncMessage}
         <div
           class="mt-3 text-sm"
-          style="color: {syncMessage === 'Sync complete' ? 'var(--success-light)' : 'var(--error-light)'};"
+          style="color: {syncMessage === 'Sync complete'
+            ? 'var(--success-light)'
+            : 'var(--error-light)'};"
         >
           {syncMessage}
         </div>
       {/if}
     </section>
   {/if}
+
+  <!-- Playback -->
+  <section class="mb-8">
+    <h2
+      class="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider mb-4"
+      style="color: var(--text-secondary);"
+    >
+      <ListMusic size={14} />
+      Playback
+    </h2>
+    <div
+      class="rounded-xl p-4"
+      style="background: var(--bg-surface); border: 1px solid var(--border);"
+    >
+      <label class="flex items-start gap-3 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={restoreQueue}
+          onchange={(e) => {
+            const val = (e.target as HTMLInputElement).checked;
+            restoreQueue = val;
+            setRestoreQueueOnStartup(val);
+          }}
+          class="mt-0.5 h-4 w-4 rounded"
+          style="accent-color: var(--accent);"
+        />
+        <div>
+          <span class="text-sm font-medium" style="color: var(--text-primary);"
+            >Restore queue on startup</span
+          >
+          <p class="text-xs mt-0.5" style="color: var(--text-tertiary);">
+            When enabled, your last queue is restored when you open the app.
+          </p>
+        </div>
+      </label>
+    </div>
+  </section>
 
   <!-- Storage -->
   <section class="mb-8">
@@ -157,7 +213,10 @@
               {formatBytes(downloads.storageUsage.cache_size_bytes)}
             </span>
           </div>
-          <div class="w-full rounded-full h-2 overflow-hidden" style="background: var(--bg-elevated);">
+          <div
+            class="w-full rounded-full h-2 overflow-hidden"
+            style="background: var(--bg-elevated);"
+          >
             <div
               class="h-2 rounded-full transition-all duration-500 ease-out"
               style="background: linear-gradient(to right, var(--accent), var(--accent-light)); width: {Math.min(
@@ -181,15 +240,8 @@
         class="flex items-center gap-3 w-full rounded-lg p-3 text-left transition-colors group"
         style="background: var(--bg-elevated); border: 1px solid var(--border-strong);"
       >
-        <Trash2
-          size={16}
-          style="color: var(--text-tertiary);"
-          class="group-hover:text-red-400 transition-colors"
-        />
-        <span
-          class="text-sm transition-colors"
-          style="color: var(--text-secondary);"
-        >
+        <Trash2 size={16} style="color: var(--text-tertiary);" />
+        <span class="text-sm transition-colors" style="color: var(--text-secondary);">
           Clear Cache
         </span>
       </button>
@@ -224,7 +276,12 @@
 
   <!-- About -->
   <section>
-    <h2 class="text-sm font-semibold uppercase tracking-wider mb-4" style="color: var(--text-secondary);">About</h2>
+    <h2
+      class="text-sm font-semibold uppercase tracking-wider mb-4"
+      style="color: var(--text-secondary);"
+    >
+      About
+    </h2>
     <div
       class="rounded-xl p-4 space-y-3"
       style="background: var(--bg-surface); border: 1px solid var(--border);"

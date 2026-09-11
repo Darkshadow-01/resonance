@@ -60,3 +60,20 @@ export interface StarredResults {
   albums: AlbumRow[];
   tracks: TrackRow[];
 }
+
+export interface QueuedTrackDto {
+  id: string;
+  url: string;
+  title: string;
+  artist: string;
+  duration: number;
+  cover_art: string | null;
+  starred: string | null;
+}
+
+export interface QueueState {
+  tracks: QueuedTrackDto[];
+  index: number;
+  shuffle: boolean;
+  repeat_mode: string;
+}

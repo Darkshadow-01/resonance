@@ -4,6 +4,7 @@
   import { auth } from '$lib/stores/auth.svelte';
   import { downloadAlbumTracks } from '$lib/services/download';
   import { Disc3, CloudDownload, Check } from '@lucide/svelte';
+  import StarButton from '$lib/components/Common/StarButton.svelte';
 
   let { album }: { album: AlbumRow } = $props();
   let isDownloading = $state(false);
@@ -26,7 +27,10 @@
 </script>
 
 <a href="/album/{album.id}" class="group block">
-  <div class="relative aspect-square rounded-xl overflow-hidden mb-3" style="background: var(--bg-elevated);">
+  <div
+    class="relative aspect-square rounded-xl overflow-hidden mb-3"
+    style="background: var(--bg-elevated);"
+  >
     {#if coverUrl}
       <img
         src={coverUrl}
@@ -41,20 +45,34 @@
       </div>
     {/if}
 
-    <!-- Download button -->
-    <button
-      onclick={downloadAlbum}
-      disabled={isDownloading}
-      class="absolute top-3 right-3 p-2.5 rounded-full opacity-0 group-hover:opacity-100 transition-all duration-200 disabled:opacity-50"
-      style="background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.08); color: var(--text-primary);"
-      aria-label="Download album"
+    <!-- Action buttons -->
+    <div
+      class="absolute top-3 right-3 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all duration-200"
     >
-      {#if isDownloading}
-        <Check size={14} style="color: var(--success-light);" />
-      {:else}
-        <CloudDownload size={14} />
-      {/if}
-    </button>
+      <div
+        role="none"
+        onclick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onkeydown={(e) => e.stopPropagation()}
+      >
+        <StarButton id={album.id} type="album" starred={!!album.starred} />
+      </div>
+      <button
+        onclick={downloadAlbum}
+        disabled={isDownloading}
+        class="p-2.5 rounded-full transition-all disabled:opacity-50"
+        style="background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.08); color: var(--text-primary);"
+        aria-label="Download album"
+      >
+        {#if isDownloading}
+          <Check size={14} style="color: var(--success-light);" />
+        {:else}
+          <CloudDownload size={14} />
+        {/if}
+      </button>
+    </div>
 
     <!-- Subtle gradient overlay at bottom -->
     <div
@@ -70,10 +88,7 @@
     >
       {album.name}
     </p>
-    <p
-      class="text-xs truncate leading-snug"
-      style="color: var(--text-tertiary);"
-    >
+    <p class="text-xs truncate leading-snug" style="color: var(--text-tertiary);">
       {album.artist}{album.year ? ` · ${album.year}` : ''}
     </p>
   </div>

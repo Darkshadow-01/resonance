@@ -63,7 +63,8 @@
   /* Typography — Music-focused pairing */
   --font-display: 'Righteous', cursive;
   --font-heading: 'Poppins', sans-serif;
-  --font-sans: 'Poppins', -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
+  --font-sans:
+    'Poppins', -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
   --font-mono: 'SF Mono', 'Fira Code', 'Fira Mono', 'Roboto Mono', monospace;
 
   /* Font sizes */

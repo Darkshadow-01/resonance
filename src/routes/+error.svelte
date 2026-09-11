@@ -38,7 +38,9 @@
     {#if error?.message}
       <p class="text-sm mb-6" style="color: var(--text-secondary);">{error.message}</p>
     {:else}
-      <p class="text-sm mb-6" style="color: var(--text-secondary);">An unexpected error occurred. Please try again.</p>
+      <p class="text-sm mb-6" style="color: var(--text-secondary);">
+        An unexpected error occurred. Please try again.
+      </p>
     {/if}
 
     <div class="flex gap-3 justify-center">

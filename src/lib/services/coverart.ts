@@ -1,7 +1,12 @@
 import { buildSubsonicUrl } from './subsonic';
 
 export function getCoverArtUrl(
-  auth: { serverUrl: string | null; username: string | null; token: string | null; salt: string | null },
+  auth: {
+    serverUrl: string | null;
+    username: string | null;
+    token: string | null;
+    salt: string | null;
+  },
   coverArt: string | null,
   size = '300',
 ): string | null {

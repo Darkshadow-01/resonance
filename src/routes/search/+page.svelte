@@ -48,7 +48,6 @@
       type="search"
       bind:value={query}
       placeholder="Artists, albums, tracks…"
-      autofocus
       class="w-full rounded-full pl-10 pr-4 py-2.5 transition-all"
       style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
       aria-label="Search library"
@@ -88,8 +87,8 @@
               href="/artist/{artist.id}"
               class="flex items-center gap-3 p-3 rounded-lg transition-colors"
               style="background: transparent;"
-              onmouseenter={(e) => e.currentTarget.style.background = 'var(--track-row-bg-hover)'}
-              onmouseleave={(e) => e.currentTarget.style.background = 'transparent'}
+              onmouseenter={(e) => (e.currentTarget.style.background = 'var(--track-row-bg-hover)')}
+              onmouseleave={(e) => (e.currentTarget.style.background = 'transparent')}
             >
               <div
                 class="w-10 h-10 rounded-full flex items-center justify-center shrink-0 font-semibold"
@@ -98,9 +97,13 @@
                 {artist.name[0]?.toUpperCase()}
               </div>
               <div class="min-w-0">
-                <p class="text-sm font-medium truncate" style="color: var(--text-primary);">{artist.name}</p>
+                <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
+                  {artist.name}
+                </p>
                 {#if artist.album_count}
-                  <p class="text-xs" style="color: var(--text-tertiary);">{artist.album_count} albums</p>
+                  <p class="text-xs" style="color: var(--text-tertiary);">
+                    {artist.album_count} albums
+                  </p>
                 {/if}
               </div>
             </a>
@@ -125,8 +128,8 @@
               href="/album/{album.id}"
               class="flex items-center gap-3 p-3 rounded-lg transition-colors"
               style="background: transparent;"
-              onmouseenter={(e) => e.currentTarget.style.background = 'var(--track-row-bg-hover)'}
-              onmouseleave={(e) => e.currentTarget.style.background = 'transparent'}
+              onmouseenter={(e) => (e.currentTarget.style.background = 'var(--track-row-bg-hover)')}
+              onmouseleave={(e) => (e.currentTarget.style.background = 'transparent')}
             >
               <div
                 class="w-10 h-10 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
@@ -145,7 +148,9 @@
                 {/if}
               </div>
               <div class="min-w-0">
-                <p class="text-sm font-medium truncate" style="color: var(--text-primary);">{album.name}</p>
+                <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
+                  {album.name}
+                </p>
                 <p class="text-xs truncate" style="color: var(--text-tertiary);">
                   {album.artist}{album.year ? ` · ${album.year}` : ''}
                 </p>

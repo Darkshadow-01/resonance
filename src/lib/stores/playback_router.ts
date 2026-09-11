@@ -31,7 +31,8 @@ export class PlaybackRouter {
   }
 
   buildStreamUrl(trackId: string): string {
-    if (!this.auth.serverUrl || !this.auth.username || !this.auth.token || !this.auth.salt) return '';
+    if (!this.auth.serverUrl || !this.auth.username || !this.auth.token || !this.auth.salt)
+      return '';
     const url = buildSubsonicUrl(
       this.auth.serverUrl,
       'stream',

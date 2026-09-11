@@ -18,16 +18,37 @@
     ListMusic,
   } from '@lucide/svelte';
 
+  const SPEEDS = [0.5, 1, 1.5, 2] as const;
+
   let { onClose }: { onClose: () => void } = $props();
   let showQueue = $state(false);
+  let isDragging = $state(false);
+  let dragTime = $state(0);
+
+  function cycleSpeed() {
+    const idx = SPEEDS.indexOf(player.playbackRate as (typeof SPEEDS)[number]);
+    const next = SPEEDS[(idx + 1) % SPEEDS.length]!;
+    player.setPlaybackRate(next);
+  }
 
   const coverUrl = $derived(
     player.currentTrack ? getCoverArtUrl(auth, player.currentTrack.cover_art, '500') : null,
   );
 
+  const displayTime = $derived(isDragging ? dragTime : player.currentTime);
+
   const progressPercent = $derived.by(() => {
     if (!player.duration) return 0;
-    return (player.currentTime / player.duration) * 100;
+    const pct = (displayTime / player.duration) * 100;
+    return Number.isFinite(pct) ? pct : 0;
+  });
+
+  const bufferedPercents = $derived.by(() => {
+    if (!player.duration || player.buffered.length === 0) return [];
+    return player.buffered.map((range) => ({
+      start: (range.start / player.duration) * 100,
+      end: (range.end / player.duration) * 100,
+    }));
   });
 </script>
 
@@ -109,16 +130,47 @@
 
         <!-- Seek Bar -->
         <div class="w-full max-w-md mb-8">
-          <!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
           <div
             class="relative h-1 rounded-full cursor-pointer group"
-            style="background: var(--range-track);"
-            onclick={(e) => {
+            style="background: var(--range-track); touch-action: none;"
+            role="slider"
+            tabindex="0"
+            aria-label="Seek"
+            aria-valuenow={Math.round(progressPercent)}
+            onpointerdown={(e) => {
+              isDragging = true;
               const rect = e.currentTarget.getBoundingClientRect();
-              const pct = (e.clientX - rect.left) / rect.width;
-              player.seek(pct * player.duration);
+              const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              dragTime = pct * player.duration;
+              player.seek(dragTime);
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+            }}
+            onpointermove={(e) => {
+              if (!isDragging) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+              dragTime = pct * player.duration;
+              player.seek(dragTime);
+            }}
+            onpointerup={() => {
+              isDragging = false;
+            }}
+            onlostpointercapture={() => {
+              isDragging = false;
+            }}
+            onkeydown={(e) => {
+              if (e.key === 'ArrowRight')
+                player.seek(Math.min(player.currentTime + 5, player.duration));
+              else if (e.key === 'ArrowLeft') player.seek(Math.max(player.currentTime - 5, 0));
             }}
           >
+            {#each bufferedPercents as range (range.start)}
+              <div
+                class="absolute top-0 h-full"
+                style="background: var(--color-white); opacity: 0.3; left: {range.start}%; width: {range.end -
+                  range.start}%;"
+              ></div>
+            {/each}
             <div
               class="absolute left-0 top-0 h-full rounded-full transition-all"
               style="background: var(--color-white); width: {progressPercent}%;"
@@ -130,10 +182,10 @@
           </div>
           <div class="flex justify-between mt-2">
             <span class="text-xs tabular-nums" style="color: var(--text-muted);">
-              {formatDuration(player.currentTime)}
+              {formatDuration(displayTime)}
             </span>
             <span class="text-xs tabular-nums" style="color: var(--text-muted);">
-              -{formatDuration(player.duration - player.currentTime)}
+              -{formatDuration(player.duration - displayTime)}
             </span>
           </div>
         </div>
@@ -179,7 +231,9 @@
           <button
             onclick={() => player.toggleRepeat()}
             class="transition-colors"
-            style="color: {player.repeat !== 'off' ? 'var(--text-primary)' : 'var(--text-secondary)'};"
+            style="color: {player.repeat !== 'off'
+              ? 'var(--text-primary)'
+              : 'var(--text-secondary)'};"
             aria-label="Repeat"
           >
             {#if player.repeat === 'one'}
@@ -187,6 +241,16 @@
             {:else}
               <Repeat size={20} />
             {/if}
+          </button>
+          <button
+            onclick={cycleSpeed}
+            class="transition-colors text-xs font-semibold"
+            style="color: {player.playbackRate !== 1
+              ? 'var(--text-primary)'
+              : 'var(--text-secondary)'};"
+            aria-label="Playback speed"
+          >
+            {player.playbackRate}x
           </button>
         </div>
 

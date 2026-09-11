@@ -38,8 +38,12 @@
         style={active
           ? 'background: var(--sidebar-item-bg-active); color: var(--sidebar-item-text-active);'
           : 'color: var(--sidebar-item-text);'}
-        onmouseenter={(e) => { if (!active) e.currentTarget.style.background = 'var(--sidebar-item-bg-hover)'; }}
-        onmouseleave={(e) => { if (!active) e.currentTarget.style.background = 'transparent'; }}
+        onmouseenter={(e) => {
+          if (!active) e.currentTarget.style.background = 'var(--sidebar-item-bg-hover)';
+        }}
+        onmouseleave={(e) => {
+          if (!active) e.currentTarget.style.background = 'transparent';
+        }}
       >
         <item.icon size={18} strokeWidth={active ? 2 : 1.5} />
         {item.label}
