@@ -43,12 +43,20 @@
 
 ### Frontend stores
 
-- `auth.svelte.ts` — Auth state singleton (Svelte 5 runes)
-- `player.svelte.ts` — Playback state, delegates to QueueManager + PlaybackRouter
-- `queue_manager.ts` — Pure state machine (no DOM, no IPC)
+All stores use the **factory + singleton** pattern: constructor injection for testability, production singleton for convenience.
+
+- `auth.svelte.ts` — Auth state. `AuthDependencies` interface (loadCredentials, clearCredentials, updateAuth). `createAuthStore(deps)` factory. Singleton `auth`. Must call `init()` once at bootstrap (`+layout.svelte`). Concurrency guard prevents duplicate init.
+- `downloads.svelte.ts` — Download state. `DownloadsDependencies` interface (6 download service functions). `createDownloadStore(deps)` factory. Singleton `downloads`. `init()` registers Tauri event listener (no-op if already initialized). `destroy()` cleans up.
+- `toast.svelte.ts` — Toast notifications. Pure state, no dependencies. `createToastStore()` factory. Singleton `toast`.
+- `sync-progress.svelte.ts` — Sync progress state. Pure state, no dependencies. `createSyncProgressStore()` factory. Singleton `syncProgress`.
+- `player.svelte.ts` — Playback state, delegates to QueueManager + PlaybackRouter. Accepts `PlayerDependencies` via constructor (already injectable).
+- `queue_manager.ts` — Pure state machine (no DOM, no IPC).
 - `playback_router.ts` — Stream URL construction + local/remote routing. Accepts `AuthLike`/`DownloadsLike` via constructor (dependency injection).
-- `audio_controller.ts` — `AudioController` interface + `HtmlAudioController` implementation (testable seam)
-- `sync-progress.svelte.ts` — Sync progress state machine
+- `audio_controller.ts` — `AudioController` interface + `HtmlAudioController` implementation (testable seam).
+
+### Sync orchestrator
+
+- `sync-orchestrator.ts` — `runSyncWithDeps(deps, options)` accepts injected auth/toast/syncProgress. `runSync(options)` is a convenience wrapper using production singletons. Testable via `runSyncWithDeps` with fakes.
 
 ### IPC boundary
 

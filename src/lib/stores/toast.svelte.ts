@@ -7,7 +7,7 @@ export interface Toast {
   timeout: number;
 }
 
-class ToastStore {
+export class ToastStore {
   toasts: Toast[] = $state([]);
   private counter = 0;
 
@@ -48,4 +48,8 @@ class ToastStore {
   }
 }
 
-export const toast = new ToastStore();
+export function createToastStore(): ToastStore {
+  return new ToastStore();
+}
+
+export const toast = createToastStore();

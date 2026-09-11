@@ -83,6 +83,68 @@ cd src-tauri && cargo clippy -- -D warnings
 
 See `CONTEXT.md` for domain terminology and `docs/` for specs and ADRs.
 
+## Stores and Services
+
+Aurora uses a **factory + singleton** pattern for Svelte stores. Each store class accepts its dependencies via constructor injection, and a production singleton is exported for convenient import.
+
+### Pattern
+
+```ts
+// auth.svelte.ts
+export function createAuthStore(deps: AuthDependencies): AuthStore {
+  return new AuthStore(deps);
+}
+
+// Production singleton — backward compatible
+export const auth = createAuthStore(productionAuthDependencies);
+```
+
+### Production code
+
+Import the singleton. This is the standard pattern and requires no migration:
+
+```ts
+import { auth } from '$lib/stores/auth.svelte';
+import { downloads } from '$lib/stores/downloads.svelte';
+import { toast } from '$lib/stores/toast.svelte';
+import { syncProgress } from '$lib/stores/sync-progress.svelte';
+import { runSync } from '$lib/services/sync-orchestrator';
+```
+
+### Test code
+
+Construct stores with fake dependencies. This avoids module mocking and gives fine-grained control:
+
+```ts
+import { createAuthStore, type AuthDependencies } from '$lib/stores/auth.svelte';
+
+function fakeDeps(): AuthDependencies {
+  return {
+    loadCredentials: vi.fn().mockResolvedValue(null),
+    clearCredentials: vi.fn().mockResolvedValue(undefined),
+    updateAuth: vi.fn().mockResolvedValue(undefined),
+  };
+}
+
+const auth = createAuthStore(fakeDeps());
+await auth.init();
+```
+
+For the sync orchestrator, use `runSyncWithDeps` with injected stores:
+
+```ts
+import { runSyncWithDeps } from '$lib/services/sync-orchestrator';
+
+await runSyncWithDeps({ auth, toast, syncProgress }, { onSuccess: () => {} });
+```
+
+### Key invariants
+
+- **AuthStore:** Call `init()` once at app startup (done in `+layout.svelte`). Constructor does not auto-init. Concurrent `init()` calls are safe.
+- **DownloadStore:** Call `init()` once. Duplicate `init()` is a no-op (guards against duplicate Tauri event listeners). Call `destroy()` on teardown.
+- **ToastStore / SyncProgressStore:** Pure state. No initialization needed.
+- **Singleton exports are valid long-term.** No bulk migration of consumers is required.
+
 ## Mobile Builds (iOS / Android)
 
 Mobile builds are experimental. CI builds for iOS and Android run in `.github/workflows/mobile.yml` and are allowed to fail.

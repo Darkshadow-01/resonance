@@ -1,14 +1,13 @@
-import {
-  downloadTrack as downloadTrackService,
-  getDownloadedTracks as getDownloadedTracksService,
-  deleteDownload as deleteDownloadService,
-  getStorageUsage as getStorageUsageService,
-  clearCache as clearCacheService,
-  onDownloadProgress,
-  type DownloadedTrack,
-  type DownloadProgress,
-  type StorageUsage,
-} from '../services/download';
+import type { DownloadedTrack, DownloadProgress, StorageUsage } from '../services/download';
+
+export interface DownloadsDependencies {
+  downloadTrack(trackId: string): Promise<void>;
+  getDownloadedTracks(): Promise<DownloadedTrack[]>;
+  deleteDownload(trackId: string): Promise<void>;
+  getStorageUsage(): Promise<StorageUsage>;
+  clearCache(): Promise<void>;
+  onDownloadProgress(callback: (progress: DownloadProgress) => void): Promise<() => void>;
+}
 
 export interface ActiveDownload {
   trackId: string;
@@ -21,16 +20,21 @@ export class DownloadStore {
   downloadedTracks: DownloadedTrack[] = $state([]);
   storageUsage: StorageUsage | null = $state(null);
   private unlisten: (() => void) | null = null;
+  private deps: DownloadsDependencies;
+
+  constructor(deps: DownloadsDependencies) {
+    this.deps = deps;
+  }
 
   get isDownloading(): boolean {
     return this.activeDownloads.length > 0;
   }
 
   async init(): Promise<void> {
+    if (this.unlisten) return;
     await this.refreshDownloadedTracks();
     await this.refreshStorageUsage();
-
-    this.unlisten = await onDownloadProgress((progress) => {
+    this.unlisten = await this.deps.onDownloadProgress((progress) => {
       this.updateProgress(progress);
     });
   }
@@ -49,7 +53,7 @@ export class DownloadStore {
     ];
 
     try {
-      await downloadTrackService(trackId);
+      await this.deps.downloadTrack(trackId);
       await this.refreshDownloadedTracks();
       await this.refreshStorageUsage();
     } catch (e) {
@@ -60,20 +64,20 @@ export class DownloadStore {
   }
 
   async deleteDownload(trackId: string): Promise<void> {
-    await deleteDownloadService(trackId);
+    await this.deps.deleteDownload(trackId);
     await this.refreshDownloadedTracks();
     await this.refreshStorageUsage();
   }
 
   async clearCache(): Promise<void> {
-    await clearCacheService();
+    await this.deps.clearCache();
     await this.refreshDownloadedTracks();
     await this.refreshStorageUsage();
   }
 
   async refreshDownloadedTracks(): Promise<void> {
     try {
-      this.downloadedTracks = await getDownloadedTracksService();
+      this.downloadedTracks = await this.deps.getDownloadedTracks();
     } catch (e) {
       console.error('Failed to load downloaded tracks:', e);
     }
@@ -81,7 +85,7 @@ export class DownloadStore {
 
   async refreshStorageUsage(): Promise<void> {
     try {
-      this.storageUsage = await getStorageUsageService();
+      this.storageUsage = await this.deps.getStorageUsage();
     } catch (e) {
       console.error('Failed to load storage usage:', e);
     }
@@ -106,4 +110,26 @@ export class DownloadStore {
   }
 }
 
-export const downloads = new DownloadStore();
+export function createDownloadStore(deps: DownloadsDependencies): DownloadStore {
+  return new DownloadStore(deps);
+}
+
+import {
+  downloadTrack as downloadTrackService,
+  getDownloadedTracks as getDownloadedTracksService,
+  deleteDownload as deleteDownloadService,
+  getStorageUsage as getStorageUsageService,
+  clearCache as clearCacheService,
+  onDownloadProgress,
+} from '../services/download';
+
+const productionDownloadDependencies: DownloadsDependencies = {
+  downloadTrack: downloadTrackService,
+  getDownloadedTracks: getDownloadedTracksService,
+  deleteDownload: deleteDownloadService,
+  getStorageUsage: getStorageUsageService,
+  clearCache: clearCacheService,
+  onDownloadProgress,
+};
+
+export const downloads = createDownloadStore(productionDownloadDependencies);

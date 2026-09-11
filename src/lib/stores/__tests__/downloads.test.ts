@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DownloadStore } from '../downloads.svelte';
+import type { DownloadsDependencies } from '../downloads.svelte';
 
 const mockInvoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({
@@ -11,12 +12,28 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: (...args: unknown[]) => mockListen(...args),
 }));
 
+function legacyDeps(): DownloadsDependencies {
+  return {
+    downloadTrack: (id: string) => mockInvoke('download_track', { trackId: id }),
+    getDownloadedTracks: () => mockInvoke('get_downloaded_tracks'),
+    deleteDownload: (id: string) => mockInvoke('delete_download', { trackId: id }),
+    getStorageUsage: () => mockInvoke('get_storage_usage'),
+    clearCache: () => mockInvoke('clear_cache'),
+    onDownloadProgress: (
+      cb: (p: { track_id: string; bytes_downloaded: number; total_bytes: number }) => void,
+    ) =>
+      mockListen('download-progress', (event: { payload: unknown }) =>
+        cb(event.payload as { track_id: string; bytes_downloaded: number; total_bytes: number }),
+      ),
+  };
+}
+
 describe('DownloadStore', () => {
   let store: DownloadStore;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    store = new DownloadStore();
+    store = new DownloadStore(legacyDeps());
   });
 
   describe('initial state', () => {

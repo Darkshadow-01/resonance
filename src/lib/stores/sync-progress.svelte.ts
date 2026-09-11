@@ -1,4 +1,4 @@
-class SyncProgressStore {
+export class SyncProgressStore {
   private state: {
     isSyncing: boolean;
     albumsProcessed: number;
@@ -78,4 +78,8 @@ class SyncProgressStore {
   }
 }
 
-export const syncProgress = new SyncProgressStore();
+export function createSyncProgressStore(): SyncProgressStore {
+  return new SyncProgressStore();
+}
+
+export const syncProgress = createSyncProgressStore();
