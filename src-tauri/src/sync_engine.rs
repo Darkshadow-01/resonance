@@ -304,11 +304,12 @@ pub struct DeltaSyncResult {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use crate::test_helpers::sync_mocks::SyncMockApi;
-    use crate::test_helpers::shared::{test_auth, in_memory_db};
     use crate::subsonic_client::{Album, AlbumDetail, AlbumSong, Artist, Playlist};
+    use crate::test_helpers::shared::{in_memory_db, test_auth};
+    use crate::test_helpers::sync_mocks::SyncMockApi;
     use std::collections::HashMap;
     use std::sync::Mutex as StdMutex;
 
@@ -714,8 +715,6 @@ mod tests {
         let engine = SyncEngine::new(&mock, &auth);
 
         engine.delta_sync(&conn, &|_| {}).await.unwrap();
-
-        assert!(true);
     }
 
     #[tokio::test]

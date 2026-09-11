@@ -35,10 +35,9 @@ jobs:
       # Vite build — ensures the frontend compiles cleanly
       - run: npm run build
 
-      # Dependency audit — catch known vulnerabilities
-      - name: npm audit
+      # Dependency audit — fail CI on high-severity vulnerabilities; low/medium are advisory
+      - name: npm audit (high severity)
         run: npm audit --audit-level=high
-        continue-on-error: true
 
   backend:
     name: Backend (test + clippy + audit)
@@ -70,10 +69,31 @@ jobs:
         working-directory: src-tauri
         run: cargo fmt -- --check || echo "Run 'cargo fmt' in src-tauri to fix formatting"
 
-      # Dependency audit — catch known vulnerabilities in Rust deps
+      # Dependency audit — fail CI on high-severity vulnerabilities; low/medium are advisory
       - name: Install cargo-audit
         run: cargo install cargo-audit
-      - name: cargo audit
+      - name: cargo audit (high severity)
         working-directory: src-tauri
-        run: cargo audit
-        continue-on-error: true
+        run: cargo audit --deny warnings
+
+  # E2E tests — currently disabled in CI. Requires Tauri binary, virtual display (Xvfb),
+  # and full app build. To enable:
+  #   1. Install Playwright: npx playwright install --with-deps
+  #   2. Start the Tauri app or dev server
+  #   3. Run: npx playwright test
+  # 7 spec files exist in tests/e2e/ but are run manually, not in CI.
+  e2e:
+    name: E2E (disabled)
+    runs-on: ubuntu-latest
+    if: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps
+      - name: Run E2E tests
+        run: npx playwright test

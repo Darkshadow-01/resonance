@@ -210,9 +210,7 @@ impl DownloadManager {
     where
         F: FnOnce(&Connection) -> AppResult<T>,
     {
-        let conn = conn
-            .lock()
-            .map_err(|e| AppError::System(e.to_string()))?;
+        let conn = conn.lock().map_err(|e| AppError::System(e.to_string()))?;
         f(&conn)
     }
 
@@ -261,8 +259,7 @@ impl DownloadManager {
         for track_id in &track_ids {
             let is_down = Self::with_conn(conn, |c| is_track_downloaded(c, track_id))?;
             if !is_down {
-                self.download_track_recorded(auth, track_id, conn)
-                    .await?;
+                self.download_track_recorded(auth, track_id, conn).await?;
                 enqueued.push(track_id.clone());
             }
         }
@@ -270,12 +267,17 @@ impl DownloadManager {
     }
 
     /// Get all downloaded tracks.
-    pub fn get_all_downloaded(conn: &std::sync::Mutex<Connection>) -> AppResult<Vec<DownloadedTrack>> {
+    pub fn get_all_downloaded(
+        conn: &std::sync::Mutex<Connection>,
+    ) -> AppResult<Vec<DownloadedTrack>> {
         Self::with_conn(conn, get_downloaded_tracks)
     }
 
     /// Delete a downloaded file and its DB record.
-    pub fn delete_download_file(conn: &std::sync::Mutex<Connection>, track_id: &str) -> AppResult<()> {
+    pub fn delete_download_file(
+        conn: &std::sync::Mutex<Connection>,
+        track_id: &str,
+    ) -> AppResult<()> {
         Self::with_conn(conn, |c| {
             let file_path: Option<String> = c
                 .query_row(
@@ -433,6 +435,7 @@ pub struct LruTrack {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::db;

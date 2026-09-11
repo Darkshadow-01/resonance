@@ -85,6 +85,15 @@ pub const SCHEMA: &str = "
         value TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS queue_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        track_json TEXT,
+        queue_index INTEGER NOT NULL DEFAULT -1,
+        shuffle INTEGER NOT NULL DEFAULT 0,
+        repeat_mode TEXT NOT NULL DEFAULT 'off',
+        updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_track_downloads_status ON track_downloads(status);
     CREATE INDEX IF NOT EXISTS idx_track_downloads_last_played ON track_downloads(last_played_at);
 ";
@@ -162,6 +171,7 @@ pub fn init_db(app_handle: &tauri::AppHandle) -> AppResult<Connection> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 

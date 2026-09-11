@@ -1,4 +1,5 @@
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub mod sync_mocks {
     use crate::error::AppResult;
     use crate::subsonic_client::*;
@@ -52,16 +53,8 @@ pub mod sync_mocks {
         async fn get_playlists(&self, _auth: &AuthConfig) -> AppResult<Vec<Playlist>> {
             Ok(self.playlists.clone())
         }
-        async fn get_playlist(
-            &self,
-            _auth: &AuthConfig,
-            pid: &str,
-        ) -> AppResult<Vec<AlbumSong>> {
-            Ok(self
-                .playlist_entries
-                .get(pid)
-                .cloned()
-                .unwrap_or_default())
+        async fn get_playlist(&self, _auth: &AuthConfig, pid: &str) -> AppResult<Vec<AlbumSong>> {
+            Ok(self.playlist_entries.get(pid).cloned().unwrap_or_default())
         }
         async fn get_scan_status(&self, _auth: &AuthConfig) -> AppResult<ScanStatus> {
             Ok(ScanStatus {
@@ -80,6 +73,7 @@ pub mod sync_mocks {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub mod star_mocks {
     use crate::error::AppResult;
     use crate::subsonic_client::*;
@@ -99,6 +93,7 @@ pub mod star_mocks {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub mod shared {
     use crate::db;
     use crate::subsonic_client::AuthConfig;
