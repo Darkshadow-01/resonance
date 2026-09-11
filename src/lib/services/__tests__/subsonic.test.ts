@@ -1,5 +1,11 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SubsonicError, buildSubsonicUrl, pingServer } from '../subsonic';
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(),
+}));
+
+import { invoke } from '@tauri-apps/api/core';
 
 describe('SubsonicError', () => {
   it('creates an error with message and code', () => {
@@ -61,56 +67,44 @@ describe('pingServer', () => {
   const salt = 'xyz789';
 
   beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn());
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
+    vi.clearAllMocks();
   });
 
   it('returns true on successful ping', async () => {
-    vi.mocked(fetch).mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        'subsonic-response': {
-          status: 'ok',
-          version: '1.16.1',
-        },
-      }),
-    } as Response);
+    vi.mocked(invoke).mockResolvedValue(undefined);
 
     const result = await pingServer(base, username, token, salt);
     expect(result).toBe(true);
+    expect(invoke).toHaveBeenCalledWith('ping_server', {
+      serverUrl: base,
+      username,
+      token,
+      salt,
+    });
   });
 
-  it('throws SubsonicError on HTTP failure', async () => {
-    vi.mocked(fetch).mockResolvedValue({
-      ok: false,
-      status: 401,
-      statusText: 'Unauthorized',
-    } as Response);
+  it('throws SubsonicError on IPC failure', async () => {
+    vi.mocked(invoke).mockRejectedValue(new Error('Connection failed'));
 
     await expect(pingServer(base, username, token, salt)).rejects.toThrow(SubsonicError);
+    await expect(pingServer(base, username, token, salt)).rejects.toThrow('Connection failed');
   });
 
-  it('throws SubsonicError when response status is "failed"', async () => {
-    vi.mocked(fetch).mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        'subsonic-response': {
-          status: 'failed',
-          version: '1.16.1',
-          error: { code: 40, message: 'Invalid credentials' },
-        },
-      }),
-    } as Response);
+  it('throws SubsonicError on auth failure', async () => {
+    vi.mocked(invoke).mockRejectedValue(new Error('Invalid credentials'));
 
     await expect(pingServer(base, username, token, salt)).rejects.toThrow('Invalid credentials');
   });
 
-  it('throws SubsonicError on network error', async () => {
-    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'));
+  it('passes credentials to Rust command, not to URL', async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
 
-    await expect(pingServer(base, username, token, salt)).rejects.toThrow(SubsonicError);
+    await pingServer(base, username, token, salt);
+    expect(invoke).toHaveBeenCalledWith('ping_server', {
+      serverUrl: base,
+      username,
+      token,
+      salt,
+    });
   });
 });

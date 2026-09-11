@@ -5,12 +5,86 @@
   import { goto } from '$app/navigation';
   import { toast } from '$lib/stores/toast.svelte';
 
+  const MAX_ATTEMPTS = 3;
+  const LOCKOUT_MS = 30_000;
+  const STORAGE_KEY_ATTEMPTS = 'aurora.login_attempts';
+  const STORAGE_KEY_LOCKOUT = 'aurora.login_lockout_until';
+
   let serverUrl = $state('');
   let username = $state('');
   let password = $state('');
   let isLoading = $state(false);
   let errorMessage = $state('');
   let httpStep = $state(0); // 0 = not started, 1 = first attempt, 2 = confirmed
+  let lockoutRemaining = $state(0);
+  let lockoutTimer: ReturnType<typeof setInterval> | null = null;
+
+  function getAttempts(): number {
+    if (typeof sessionStorage === 'undefined') return 0;
+    return parseInt(sessionStorage.getItem(STORAGE_KEY_ATTEMPTS) || '0', 10) || 0;
+  }
+
+  function setAttempts(n: number): void {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.setItem(STORAGE_KEY_ATTEMPTS, String(n));
+  }
+
+  function getLockoutUntil(): number {
+    if (typeof sessionStorage === 'undefined') return 0;
+    return parseInt(sessionStorage.getItem(STORAGE_KEY_LOCKOUT) || '0', 10) || 0;
+  }
+
+  function setLockoutUntil(ts: number): void {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.setItem(STORAGE_KEY_LOCKOUT, String(ts));
+  }
+
+  function clearLockoutState(): void {
+    setAttempts(0);
+    setLockoutUntil(0);
+    lockoutRemaining = 0;
+    if (lockoutTimer) {
+      clearInterval(lockoutTimer);
+      lockoutTimer = null;
+    }
+  }
+
+  function updateLockoutTimer(): void {
+    const until = getLockoutUntil();
+    const now = Date.now();
+    if (until > now) {
+      lockoutRemaining = Math.ceil((until - now) / 1000);
+      if (!lockoutTimer) {
+        lockoutTimer = setInterval(() => {
+          const remaining = getLockoutUntil() - Date.now();
+          if (remaining <= 0) {
+            clearLockoutState();
+          } else {
+            lockoutRemaining = Math.ceil(remaining / 1000);
+          }
+        }, 1000);
+      }
+    } else {
+      clearLockoutState();
+    }
+  }
+
+  // Check lockout on mount
+  updateLockoutTimer();
+
+  function isLockedOut(): boolean {
+    const until = getLockoutUntil();
+    return until > Date.now();
+  }
+
+  function recordFailure(): void {
+    const attempts = getAttempts() + 1;
+    setAttempts(attempts);
+    if (attempts >= MAX_ATTEMPTS) {
+      setLockoutUntil(Date.now() + LOCKOUT_MS);
+      updateLockoutTimer();
+    }
+  }
 
   function validateUrl(url: string): string | null {
     if (!url) return 'Server URL is required.';
@@ -32,6 +106,13 @@
     e.preventDefault();
     if (!serverUrl || !username || !password) {
       errorMessage = 'Please fill in all fields.';
+      return;
+    }
+
+    // Check lockout before proceeding
+    if (isLockedOut()) {
+      updateLockoutTimer();
+      errorMessage = `Too many failed attempts. Try again in ${lockoutRemaining} seconds.`;
       return;
     }
 
@@ -68,10 +149,14 @@
       // Clear password from memory immediately after successful auth
       password = '';
 
+      // Reset rate limiter on successful login
+      clearLockoutState();
+
       await goto('/');
       toast.success('Login successful', 'Welcome back!');
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
+      recordFailure();
       if (msg.includes('401')) {
         toast.error('Invalid credentials', 'Please check your username and password');
       } else if (msg.includes('ECONNREFUSED')) {
@@ -79,7 +164,12 @@
       } else {
         toast.error('Login failed', 'An unexpected error occurred');
       }
-      errorMessage = msg || 'Failed to connect to server.';
+      const remaining = getLockoutUntil() - Date.now();
+      if (remaining > 0) {
+        errorMessage = `Too many failed attempts. Try again in ${Math.ceil(remaining / 1000)} seconds.`;
+      } else {
+        errorMessage = 'Failed to connect to server.';
+      }
       httpStep = 0;
     } finally {
       isLoading = false;
@@ -92,16 +182,16 @@
   }
 </script>
 
-<div class="min-h-screen flex items-center justify-center p-4" style="background: var(--bg); color: var(--text-primary);">
+<div
+  class="min-h-screen flex items-center justify-center p-4"
+  style="background: var(--bg); color: var(--text-primary);"
+>
   <div
     class="max-w-md w-full rounded-xl p-8 shadow-2xl"
     style="background: var(--bg-surface); border: 1px solid var(--border);"
   >
     <div class="text-center mb-8">
-      <h1
-        class="text-3xl font-bold tracking-tight mb-2"
-        style="font-family: var(--font-display);"
-      >
+      <h1 class="text-3xl font-bold tracking-tight mb-2" style="font-family: var(--font-display);">
         Aurora
         <span
           class="ml-2 px-2 py-0.5 text-xs rounded-full"
@@ -215,7 +305,7 @@
 
         <button
           type="submit"
-          disabled={isLoading}
+          disabled={isLoading || isLockedOut()}
           class="w-full font-medium py-2.5 rounded-lg transition-colors mt-6 disabled:opacity-50 disabled:cursor-not-allowed flex justify-center"
           style="background: var(--accent); color: var(--color-white);"
         >

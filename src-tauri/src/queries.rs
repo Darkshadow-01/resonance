@@ -217,9 +217,38 @@ pub fn get_tracks_by_album(
     Ok(rows)
 }
 
+/// Sanitize user input for FTS5 MATCH queries.
+/// Strips FTS5 syntax characters and enforces a maximum length to prevent
+/// query injection, syntax errors, and excessive resource usage.
+fn sanitize_fts_input(input: &str) -> String {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    // Enforce maximum length
+    let max_len = 200;
+    let truncated = if trimmed.len() > max_len {
+        &trimmed[..max_len]
+    } else {
+        trimmed
+    };
+
+    // Strip FTS5 special characters that could manipulate query syntax
+    let sanitized: String = truncated
+        .chars()
+        .filter(|c| !matches!(c, '"' | '*' | '(' | ')' | '-' | '+' | ':' | '^'))
+        .collect();
+
+    // Collapse multiple spaces
+    let collapsed: Vec<&str> = sanitized.split_whitespace().collect();
+    collapsed.join(" ")
+}
+
 #[tauri::command]
 pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<SearchResults> {
-    if query.trim().is_empty() {
+    let sanitized = sanitize_fts_input(&query);
+    if sanitized.is_empty() {
         return Ok(SearchResults {
             artists: vec![],
             albums: vec![],
@@ -227,7 +256,7 @@ pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<Se
         });
     }
 
-    let fts_query = format!("\"{}\"*", query.trim());
+    let fts_query = format!("\"{}\"*", sanitized);
     let conn = db_state
         .conn
         .lock()
@@ -354,6 +383,7 @@ pub fn get_playlist_tracks(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::db;

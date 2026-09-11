@@ -23,9 +23,9 @@ beforeEach(() => {
 });
 
 describe('generateSalt', () => {
-  it('returns a 6-character string', () => {
+  it('returns a 16-character string', () => {
     const salt = generateSalt();
-    expect(salt).toHaveLength(6);
+    expect(salt).toHaveLength(16);
   });
 
   it('only contains alphanumeric characters', () => {

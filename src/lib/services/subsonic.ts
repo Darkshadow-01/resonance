@@ -1,4 +1,4 @@
-import { SubsonicResponseEnvelopeSchema } from '../types/domain';
+import { invoke } from '@tauri-apps/api/core';
 
 export class SubsonicError extends Error {
   code?: number;
@@ -40,6 +40,7 @@ export function buildSubsonicUrl(
 
 /**
  * Ping the server to verify connectivity and credentials.
+ * Delegates to Rust IPC — the webview never handles the full auth URL.
  */
 export async function pingServer(
   serverUrl: string,
@@ -47,31 +48,11 @@ export async function pingServer(
   token: string,
   salt: string,
 ): Promise<boolean> {
-  const url = buildSubsonicUrl(serverUrl, 'ping', username, token, salt);
-
   try {
-    const response = await fetch(url.toString());
-    if (!response.ok) {
-      throw new SubsonicError(`HTTP Error: ${response.status} ${response.statusText}`);
-    }
-
-    const data = await response.json();
-
-    // Parse using Zod
-    const parsed = SubsonicResponseEnvelopeSchema.parse(data);
-    const result = parsed['subsonic-response'];
-
-    if (result.status === 'failed') {
-      throw new SubsonicError(result.error?.message || 'Authentication failed', result.error?.code);
-    }
-
+    await invoke('ping_server', { serverUrl, username, token, salt });
     return true;
   } catch (error: unknown) {
-    if (error instanceof SubsonicError) {
-      throw error;
-    }
-    // ZodError or network error
     const msg = error instanceof Error ? error.message : String(error);
-    throw new SubsonicError(`Failed to ping server: ${msg}`);
+    throw new SubsonicError(msg);
   }
 }

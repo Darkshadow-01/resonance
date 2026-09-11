@@ -6,6 +6,17 @@ use rusqlite::Connection;
 use std::sync::Mutex;
 use tauri::State;
 
+/// Maps entity type to the allowed table name, or None if invalid.
+/// Prevents SQL injection by rejecting unknown types before any `format!()`.
+fn star_table_name(entity_type: &str) -> Option<&'static str> {
+    match entity_type {
+        "track" => Some("tracks"),
+        "album" => Some("albums"),
+        "artist" => Some("artists"),
+        _ => None,
+    }
+}
+
 pub async fn star_entity(
     id: String,
     entity_type: String,
@@ -14,18 +25,16 @@ pub async fn star_entity(
     client: &impl StarApiClient,
     conn: &Mutex<Connection>,
 ) -> AppResult<()> {
+    let table = match star_table_name(&entity_type) {
+        Some(t) => t,
+        None => return Ok(()),
+    };
+
     if star {
         client.star(auth, &id).await?;
     } else {
         client.unstar(auth, &id).await?;
     }
-
-    let table = match entity_type.as_str() {
-        "track" => "tracks",
-        "album" => "albums",
-        "artist" => "artists",
-        _ => return Ok(()),
-    };
 
     let conn = conn
         .lock()
@@ -59,11 +68,12 @@ pub async fn star_entity_cmd(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::db;
-    use crate::test_helpers::star_mocks::StarMockApi;
     use crate::test_helpers::shared::test_auth;
+    use crate::test_helpers::star_mocks::StarMockApi;
 
     fn test_db() -> Mutex<Connection> {
         Mutex::new(db::in_memory_db())
@@ -74,7 +84,10 @@ mod tests {
         let conn = test_db();
         conn.lock()
             .unwrap()
-            .execute("INSERT INTO tracks (id, title, duration) VALUES ('tr-1', 'Song', 180)", [])
+            .execute(
+                "INSERT INTO tracks (id, title, duration) VALUES ('tr-1', 'Song', 180)",
+                [],
+            )
             .unwrap();
         let auth = test_auth();
         let client = StarMockApi;
@@ -121,7 +134,10 @@ mod tests {
         let conn = test_db();
         conn.lock()
             .unwrap()
-            .execute("INSERT INTO artists (id, name) VALUES ('ar-1', 'Artist')", [])
+            .execute(
+                "INSERT INTO artists (id, name) VALUES ('ar-1', 'Artist')",
+                [],
+            )
             .unwrap();
         conn.lock()
             .unwrap()
@@ -175,5 +191,20 @@ mod tests {
         star_entity("x-1".into(), "playlist".into(), true, &auth, &client, &conn)
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn star_table_name_valid_types() {
+        assert_eq!(star_table_name("track"), Some("tracks"));
+        assert_eq!(star_table_name("album"), Some("albums"));
+        assert_eq!(star_table_name("artist"), Some("artists"));
+    }
+
+    #[test]
+    fn star_table_name_unknown_returns_none() {
+        assert_eq!(star_table_name("playlist"), None);
+        assert_eq!(star_table_name(""), None);
+        assert_eq!(star_table_name("tracks"), None);
+        assert_eq!(star_table_name("DROP TABLE songs"), None);
     }
 }

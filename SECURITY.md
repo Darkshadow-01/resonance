@@ -2,68 +2,75 @@
 
 ## Beta Notice
 
-Aurora is currently in beta. While we've implemented security best practices, please be aware:
+Aurora is in beta. Features may change. Report security issues responsibly — do not open public GitHub issues.
 
-- Features may change between versions
-- Some rough edges may exist
-- Please report security issues responsibly
+## Authentication
 
-## Reporting a Vulnerability
+Aurora uses the standard Subsonic token auth protocol: `token = MD5(password + salt)`. The salt is 16 characters of cryptographic randomness. MD5 is weak but mandated by the Subsonic API; the client cannot upgrade without protocol changes.
 
-If you discover a security vulnerability in Aurora, please report it responsibly:
+The raw password is **never** stored. Only the MD5 token, salt, username, and server URL persist, stored in the OS keychain via `tauri-plugin-secure-storage` (Linux: Secret Service, macOS: Keychain, Windows: Credential Manager).
 
-1. **Do not** open a public GitHub issue for security vulnerabilities.
-2. Email [security@example.com] (replace with maintainer email) or open a private security advisory on GitHub.
-3. Include: description of the vulnerability, steps to reproduce, and potential impact.
-4. You should receive a response within 72 hours.
-
-## What Data Aurora Stores
-
-### Credentials (OS Keychain)
-
-- Server URL, username, MD5 token, and salt are stored in the OS keychain via `tauri-plugin-secure-storage`:
-  - **Linux:** Secret Service (GNOME Keyring / KDE Wallet)
-  - **macOS:** Keychain
-  - **Windows:** Credential Manager
-- The raw password is **never** stored. Only the MD5 token and salt persist after login.
-
-### Library Metadata (Local SQLite)
-
-- Artist names, album titles, track info, playlist names, starred/favorite status.
-- Sync timestamps for delta sync.
-- Download status and file paths.
-- **No credentials or tokens** are stored in SQLite.
-
-### Downloaded Audio Files
-
-- Stored in the OS cache directory (`~/.cache/resonance/downloads/` on Linux).
-- Standard filesystem permissions apply.
-
-## Network Communications
+## Network Security
 
 - All Subsonic API calls go to the user-configured server URL only.
-- No telemetry, analytics, or crash reporting is sent anywhere.
-- No third-party services are contacted (unless the user explicitly enables ListenBrainz scrobbling in a future version).
+- No telemetry, analytics, or crash reporting.
+- Login rate limiting: 3 failed attempts → 30s lockout (client-side, `sessionStorage`-based, resets when app window is closed).
+- "Require HTTPS" setting (default: off) rejects HTTP URLs at login when enabled.
+- Auth-related server probing (`pingServer`) goes through Rust IPC — the webview never constructs or handles auth-bearing URLs for server connectivity checks.
+- Media streams and cover art are loaded directly by the webview via `<audio>` and `<img>` elements — these do not go through Rust IPC, as they require no credential handling beyond the Subsonic query params.
 
-## Subsonic Authentication
+## Content Security Policy
 
-Aurora uses the standard Subsonic token authentication protocol:
+```
+default-src 'self';
+connect-src 'self' https:;
+media-src https: blob:;
+img-src 'self' https: data:;
+style-src 'self' 'unsafe-inline';
+script-src 'self';
+frame-ancestors 'none';
+object-src 'none'
+```
 
-- `token = MD5(password + salt)`
-- The token and salt are sent as `t` and `s` query parameters on every API request.
-- **MD5 is cryptographically weak**, but this is mandated by the Subsonic API protocol. The client cannot upgrade this without protocol changes from the server side.
-- The salt prevents rainbow-table attacks on the raw MD5 hash.
-- HTTPS is strongly recommended to protect tokens in transit.
+- `connect-src 'self' https:` — the webview can make HTTPS requests (required for media streams via `<audio>` elements). Auth-related probing is routed through Rust IPC for credential isolation.
+- `media-src https:` — audio streams loaded via `<audio>` elements require this.
+- `unsafe-inline` for styles — required by Tauri/SvelteKit; cannot use nonces in this setup.
+
+## Data Storage
+
+- **Library metadata:** Local SQLite (artist/album/track/playlist data, sync state). No credentials.
+- **Downloads:** OS cache directory (`~/.cache/resonance/downloads/`). Filesystem permissions apply.
+
+## Known Limitations
+
+- Rate limiter is client-side only — stored in `sessionStorage`, resets when the app window is closed. A determined attacker with local access could bypass it by clearing storage.
+- `unsafe-inline` in CSP for styles is a known Tauri tradeoff.
+- MD5 token auth is protocol-mandated; cannot be replaced client-side.
+- No certificate pinning — relies on system CA store (appropriate for self-hosted servers).
+- Media streams and cover art are fetched directly by the webview, not through Rust IPC.
 
 ## Build Security
 
-- Devtools are disabled in production builds.
-- CSP (Content Security Policy) restricts network access to `https:` endpoints only.
-- Minimal Tauri capabilities: only `core:default`, `opener:default`, and `secure-storage:default`.
-- No broad filesystem, shell, or HTTP permissions are granted to the webview.
+- Devtools disabled in production.
+- Minimal Tauri capabilities: `core:default`, `opener:default`, `secure-storage:default`, `native-audio:default`.
+- Rust: `unsafe_code = "forbid"`, clippy warnings enforced.
+- TypeScript: strict mode with `noUncheckedIndexedAccess`, `noFallthroughCasesInSwitch`.
+- Dependencies pinned via `Cargo.lock` and `package-lock.json`. Audit with `cargo audit` and `npm audit`.
 
-## Dependency Management
+## Supported versions
 
-- Rust dependencies are pinned in `Cargo.lock`.
-- npm dependencies use semver ranges with `package-lock.json` pinning.
-- Run `cargo audit` and `npm audit` regularly to check for known vulnerabilities.
+During the beta period, only the latest published beta receives active security fixes. Users should update to the latest beta before reporting or investigating a security issue.
+
+## Reporting a vulnerability
+
+Please report suspected security vulnerabilities privately rather than opening a public issue. Use the repository's configured private vulnerability-reporting mechanism or the security contact listed by the maintainers.
+
+Include:
+
+- Aurora version and platform.
+- A concise description of the issue.
+- Reproduction steps or a minimal proof of concept.
+- Relevant logs or screenshots with passwords, tokens, server URLs containing credentials, and other secrets removed.
+- The potential security impact.
+
+We aim to acknowledge reports within 7 calendar days. Response and remediation timelines may vary depending on severity, reproducibility, and maintainer availability.

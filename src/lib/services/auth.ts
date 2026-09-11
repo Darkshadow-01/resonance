@@ -3,13 +3,13 @@ import { secureStorage } from 'tauri-plugin-secure-storage-api';
 import SparkMD5 from 'spark-md5';
 
 /**
- * Generates a random 6-character salt for Subsonic token auth.
+ * Generates a random 16-character salt for Subsonic token auth.
  * Uses the Web Crypto API (crypto.getRandomValues) for cryptographic randomness,
  * not Math.random() which is predictable.
  */
 export function generateSalt(): string {
   const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  const array = new Uint8Array(6);
+  const array = new Uint8Array(16);
   crypto.getRandomValues(array);
   return Array.from(array, (byte) => chars[byte % chars.length]).join('');
 }

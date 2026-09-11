@@ -4,6 +4,10 @@ use reqwest::Client;
 use serde::Deserialize;
 use std::time::Duration;
 
+// Maximum response body size for metadata endpoints (20 MB).
+// Prevents a malicious or misconfigured server from exhausting memory.
+const MAX_METADATA_BYTES: usize = 20 * 1024 * 1024;
+
 #[derive(Clone, Debug)]
 pub struct AuthConfig {
     pub server_url: String,
@@ -63,7 +67,7 @@ pub trait StarApiClient {
 }
 
 pub struct SubsonicClient {
-    http: Client,
+    pub(crate) http: Client,
 }
 
 #[allow(clippy::new_without_default)]
@@ -78,13 +82,34 @@ impl SubsonicClient {
                 .expect("Failed to create HTTP client"),
         }
     }
+
+    /// Fetch a URL and deserialize JSON, enforcing a response-size limit.
+    async fn fetch_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> AppResult<T> {
+        let res = self.http.get(url).send().await?;
+        if let Some(len) = res.content_length() {
+            if len > MAX_METADATA_BYTES as u64 {
+                return Err(AppError::Network(format!(
+                    "Response too large ({} MB limit)",
+                    MAX_METADATA_BYTES / (1024 * 1024)
+                )));
+            }
+        }
+        let bytes = res.bytes().await?;
+        if bytes.len() > MAX_METADATA_BYTES {
+            return Err(AppError::Network(format!(
+                "Response too large ({} MB limit)",
+                MAX_METADATA_BYTES / (1024 * 1024)
+            )));
+        }
+        serde_json::from_slice(&bytes).map_err(|e| AppError::Network(e.to_string()))
+    }
 }
 
 #[async_trait]
 impl SyncApiClient for SubsonicClient {
     async fn get_artists(&self, auth: &AuthConfig) -> AppResult<Vec<Artist>> {
         let url = build_url(auth, "getArtists");
-        let res: SubsonicResponse<ArtistsData> = self.http.get(&url).send().await?.json().await?;
+        let res: SubsonicResponse<ArtistsData> = self.fetch_json(&url).await?;
         if res.subsonic_response.status == "failed" {
             let msg = res
                 .subsonic_response
@@ -112,7 +137,7 @@ impl SyncApiClient for SubsonicClient {
     ) -> AppResult<Vec<Album>> {
         let base_url = build_url(auth, "getAlbumList2");
         let url = format!("{}&type=newest&size={}&offset={}", base_url, size, offset);
-        let res: SubsonicResponse<AlbumListData> = self.http.get(&url).send().await?.json().await?;
+        let res: SubsonicResponse<AlbumListData> = self.fetch_json(&url).await?;
         if let Some(data) = res.subsonic_response.data {
             Ok(data.album_list2.album)
         } else {
@@ -123,8 +148,7 @@ impl SyncApiClient for SubsonicClient {
     async fn get_album(&self, auth: &AuthConfig, album_id: &str) -> AppResult<AlbumDetail> {
         let base_url = build_url(auth, "getAlbum");
         let url = format!("{}&id={}", base_url, album_id);
-        let res: SubsonicResponse<AlbumDetailData> =
-            self.http.get(&url).send().await?.json().await?;
+        let res: SubsonicResponse<AlbumDetailData> = self.fetch_json(&url).await?;
         if res.subsonic_response.status == "failed" {
             let msg = res
                 .subsonic_response
@@ -142,7 +166,7 @@ impl SyncApiClient for SubsonicClient {
 
     async fn get_playlists(&self, auth: &AuthConfig) -> AppResult<Vec<Playlist>> {
         let url = build_url(auth, "getPlaylists");
-        let res: SubsonicResponse<PlaylistsData> = self.http.get(&url).send().await?.json().await?;
+        let res: SubsonicResponse<PlaylistsData> = self.fetch_json(&url).await?;
         if res.subsonic_response.status == "failed" {
             let msg = res
                 .subsonic_response
@@ -165,8 +189,7 @@ impl SyncApiClient for SubsonicClient {
     ) -> AppResult<Vec<AlbumSong>> {
         let base_url = build_url(auth, "getPlaylist");
         let url = format!("{}&id={}", base_url, playlist_id);
-        let res: SubsonicResponse<PlaylistDetailData> =
-            self.http.get(&url).send().await?.json().await?;
+        let res: SubsonicResponse<PlaylistDetailData> = self.fetch_json(&url).await?;
         if res.subsonic_response.status == "failed" {
             let msg = res
                 .subsonic_response
@@ -184,8 +207,7 @@ impl SyncApiClient for SubsonicClient {
 
     async fn get_scan_status(&self, auth: &AuthConfig) -> AppResult<ScanStatus> {
         let url = build_url(auth, "getScanStatus");
-        let res: SubsonicResponse<ScanStatusData> =
-            self.http.get(&url).send().await?.json().await?;
+        let res: SubsonicResponse<ScanStatusData> = self.fetch_json(&url).await?;
         if res.subsonic_response.status == "failed" {
             let msg = res
                 .subsonic_response
@@ -211,7 +233,7 @@ impl SyncApiClient for SubsonicClient {
             Some(ts) => format!("{}&ifModifiedSince={}", base_url, ts),
             None => base_url,
         };
-        let res: SubsonicResponse<IndexesData> = self.http.get(&url).send().await?.json().await?;
+        let res: SubsonicResponse<IndexesData> = self.fetch_json(&url).await?;
         if res.subsonic_response.status == "failed" {
             let msg = res
                 .subsonic_response
@@ -232,14 +254,14 @@ impl SyncApiClient for SubsonicClient {
 impl StarApiClient for SubsonicClient {
     async fn star(&self, auth: &AuthConfig, id: &str) -> AppResult<()> {
         let url = format!("{}&id={}", build_url(auth, "star"), id);
-        let res: serde_json::Value = self.http.get(&url).send().await?.json().await?;
+        let res: serde_json::Value = self.fetch_json(&url).await?;
         check_status(&res, "star")?;
         Ok(())
     }
 
     async fn unstar(&self, auth: &AuthConfig, id: &str) -> AppResult<()> {
         let url = format!("{}&id={}", build_url(auth, "unstar"), id);
-        let res: serde_json::Value = self.http.get(&url).send().await?.json().await?;
+        let res: serde_json::Value = self.fetch_json(&url).await?;
         check_status(&res, "unstar")?;
         Ok(())
     }
@@ -466,6 +488,7 @@ pub struct IndexChild {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -621,5 +644,10 @@ mod tests {
         a.server_url = "http://localhost:4533/".into();
         let url = build_url(&a, "ping");
         assert!(!url.contains("//rest"));
+    }
+
+    #[test]
+    fn max_metadata_bytes_is_20_mb() {
+        assert_eq!(MAX_METADATA_BYTES, 20 * 1024 * 1024);
     }
 }

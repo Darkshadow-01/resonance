@@ -11,15 +11,17 @@ pub mod sync_engine;
 pub mod test_helpers;
 
 use commands::download as download_cmds;
+use commands::queue as queue_cmds;
 use commands::sync::{self as sync_cmds, AuthState};
 use db::{init_db, DbState};
 use download_manager::DownloadManager;
-use subsonic_client::SubsonicClient;
 use std::sync::Mutex;
+use subsonic_client::SubsonicClient;
 use tauri::Manager;
 
-// Suppress unwrap/expect/panic warnings in test code — idiomatic in tests.
-#[cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+// Suppress unwrap/panic warnings in test code — idiomatic in tests.
+// Allow expect() in run() for startup-critical initialization (DB, dirs, Tauri bootstrap).
+#[cfg_attr(test, allow(clippy::unwrap_used, clippy::panic))]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(clippy::expect_used)]
 pub fn run() {
@@ -46,8 +48,7 @@ pub fn run() {
             dm.ensure_downloads_dir()
                 .expect("Failed to create downloads directory");
             let dm_clone = dm.clone();
-            let rt = tokio::runtime::Handle::current();
-            rt.spawn(async move {
+            tauri::async_runtime::spawn(async move {
                 let _ = dm_clone.cleanup_orphaned_files().await;
             });
             app.manage(dm);
@@ -56,6 +57,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_secure_storage::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_native_audio::init())
         .invoke_handler(tauri::generate_handler![
             sync_cmds::start_sync,
             star::star_entity_cmd,
@@ -79,6 +81,11 @@ pub fn run() {
             download_cmds::download_album_tracks,
             sync_cmds::run_delta_sync,
             sync_cmds::update_auth,
+            sync_cmds::ping_server,
+            queue_cmds::save_queue_state,
+            queue_cmds::load_queue_state,
+            queue_cmds::prune_stale_queue_state,
+            queue_cmds::load_queue_track_json,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
