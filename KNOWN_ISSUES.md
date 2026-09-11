@@ -29,6 +29,7 @@ Welcome to the Aurora beta! This is a pre-release version of Aurora, a premium N
 ## Feedback
 
 We welcome your feedback! Please use GitHub Issues or Discussions to share:
+
 - Bug reports
 - Feature requests
 - General feedback

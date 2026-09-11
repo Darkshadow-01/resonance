@@ -83,6 +83,32 @@ cd src-tauri && cargo clippy -- -D warnings
 
 See `CONTEXT.md` for domain terminology and `docs/` for specs and ADRs.
 
+## Mobile Builds (iOS / Android)
+
+Mobile builds are experimental. CI builds for iOS and Android run in `.github/workflows/mobile.yml` and are allowed to fail.
+
+### Prerequisites
+
+- **iOS:** macOS with Xcode 15+, `rustup target add aarch64-apple-ios`
+- **Android:** Android SDK (API 34+), NDK, JDK 17, `rustup target add aarch64-linux-android`
+
+### Building locally
+
+```bash
+# iOS (macOS only)
+npm run tauri ios build
+
+# Android
+npm run tauri android build
+```
+
+### Known limitations
+
+- iOS blocks cleartext HTTP by default. Use HTTPS or configure `NSAppTransportSecurity`.
+- Android 9+ blocks cleartext HTTP. Tauri allows it in debug builds only.
+- Background audio is handled by `tauri-plugin-native-audio` (iOS: AVPlayer, Android: ExoPlayer). Lock screen controls and media session integration are intentionally excluded.
+- Mobile CI builds use `continue-on-error: true` until the toolchain stabilizes.
+
 ## Pull Requests
 
 1. Create a feature branch from `main`.
