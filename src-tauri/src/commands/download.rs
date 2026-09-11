@@ -12,8 +12,7 @@ pub async fn download_track(
     track_id: String,
 ) -> AppResult<()> {
     let auth = auth_state.get()?;
-    dm.download_track_recorded(&auth, &track_id, &db.conn)
-        .await
+    dm.download_track_recorded(&auth, &track_id, &db.conn).await
 }
 
 #[tauri::command]
@@ -41,20 +40,17 @@ pub fn get_storage_usage(
 }
 
 #[tauri::command]
-pub fn evict_cache(
-    dm: State<'_, DownloadManager>,
-    db: State<'_, DbState>,
-) -> AppResult<()> {
-    let conn = db.conn.lock().map_err(|e| crate::error::AppError::System(e.to_string()))?;
+pub fn evict_cache(dm: State<'_, DownloadManager>, db: State<'_, DbState>) -> AppResult<()> {
+    let conn = db
+        .conn
+        .lock()
+        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
     let rt = tokio::runtime::Handle::current();
     rt.block_on(dm.evict_if_needed(&conn))
 }
 
 #[tauri::command]
-pub async fn set_max_cache_size(
-    dm: State<'_, DownloadManager>,
-    max_size: i64,
-) -> AppResult<()> {
+pub async fn set_max_cache_size(dm: State<'_, DownloadManager>, max_size: i64) -> AppResult<()> {
     dm.set_max_cache_size(max_size).await;
     Ok(())
 }
@@ -72,6 +68,5 @@ pub async fn download_album_tracks(
     album_id: String,
 ) -> AppResult<Vec<String>> {
     let auth = auth_state.get()?;
-    dm.download_album_recorded(&auth, &album_id, &db.conn)
-        .await
+    dm.download_album_recorded(&auth, &album_id, &db.conn).await
 }
