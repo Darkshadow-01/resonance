@@ -147,7 +147,7 @@ await runSyncWithDeps({ auth, toast, syncProgress }, { onSuccess: () => {} });
 
 ## Mobile Builds (iOS / Android)
 
-Mobile builds are experimental. CI builds for iOS and Android run in `.github/workflows/mobile.yml` and are allowed to fail.
+Mobile builds are experimental. Mobile CI is not currently configured in this repository. Contributions affecting mobile targets should include the relevant local verification steps.
 
 ### Prerequisites
 
@@ -169,11 +169,11 @@ npm run tauri android build
 - iOS blocks cleartext HTTP by default. Use HTTPS or configure `NSAppTransportSecurity`.
 - Android 9+ blocks cleartext HTTP. Tauri allows it in debug builds only.
 - Background audio is handled by `tauri-plugin-native-audio` (iOS: AVPlayer, Android: ExoPlayer). Lock screen controls and media session integration are intentionally excluded.
-- Mobile CI builds use `continue-on-error: true` until the toolchain stabilizes.
+- Mobile CI is not currently configured. Local builds use `continue-on-error: true` behavior until the toolchain stabilizes.
 
 ## Pull Requests
 
 1. Create a feature branch from `main`.
 2. Make your changes with tests.
-3. Ensure all checks pass: `npm run lint && npm run check && npm run test && cd src-tauri && cargo test && cargo clippy -- -D warnings`.
+3. Ensure all checks pass locally: `npm run lint && npm run check && npm run test && npm run format:check && cd src-tauri && cargo fmt -- --check && cargo clippy -- -D warnings && cargo test`. CI will run these checks automatically on pull requests.
 4. Open a PR with a clear description of the change.

@@ -13,12 +13,14 @@ npm run lint
 npm run test
 npm run build
 npm run format:check
+npm audit --audit-level=high
 
 cd src-tauri
 cargo fmt -- --check
 cargo check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all
+cargo audit
 ```
 
 Also confirm:
@@ -64,4 +66,4 @@ Then on GitHub:
 - Monitor issue reports and security reports.
 - Announce known limitations.
 - Record any hotfixes under `[Unreleased]` in `CHANGELOG.md`.
-- Prioritize enabling E2E CI and Rust-side rate limiting after beta feedback.
+- Prioritize Tauri E2E CI and release signing after beta feedback.

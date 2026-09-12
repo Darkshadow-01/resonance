@@ -1,14 +1,17 @@
 name: CI
 
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   frontend:
-    name: Frontend (lint + typecheck + test + build)
+    name: Frontend
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,80 +23,75 @@ jobs:
 
       - run: npm ci
 
-      # ESLint — catches code quality issues, unused imports, unsafe patterns
-      - run: npm run lint
+      - name: Type check
+        run: npm run check
 
-      # Prettier — enforces consistent formatting
-      - run: npm run format:check
+      - name: Lint
+        run: npm run lint
 
-      # svelte-check — full TypeScript type checking for Svelte components
-      - run: npm run check
+      - name: Format check
+        run: npm run format:check
 
-      # Vitest — unit tests for services, stores, types
-      - run: npm run test
+      - name: Unit tests
+        run: npm run test
 
-      # Vite build — ensures the frontend compiles cleanly
-      - run: npm run build
+      - name: Build
+        run: npm run build
 
-      # Dependency audit — fail CI on high-severity vulnerabilities; low/medium are advisory
-      - name: npm audit (high severity)
+      - name: Dependency audit
         run: npm audit --audit-level=high
 
-  backend:
-    name: Backend (test + clippy + audit)
+  rust:
+    name: Rust
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
-      # Run all Rust unit tests
-      - name: cargo test
+      - name: Formatting
+        run: cargo fmt -- --check
         working-directory: src-tauri
-        run: cargo test
 
-      # Clippy — lint for common Rust mistakes and anti-patterns
-      # -D warnings turns all clippy warnings into errors
-      - name: cargo clippy
+      - name: Check
+        run: cargo check
         working-directory: src-tauri
-        run: cargo clippy -- -D warnings
 
-      # Check formatting (non-blocking for now, use --check after initial format pass)
-      - name: cargo fmt check
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
         working-directory: src-tauri
-        run: cargo fmt -- --check || echo "Run 'cargo fmt' in src-tauri to fix formatting"
 
-      # Dependency audit — fail CI on high-severity vulnerabilities; low/medium are advisory
-      - name: Install cargo-audit
-        run: cargo install cargo-audit
-      - name: cargo audit (high severity)
+      - name: Tests
+        run: cargo test --all
         working-directory: src-tauri
-        run: cargo audit --deny warnings
 
-  # E2E tests — currently disabled in CI. Requires Tauri binary, virtual display (Xvfb),
-  # and full app build. To enable:
-  #   1. Install Playwright: npx playwright install --with-deps
-  #   2. Start the Tauri app or dev server
-  #   3. Run: npx playwright test
-  # 7 spec files exist in tests/e2e/ but are run manually, not in CI.
-  e2e:
-    name: E2E (disabled)
+  security-audit:
+    name: Security Audit
     runs-on: ubuntu-latest
-    if: false
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
       - run: npm ci
-      - name: Install Playwright browsers
-        run: npx playwright install --with-deps
-      - name: Run E2E tests
-        run: npx playwright test
+
+      - name: npm audit
+        run: npm audit --audit-level=high
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Cargo audit
+        run: cargo audit
+        working-directory: src-tauri

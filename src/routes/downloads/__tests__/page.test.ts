@@ -81,7 +81,7 @@ describe('Downloads page', () => {
   it('shows empty state when no downloaded tracks', () => {
     render(DownloadsPage);
     expect(screen.getByText('No downloads yet')).toBeInTheDocument();
-    expect(screen.getByText('Download albums or playlists to listen offline')).toBeInTheDocument();
+    expect(screen.getByText('Download albums or playlists to listen offline.')).toBeInTheDocument();
   });
 
   it('shows downloaded tracks with title and artist', () => {

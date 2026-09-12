@@ -14,8 +14,11 @@ The raw password is **never** stored. Only the MD5 token, salt, username, and se
 
 - All Subsonic API calls go to the user-configured server URL only.
 - No telemetry, analytics, or crash reporting.
-- Login rate limiting: 3 failed attempts → 30s lockout (client-side, `sessionStorage`-based, resets when app window is closed).
-- "Require HTTPS" setting (default: off) rejects HTTP URLs at login when enabled.
+- Login rate limiting operates at two layers:
+  - **Rust-side (authoritative):** In-memory rate limiter on the `ping_server` IPC command. 3 failed attempts trigger a 30-second lockout. Resets when the application restarts.
+  - **Client-side (UI convenience):** `sessionStorage`-based counter in the login page. 3 failed attempts show a lockout message. Resets when the app window is closed.
+    Neither layer replaces server-side rate limiting on the Navidrome server.
+- Aurora shows a warning when connecting over HTTP but does not currently provide a persistent "Require HTTPS" setting. HTTPS enforcement is planned work. Users should prefer HTTPS whenever their server supports it.
 - Auth-related server probing (`pingServer`) goes through Rust IPC — the webview never constructs or handles auth-bearing URLs for server connectivity checks. Subsonic server error messages are sanitized; the frontend always receives a generic "Authentication failed" message.
 - Media streams and cover art are loaded directly by the webview via `<audio>` and `<img>` elements — these do not go through Rust IPC, as they require no credential handling beyond the Subsonic query params.
 
@@ -43,7 +46,7 @@ object-src 'none'
 
 ## Known Limitations
 
-- Rate limiter is client-side only — stored in `sessionStorage`, resets when the app window is closed. A determined attacker with local access could bypass it by clearing storage.
+- Rate limiters have limited scope: the Rust-side limiter resets on application restart, and the client-side limiter resets when the app window is closed. Neither replaces server-side rate limiting on the Navidrome server.
 - `unsafe-inline` in CSP for styles is a known Tauri tradeoff.
 - MD5 token auth is protocol-mandated; cannot be replaced client-side.
 - No certificate pinning — relies on system CA store (appropriate for self-hosted servers).
@@ -55,7 +58,7 @@ object-src 'none'
 - Minimal Tauri capabilities: `core:default`, `opener:default`, `secure-storage:default`, `native-audio:default`.
 - Rust: `unsafe_code = "forbid"`, clippy warnings enforced.
 - TypeScript: strict mode with `noUncheckedIndexedAccess`, `noFallthroughCasesInSwitch`.
-- Dependencies pinned via `Cargo.lock` and `package-lock.json`. Audit with `cargo audit` and `npm audit`.
+- Dependencies pinned via `Cargo.lock` and `package-lock.json`. CI runs `npm audit --audit-level=high` and `cargo audit` on every pull request and push to main.
 
 ## Supported versions
 

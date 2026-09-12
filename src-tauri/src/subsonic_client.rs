@@ -650,4 +650,46 @@ mod tests {
     fn max_metadata_bytes_is_20_mb() {
         assert_eq!(MAX_METADATA_BYTES, 20 * 1024 * 1024);
     }
+
+    #[test]
+    fn deserialize_valid_json_succeeds() {
+        let json = r#"{"subsonic-response": {"status": "ok"}}"#;
+        let res: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(res.pointer("/subsonic-response/status").unwrap(), "ok");
+    }
+
+    #[test]
+    fn deserialize_malformed_json_fails() {
+        let result = serde_json::from_str::<serde_json::Value>("not valid json {{{");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn error_from_reqwest_strips_url() {
+        // Verify that reqwest errors don't leak URLs with credentials
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(1))
+            .build()
+            .unwrap();
+        // The error conversion should produce a generic message, not the URL
+        // We test the AppError::From<reqwest::Error> implementation
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let result = runtime.block_on(async {
+            client
+                .get("http://localhost:99999/nonexistent")
+                .send()
+                .await
+        });
+        assert!(result.is_err());
+        let app_err: AppError = result.unwrap_err().into();
+        let msg = app_err.to_string();
+        // Should not contain the full URL with potential credentials
+        assert!(!msg.contains("localhost:99999"));
+        // Should contain a generic error category
+        assert!(
+            msg.contains("Network error")
+                || msg.contains("Connection failed")
+                || msg.contains("timed out")
+        );
+    }
 }

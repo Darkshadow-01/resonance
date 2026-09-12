@@ -42,6 +42,7 @@ pub fn run() {
                 conn: Mutex::new(conn),
             });
             app.manage(AuthState::new());
+            app.manage(crate::commands::rate_limit::RateLimitState::new());
             app.manage(SubsonicClient::new());
 
             let dm = DownloadManager::new(app.handle().clone());

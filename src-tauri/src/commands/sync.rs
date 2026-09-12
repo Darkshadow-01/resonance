@@ -1,3 +1,4 @@
+use crate::commands::rate_limit::RateLimitState;
 use crate::db::DbState;
 use crate::error::AppResult;
 use crate::subsonic_client::{build_url, AuthConfig, SubsonicClient};
@@ -89,12 +90,15 @@ pub async fn start_sync(
 /// never handles raw credential-bearing URLs.
 #[tauri::command]
 pub async fn ping_server(
+    rate_limit: State<'_, RateLimitState>,
     client: State<'_, SubsonicClient>,
     server_url: String,
     username: String,
     token: String,
     salt: String,
 ) -> AppResult<()> {
+    rate_limit.check()?;
+
     let auth = AuthConfig {
         server_url,
         username,
@@ -136,10 +140,12 @@ pub async fn ping_server(
             .and_then(|v| v.as_str())
             .unwrap_or("unknown");
         tracing::debug!(target: "auth", server_msg = %server_msg, "ping failed");
+        rate_limit.record_failure();
         return Err(crate::error::AppError::Authentication(
             "Authentication failed".into(),
         ));
     }
 
+    rate_limit.record_success();
     Ok(())
 }

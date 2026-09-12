@@ -37,6 +37,14 @@ describe('generateSalt', () => {
     const salts = new Set(Array.from({ length: 50 }, () => generateSalt()));
     expect(salts.size).toBeGreaterThan(1);
   });
+
+  it('always produces valid output across many calls (exercises rejection sampling)', () => {
+    for (let i = 0; i < 200; i++) {
+      const salt = generateSalt();
+      expect(salt).toHaveLength(16);
+      expect(salt).toMatch(/^[a-zA-Z0-9]+$/);
+    }
+  });
 });
 
 describe('generateToken', () => {

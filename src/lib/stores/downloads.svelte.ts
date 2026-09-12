@@ -34,9 +34,17 @@ export class DownloadStore {
     if (this.unlisten) return;
     await this.refreshDownloadedTracks();
     await this.refreshStorageUsage();
-    this.unlisten = await this.deps.onDownloadProgress((progress) => {
-      this.updateProgress(progress);
-    });
+    try {
+      const unlisten = await Promise.race([
+        this.deps.onDownloadProgress((progress) => {
+          this.updateProgress(progress);
+        }),
+        new Promise<() => void>((resolve) => setTimeout(() => resolve(() => {}), 3000)),
+      ]);
+      this.unlisten = unlisten;
+    } catch {
+      // Tauri API not available in browser context
+    }
   }
 
   destroy(): void {
