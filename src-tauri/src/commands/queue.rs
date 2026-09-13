@@ -89,18 +89,12 @@ pub fn load_queue_state(db: State<'_, DbState>) -> AppResult<Option<QueueStateDt
 
 /// Removes tracks from queue JSON whose IDs no longer exist in the tracks table.
 /// Returns the pruned JSON. If input is malformed, returns an empty array string.
-#[tauri::command]
-pub fn prune_stale_queue_state(db: State<'_, DbState>, track_json: String) -> AppResult<String> {
-    let tracks: Vec<QueuedTrackDto> = serde_json::from_str(&track_json).unwrap_or_default();
+pub fn prune_stale_tracks(conn: &rusqlite::Connection, track_json: &str) -> AppResult<String> {
+    let tracks: Vec<QueuedTrackDto> = serde_json::from_str(track_json).unwrap_or_default();
 
     if tracks.is_empty() {
         return Ok("[]".into());
     }
-
-    let conn = db
-        .conn
-        .lock()
-        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
 
     let mut stmt = conn.prepare("SELECT id FROM tracks WHERE id = ?1")?;
 
@@ -116,6 +110,15 @@ pub fn prune_stale_queue_state(db: State<'_, DbState>, track_json: String) -> Ap
         .collect();
 
     Ok(serde_json::to_string(&pruned).unwrap_or_else(|_| "[]".into()))
+}
+
+#[tauri::command]
+pub fn prune_stale_queue_state(db: State<'_, DbState>, track_json: String) -> AppResult<String> {
+    let conn = db
+        .conn
+        .lock()
+        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+    prune_stale_tracks(&conn, &track_json)
 }
 
 /// Returns the raw track_json string from queue_state, or None if no queue is saved.
@@ -293,7 +296,6 @@ mod tests {
 
     fn test_conn_with_tracks() -> rusqlite::Connection {
         let conn = test_conn();
-        // Insert some tracks into the tracks table so pruning can validate against them.
         conn.execute(
             "INSERT INTO tracks (id, title, duration) VALUES ('t1', 'Song A', 180)",
             [],
@@ -310,8 +312,8 @@ mod tests {
     #[test]
     fn prune_keeps_valid_tracks() {
         let conn = test_conn_with_tracks();
-        let json = r#"[{"id":"t1","url":"http://s/t1","title":"A","artist":"X","duration":1.0,"cover_art":null,"starred":null}]"#.to_string();
-        let result = prune_stale_queue_state_impl(&conn, json).unwrap();
+        let json = r#"[{"id":"t1","url":"http://s/t1","title":"A","artist":"X","duration":1.0,"cover_art":null,"starred":null}]"#;
+        let result = prune_stale_tracks(&conn, json).unwrap();
         let parsed: Vec<QueuedTrackDto> = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].id, "t1");
@@ -320,8 +322,8 @@ mod tests {
     #[test]
     fn prune_removes_stale_tracks() {
         let conn = test_conn_with_tracks();
-        let json = r#"[{"id":"t1","url":"http://s/t1","title":"A","artist":"X","duration":1.0,"cover_art":null,"starred":null},{"id":"t2","url":"http://s/t2","title":"B","artist":"Y","duration":2.0,"cover_art":null,"starred":null},{"id":"t3","url":"http://s/t3","title":"C","artist":"Z","duration":3.0,"cover_art":null,"starred":null}]"#.to_string();
-        let result = prune_stale_queue_state_impl(&conn, json).unwrap();
+        let json = r#"[{"id":"t1","url":"http://s/t1","title":"A","artist":"X","duration":1.0,"cover_art":null,"starred":null},{"id":"t2","url":"http://s/t2","title":"B","artist":"Y","duration":2.0,"cover_art":null,"starred":null},{"id":"t3","url":"http://s/t3","title":"C","artist":"Z","duration":3.0,"cover_art":null,"starred":null}]"#;
+        let result = prune_stale_tracks(&conn, json).unwrap();
         let parsed: Vec<QueuedTrackDto> = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].id, "t1");
@@ -331,49 +333,22 @@ mod tests {
     #[test]
     fn prune_empty_queue_returns_empty_array() {
         let conn = test_conn_with_tracks();
-        let result = prune_stale_queue_state_impl(&conn, "[]".to_string()).unwrap();
+        let result = prune_stale_tracks(&conn, "[]").unwrap();
         assert_eq!(result, "[]");
     }
 
     #[test]
     fn prune_all_stale_returns_empty_array() {
         let conn = test_conn_with_tracks();
-        let json = r#"[{"id":"t99","url":"http://s/t99","title":"X","artist":"Y","duration":1.0,"cover_art":null,"starred":null}]"#.to_string();
-        let result = prune_stale_queue_state_impl(&conn, json).unwrap();
+        let json = r#"[{"id":"t99","url":"http://s/t99","title":"X","artist":"Y","duration":1.0,"cover_art":null,"starred":null}]"#;
+        let result = prune_stale_tracks(&conn, json).unwrap();
         assert_eq!(result, "[]");
     }
 
     #[test]
     fn prune_malformed_json_returns_empty_array() {
         let conn = test_conn_with_tracks();
-        let result = prune_stale_queue_state_impl(&conn, "{bad json".to_string()).unwrap();
+        let result = prune_stale_tracks(&conn, "{bad json").unwrap();
         assert_eq!(result, "[]");
-    }
-
-    /// Test helper: calls the pruning logic directly without Tauri State wrapper.
-    fn prune_stale_queue_state_impl(
-        conn: &rusqlite::Connection,
-        track_json: String,
-    ) -> AppResult<String> {
-        let tracks: Vec<QueuedTrackDto> = serde_json::from_str(&track_json).unwrap_or_default();
-
-        if tracks.is_empty() {
-            return Ok("[]".into());
-        }
-
-        let mut stmt = conn.prepare("SELECT id FROM tracks WHERE id = ?1")?;
-
-        let pruned: Vec<QueuedTrackDto> = tracks
-            .into_iter()
-            .filter(|t| {
-                stmt.query_row(params![t.id], |row| {
-                    let _: String = row.get(0)?;
-                    Ok(())
-                })
-                .is_ok()
-            })
-            .collect();
-
-        Ok(serde_json::to_string(&pruned).unwrap_or_else(|_| "[]".into()))
     }
 }
