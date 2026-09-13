@@ -3,10 +3,10 @@ import { QueueManager, type QueuedTrack, type RepeatMode } from './queue_manager
 import { buildSubsonicUrl } from '../services/subsonic';
 import type { AudioController, BufferedRange } from './audio_controller';
 import {
-  saveQueueState as defaultSaveQueueState,
-  loadQueueState as defaultLoadQueueState,
-  loadQueueTrackJson as defaultLoadQueueTrackJson,
-  pruneStaleQueueState as defaultPruneStaleQueueState,
+  saveQueueState,
+  loadQueueState,
+  loadQueueTrackJson,
+  pruneStaleQueueState,
 } from '../services/queries';
 import {
   getRestoreQueueOnStartup,
@@ -15,7 +15,7 @@ import {
   getPlaybackSpeed,
   setPlaybackSpeedPreference,
 } from '../services/prefs';
-import type { QueuedTrackDto, QueueState } from '../services/types';
+import type { QueuedTrackDto } from '../services/types';
 import { auth } from './auth.svelte';
 import { downloads } from './downloads.svelte';
 
@@ -40,15 +40,6 @@ export interface PlaybackRouter {
 export interface PlayerDependencies {
   queueManager?: QueueManager;
   playbackRouter?: PlaybackRouter;
-  loadQueueState?: () => Promise<QueueState | null>;
-  loadQueueTrackJson?: () => Promise<string | null>;
-  pruneStaleQueueState?: (json: string) => Promise<string>;
-  saveQueueState?: (
-    tracks: QueuedTrackDto[],
-    index: number,
-    shuffle: boolean,
-    repeatMode: string,
-  ) => Promise<void>;
 }
 
 export function createDefaultRouter(
@@ -112,15 +103,6 @@ export class PlayerStore {
   private audio: AudioController | null = null;
   private readonly qm: QueueManager;
   private readonly router: PlaybackRouter;
-  private readonly _loadQueueState: () => Promise<QueueState | null>;
-  private readonly _loadQueueTrackJson: () => Promise<string | null>;
-  private readonly _pruneStaleQueueState: (json: string) => Promise<string>;
-  private readonly _saveQueueState: (
-    tracks: QueuedTrackDto[],
-    index: number,
-    shuffle: boolean,
-    repeatMode: string,
-  ) => Promise<void>;
   private _debouncedPersist: () => void;
   private _flushPersist: () => void;
   private _onVisibilityChange: (() => void) | null = null;
@@ -130,10 +112,6 @@ export class PlayerStore {
     this.qm = deps.queueManager ?? new QueueManager();
     this.router =
       deps.playbackRouter ?? createDefaultRouter(auth, downloads);
-    this._loadQueueState = deps.loadQueueState ?? defaultLoadQueueState;
-    this._loadQueueTrackJson = deps.loadQueueTrackJson ?? defaultLoadQueueTrackJson;
-    this._pruneStaleQueueState = deps.pruneStaleQueueState ?? defaultPruneStaleQueueState;
-    this._saveQueueState = deps.saveQueueState ?? defaultSaveQueueState;
 
     const doPersist = () => this.persistQueue();
     this._debouncedPersist = debounce(doPersist, 300);
@@ -353,7 +331,7 @@ export class PlayerStore {
         cover_art: t.cover_art,
         starred: t.starred,
       }));
-      await this._saveQueueState(tracks, this.qm.currentIndex, this.qm.shuffle, this.qm.repeat);
+      await saveQueueState(tracks, this.qm.currentIndex, this.qm.shuffle, this.qm.repeat);
     } catch (e) {
       console.error('Failed to persist queue:', e);
     }
@@ -361,15 +339,15 @@ export class PlayerStore {
 
   async restoreQueue() {
     try {
-      const state = await this._loadQueueState();
+      const state = await loadQueueState();
       if (!state || state.tracks.length === 0) return;
 
-      const rawJson = await this._loadQueueTrackJson();
+      const rawJson = await loadQueueTrackJson();
       if (rawJson) {
-        const prunedJson = await this._pruneStaleQueueState(rawJson);
+        const prunedJson = await pruneStaleQueueState(rawJson);
         if (prunedJson !== rawJson) {
           const prunedTracks: QueuedTrackDto[] = JSON.parse(prunedJson);
-          await this._saveQueueState(prunedTracks, state.index, state.shuffle, state.repeat_mode);
+          await saveQueueState(prunedTracks, state.index, state.shuffle, state.repeat_mode);
           state.tracks = prunedTracks;
         }
       }

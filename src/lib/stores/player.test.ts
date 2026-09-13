@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(),
+}));
+
 const lsStore: Record<string, string> = {};
 vi.stubGlobal('localStorage', {
   getItem: (key: string) => lsStore[key] ?? null,
@@ -18,6 +22,7 @@ import { PlayerStore, createDefaultRouter } from './player.svelte';
 import type { AudioController } from './audio_controller';
 import { QueueManager, type QueuedTrack } from './queue_manager';
 import type { TrackRow, QueueState } from '../services/types';
+import { invoke } from '@tauri-apps/api/core';
 
 function makeTrack(overrides: Partial<TrackRow> = {}): TrackRow {
   return {
@@ -782,13 +787,13 @@ describe('PlayerStore', () => {
   });
 
   describe('restoreQueue', () => {
+    beforeEach(() => {
+      vi.mocked(invoke).mockReset();
+    });
+
     it('no-ops when no saved queue exists', async () => {
-      const s = new PlayerStore({
-        loadQueueState: async () => null,
-        loadQueueTrackJson: async () => null,
-        pruneStaleQueueState: async (j: string) => j,
-        saveQueueState: async () => {},
-      });
+      vi.mocked(invoke).mockResolvedValue(null);
+      const s = new PlayerStore();
 
       await s.restoreQueue();
       expect(s.queue).toHaveLength(0);
@@ -796,17 +801,12 @@ describe('PlayerStore', () => {
     });
 
     it('no-ops when saved queue is empty', async () => {
-      const s = new PlayerStore({
-        loadQueueState: async () => ({
-          tracks: [],
-          index: 0,
-          shuffle: false,
-          repeat_mode: 'off',
-        }),
-        loadQueueTrackJson: async () => '[]',
-        pruneStaleQueueState: async (j: string) => j,
-        saveQueueState: async () => {},
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === 'load_queue_state') return { tracks: [], index: 0, shuffle: false, repeat_mode: 'off' };
+        if (cmd === 'load_queue_track_json') return '[]';
+        return null;
       });
+      const s = new PlayerStore();
 
       await s.restoreQueue();
       expect(s.queue).toHaveLength(0);
@@ -815,35 +815,20 @@ describe('PlayerStore', () => {
     it('restores valid queue with correct index', async () => {
       const savedState: QueueState = {
         tracks: [
-          {
-            id: 't1',
-            url: 'http://s/t1',
-            title: 'A',
-            artist: 'X',
-            duration: 100,
-            cover_art: null,
-            starred: null,
-          },
-          {
-            id: 't2',
-            url: 'http://s/t2',
-            title: 'B',
-            artist: 'Y',
-            duration: 200,
-            cover_art: null,
-            starred: null,
-          },
+          { id: 't1', url: 'http://s/t1', title: 'A', artist: 'X', duration: 100, cover_art: null, starred: null },
+          { id: 't2', url: 'http://s/t2', title: 'B', artist: 'Y', duration: 200, cover_art: null, starred: null },
         ],
         index: 1,
         shuffle: true,
         repeat_mode: 'all',
       };
-      const s = new PlayerStore({
-        loadQueueState: async () => savedState,
-        loadQueueTrackJson: async () => JSON.stringify(savedState.tracks),
-        pruneStaleQueueState: async (j: string) => j,
-        saveQueueState: async () => {},
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === 'load_queue_state') return savedState;
+        if (cmd === 'load_queue_track_json') return JSON.stringify(savedState.tracks);
+        if (cmd === 'prune_stale_queue_state') return JSON.stringify(savedState.tracks);
+        return null;
       });
+      const s = new PlayerStore();
 
       await s.restoreQueue();
       expect(s.queue).toHaveLength(2);
@@ -855,52 +840,27 @@ describe('PlayerStore', () => {
     it('prunes stale tracks and re-saves', async () => {
       const savedState: QueueState = {
         tracks: [
-          {
-            id: 't1',
-            url: 'http://s/t1',
-            title: 'A',
-            artist: 'X',
-            duration: 100,
-            cover_art: null,
-            starred: null,
-          },
-          {
-            id: 't2',
-            url: 'http://s/t2',
-            title: 'B',
-            artist: 'Y',
-            duration: 200,
-            cover_art: null,
-            starred: null,
-          },
+          { id: 't1', url: 'http://s/t1', title: 'A', artist: 'X', duration: 100, cover_art: null, starred: null },
+          { id: 't2', url: 'http://s/t2', title: 'B', artist: 'Y', duration: 200, cover_art: null, starred: null },
         ],
         index: 0,
         shuffle: false,
         repeat_mode: 'off',
       };
       const prunedTracks = [
-        {
-          id: 't1',
-          url: 'http://s/t1',
-          title: 'A',
-          artist: 'X',
-          duration: 100,
-          cover_art: null,
-          starred: null,
-        },
+        { id: 't1', url: 'http://s/t1', title: 'A', artist: 'X', duration: 100, cover_art: null, starred: null },
       ];
-      let saveCalled = false;
-      const s = new PlayerStore({
-        loadQueueState: async () => savedState,
-        loadQueueTrackJson: async () => JSON.stringify(savedState.tracks),
-        pruneStaleQueueState: async () => JSON.stringify(prunedTracks),
-        saveQueueState: async () => {
-          saveCalled = true;
-        },
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === 'load_queue_state') return savedState;
+        if (cmd === 'load_queue_track_json') return JSON.stringify(savedState.tracks);
+        if (cmd === 'prune_stale_queue_state') return JSON.stringify(prunedTracks);
+        if (cmd === 'save_queue_state') return undefined;
+        return null;
       });
+      const s = new PlayerStore();
 
       await s.restoreQueue();
-      expect(saveCalled).toBe(true);
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith('save_queue_state', expect.anything());
       expect(s.queue).toHaveLength(1);
       expect(s.queue[0]?.id).toBe('t1');
     });
@@ -908,26 +868,19 @@ describe('PlayerStore', () => {
     it('handles all tracks becoming stale', async () => {
       const savedState: QueueState = {
         tracks: [
-          {
-            id: 't99',
-            url: 'http://s/t99',
-            title: 'X',
-            artist: 'Y',
-            duration: 100,
-            cover_art: null,
-            starred: null,
-          },
+          { id: 't99', url: 'http://s/t99', title: 'X', artist: 'Y', duration: 100, cover_art: null, starred: null },
         ],
         index: 0,
         shuffle: false,
         repeat_mode: 'off',
       };
-      const s = new PlayerStore({
-        loadQueueState: async () => savedState,
-        loadQueueTrackJson: async () => JSON.stringify(savedState.tracks),
-        pruneStaleQueueState: async () => '[]',
-        saveQueueState: async () => {},
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === 'load_queue_state') return savedState;
+        if (cmd === 'load_queue_track_json') return JSON.stringify(savedState.tracks);
+        if (cmd === 'prune_stale_queue_state') return '[]';
+        return null;
       });
+      const s = new PlayerStore();
 
       await s.restoreQueue();
       expect(s.queue).toHaveLength(0);
@@ -936,14 +889,8 @@ describe('PlayerStore', () => {
 
     it('handles dependency failure gracefully', async () => {
       const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const s = new PlayerStore({
-        loadQueueState: async () => {
-          throw new Error('IPC failed');
-        },
-        loadQueueTrackJson: async () => null,
-        pruneStaleQueueState: async (j: string) => j,
-        saveQueueState: async () => {},
-      });
+      vi.mocked(invoke).mockRejectedValue(new Error('IPC failed'));
+      const s = new PlayerStore();
 
       await s.restoreQueue();
       expect(s.queue).toHaveLength(0);
