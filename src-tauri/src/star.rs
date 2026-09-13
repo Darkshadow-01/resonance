@@ -1,4 +1,4 @@
-use crate::commands::sync::AuthState;
+use crate::auth::AuthState;
 use crate::db::DbState;
 use crate::error::AppResult;
 use crate::subsonic_client::{AuthConfig, StarApiClient};

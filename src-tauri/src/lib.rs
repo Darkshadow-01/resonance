@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod commands;
 pub mod db;
 pub mod download_manager;
@@ -10,9 +11,10 @@ pub mod sync_engine;
 #[cfg(test)]
 pub mod test_helpers;
 
+use auth::AuthState;
 use commands::download as download_cmds;
 use commands::queue as queue_cmds;
-use commands::sync::{self as sync_cmds, AuthState};
+use commands::sync as sync_cmds;
 use db::{init_db, DbState};
 use download_manager::DownloadManager;
 use std::sync::Mutex;

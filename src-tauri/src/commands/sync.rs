@@ -1,31 +1,10 @@
+use crate::auth::AuthState;
 use crate::commands::rate_limit::RateLimitState;
 use crate::db::DbState;
 use crate::error::AppResult;
 use crate::subsonic_client::{AuthConfig, SubsonicClient, SyncApiClient};
 use crate::sync_engine::{DeltaSyncResult, SyncEngine};
-use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
-
-pub struct AuthState {
-    pub inner: Mutex<Option<AuthConfig>>,
-}
-
-#[allow(clippy::new_without_default)]
-impl AuthState {
-    pub fn new() -> Self {
-        Self {
-            inner: Mutex::new(None),
-        }
-    }
-
-    pub fn get(&self) -> AppResult<AuthConfig> {
-        self.inner
-            .lock()
-            .map_err(|e| crate::error::AppError::System(e.to_string()))?
-            .clone()
-            .ok_or_else(|| crate::error::AppError::Authentication("Not authenticated".into()))
-    }
-}
 
 #[tauri::command]
 pub async fn update_auth(
@@ -41,12 +20,7 @@ pub async fn update_auth(
         token,
         salt,
     };
-    let mut inner = auth_state
-        .inner
-        .lock()
-        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
-    *inner = Some(auth);
-    Ok(())
+    auth_state.set(auth)
 }
 
 #[tauri::command]
