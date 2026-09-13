@@ -101,6 +101,4 @@ export function initKeyboardShortcuts() {
   return () => window.removeEventListener('keydown', handleKeydown);
 }
 
-export function getShortcuts(): Shortcut[] {
-  return shortcuts;
-}
+

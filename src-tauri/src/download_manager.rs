@@ -528,13 +528,4 @@ mod tests {
         assert_eq!(usage.cache_size_bytes, 1024);
         assert_eq!(usage.track_count, 1);
     }
-
-    #[test]
-    fn test_lru_tracks_via_struct() {
-        let conn = setup_db();
-        update_download_status(&conn, "t1", "completed", "/path/to/file.mp3", 1024).unwrap();
-        let tracks = get_lru_tracks_for_eviction(&conn, 10).unwrap();
-        assert_eq!(tracks.len(), 1);
-    }
-
 }

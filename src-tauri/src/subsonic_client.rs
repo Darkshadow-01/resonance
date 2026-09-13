@@ -504,15 +504,7 @@ pub struct IndexChild {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-
-    fn auth() -> AuthConfig {
-        AuthConfig {
-            server_url: "http://localhost:4533".into(),
-            username: "test".into(),
-            token: "abc".into(),
-            salt: "def".into(),
-        }
-    }
+    use crate::test_helpers::shared::test_auth as auth;
 
     const ARTISTS_JSON: &str = r#"{
         "subsonic-response": {
