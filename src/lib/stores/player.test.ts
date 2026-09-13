@@ -14,10 +14,10 @@ vi.stubGlobal('localStorage', {
   },
 });
 
-import { PlayerStore } from './player.svelte';
+import { PlayerStore, createDefaultRouter } from './player.svelte';
 import type { AudioController } from './audio_controller';
 import { QueueManager, type QueuedTrack } from './queue_manager';
-import type { TrackRow } from '../services/types';
+import type { TrackRow, QueueState } from '../services/types';
 
 function makeTrack(overrides: Partial<TrackRow> = {}): TrackRow {
   return {
@@ -146,6 +146,110 @@ class MockAudioController implements AudioController {
     this.listeners.progress?.forEach((cb) => cb(buffered));
   }
 }
+
+describe('createDefaultRouter', () => {
+  it('produces remote stream URL when authenticated', async () => {
+    const authStore = {
+      serverUrl: 'https://music.example.com',
+      username: 'user',
+      token: 'tok123',
+      salt: 'salt456',
+    };
+    const downloadStore = { getFilePath: () => null };
+    const router = createDefaultRouter(authStore, downloadStore);
+
+    const result = await router.resolveSource(makeTrack({ id: 't1' }));
+
+    expect(result.isLocal).toBe(false);
+    expect(result.url).toContain('https://music.example.com/rest/stream');
+    expect(result.url).toContain('id=t1');
+    expect(result.url).toContain('u=user');
+    expect(result.url).toContain('t=tok123');
+    expect(result.url).toContain('s=salt456');
+  });
+
+  it('produces file:// URL for downloaded track', async () => {
+    const authStore = {
+      serverUrl: 'https://music.example.com',
+      username: 'user',
+      token: 'tok',
+      salt: 'salt',
+    };
+    const downloadStore = { getFilePath: () => '/downloads/t1.mp3' };
+    const router = createDefaultRouter(authStore, downloadStore);
+
+    const result = await router.resolveSource(makeTrack({ id: 't1' }));
+
+    expect(result.isLocal).toBe(true);
+    expect(result.url).toBe('file:///downloads/t1.mp3');
+  });
+
+  it('returns empty URL when authentication is missing', async () => {
+    const authStore = { serverUrl: '', username: '', token: '', salt: '' };
+    const downloadStore = { getFilePath: () => null };
+    const router = createDefaultRouter(authStore, downloadStore);
+
+    const result = await router.resolveSource(makeTrack({ id: 't1' }));
+
+    expect(result.url).toBe('');
+    expect(result.isLocal).toBe(false);
+  });
+
+  it('falls back to remote when local file is missing', async () => {
+    const authStore = {
+      serverUrl: 'https://music.example.com',
+      username: 'user',
+      token: 'tok',
+      salt: 'salt',
+    };
+    const downloadStore = { getFilePath: () => null };
+    const router = createDefaultRouter(authStore, downloadStore);
+
+    const result = await router.resolveSource(makeTrack({ id: 't1' }));
+
+    expect(result.isLocal).toBe(false);
+    expect(result.url).toContain('stream');
+  });
+
+  it('toQueuedTrack preserves track fields', () => {
+    const authStore = {
+      serverUrl: 'https://music.example.com',
+      username: 'user',
+      token: 'tok',
+      salt: 'salt',
+    };
+    const downloadStore = { getFilePath: () => null };
+    const router = createDefaultRouter(authStore, downloadStore);
+
+    const track = makeTrack({
+      id: 't42',
+      title: 'My Song',
+      artist: 'Artist',
+      duration: 200,
+      cover_art: 'art.jpg',
+      starred: '2024-01-01',
+    });
+    const queued = router.toQueuedTrack(track);
+
+    expect(queued.id).toBe('t42');
+    expect(queued.title).toBe('My Song');
+    expect(queued.artist).toBe('Artist');
+    expect(queued.duration).toBe(200);
+    expect(queued.cover_art).toBe('art.jpg');
+    expect(queued.starred).toBe('2024-01-01');
+    expect(queued.url).toContain('stream');
+  });
+
+  it('toQueuedTrack returns empty URL when unauthenticated', () => {
+    const authStore = { serverUrl: '', username: '', token: '', salt: '' };
+    const downloadStore = { getFilePath: () => null };
+    const router = createDefaultRouter(authStore, downloadStore);
+
+    const queued = router.toQueuedTrack(makeTrack({ id: 't1' }));
+
+    expect(queued.url).toBe('');
+  });
+});
 
 describe('PlayerStore', () => {
   let store: PlayerStore;
@@ -674,6 +778,177 @@ describe('PlayerStore', () => {
       store.playTrackInQueue(5);
 
       expect(store.currentTrack?.id).toBe('t1');
+    });
+  });
+
+  describe('restoreQueue', () => {
+    it('no-ops when no saved queue exists', async () => {
+      const s = new PlayerStore({
+        loadQueueState: async () => null,
+        loadQueueTrackJson: async () => null,
+        pruneStaleQueueState: async (j: string) => j,
+        saveQueueState: async () => {},
+      });
+
+      await s.restoreQueue();
+      expect(s.queue).toHaveLength(0);
+      expect(s.currentTrack).toBeNull();
+    });
+
+    it('no-ops when saved queue is empty', async () => {
+      const s = new PlayerStore({
+        loadQueueState: async () => ({
+          tracks: [],
+          index: 0,
+          shuffle: false,
+          repeat_mode: 'off',
+        }),
+        loadQueueTrackJson: async () => '[]',
+        pruneStaleQueueState: async (j: string) => j,
+        saveQueueState: async () => {},
+      });
+
+      await s.restoreQueue();
+      expect(s.queue).toHaveLength(0);
+    });
+
+    it('restores valid queue with correct index', async () => {
+      const savedState: QueueState = {
+        tracks: [
+          {
+            id: 't1',
+            url: 'http://s/t1',
+            title: 'A',
+            artist: 'X',
+            duration: 100,
+            cover_art: null,
+            starred: null,
+          },
+          {
+            id: 't2',
+            url: 'http://s/t2',
+            title: 'B',
+            artist: 'Y',
+            duration: 200,
+            cover_art: null,
+            starred: null,
+          },
+        ],
+        index: 1,
+        shuffle: true,
+        repeat_mode: 'all',
+      };
+      const s = new PlayerStore({
+        loadQueueState: async () => savedState,
+        loadQueueTrackJson: async () => JSON.stringify(savedState.tracks),
+        pruneStaleQueueState: async (j: string) => j,
+        saveQueueState: async () => {},
+      });
+
+      await s.restoreQueue();
+      expect(s.queue).toHaveLength(2);
+      expect(s.currentTrack?.id).toBe('t2');
+      expect(s.shuffle).toBe(true);
+      expect(s.repeat).toBe('all');
+    });
+
+    it('prunes stale tracks and re-saves', async () => {
+      const savedState: QueueState = {
+        tracks: [
+          {
+            id: 't1',
+            url: 'http://s/t1',
+            title: 'A',
+            artist: 'X',
+            duration: 100,
+            cover_art: null,
+            starred: null,
+          },
+          {
+            id: 't2',
+            url: 'http://s/t2',
+            title: 'B',
+            artist: 'Y',
+            duration: 200,
+            cover_art: null,
+            starred: null,
+          },
+        ],
+        index: 0,
+        shuffle: false,
+        repeat_mode: 'off',
+      };
+      const prunedTracks = [
+        {
+          id: 't1',
+          url: 'http://s/t1',
+          title: 'A',
+          artist: 'X',
+          duration: 100,
+          cover_art: null,
+          starred: null,
+        },
+      ];
+      let saveCalled = false;
+      const s = new PlayerStore({
+        loadQueueState: async () => savedState,
+        loadQueueTrackJson: async () => JSON.stringify(savedState.tracks),
+        pruneStaleQueueState: async () => JSON.stringify(prunedTracks),
+        saveQueueState: async () => {
+          saveCalled = true;
+        },
+      });
+
+      await s.restoreQueue();
+      expect(saveCalled).toBe(true);
+      expect(s.queue).toHaveLength(1);
+      expect(s.queue[0]?.id).toBe('t1');
+    });
+
+    it('handles all tracks becoming stale', async () => {
+      const savedState: QueueState = {
+        tracks: [
+          {
+            id: 't99',
+            url: 'http://s/t99',
+            title: 'X',
+            artist: 'Y',
+            duration: 100,
+            cover_art: null,
+            starred: null,
+          },
+        ],
+        index: 0,
+        shuffle: false,
+        repeat_mode: 'off',
+      };
+      const s = new PlayerStore({
+        loadQueueState: async () => savedState,
+        loadQueueTrackJson: async () => JSON.stringify(savedState.tracks),
+        pruneStaleQueueState: async () => '[]',
+        saveQueueState: async () => {},
+      });
+
+      await s.restoreQueue();
+      expect(s.queue).toHaveLength(0);
+      expect(s.currentTrack).toBeNull();
+    });
+
+    it('handles dependency failure gracefully', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const s = new PlayerStore({
+        loadQueueState: async () => {
+          throw new Error('IPC failed');
+        },
+        loadQueueTrackJson: async () => null,
+        pruneStaleQueueState: async (j: string) => j,
+        saveQueueState: async () => {},
+      });
+
+      await s.restoreQueue();
+      expect(s.queue).toHaveLength(0);
+      expect(consoleSpy).toHaveBeenCalled();
+      consoleSpy.mockRestore();
     });
   });
 });
