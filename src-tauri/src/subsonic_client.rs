@@ -40,6 +40,7 @@ pub fn build_url(auth: &AuthConfig, endpoint: &str) -> String {
 
 #[allow(async_fn_in_trait)]
 pub trait SyncApiClient: Send + Sync {
+    async fn ping(&self, auth: &AuthConfig) -> AppResult<()>;
     async fn get_artists(&self, auth: &AuthConfig) -> AppResult<Vec<Artist>>;
     async fn get_album_list(
         &self,
@@ -105,6 +106,45 @@ impl SubsonicClient {
 }
 
 impl SyncApiClient for SubsonicClient {
+    async fn ping(&self, auth: &AuthConfig) -> AppResult<()> {
+        let url = build_url(auth, "ping");
+
+        let response = self.http.get(&url).send().await.map_err(|e| {
+            if e.is_timeout() {
+                AppError::Network("Request timed out".into())
+            } else if e.is_connect() {
+                AppError::Network("Connection failed".into())
+            } else {
+                AppError::Network("Network error".into())
+            }
+        })?;
+
+        if !response.status().is_success() {
+            return Err(AppError::Network(format!("HTTP {}", response.status())));
+        }
+
+        let data: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|_| AppError::Network("Invalid server response".into()))?;
+
+        let status = data
+            .pointer("/subsonic-response/status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("failed");
+
+        if status == "failed" {
+            let server_msg = data
+                .pointer("/subsonic-response/error/message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            tracing::debug!(target: "auth", server_msg = %server_msg, "ping failed");
+            return Err(AppError::Authentication("Authentication failed".into()));
+        }
+
+        Ok(())
+    }
+
     async fn get_artists(&self, auth: &AuthConfig) -> AppResult<Vec<Artist>> {
         let url = build_url(auth, "getArtists");
         let res: SubsonicResponse<ArtistsData> = self.fetch_json(&url).await?;
@@ -617,6 +657,66 @@ mod tests {
         a.server_url = "http://localhost:4533/".into();
         let url = build_url(&a, "ping");
         assert!(!url.contains("//rest"));
+    }
+
+    #[test]
+    fn build_url_matches_contract_vectors() {
+        fn after_scheme_start(url: &str) -> usize {
+            url.find("://").map_or(0, |i| i + 3)
+        }
+
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let vectors_path = manifest.join("../test-vectors/subsonic-url.json");
+        let raw = std::fs::read_to_string(&vectors_path)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", vectors_path.display()));
+        let vectors: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+
+        for (i, v) in vectors.iter().enumerate() {
+            let auth = AuthConfig {
+                server_url: v["serverUrl"].as_str().unwrap().into(),
+                username: v["username"].as_str().unwrap().into(),
+                token: v["token"].as_str().unwrap().into(),
+                salt: v["salt"].as_str().unwrap().into(),
+            };
+            let endpoint = v["endpoint"].as_str().unwrap();
+            let expected_path = v["expectedPath"].as_str().unwrap();
+            let url = build_url(&auth, endpoint);
+
+            let without_query = url.split('?').next().unwrap();
+            // Extract path from full URL: skip scheme (https://) + host
+            let after_scheme = &without_query[after_scheme_start(without_query)..];
+            let path = &after_scheme[after_scheme.find('/').unwrap()..];
+            assert_eq!(
+                path, expected_path,
+                "vector {i} ({}): path mismatch",
+                v["description"]
+            );
+
+            let query = url.split('?').nth(1).unwrap_or("");
+            let params: std::collections::HashMap<String, String> = query
+                .split('&')
+                .filter_map(|pair| {
+                    let mut parts = pair.splitn(2, '=');
+                    let k = parts.next()?.to_string();
+                    let v = parts.next()?.to_string();
+                    Some((k, v))
+                })
+                .collect();
+
+            let expected_params = v["expectedParams"].as_object().unwrap();
+            for (key, expected_val) in expected_params {
+                let expected = expected_val.as_str().unwrap();
+                let actual_encoded = params.get(key).map(|s| s.as_str()).unwrap_or("");
+                let actual = urlencoding::decode(actual_encoded)
+                    .unwrap_or_else(|_| actual_encoded.into())
+                    .into_owned();
+                assert_eq!(
+                    actual, expected,
+                    "vector {i} ({}): param {key} mismatch",
+                    v["description"]
+                );
+            }
+        }
     }
 
     #[test]

@@ -30,6 +30,9 @@ pub mod sync_mocks {
     }
 
     impl SyncApiClient for SyncMockApi {
+        async fn ping(&self, _auth: &AuthConfig) -> AppResult<()> {
+            Ok(())
+        }
         async fn get_artists(&self, _auth: &AuthConfig) -> AppResult<Vec<Artist>> {
             Ok(self.artists.clone())
         }

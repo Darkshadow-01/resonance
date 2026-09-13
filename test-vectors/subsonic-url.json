@@ -1,0 +1,70 @@
+[
+  {
+    "description": "basic ping endpoint",
+    "serverUrl": "https://navidrome.example.com",
+    "endpoint": "ping",
+    "username": "admin",
+    "token": "abc123",
+    "salt": "xyz789",
+    "expectedPath": "/rest/ping",
+    "expectedParams": {
+      "u": "admin",
+      "t": "abc123",
+      "s": "xyz789",
+      "v": "1.16.1",
+      "c": "resonance",
+      "f": "json"
+    }
+  },
+  {
+    "description": "endpoint already has /rest/ prefix",
+    "serverUrl": "https://navidrome.example.com",
+    "endpoint": "/rest/getArtists",
+    "username": "user1",
+    "token": "tok",
+    "salt": "slt",
+    "expectedPath": "/rest/getArtists",
+    "expectedParams": {
+      "u": "user1",
+      "t": "tok",
+      "s": "slt",
+      "v": "1.16.1",
+      "c": "resonance",
+      "f": "json"
+    }
+  },
+  {
+    "description": "trailing slash stripped from serverUrl",
+    "serverUrl": "https://navidrome.example.com/",
+    "endpoint": "ping",
+    "username": "admin",
+    "token": "abc",
+    "salt": "def",
+    "expectedPath": "/rest/ping",
+    "expectedParams": {
+      "u": "admin",
+      "t": "abc",
+      "s": "def",
+      "v": "1.16.1",
+      "c": "resonance",
+      "f": "json"
+    }
+  },
+  {
+    "description": "special characters in auth params are encoded",
+    "serverUrl": "https://navidrome.example.com",
+    "endpoint": "ping",
+    "username": "user@example.com",
+    "token": "a&b=c",
+    "salt": "x y+z",
+    "expectedPath": "/rest/ping",
+    "expectedParams": {
+      "u": "user@example.com",
+      "t": "a&b=c",
+      "s": "x y+z",
+      "v": "1.16.1",
+      "c": "resonance",
+      "f": "json"
+    }
+  }
+]

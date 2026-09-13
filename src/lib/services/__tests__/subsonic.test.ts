@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { buildSubsonicUrl, pingServer } from '../subsonic';
+import vectors from '../../../../test-vectors/subsonic-url.json';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
@@ -90,4 +91,25 @@ describe('pingServer', () => {
       salt,
     });
   });
+});
+
+describe('buildSubsonicUrl contract vectors', () => {
+  for (const v of vectors) {
+    it(v.description, () => {
+      const url = buildSubsonicUrl(
+        v.serverUrl,
+        v.endpoint,
+        v.username,
+        v.token,
+        v.salt,
+      );
+
+      const parsed = new URL(url);
+      expect(parsed.pathname).toBe(v.expectedPath);
+
+      for (const [key, expected] of Object.entries(v.expectedParams)) {
+        expect(parsed.searchParams.get(key)).toBe(expected);
+      }
+    });
+  }
 });

@@ -1,7 +1,7 @@
 use crate::commands::rate_limit::RateLimitState;
 use crate::db::DbState;
 use crate::error::AppResult;
-use crate::subsonic_client::{build_url, AuthConfig, SubsonicClient};
+use crate::subsonic_client::{AuthConfig, SubsonicClient, SyncApiClient};
 use crate::sync_engine::{DeltaSyncResult, SyncEngine};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
@@ -86,8 +86,7 @@ pub async fn start_sync(
 }
 
 /// Ping a Subsonic server to verify connectivity and credentials.
-/// The full URL with auth params is constructed server-side so the webview
-/// never handles raw credential-bearing URLs.
+/// Delegates to `SyncApiClient::ping`; the webview never handles credential-bearing URLs.
 #[tauri::command]
 pub async fn ping_server(
     rate_limit: State<'_, RateLimitState>,
@@ -105,47 +104,18 @@ pub async fn ping_server(
         token,
         salt,
     };
-    let url = build_url(&auth, "ping");
 
-    let response = client.http.get(&url).send().await.map_err(|e| {
-        if e.is_timeout() {
-            crate::error::AppError::Network("Request timed out".into())
-        } else if e.is_connect() {
-            crate::error::AppError::Network("Connection failed".into())
-        } else {
-            crate::error::AppError::Network("Network error".into())
+    match client.ping(&auth).await {
+        Ok(()) => {
+            rate_limit.record_success();
+            Ok(())
         }
-    })?;
-
-    if !response.status().is_success() {
-        return Err(crate::error::AppError::Network(format!(
-            "HTTP {}",
-            response.status()
-        )));
+        Err(crate::error::AppError::Authentication(_)) => {
+            rate_limit.record_failure();
+            Err(crate::error::AppError::Authentication(
+                "Authentication failed".into(),
+            ))
+        }
+        Err(e) => Err(e),
     }
-
-    let data: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|_| crate::error::AppError::Network("Invalid server response".into()))?;
-
-    let status = data
-        .pointer("/subsonic-response/status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("failed");
-
-    if status == "failed" {
-        let server_msg = data
-            .pointer("/subsonic-response/error/message")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown");
-        tracing::debug!(target: "auth", server_msg = %server_msg, "ping failed");
-        rate_limit.record_failure();
-        return Err(crate::error::AppError::Authentication(
-            "Authentication failed".into(),
-        ));
-    }
-
-    rate_limit.record_success();
-    Ok(())
 }
