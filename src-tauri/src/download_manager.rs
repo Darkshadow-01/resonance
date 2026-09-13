@@ -132,10 +132,6 @@ impl DownloadManager {
         Ok(())
     }
 
-    pub fn get_downloads_dir(&self) -> &PathBuf {
-        &self.downloads_dir
-    }
-
     pub fn ensure_downloads_dir(&self) -> AppResult<()> {
         std::fs::create_dir_all(&self.downloads_dir)
             .map_err(|e| AppError::Storage(e.to_string()))?;
@@ -223,7 +219,7 @@ impl DownloadManager {
         track_id: &str,
         conn: &std::sync::Mutex<Connection>,
     ) -> AppResult<()> {
-        let dest_path = self.get_downloads_dir().join(format!("{}.mp3", track_id));
+        let dest_path = self.downloads_dir.join(format!("{}.mp3", track_id));
         self.download_track(auth, track_id, dest_path.clone())
             .await?;
 

@@ -47,10 +47,9 @@ pub fn get_artist(artist_id: String, db_state: State<'_, DbState>) -> AppResult<
     let mut stmt = conn
         .prepare("SELECT id, name, album_count, cover_art, starred FROM artists WHERE id = ?1")?;
     let mut rows = stmt.query_map([&artist_id], map_artist)?;
-    if let Some(row) = rows.next() {
-        Ok(Some(row?))
-    } else {
-        Ok(None)
+    match rows.next() {
+        Some(row) => Ok(Some(row?)),
+        None => Ok(None),
     }
 }
 

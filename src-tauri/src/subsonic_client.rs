@@ -109,15 +109,7 @@ impl SyncApiClient for SubsonicClient {
     async fn ping(&self, auth: &AuthConfig) -> AppResult<()> {
         let url = build_url(auth, "ping");
 
-        let response = self.http.get(&url).send().await.map_err(|e| {
-            if e.is_timeout() {
-                AppError::Network("Request timed out".into())
-            } else if e.is_connect() {
-                AppError::Network("Connection failed".into())
-            } else {
-                AppError::Network("Network error".into())
-            }
-        })?;
+        let response = self.http.get(&url).send().await?;
 
         if !response.status().is_success() {
             return Err(AppError::Network(format!("HTTP {}", response.status())));

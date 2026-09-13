@@ -54,7 +54,7 @@ pub fn load_queue_state(db: State<'_, DbState>) -> AppResult<Option<QueueStateDt
         .lock()
         .map_err(|e| crate::error::AppError::System(e.to_string()))?;
 
-    let result = conn.query_row(
+    let (track_json_opt, queue_index, shuffle_int, repeat_mode) = match conn.query_row(
         "SELECT track_json, queue_index, shuffle, repeat_mode FROM queue_state WHERE id = 1",
         [],
         |row| {
@@ -64,27 +64,22 @@ pub fn load_queue_state(db: State<'_, DbState>) -> AppResult<Option<QueueStateDt
             let repeat_mode: String = row.get(3)?;
             Ok((track_json, queue_index, shuffle_int, repeat_mode))
         },
-    );
+    ) {
+        Ok(tuple) => tuple,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+        Err(e) => return Err(crate::error::AppError::Database(e.to_string())),
+    };
 
-    match result {
-        Ok((track_json_opt, queue_index, shuffle_int, repeat_mode)) => {
-            let tracks = match track_json_opt {
-                Some(json) => {
-                    serde_json::from_str::<Vec<QueuedTrackDto>>(&json).unwrap_or_default()
-                }
-                None => vec![],
-            };
+    let tracks = track_json_opt
+        .map(|json| serde_json::from_str::<Vec<QueuedTrackDto>>(&json).unwrap_or_default())
+        .unwrap_or_default();
 
-            Ok(Some(QueueStateDto {
-                tracks,
-                index: queue_index,
-                shuffle: shuffle_int != 0,
-                repeat_mode,
-            }))
-        }
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(e) => Err(crate::error::AppError::Database(e.to_string())),
-    }
+    Ok(Some(QueueStateDto {
+        tracks,
+        index: queue_index,
+        shuffle: shuffle_int != 0,
+        repeat_mode,
+    }))
 }
 
 /// Removes tracks from queue JSON whose IDs no longer exist in the tracks table.
