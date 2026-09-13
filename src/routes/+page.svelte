@@ -1,13 +1,15 @@
 <script lang="ts">
   import { auth } from '$lib/stores/auth.svelte';
-  import { runSync } from '$lib/services/sync-orchestrator';
+  import { runSync } from '$lib/services/sync';
   import { getAllAlbums, getAllArtists, getStarred } from '$lib/services/queries';
   import type { AlbumRow, ArtistRow as ArtistRowData, TrackRow } from '$lib/services/types';
   import { listen } from '@tauri-apps/api/event';
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
-  import ArtistRow from '$lib/components/Library/ArtistRow.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
-  import { RefreshCw, Heart, Sparkles } from '@lucide/svelte';
+  import { RefreshCw, Heart, Sparkles, Disc3, Users, ArrowRight } from '@lucide/svelte';
+  import EmptyState from '$lib/components/Common/EmptyState.svelte';
+  import Artwork from '$lib/components/Common/Artwork.svelte';
+  import { getCoverArtUrl } from '$lib/services/coverart';
 
   let albums: AlbumRow[] = $state([]);
   let artists: ArtistRowData[] = $state([]);
@@ -80,10 +82,11 @@
     }
   }
 
-  function tabStyle(active: boolean) {
-    return active
-      ? 'background: var(--bg-elevated); color: var(--text-primary);'
-      : 'color: var(--text-tertiary);';
+  function getGreeting() {
+    const h = new Date().getHours();
+    if (h < 12) return 'Good morning';
+    if (h < 18) return 'Good afternoon';
+    return 'Good evening';
   }
 </script>
 
@@ -91,224 +94,342 @@
   <div class="min-h-screen flex items-center justify-center">
     <div
       class="w-8 h-8 border-2 rounded-full animate-spin"
-      style="border-color: rgba(255,255,255,0.3); border-top-color: var(--color-white);"
+      style="border-color: rgba(255,255,255,0.15); border-top-color: var(--accent);"
     ></div>
   </div>
 {:else if auth.isAuthenticated}
-  <div class="p-6">
+  <div class="min-h-full">
     <!-- Header -->
-    <div class="flex items-center justify-between mb-6">
-      <div class="flex items-center gap-4">
-        <div class="flex gap-1">
-          <button
-            onclick={() => (activeTab = 'discover')}
-            class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg transition-colors"
-            style={tabStyle(activeTab === 'discover')}
+    <header class="sticky top-0 z-30 glass" style="background: rgba(0, 0, 0, 0.7);">
+      <div class="flex items-center justify-between px-4 sm:px-8 py-4">
+        <div class="flex items-center gap-3">
+          <h1
+            class="text-lg sm:text-xl font-bold tracking-tight"
+            style="color: var(--text-primary);"
           >
-            <Sparkles size={14} />
-            Discover
-          </button>
+            {getGreeting()}
+          </h1>
+        </div>
+        <div class="flex items-center gap-2">
           <button
-            onclick={() => (activeTab = 'albums')}
-            class="text-sm font-medium px-3 py-1.5 rounded-lg transition-colors"
-            style={tabStyle(activeTab === 'albums')}
+            onclick={sync}
+            disabled={isSyncing}
+            class="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full transition-all disabled:opacity-50"
+            style="background: rgba(255,255,255,0.06); color: var(--text-secondary);"
           >
-            Albums ({albums.length})
-          </button>
-          <button
-            onclick={() => (activeTab = 'artists')}
-            class="text-sm font-medium px-3 py-1.5 rounded-lg transition-colors"
-            style={tabStyle(activeTab === 'artists')}
-          >
-            Artists ({artists.length})
-          </button>
-          <button
-            onclick={() => (activeTab = 'starred')}
-            class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg transition-colors"
-            style={tabStyle(activeTab === 'starred')}
-          >
-            <Heart size={14} />
-            Starred
+            <RefreshCw size={13} class={isSyncing ? 'animate-spin' : ''} />
+            <span class="hidden sm:inline"
+              >{isSyncing ? syncProgressText || 'Syncing' : 'Sync'}</span
+            >
           </button>
         </div>
       </div>
-      <button
-        onclick={sync}
-        disabled={isSyncing}
-        class="flex items-center gap-2 text-xs px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50"
-        style="color: var(--text-secondary); border: 1px solid var(--border);"
-      >
-        <RefreshCw size={14} class={isSyncing ? 'animate-spin' : ''} />
-        {isSyncing ? syncProgressText || 'Syncing...' : 'Sync'}
-      </button>
-    </div>
 
-    {#if syncError}
-      <div
-        class="p-3 rounded-lg text-sm mb-4"
-        style="background: var(--error-muted); border: 1px solid var(--error); color: var(--error-light);"
-      >
-        {syncError}
+      <!-- Tabs -->
+      <div class="flex items-center gap-1 px-4 sm:px-8 pb-3 overflow-x-auto scrollbar-hide">
+        {#each [{ id: 'discover', label: 'Listen Now', icon: Sparkles }, { id: 'albums', label: 'Albums', icon: Disc3 }, { id: 'artists', label: 'Artists', icon: Users }, { id: 'starred', label: 'Favorites', icon: Heart }] as tab (tab.id)}
+          <button
+            onclick={() => (activeTab = tab.id as typeof activeTab)}
+            class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-full transition-all duration-150 whitespace-nowrap"
+            style={activeTab === tab.id
+              ? 'background: rgba(255,255,255,0.1); color: var(--text-primary);'
+              : 'color: var(--text-tertiary);'}
+          >
+            <tab.icon size={14} />
+            {tab.label}
+          </button>
+        {/each}
       </div>
-    {/if}
+    </header>
 
-    {#if isSyncing && albums.length === 0}
-      <div
-        class="flex flex-col items-center justify-center py-24"
-        style="color: var(--text-tertiary);"
-      >
+    <!-- Content -->
+    <div class="px-4 sm:px-8 py-4 sm:py-6">
+      {#if syncError}
         <div
-          class="w-10 h-10 border-2 rounded-full animate-spin mb-4"
-          style="border-color: var(--border-strong); border-top-color: var(--color-white);"
-        ></div>
-        <p class="text-sm">{syncProgressText || 'Syncing your library...'}</p>
-      </div>
-    {:else if activeTab === 'discover'}
-      {#if albums.length === 0}
-        <p class="text-center py-24" style="color: var(--text-tertiary);">
-          No albums found. Try syncing.
-        </p>
-      {:else}
-        <!-- Recently Added -->
-        <section class="mb-10">
-          <h2
-            class="text-sm font-semibold uppercase tracking-wider mb-4"
-            style="color: var(--text-secondary);"
-          >
-            Recently Added
-          </h2>
+          class="p-3 rounded-xl text-sm mb-6"
+          style="background: var(--error-muted); border: 1px solid rgba(250, 45, 72, 0.2); color: var(--error-light);"
+        >
+          {syncError}
+        </div>
+      {/if}
+
+      {#if isSyncing && albums.length === 0}
+        <div
+          class="flex flex-col items-center justify-center py-32"
+          style="color: var(--text-tertiary);"
+        >
           <div
-            class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
-          >
-            {#each albums.slice(0, 12) as album (album.id)}
-              <AlbumCard {album} />
+            class="w-10 h-10 border-2 rounded-full animate-spin mb-4"
+            style="border-color: rgba(255,255,255,0.1); border-top-color: var(--accent);"
+          ></div>
+          <p class="text-sm">{syncProgressText || 'Syncing your library...'}</p>
+        </div>
+      {:else if activeTab === 'discover'}
+        {#if albums.length === 0}
+          <EmptyState
+            icon={Disc3}
+            title="Your library is empty"
+            description="Sync your Navidrome library to start listening."
+          />
+        {:else}
+          <!-- Quick Play Row — first 6 albums -->
+          <section class="mb-10 animate-fade-in">
+            <div class="flex items-center justify-between mb-4">
+              <h2 class="text-lg font-bold tracking-tight" style="color: var(--text-primary);">
+                Recently Added
+              </h2>
+              <button
+                onclick={() => (activeTab = 'albums')}
+                class="flex items-center gap-1 text-xs font-medium transition-colors"
+                style="color: var(--accent);"
+              >
+                See All <ArrowRight size={12} />
+              </button>
+            </div>
+            <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
+              {#each albums.slice(0, 6) as album, i (album.id)}
+                <div class="animate-fade-in-up stagger-{i + 1}">
+                  <AlbumCard {album} />
+                </div>
+              {/each}
+            </div>
+          </section>
+
+          <!-- For You — random discovery -->
+          {#if randomAlbums.length > 0}
+            <section class="mb-10 animate-fade-in">
+              <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-bold tracking-tight" style="color: var(--text-primary);">
+                  For You
+                </h2>
+              </div>
+              <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
+                {#each randomAlbums as album, i (album.id)}
+                  <div class="animate-fade-in-up stagger-{Math.min(i + 1, 8)}">
+                    <AlbumCard {album} />
+                  </div>
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          <!-- Top Artists — numbered ranking -->
+          {#if artists.length > 0}
+            <section class="mb-10 animate-fade-in">
+              <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-bold tracking-tight" style="color: var(--text-primary);">
+                  Your Artists
+                </h2>
+                <button
+                  onclick={() => (activeTab = 'artists')}
+                  class="flex items-center gap-1 text-xs font-medium transition-colors"
+                  style="color: var(--accent);"
+                >
+                  See All <ArrowRight size={12} />
+                </button>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-5">
+                {#each artists.slice(0, 6) as artist, i (artist.id)}
+                  {@const coverUrl = getCoverArtUrl(auth, artist.cover_art, '300')}
+                  <a
+                    href="/artist/{artist.id}"
+                    class="group relative block rounded-2xl overflow-hidden transition-all duration-200 no-underline"
+                    style="background: var(--color-surface-2);"
+                  >
+                    <div class="aspect-square relative">
+                      <Artwork
+                        src={coverUrl}
+                        alt={artist.name}
+                        letterFallback={artist.name[0]?.toUpperCase()}
+                        fadeIn={false}
+                        className="w-full h-full"
+                      />
+                      <!-- Rank number -->
+                      <div
+                        class="absolute top-3 left-3 text-4xl font-black"
+                        style="color: rgba(255,255,255,0.8); text-shadow: 0 2px 8px rgba(0,0,0,0.5); font-family: var(--font-heading);"
+                      >
+                        {i + 1}
+                      </div>
+                    </div>
+                    <div class="p-3">
+                      <p class="text-sm font-semibold truncate" style="color: var(--text-primary);">
+                        {artist.name}
+                      </p>
+                      {#if artist.album_count}
+                        <p class="text-xs mt-0.5" style="color: var(--text-tertiary);">
+                          {artist.album_count}
+                          {artist.album_count === 1 ? 'album' : 'albums'}
+                        </p>
+                      {/if}
+                    </div>
+                  </a>
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          <!-- Starred Favorites -->
+          {#if starredAlbums.length > 0}
+            <section class="mb-10 animate-fade-in">
+              <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-bold tracking-tight" style="color: var(--text-primary);">
+                  Favorites
+                </h2>
+                <button
+                  onclick={() => (activeTab = 'starred')}
+                  class="flex items-center gap-1 text-xs font-medium transition-colors"
+                  style="color: var(--accent);"
+                >
+                  See All <ArrowRight size={12} />
+                </button>
+              </div>
+              <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
+                {#each starredAlbums.slice(0, 6) as album (album.id)}
+                  <AlbumCard {album} />
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          <!-- Starred Tracks -->
+          {#if starredTracks.length > 0}
+            <section class="mb-10 animate-fade-in">
+              <h2 class="text-lg font-bold tracking-tight mb-4" style="color: var(--text-primary);">
+                Favorite Songs
+              </h2>
+              <div class="rounded-xl overflow-hidden" style="background: var(--color-surface-2);">
+                {#each starredTracks.slice(0, 5) as track, i (track.id)}
+                  <TrackRowComponent {track} index={i} queue={starredTracks} />
+                {/each}
+              </div>
+            </section>
+          {/if}
+        {/if}
+      {:else if activeTab === 'albums'}
+        {#if albums.length === 0}
+          <EmptyState
+            icon={Disc3}
+            title="No albums found"
+            description="Sync your Navidrome library to populate your collection."
+          />
+        {:else}
+          <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
+            {#each albums as album, i (album.id)}
+              <div class="animate-fade-in-up" style="animation-delay: {Math.min(i * 20, 300)}ms;">
+                <AlbumCard {album} />
+              </div>
             {/each}
           </div>
-        </section>
+        {/if}
+      {:else if activeTab === 'artists'}
+        {#if artists.length === 0}
+          <EmptyState
+            icon={Users}
+            title="No artists found"
+            description="Sync your Navidrome library to see your artists."
+          />
+        {:else}
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+            {#each artists as artist (artist.id)}
+              {@const coverUrl = getCoverArtUrl(auth, artist.cover_art, '300')}
+              <a
+                href="/artist/{artist.id}"
+                class="group relative block rounded-2xl overflow-hidden transition-all duration-200 no-underline"
+                style="background: var(--color-surface-2);"
+              >
+                <div class="aspect-square relative">
+                  <Artwork
+                    src={coverUrl}
+                    alt={artist.name}
+                    letterFallback={artist.name[0]?.toUpperCase()}
+                    fadeIn={false}
+                    className="w-full h-full"
+                  />
+                </div>
+                <div class="p-3">
+                  <p class="text-sm font-semibold truncate" style="color: var(--text-primary);">
+                    {artist.name}
+                  </p>
+                  {#if artist.album_count}
+                    <p class="text-xs mt-0.5" style="color: var(--text-tertiary);">
+                      {artist.album_count}
+                      {artist.album_count === 1 ? 'album' : 'albums'}
+                    </p>
+                  {/if}
+                </div>
+              </a>
+            {/each}
+          </div>
+        {/if}
+      {:else if activeTab === 'starred'}
+        {#if starredAlbums.length === 0 && starredArtists.length === 0 && starredTracks.length === 0}
+          <EmptyState
+            icon={Heart}
+            title="Nothing starred yet"
+            description="Tap the heart icon on any album, artist, or track to star it."
+          />
+        {:else}
+          {#if starredAlbums.length > 0}
+            <section class="mb-10">
+              <h2 class="text-lg font-bold tracking-tight mb-4" style="color: var(--text-primary);">
+                Starred Albums
+              </h2>
+              <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
+                {#each starredAlbums as album (album.id)}
+                  <AlbumCard {album} />
+                {/each}
+              </div>
+            </section>
+          {/if}
 
-        <!-- Random / Discovery -->
-        {#if randomAlbums.length > 0}
-          <section class="mb-10">
-            <h2
-              class="text-sm font-semibold uppercase tracking-wider mb-4"
-              style="color: var(--text-secondary);"
-            >
-              For You
-            </h2>
-            <div
-              class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
-            >
-              {#each randomAlbums as album (album.id)}
-                <AlbumCard {album} />
-              {/each}
-            </div>
-          </section>
-        {/if}
+          {#if starredArtists.length > 0}
+            <section class="mb-10">
+              <h2 class="text-lg font-bold tracking-tight mb-4" style="color: var(--text-primary);">
+                Starred Artists
+              </h2>
+              <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+                {#each starredArtists as artist (artist.id)}
+                  {@const coverUrl = getCoverArtUrl(auth, artist.cover_art, '300')}
+                  <a
+                    href="/artist/{artist.id}"
+                    class="group relative block rounded-2xl overflow-hidden transition-all duration-200 no-underline"
+                    style="background: var(--color-surface-2);"
+                  >
+                    <div class="aspect-square relative">
+                      <Artwork
+                        src={coverUrl}
+                        alt={artist.name}
+                        letterFallback={artist.name[0]?.toUpperCase()}
+                        fadeIn={false}
+                        className="w-full h-full"
+                      />
+                    </div>
+                    <div class="p-3">
+                      <p class="text-sm font-semibold truncate" style="color: var(--text-primary);">
+                        {artist.name}
+                      </p>
+                    </div>
+                  </a>
+                {/each}
+              </div>
+            </section>
+          {/if}
 
-        <!-- Starred highlight -->
-        {#if starredAlbums.length > 0}
-          <section>
-            <h2
-              class="text-sm font-semibold uppercase tracking-wider mb-4"
-              style="color: var(--text-secondary);"
-            >
-              Your Favorites
-            </h2>
-            <div
-              class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
-            >
-              {#each starredAlbums.slice(0, 6) as album (album.id)}
-                <AlbumCard {album} />
-              {/each}
-            </div>
-          </section>
+          {#if starredTracks.length > 0}
+            <section class="mb-10">
+              <h2 class="text-lg font-bold tracking-tight mb-4" style="color: var(--text-primary);">
+                Starred Tracks
+              </h2>
+              <div class="rounded-xl overflow-hidden" style="background: var(--color-surface-2);">
+                {#each starredTracks as track, i (track.id)}
+                  <TrackRowComponent {track} index={i} queue={starredTracks} />
+                {/each}
+              </div>
+            </section>
+          {/if}
         {/if}
       {/if}
-    {:else if activeTab === 'albums'}
-      {#if albums.length === 0}
-        <p class="text-center py-24" style="color: var(--text-tertiary);">
-          No albums found. Try syncing.
-        </p>
-      {:else}
-        <div
-          class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
-        >
-          {#each albums as album (album.id)}
-            <AlbumCard {album} />
-          {/each}
-        </div>
-      {/if}
-    {:else if activeTab === 'artists'}
-      {#if artists.length === 0}
-        <p class="text-center py-24" style="color: var(--text-tertiary);">
-          No artists found. Try syncing.
-        </p>
-      {:else}
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1">
-          {#each artists as artist (artist.id)}
-            <ArtistRow {artist} />
-          {/each}
-        </div>
-      {/if}
-    {:else if activeTab === 'starred'}
-      {#if starredAlbums.length === 0 && starredArtists.length === 0 && starredTracks.length === 0}
-        <div
-          class="flex flex-col items-center justify-center py-24"
-          style="color: var(--text-muted);"
-        >
-          <Heart size={48} class="mb-4" />
-          <p class="text-lg">No starred items yet</p>
-          <p class="text-sm mt-1">Tap the heart icon on any album, artist, or track</p>
-        </div>
-      {:else}
-        {#if starredAlbums.length > 0}
-          <section class="mb-8">
-            <h2
-              class="text-xs font-semibold uppercase tracking-wider mb-3"
-              style="color: var(--text-secondary);"
-            >
-              Starred Albums ({starredAlbums.length})
-            </h2>
-            <div
-              class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
-            >
-              {#each starredAlbums as album (album.id)}
-                <AlbumCard {album} />
-              {/each}
-            </div>
-          </section>
-        {/if}
-        {#if starredArtists.length > 0}
-          <section class="mb-8">
-            <h2
-              class="text-xs font-semibold uppercase tracking-wider mb-3"
-              style="color: var(--text-secondary);"
-            >
-              Starred Artists ({starredArtists.length})
-            </h2>
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1">
-              {#each starredArtists as artist (artist.id)}
-                <ArtistRow {artist} />
-              {/each}
-            </div>
-          </section>
-        {/if}
-        {#if starredTracks.length > 0}
-          <section>
-            <h2
-              class="text-xs font-semibold uppercase tracking-wider mb-3"
-              style="color: var(--text-secondary);"
-            >
-              Starred Tracks ({starredTracks.length})
-            </h2>
-            <div class="flex flex-col gap-0.5">
-              {#each starredTracks as track (track.id)}
-                <TrackRowComponent {track} queue={starredTracks} />
-              {/each}
-            </div>
-          </section>
-        {/if}
-      {/if}
-    {/if}
+    </div>
   </div>
 {/if}

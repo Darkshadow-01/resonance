@@ -48,8 +48,4 @@ export class ToastStore {
   }
 }
 
-export function createToastStore(): ToastStore {
-  return new ToastStore();
-}
-
-export const toast = createToastStore();
+export const toast = new ToastStore();

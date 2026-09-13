@@ -1,5 +1,4 @@
 use crate::error::{AppError, AppResult};
-use async_trait::async_trait;
 use reqwest::Client;
 use serde::Deserialize;
 use std::time::Duration;
@@ -39,8 +38,8 @@ pub fn build_url(auth: &AuthConfig, endpoint: &str) -> String {
     format!("{}{}?{}", base, path, query)
 }
 
-#[async_trait]
-pub trait SyncApiClient {
+#[allow(async_fn_in_trait)]
+pub trait SyncApiClient: Send + Sync {
     async fn get_artists(&self, auth: &AuthConfig) -> AppResult<Vec<Artist>>;
     async fn get_album_list(
         &self,
@@ -60,8 +59,8 @@ pub trait SyncApiClient {
     ) -> AppResult<Indexes>;
 }
 
-#[async_trait]
-pub trait StarApiClient {
+#[allow(async_fn_in_trait)]
+pub trait StarApiClient: Send + Sync {
     async fn star(&self, auth: &AuthConfig, id: &str) -> AppResult<()>;
     async fn unstar(&self, auth: &AuthConfig, id: &str) -> AppResult<()>;
 }
@@ -105,19 +104,15 @@ impl SubsonicClient {
     }
 }
 
-#[async_trait]
 impl SyncApiClient for SubsonicClient {
     async fn get_artists(&self, auth: &AuthConfig) -> AppResult<Vec<Artist>> {
         let url = build_url(auth, "getArtists");
         let res: SubsonicResponse<ArtistsData> = self.fetch_json(&url).await?;
-        if res.subsonic_response.status == "failed" {
-            let msg = res
-                .subsonic_response
-                .error
-                .map(|e| e.message)
-                .unwrap_or_default();
-            return Err(AppError::Network(msg));
-        }
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "getArtists",
+        )?;
         let mut artists = Vec::new();
         if let Some(data) = res.subsonic_response.data {
             for index in data.artists.index {
@@ -149,14 +144,11 @@ impl SyncApiClient for SubsonicClient {
         let base_url = build_url(auth, "getAlbum");
         let url = format!("{}&id={}", base_url, album_id);
         let res: SubsonicResponse<AlbumDetailData> = self.fetch_json(&url).await?;
-        if res.subsonic_response.status == "failed" {
-            let msg = res
-                .subsonic_response
-                .error
-                .map(|e| e.message)
-                .unwrap_or_default();
-            return Err(AppError::Network(msg));
-        }
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "getAlbum",
+        )?;
         Ok(res
             .subsonic_response
             .data
@@ -167,14 +159,11 @@ impl SyncApiClient for SubsonicClient {
     async fn get_playlists(&self, auth: &AuthConfig) -> AppResult<Vec<Playlist>> {
         let url = build_url(auth, "getPlaylists");
         let res: SubsonicResponse<PlaylistsData> = self.fetch_json(&url).await?;
-        if res.subsonic_response.status == "failed" {
-            let msg = res
-                .subsonic_response
-                .error
-                .map(|e| e.message)
-                .unwrap_or_default();
-            return Err(AppError::Network(msg));
-        }
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "getPlaylists",
+        )?;
         Ok(res
             .subsonic_response
             .data
@@ -190,14 +179,11 @@ impl SyncApiClient for SubsonicClient {
         let base_url = build_url(auth, "getPlaylist");
         let url = format!("{}&id={}", base_url, playlist_id);
         let res: SubsonicResponse<PlaylistDetailData> = self.fetch_json(&url).await?;
-        if res.subsonic_response.status == "failed" {
-            let msg = res
-                .subsonic_response
-                .error
-                .map(|e| e.message)
-                .unwrap_or_default();
-            return Err(AppError::Network(msg));
-        }
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "getPlaylist",
+        )?;
         Ok(res
             .subsonic_response
             .data
@@ -208,14 +194,11 @@ impl SyncApiClient for SubsonicClient {
     async fn get_scan_status(&self, auth: &AuthConfig) -> AppResult<ScanStatus> {
         let url = build_url(auth, "getScanStatus");
         let res: SubsonicResponse<ScanStatusData> = self.fetch_json(&url).await?;
-        if res.subsonic_response.status == "failed" {
-            let msg = res
-                .subsonic_response
-                .error
-                .map(|e| e.message)
-                .unwrap_or_default();
-            return Err(AppError::Network(msg));
-        }
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "getScanStatus",
+        )?;
         Ok(res
             .subsonic_response
             .data
@@ -234,14 +217,11 @@ impl SyncApiClient for SubsonicClient {
             None => base_url,
         };
         let res: SubsonicResponse<IndexesData> = self.fetch_json(&url).await?;
-        if res.subsonic_response.status == "failed" {
-            let msg = res
-                .subsonic_response
-                .error
-                .map(|e| e.message)
-                .unwrap_or_default();
-            return Err(AppError::Network(msg));
-        }
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "getIndexes",
+        )?;
         Ok(res
             .subsonic_response
             .data
@@ -250,33 +230,33 @@ impl SyncApiClient for SubsonicClient {
     }
 }
 
-#[async_trait]
 impl StarApiClient for SubsonicClient {
     async fn star(&self, auth: &AuthConfig, id: &str) -> AppResult<()> {
         let url = format!("{}&id={}", build_url(auth, "star"), id);
-        let res: serde_json::Value = self.fetch_json(&url).await?;
-        check_status(&res, "star")?;
+        let res: SubsonicResponse<serde_json::Value> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "star",
+        )?;
         Ok(())
     }
 
     async fn unstar(&self, auth: &AuthConfig, id: &str) -> AppResult<()> {
         let url = format!("{}&id={}", build_url(auth, "unstar"), id);
-        let res: serde_json::Value = self.fetch_json(&url).await?;
-        check_status(&res, "unstar")?;
+        let res: SubsonicResponse<serde_json::Value> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "unstar",
+        )?;
         Ok(())
     }
 }
 
-fn check_status(res: &serde_json::Value, action: &str) -> AppResult<()> {
-    let status = res
-        .pointer("/subsonic-response/status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("failed");
+fn check_status(status: &str, error: Option<&SubsonicError>, action: &str) -> AppResult<()> {
     if status == "failed" {
-        let msg = res
-            .pointer("/subsonic-response/error/message")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown error");
+        let msg = error.map(|e| e.message.as_str()).unwrap_or("unknown error");
         return Err(AppError::Network(format!("{} failed: {}", action, msg)));
     }
     Ok(())
@@ -420,13 +400,6 @@ pub struct PlaylistDetailData {
 pub struct PlaylistEntries {
     #[serde(default)]
     pub entry: Vec<AlbumSong>,
-}
-
-pub fn chrono_now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
 }
 
 #[derive(Deserialize, Debug, Default)]

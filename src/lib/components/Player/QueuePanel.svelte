@@ -4,18 +4,7 @@
   import { auth } from '$lib/stores/auth.svelte';
   import { formatDuration } from '$lib/utils/format';
   import { X, Music, ChevronUp, ChevronDown, Trash2 } from '@lucide/svelte';
-
-  function removeFromQueue(index: number) {
-    player.removeFromQueue(index);
-  }
-
-  function moveUp(index: number) {
-    player.moveTrack(index, index - 1);
-  }
-
-  function moveDown(index: number) {
-    player.moveTrack(index, index + 1);
-  }
+  import Artwork from '$lib/components/Common/Artwork.svelte';
 </script>
 
 <div class="w-full max-w-md mx-auto h-full flex flex-col">
@@ -47,15 +36,9 @@
         {@const isCurrent = player.currentTrack?.id === track.id}
         {@const trackCover = getCoverArtUrl(auth, track.cover_art, '60')}
         <div
-          class="flex items-center gap-3 p-2 rounded-lg transition-colors group"
+          class="flex items-center gap-3 p-2 rounded-lg transition-colors group hover:bg-[var(--track-row-bg-hover)]"
           role="listitem"
           style={isCurrent ? 'background: var(--track-row-bg-active);' : 'background: transparent;'}
-          onmouseenter={(e) => {
-            if (!isCurrent) e.currentTarget.style.background = 'var(--track-row-bg-hover)';
-          }}
-          onmouseleave={(e) => {
-            if (!isCurrent) e.currentTarget.style.background = 'transparent';
-          }}
         >
           <div class="w-6 text-center">
             {#if isCurrent && player.isPlaying}
@@ -78,16 +61,13 @@
             {/if}
           </div>
 
-          <div
-            class="w-9 h-9 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
-            style="background: var(--bg-elevated);"
-          >
-            {#if trackCover}
-              <img src={trackCover} alt="" class="w-full h-full object-cover" loading="lazy" />
-            {:else}
-              <Music size={12} style="color: var(--text-muted);" />
-            {/if}
-          </div>
+          <Artwork
+            src={trackCover}
+            alt=""
+            fallbackIcon={Music}
+            fadeIn={false}
+            className="w-9 h-9 rounded-lg shrink-0"
+          />
 
           <button
             onclick={() => player.playQueuedTrack(track, player.queue)}
@@ -113,7 +93,7 @@
           <!-- Reorder controls -->
           <div class="flex flex-col opacity-0 group-hover:opacity-100 transition-all shrink-0">
             <button
-              onclick={() => moveUp(i)}
+              onclick={() => player.moveTrack(i, i - 1)}
               disabled={i === 0}
               class="p-0.5 disabled:opacity-30 disabled:cursor-not-allowed"
               style="color: var(--text-tertiary);"
@@ -122,7 +102,7 @@
               <ChevronUp size={12} />
             </button>
             <button
-              onclick={() => moveDown(i)}
+              onclick={() => player.moveTrack(i, i + 1)}
               disabled={i === player.queue.length - 1}
               class="p-0.5 disabled:opacity-30 disabled:cursor-not-allowed"
               style="color: var(--text-tertiary);"
@@ -133,7 +113,7 @@
           </div>
 
           <button
-            onclick={() => removeFromQueue(i)}
+            onclick={() => player.removeFromQueue(i)}
             class="opacity-0 group-hover:opacity-100 transition-all shrink-0"
             style="color: var(--text-tertiary);"
             aria-label="Remove from queue"

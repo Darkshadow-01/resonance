@@ -1,7 +1,7 @@
 use crate::commands::sync::AuthState;
 use crate::db::DbState;
 use crate::error::AppResult;
-use crate::subsonic_client::{chrono_now, AuthConfig, StarApiClient};
+use crate::subsonic_client::{AuthConfig, StarApiClient};
 use rusqlite::Connection;
 use std::sync::Mutex;
 use tauri::State;
@@ -40,7 +40,11 @@ pub async fn star_entity(
         .lock()
         .map_err(|e| crate::error::AppError::System(e.to_string()))?;
     if star {
-        let now = chrono_now().to_string();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            .to_string();
         conn.execute(
             &format!("UPDATE {} SET starred = ?1 WHERE id = ?2", table),
             rusqlite::params![now, id],

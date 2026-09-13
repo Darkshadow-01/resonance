@@ -78,8 +78,4 @@ export class SyncProgressStore {
   }
 }
 
-export function createSyncProgressStore(): SyncProgressStore {
-  return new SyncProgressStore();
-}
-
-export const syncProgress = createSyncProgressStore();
+export const syncProgress = new SyncProgressStore();

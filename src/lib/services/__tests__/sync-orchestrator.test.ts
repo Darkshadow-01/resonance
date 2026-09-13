@@ -1,172 +1,129 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { runSyncWithDeps } from '../sync-orchestrator';
 
-vi.mock('../sync', () => ({
-  triggerSync: vi.fn(),
+const {
+  mockInvoke,
+  mockToastSuccess,
+  mockToastError,
+  mockStartSync,
+  mockCompleteSync,
+  mockFailSync,
+} = vi.hoisted(() => ({
+  mockInvoke: vi.fn(),
+  mockToastSuccess: vi.fn(),
+  mockToastError: vi.fn(),
+  mockStartSync: vi.fn(),
+  mockCompleteSync: vi.fn(),
+  mockFailSync: vi.fn(),
 }));
 
-import { triggerSync } from '../sync';
-const mockTriggerSync = vi.mocked(triggerSync);
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: mockInvoke,
+}));
 
-interface FakeDeps {
-  auth: {
-    serverUrl: string | null;
-    username: string | null;
-    token: string | null;
-    salt: string | null;
-  };
-  toast: {
-    success: ReturnType<typeof vi.fn>;
-    error: ReturnType<typeof vi.fn>;
-  };
+vi.mock('$lib/stores/toast.svelte', () => ({
+  toast: { success: mockToastSuccess, error: mockToastError },
+}));
+
+vi.mock('$lib/stores/sync-progress.svelte', () => ({
   syncProgress: {
-    startSync: ReturnType<typeof vi.fn>;
-    completeSync: ReturnType<typeof vi.fn>;
-    failSync: ReturnType<typeof vi.fn>;
-  };
-}
+    startSync: mockStartSync,
+    completeSync: mockCompleteSync,
+    failSync: mockFailSync,
+  },
+}));
 
-function fakeDeps(overrides: Partial<FakeDeps> = {}): FakeDeps {
-  return {
-    auth: {
-      serverUrl: 'http://localhost',
-      username: 'admin',
-      token: 'tok',
-      salt: 'sa',
-    },
-    toast: {
-      success: vi.fn(),
-      error: vi.fn(),
-    },
-    syncProgress: {
-      startSync: vi.fn(),
-      completeSync: vi.fn(),
-      failSync: vi.fn(),
-    },
-    ...overrides,
-  };
-}
+vi.mock('$lib/stores/auth.svelte', () => ({
+  auth: {
+    serverUrl: 'http://localhost',
+    username: 'admin',
+    token: 'tok',
+    salt: 'sa',
+  },
+}));
 
-describe('runSyncWithDeps', () => {
+import { runSync } from '../sync';
+import { auth } from '$lib/stores/auth.svelte';
+
+describe('runSync', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    auth.serverUrl = 'http://localhost';
+    auth.username = 'admin';
+    auth.token = 'tok';
+    auth.salt = 'sa';
   });
 
   it('returns early when auth fields are missing', async () => {
-    const deps = fakeDeps({
-      auth: { serverUrl: null, username: 'a', token: 't', salt: 's' },
-    });
-    await runSyncWithDeps(deps);
-    expect(mockTriggerSync).not.toHaveBeenCalled();
+    auth.serverUrl = null;
+    await runSync();
+    expect(mockInvoke).not.toHaveBeenCalled();
   });
 
-  it('calls startSync before triggerSync', async () => {
-    const deps = fakeDeps();
-    mockTriggerSync.mockResolvedValue({ ok: true });
-
-    await runSyncWithDeps(deps);
-
-    expect(deps.syncProgress.startSync).toHaveBeenCalledOnce();
-    expect(mockTriggerSync).toHaveBeenCalledOnce();
+  it('calls startSync before invoke', async () => {
+    mockInvoke.mockResolvedValue(undefined);
+    await runSync();
+    expect(mockStartSync).toHaveBeenCalledOnce();
+    expect(mockInvoke).toHaveBeenCalledWith('start_sync');
   });
 
   it('completes sync on success', async () => {
-    const deps = fakeDeps();
-    mockTriggerSync.mockResolvedValue({ ok: true });
-
-    await runSyncWithDeps(deps);
-
-    expect(deps.syncProgress.completeSync).toHaveBeenCalledOnce();
-    expect(deps.toast.success).toHaveBeenCalledWith(
-      'Sync complete',
-      'Library updated successfully',
-    );
+    mockInvoke.mockResolvedValue(undefined);
+    await runSync();
+    expect(mockCompleteSync).toHaveBeenCalledOnce();
+    expect(mockToastSuccess).toHaveBeenCalledWith('Sync complete', 'Library updated successfully');
   });
 
   it('calls onSuccess callback on success', async () => {
-    const deps = fakeDeps();
     const onSuccess = vi.fn();
-    mockTriggerSync.mockResolvedValue({ ok: true });
-
-    await runSyncWithDeps(deps, { onSuccess });
-
+    mockInvoke.mockResolvedValue(undefined);
+    await runSync({ onSuccess });
     expect(onSuccess).toHaveBeenCalledOnce();
   });
 
   it('fails sync on API error', async () => {
-    const deps = fakeDeps();
-    mockTriggerSync.mockResolvedValue({ ok: false, error: 'network timeout' });
-
-    await runSyncWithDeps(deps);
-
-    expect(deps.syncProgress.failSync).toHaveBeenCalledWith('network timeout');
-    expect(deps.toast.error).toHaveBeenCalledWith('Sync failed', 'Unable to update library');
+    mockInvoke.mockRejectedValue('network timeout');
+    await runSync();
+    expect(mockFailSync).toHaveBeenCalledWith('network timeout');
+    expect(mockToastError).toHaveBeenCalledWith('Sync failed', 'Unable to update library');
   });
 
-  it('fails sync when triggerSync throws', async () => {
-    const deps = fakeDeps();
-    mockTriggerSync.mockRejectedValue(new Error('connection refused'));
-
-    await runSyncWithDeps(deps);
-
-    expect(deps.syncProgress.failSync).toHaveBeenCalledWith('connection refused');
+  it('fails sync when invoke throws Error', async () => {
+    mockInvoke.mockRejectedValue(new Error('connection refused'));
+    await runSync();
+    expect(mockFailSync).toHaveBeenCalledWith('Error: connection refused');
   });
 
-  it('uses "Sync failed" for non-Error exceptions', async () => {
-    const deps = fakeDeps();
-    mockTriggerSync.mockRejectedValue('unknown');
-
-    await runSyncWithDeps(deps);
-
-    expect(deps.syncProgress.failSync).toHaveBeenCalledWith('Sync failed');
+  it('uses String(error) for non-Error exceptions', async () => {
+    mockInvoke.mockRejectedValue('unknown');
+    await runSync();
+    expect(mockFailSync).toHaveBeenCalledWith('unknown');
   });
 
   it('calls onError callback on failure', async () => {
-    const deps = fakeDeps();
     const onError = vi.fn();
-    mockTriggerSync.mockResolvedValue({ ok: false, error: 'fail' });
-
-    await runSyncWithDeps(deps, { onError });
-
+    mockInvoke.mockRejectedValue('fail');
+    await runSync({ onError });
     expect(onError).toHaveBeenCalledWith('fail');
   });
 
   it('calls onError on exception', async () => {
-    const deps = fakeDeps();
     const onError = vi.fn();
-    mockTriggerSync.mockRejectedValue(new Error('boom'));
-
-    await runSyncWithDeps(deps, { onError });
-
-    expect(onError).toHaveBeenCalledWith('boom');
+    mockInvoke.mockRejectedValue(new Error('boom'));
+    await runSync({ onError });
+    expect(onError).toHaveBeenCalledWith('Error: boom');
   });
 
   it('does not call failSync when sync succeeds', async () => {
-    const deps = fakeDeps();
-    mockTriggerSync.mockResolvedValue({ ok: true });
-
-    await runSyncWithDeps(deps);
-
-    expect(deps.syncProgress.failSync).not.toHaveBeenCalled();
-    expect(deps.toast.error).not.toHaveBeenCalled();
-  });
-
-  it('handles result with no error message', async () => {
-    const deps = fakeDeps();
-    mockTriggerSync.mockResolvedValue({ ok: false });
-
-    await runSyncWithDeps(deps);
-
-    expect(deps.syncProgress.failSync).toHaveBeenCalledWith('Unknown error');
+    mockInvoke.mockResolvedValue(undefined);
+    await runSync();
+    expect(mockFailSync).not.toHaveBeenCalled();
+    expect(mockToastError).not.toHaveBeenCalled();
   });
 
   it('calls async onSuccess', async () => {
-    const deps = fakeDeps();
     const onSuccess = vi.fn().mockResolvedValue(undefined);
-    mockTriggerSync.mockResolvedValue({ ok: true });
-
-    await runSyncWithDeps(deps, { onSuccess });
-
+    mockInvoke.mockResolvedValue(undefined);
+    await runSync({ onSuccess });
     expect(onSuccess).toHaveBeenCalledOnce();
   });
 });

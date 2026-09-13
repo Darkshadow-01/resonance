@@ -14,28 +14,6 @@ use tokio::sync::{Mutex, Semaphore};
 const DEFAULT_MAX_CONCURRENT: usize = 3;
 const DEFAULT_MAX_CACHE_SIZE: i64 = 5 * 1024 * 1024 * 1024; // 5 GB
 
-/// Maps a MIME type string to a safe file extension.
-/// Returns "mp3" as conservative fallback for missing or unsupported types.
-fn content_type_to_extension(content_type: &str) -> &'static str {
-    let parsed: mime::Mime = match content_type.parse() {
-        Ok(m) => m,
-        Err(_) => return "mp3",
-    };
-    let t = parsed.type_();
-    let s = parsed.subtype();
-    let type_name: &str = t.as_ref();
-    let sub_name: &str = s.as_ref();
-    match (type_name, sub_name) {
-        ("audio", "mpeg") => "mp3",
-        ("audio", "flac") | ("audio", "x-flac") => "flac",
-        ("audio", "ogg") | ("application", "ogg") => "ogg",
-        ("audio", "mp4") | ("audio", "m4a") | ("audio", "aac") => "m4a",
-        ("audio", "wav") | ("audio", "x-wav") => "wav",
-        ("audio", "opus") => "opus",
-        _ => "mp3",
-    }
-}
-
 #[derive(Clone)]
 pub struct DownloadManager {
     client: reqwest::Client,
@@ -245,30 +223,9 @@ impl DownloadManager {
         track_id: &str,
         conn: &std::sync::Mutex<Connection>,
     ) -> AppResult<()> {
-        // Download to a temp path (no extension) so we can read Content-Type
-        // and rename with the correct extension afterward.
-        let tmp_dest = self.get_downloads_dir().join(format!("{}.tmp", track_id));
-        self.download_track(auth, track_id, tmp_dest.clone())
+        let dest_path = self.get_downloads_dir().join(format!("{}.mp3", track_id));
+        self.download_track(auth, track_id, dest_path.clone())
             .await?;
-
-        // Read Content-Type from the response to determine the file extension.
-        let url = format!("{}&id={}", build_url(auth, "download"), track_id);
-        let content_type = self
-            .client
-            .head(&url)
-            .send()
-            .await
-            .ok()
-            .and_then(|r| r.headers().get("content-type").cloned())
-            .and_then(|v| v.to_str().ok().map(String::from))
-            .unwrap_or_default();
-        let ext = content_type_to_extension(&content_type);
-
-        // Rename from .tmp to the final extension.
-        let dest_path = self
-            .get_downloads_dir()
-            .join(format!("{}.{}", track_id, ext));
-        fs::rename(&tmp_dest, &dest_path).await?;
 
         let file_size = std::fs::metadata(&dest_path)
             .map(|m| m.len() as i64)
@@ -365,11 +322,6 @@ impl DownloadManager {
             })
         })
     }
-
-    /// Get LRU tracks for eviction.
-    pub fn lru_tracks(conn: &std::sync::Mutex<Connection>, count: i64) -> AppResult<Vec<LruTrack>> {
-        Self::with_conn(conn, |c| get_lru_tracks_for_eviction(c, count))
-    }
 }
 
 pub fn update_download_status(
@@ -396,12 +348,12 @@ pub fn remove_download(conn: &Connection, track_id: &str) -> AppResult<()> {
 }
 
 pub fn is_track_downloaded(conn: &Connection, track_id: &str) -> AppResult<bool> {
-    let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM track_downloads WHERE track_id = ?1 AND status = 'completed'",
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM track_downloads WHERE track_id = ?1 AND status = 'completed')",
         rusqlite::params![track_id],
         |row| row.get(0),
     )?;
-    Ok(count > 0)
+    Ok(exists)
 }
 
 pub fn get_downloaded_tracks(conn: &Connection) -> AppResult<Vec<DownloadedTrack>> {
@@ -581,70 +533,8 @@ mod tests {
     fn test_lru_tracks_via_struct() {
         let conn = setup_db();
         update_download_status(&conn, "t1", "completed", "/path/to/file.mp3", 1024).unwrap();
-        let mutex_conn = std::sync::Mutex::new(conn);
-        let tracks = DownloadManager::lru_tracks(&mutex_conn, 10).unwrap();
+        let tracks = get_lru_tracks_for_eviction(&conn, 10).unwrap();
         assert_eq!(tracks.len(), 1);
     }
 
-    #[test]
-    fn test_content_type_mp3() {
-        assert_eq!(content_type_to_extension("audio/mpeg"), "mp3");
-    }
-
-    #[test]
-    fn test_content_type_flac() {
-        assert_eq!(content_type_to_extension("audio/flac"), "flac");
-        assert_eq!(content_type_to_extension("audio/x-flac"), "flac");
-    }
-
-    #[test]
-    fn test_content_type_ogg() {
-        assert_eq!(content_type_to_extension("audio/ogg"), "ogg");
-        assert_eq!(content_type_to_extension("application/ogg"), "ogg");
-    }
-
-    #[test]
-    fn test_content_type_m4a() {
-        assert_eq!(content_type_to_extension("audio/mp4"), "m4a");
-        assert_eq!(content_type_to_extension("audio/m4a"), "m4a");
-        assert_eq!(content_type_to_extension("audio/aac"), "m4a");
-    }
-
-    #[test]
-    fn test_content_type_wav() {
-        assert_eq!(content_type_to_extension("audio/wav"), "wav");
-        assert_eq!(content_type_to_extension("audio/x-wav"), "wav");
-    }
-
-    #[test]
-    fn test_content_type_opus() {
-        assert_eq!(content_type_to_extension("audio/opus"), "opus");
-    }
-
-    #[test]
-    fn test_content_type_with_parameters() {
-        assert_eq!(
-            content_type_to_extension("audio/mpeg; charset=utf-8"),
-            "mp3"
-        );
-        assert_eq!(content_type_to_extension("audio/flac; codec=flac"), "flac");
-    }
-
-    #[test]
-    fn test_content_type_empty_falls_back_to_mp3() {
-        assert_eq!(content_type_to_extension(""), "mp3");
-    }
-
-    #[test]
-    fn test_content_type_unknown_falls_back_to_mp3() {
-        assert_eq!(content_type_to_extension("application/octet-stream"), "mp3");
-        assert_eq!(content_type_to_extension("text/plain"), "mp3");
-        assert_eq!(content_type_to_extension("video/mp4"), "mp3");
-    }
-
-    #[test]
-    fn test_content_type_malformed_falls_back_to_mp3() {
-        assert_eq!(content_type_to_extension("not a mime type"), "mp3");
-        assert_eq!(content_type_to_extension(";;;"), "mp3");
-    }
 }

@@ -1,14 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
 
-export class SubsonicError extends Error {
-  code?: number;
-  constructor(message: string, code?: number) {
-    super(message);
-    this.name = 'SubsonicError';
-    this.code = code;
-  }
-}
-
 /**
  * Builds the common query parameters for a Subsonic API request.
  */
@@ -52,7 +43,6 @@ export async function pingServer(
     await invoke('ping_server', { serverUrl, username, token, salt });
     return true;
   } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    throw new SubsonicError(msg);
+    throw error instanceof Error ? error : new Error(String(error));
   }
 }

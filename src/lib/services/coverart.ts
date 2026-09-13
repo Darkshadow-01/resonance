@@ -16,8 +16,3 @@ export function getCoverArtUrl(
   url.searchParams.set('size', size);
   return url.toString();
 }
-
-export function handleImageError(e: Event) {
-  const img = e.currentTarget as HTMLImageElement;
-  img.style.display = 'none';
-}

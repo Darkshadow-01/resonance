@@ -1,7 +1,11 @@
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::subsonic_client::{AuthConfig, SyncApiClient};
 use rusqlite::Connection;
 use std::sync::Mutex;
+
+fn lock_conn(conn: &Mutex<Connection>) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
+    conn.lock().map_err(|e| AppError::System(e.to_string()))
+}
 
 pub struct SyncEngine<'a, C: SyncApiClient> {
     client: &'a C,
@@ -40,9 +44,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
         }
 
         let last_sync: Option<i64> = {
-            let conn = conn
-                .lock()
-                .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+            let conn = lock_conn(conn)?;
             conn.query_row(
                 "SELECT value FROM sync_state WHERE key = 'last_sync_ts'",
                 [],
@@ -57,9 +59,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
 
         for index in &indexes.index {
             for artist in &index.artist {
-                let conn = conn
-                    .lock()
-                    .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+                let conn = lock_conn(conn)?;
                 let existing: Option<String> = conn
                     .query_row(
                         "SELECT id FROM artists WHERE id = ?1",
@@ -106,12 +106,13 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             }
         }
 
-        let new_ts = crate::subsonic_client::chrono_now();
+        let new_ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
 
         {
-            let conn = conn
-                .lock()
-                .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+            let conn = lock_conn(conn)?;
             conn.execute(
                 "INSERT OR REPLACE INTO sync_state (key, value) VALUES ('last_sync_ts', ?1)",
                 rusqlite::params![new_ts.to_string()],
@@ -134,9 +135,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
         on_progress("Syncing Artists...".to_string());
         let artists = self.client.get_artists(self.auth).await?;
 
-        let mut conn = conn
-            .lock()
-            .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+        let mut conn = lock_conn(conn)?;
         let tx = conn.transaction()?;
         for a in &artists {
             tx.execute(
@@ -167,9 +166,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             let count = albums.len();
 
             {
-                let mut conn = conn
-                    .lock()
-                    .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+                let mut conn = lock_conn(conn)?;
                 let tx = conn.transaction()?;
                 for a in &albums {
                     tx.execute(
@@ -200,9 +197,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
         on_progress("Syncing Tracks...".to_string());
 
         let album_ids: Vec<String> = {
-            let conn = conn
-                .lock()
-                .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+            let conn = lock_conn(conn)?;
             let mut stmt = conn.prepare("SELECT id FROM albums")?;
             let rows = stmt.query_map([], |row| row.get(0))?;
             rows.collect::<Result<Vec<_>, _>>()?
@@ -214,9 +209,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                 Err(_) => continue,
             };
 
-            let mut conn = conn
-                .lock()
-                .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+            let mut conn = lock_conn(conn)?;
             let tx = conn.transaction()?;
             for song in &album_detail.song {
                 tx.execute(
@@ -249,9 +242,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             }
 
             {
-                let conn = conn
-                    .lock()
-                    .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+                let conn = lock_conn(conn)?;
                 conn.execute(
                     "INSERT OR REPLACE INTO playlists (id, name, comment, owner, song_count, duration, created, cover_art)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -267,9 +258,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                 }
             };
 
-            let mut conn = conn
-                .lock()
-                .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+            let mut conn = lock_conn(conn)?;
             let tx = conn.transaction()?;
             tx.execute(
                 "DELETE FROM playlist_tracks WHERE playlist_id = ?1",

@@ -60,14 +60,7 @@ pub struct PlaylistRow {
 }
 
 #[derive(Serialize, Debug)]
-pub struct SearchResults {
-    pub artists: Vec<ArtistRow>,
-    pub albums: Vec<AlbumRow>,
-    pub tracks: Vec<TrackRow>,
-}
-
-#[derive(Serialize, Debug)]
-pub struct StarredResults {
+pub struct EntityResults {
     pub artists: Vec<ArtistRow>,
     pub albums: Vec<AlbumRow>,
     pub tracks: Vec<TrackRow>,
@@ -246,10 +239,10 @@ fn sanitize_fts_input(input: &str) -> String {
 }
 
 #[tauri::command]
-pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<SearchResults> {
+pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<EntityResults> {
     let sanitized = sanitize_fts_input(&query);
     if sanitized.is_empty() {
-        return Ok(SearchResults {
+        return Ok(EntityResults {
             artists: vec![],
             albums: vec![],
             tracks: vec![],
@@ -300,7 +293,7 @@ pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<Se
         .query_map([&fts_query], map_track)?
         .collect::<Result<Vec<_>, _>>()?;
 
-    Ok(SearchResults {
+    Ok(EntityResults {
         artists,
         albums,
         tracks,
@@ -308,7 +301,7 @@ pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<Se
 }
 
 #[tauri::command]
-pub fn get_starred(db_state: State<'_, DbState>) -> AppResult<StarredResults> {
+pub fn get_starred(db_state: State<'_, DbState>) -> AppResult<EntityResults> {
     let conn = db_state
         .conn
         .lock()
@@ -337,7 +330,7 @@ pub fn get_starred(db_state: State<'_, DbState>) -> AppResult<StarredResults> {
         .query_map([], map_track)?
         .collect::<Result<Vec<_>, _>>()?;
 
-    Ok(StarredResults {
+    Ok(EntityResults {
         artists,
         albums,
         tracks,

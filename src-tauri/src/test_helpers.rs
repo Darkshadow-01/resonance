@@ -3,7 +3,6 @@
 pub mod sync_mocks {
     use crate::error::AppResult;
     use crate::subsonic_client::*;
-    use async_trait::async_trait;
     use std::collections::HashMap;
 
     pub struct SyncMockApi {
@@ -30,7 +29,6 @@ pub mod sync_mocks {
         }
     }
 
-    #[async_trait]
     impl SyncApiClient for SyncMockApi {
         async fn get_artists(&self, _auth: &AuthConfig) -> AppResult<Vec<Artist>> {
             Ok(self.artists.clone())
@@ -77,11 +75,9 @@ pub mod sync_mocks {
 pub mod star_mocks {
     use crate::error::AppResult;
     use crate::subsonic_client::*;
-    use async_trait::async_trait;
 
     pub struct StarMockApi;
 
-    #[async_trait]
     impl StarApiClient for StarMockApi {
         async fn star(&self, _auth: &AuthConfig, _id: &str) -> AppResult<()> {
             Ok(())

@@ -1,6 +1,6 @@
 import type { TrackRow } from '../services/types';
 import { QueueManager, type QueuedTrack, type RepeatMode } from './queue_manager';
-import { playbackRouter as defaultPlaybackRouter } from './playback_router';
+import { buildSubsonicUrl } from '../services/subsonic';
 import type { AudioController, BufferedRange } from './audio_controller';
 import {
   saveQueueState,
@@ -16,6 +16,8 @@ import {
   setPlaybackSpeedPreference,
 } from '../services/prefs';
 import type { QueuedTrackDto } from '../services/types';
+import { auth } from './auth.svelte';
+import { downloads } from './downloads.svelte';
 
 export type { RepeatMode, QueuedTrack } from './queue_manager';
 
@@ -63,7 +65,46 @@ export class PlayerStore {
 
   constructor(deps: PlayerDependencies = {}) {
     this.qm = deps.queueManager ?? new QueueManager();
-    this.router = deps.playbackRouter ?? defaultPlaybackRouter;
+    this.router = deps.playbackRouter ?? {
+      resolveSource: async (track: TrackRow) => {
+        const localPath = downloads.getFilePath(track.id);
+        if (localPath) return { url: `file://${localPath}`, isLocal: true };
+        if (!auth.serverUrl || !auth.username || !auth.token || !auth.salt)
+          return { url: '', isLocal: false };
+        const url = buildSubsonicUrl(
+          auth.serverUrl,
+          'stream',
+          auth.username,
+          auth.token,
+          auth.salt,
+        );
+        url.searchParams.set('id', track.id);
+        return { url: url.toString(), isLocal: false };
+      },
+      toQueuedTrack: (track: TrackRow): QueuedTrack => {
+        let url = '';
+        if (auth.serverUrl && auth.username && auth.token && auth.salt) {
+          const u = buildSubsonicUrl(
+            auth.serverUrl,
+            'stream',
+            auth.username,
+            auth.token,
+            auth.salt,
+          );
+          u.searchParams.set('id', track.id);
+          url = u.toString();
+        }
+        return {
+          id: track.id,
+          url,
+          title: track.title,
+          artist: track.artist ?? '',
+          duration: track.duration,
+          cover_art: track.cover_art,
+          starred: track.starred,
+        };
+      },
+    };
 
     const doPersist = () => this.persistQueue();
     this._debouncedPersist = debounce(doPersist, 300);

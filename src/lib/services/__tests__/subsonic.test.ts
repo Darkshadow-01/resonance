@@ -1,27 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { SubsonicError, buildSubsonicUrl, pingServer } from '../subsonic';
+import { buildSubsonicUrl, pingServer } from '../subsonic';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
 }));
 
 import { invoke } from '@tauri-apps/api/core';
-
-describe('SubsonicError', () => {
-  it('creates an error with message and code', () => {
-    const err = new SubsonicError('Auth failed', 40);
-    expect(err.message).toBe('Auth failed');
-    expect(err.code).toBe(40);
-    expect(err.name).toBe('SubsonicError');
-    expect(err instanceof Error).toBe(true);
-  });
-
-  it('creates an error with message only', () => {
-    const err = new SubsonicError('Something broke');
-    expect(err.message).toBe('Something broke');
-    expect(err.code).toBeUndefined();
-  });
-});
 
 describe('buildSubsonicUrl', () => {
   const base = 'https://navidrome.example.com';
@@ -83,14 +67,13 @@ describe('pingServer', () => {
     });
   });
 
-  it('throws SubsonicError on IPC failure', async () => {
+  it('throws Error on IPC failure', async () => {
     vi.mocked(invoke).mockRejectedValue(new Error('Connection failed'));
 
-    await expect(pingServer(base, username, token, salt)).rejects.toThrow(SubsonicError);
     await expect(pingServer(base, username, token, salt)).rejects.toThrow('Connection failed');
   });
 
-  it('throws SubsonicError on auth failure', async () => {
+  it('throws Error on auth failure', async () => {
     vi.mocked(invoke).mockRejectedValue(new Error('Invalid credentials'));
 
     await expect(pingServer(base, username, token, salt)).rejects.toThrow('Invalid credentials');

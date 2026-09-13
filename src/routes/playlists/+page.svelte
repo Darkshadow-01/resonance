@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { runSync } from '$lib/services/sync-orchestrator';
+  import { runSync } from '$lib/services/sync';
   import { getPlaylists } from '$lib/services/queries';
   import type { PlaylistRow } from '$lib/services/types';
   import { formatDuration } from '$lib/utils/format';
   import { ListMusic, Music, Clock, RefreshCw } from '@lucide/svelte';
+  import EmptyState from '$lib/components/Common/EmptyState.svelte';
 
   let playlists: PlaylistRow[] = $state([]);
   let isLoading = $state(true);
@@ -54,20 +55,18 @@
       ></div>
     </div>
   {:else if playlists.length === 0}
-    <div class="flex flex-col items-center justify-center py-24" style="color: var(--text-muted);">
-      <ListMusic size={48} class="mb-4" />
-      <p class="text-lg">No playlists found</p>
-      <p class="text-sm mt-1">Create playlists in Navidrome to see them here</p>
-    </div>
+    <EmptyState
+      icon={ListMusic}
+      title="No playlists found"
+      description="Create playlists in Navidrome to see them here."
+    />
   {:else}
     <div class="flex flex-col gap-1">
       {#each playlists as playlist (playlist.id)}
         <a
           href="/playlist/{playlist.id}"
-          class="flex items-center gap-4 p-4 rounded-xl transition-colors group"
+          class="flex items-center gap-4 p-4 rounded-xl transition-colors group hover:bg-[var(--track-row-bg-hover)]"
           style="background: transparent;"
-          onmouseenter={(e) => (e.currentTarget.style.background = 'var(--track-row-bg-hover)')}
-          onmouseleave={(e) => (e.currentTarget.style.background = 'transparent')}
         >
           <div
             class="w-14 h-14 rounded-lg flex items-center justify-center shrink-0"
