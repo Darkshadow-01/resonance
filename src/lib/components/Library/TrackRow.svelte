@@ -2,11 +2,12 @@
   import type { TrackRow } from '$lib/services/types';
   import { player } from '$lib/stores/player.svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
-  import { getCoverArtUrl, handleImageError } from '$lib/services/coverart';
+  import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import { formatDuration } from '$lib/utils/format';
-  import { Music, CloudCheck, ListPlus } from '@lucide/svelte';
+  import { CloudCheck, ListPlus, Music } from '@lucide/svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
+  import Artwork from '$lib/components/Common/Artwork.svelte';
 
   let {
     track,
@@ -29,33 +30,22 @@
       player.playTrack(track, queue.length > 0 ? queue : [track]);
     }
   }}
-  class="group grid grid-cols-[auto_1fr_auto_auto] gap-4 px-4 py-2.5 rounded-lg transition-all duration-150 text-left items-center w-full cursor-pointer"
-  style={isCurrent ? 'background: var(--track-row-bg-active);' : 'background: transparent;'}
-  onmouseenter={(e) => {
-    if (!isCurrent) e.currentTarget.style.background = 'var(--track-row-bg-hover)';
-  }}
-  onmouseleave={(e) => {
-    if (!isCurrent) e.currentTarget.style.background = 'transparent';
-  }}
+  class="group grid grid-cols-[auto_1fr_auto_auto] gap-4 px-4 py-2.5 rounded-lg transition-all duration-150 text-left items-center w-full cursor-pointer hover:bg-white/[0.04] focus-visible:bg-white/[0.04]"
+  style={isCurrent ? 'background: rgba(232, 164, 58, 0.08);' : 'background: transparent;'}
   aria-label="Play {track.title}"
 >
   <!-- Track number / playing indicator -->
   <div
     class="w-8 text-center text-sm tabular-nums transition-colors duration-150"
-    style={isCurrent ? 'color: var(--accent); font-weight: 500;' : 'color: var(--text-muted);'}
+    style={isCurrent ? 'color: var(--color-coral-500); font-weight: 500;' : 'color: var(--text-muted);'}
   >
     {#if isCurrent && player.isPlaying}
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="currentColor"
-        class="mx-auto"
-      >
-        <rect x="6" y="4" width="4" height="16" />
-        <rect x="14" y="4" width="4" height="16" />
-      </svg>
+      <div class="now-playing-indicator mx-auto" style="--accent: var(--color-coral-500);">
+        <span style="background: var(--color-coral-500);"></span>
+        <span style="background: var(--color-coral-500);"></span>
+        <span style="background: var(--color-coral-500);"></span>
+        <span style="background: var(--color-coral-500);"></span>
+      </div>
     {:else}
       <span class="group-hover:hidden">{index !== undefined ? index + 1 : track.track || '—'}</span>
       <span class="hidden group-hover:inline" style="color: var(--text-primary);">▶</span>
@@ -64,27 +54,18 @@
 
   <!-- Cover art + title/artist -->
   <div class="min-w-0 flex items-center gap-3">
-    <div
-      class="w-9 h-9 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
-      style="background: var(--bg-elevated);"
-    >
-      {#if coverUrl}
-        <img
-          src={coverUrl}
-          alt={track.title}
-          class="w-full h-full object-cover"
-          loading="lazy"
-          onerror={handleImageError}
-        />
-      {:else}
-        <Music size={14} style="color: var(--text-muted);" />
-      {/if}
-    </div>
+    <Artwork
+      src={coverUrl}
+      alt={track.title}
+      fallbackIcon={Music}
+      fadeIn={false}
+      className="w-9 h-9 rounded-lg shrink-0"
+    />
     <div class="min-w-0">
       <p
         class="text-sm truncate leading-snug transition-colors duration-150"
         style={isCurrent
-          ? 'color: var(--accent); font-weight: 500;'
+          ? 'color: var(--color-coral-500); font-weight: 500;'
           : 'color: var(--text-primary);'}
       >
         {track.title}
@@ -94,12 +75,12 @@
       </p>
     </div>
     {#if isDownloaded}
-      <CloudCheck size={14} class="shrink-0" style="color: var(--success-light);" />
+      <CloudCheck size={14} class="shrink-0" style="color: var(--color-teal-400);" />
     {/if}
   </div>
 
   <!-- Duration -->
-  <span class="text-sm tabular-nums tabular-nums" style="color: var(--text-muted);">
+  <span class="text-sm tabular-nums" style="color: var(--text-muted);">
     {formatDuration(track.duration)}
   </span>
 

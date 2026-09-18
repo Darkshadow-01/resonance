@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { AlbumRow } from '$lib/services/types';
-  import { getCoverArtUrl, handleImageError } from '$lib/services/coverart';
+  import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import { downloadAlbumTracks } from '$lib/services/download';
-  import { Disc3, CloudDownload, Check } from '@lucide/svelte';
+  import { CloudDownload, Check, Disc3 } from '@lucide/svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
+  import Artwork from '$lib/components/Common/Artwork.svelte';
 
   let { album }: { album: AlbumRow } = $props();
   let isDownloading = $state(false);
@@ -26,70 +27,66 @@
   }
 </script>
 
-<a href="/album/{album.id}" class="group block">
-  <div
-    class="relative aspect-square rounded-xl overflow-hidden mb-3"
-    style="background: var(--bg-elevated);"
+<article
+  class="group relative flex flex-col w-full min-w-0 rounded-xl transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:shadow-sm"
+  style="border: 1px solid rgba(255,255,255,0.06);"
+>
+  <a
+    href="/album/{album.id}"
+    class="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] rounded-xl"
+    aria-label="Open album {album.name} by {album.artist}"
   >
-    {#if coverUrl}
-      <img
+    <div class="relative mb-2.5">
+      <Artwork
         src={coverUrl}
-        alt={album.name}
-        class="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
-        loading="lazy"
-        onerror={handleImageError}
+        alt=""
+        fallbackIcon={Disc3}
+        className="aspect-square rounded-xl"
+        showGradient
       />
-    {:else}
-      <div class="w-full h-full flex items-center justify-center" style="color: var(--text-muted);">
-        <Disc3 size={40} strokeWidth={1.5} />
-      </div>
-    {/if}
 
-    <!-- Action buttons -->
-    <div
-      class="absolute top-3 right-3 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all duration-200"
-    >
+      <!-- Hover star overlay (inside link for accessibility) -->
       <div
-        role="none"
-        onclick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        }}
-        onkeydown={(e) => e.stopPropagation()}
+        class="absolute top-2 right-2 z-20 opacity-0 group-hover:opacity-100 transition-all duration-200"
       >
-        <StarButton id={album.id} type="album" starred={!!album.starred} />
+        <div
+          class="flex items-center justify-center p-1.5 rounded-full"
+          style="background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.08);"
+        >
+          <StarButton id={album.id} type="album" starred={!!album.starred} />
+        </div>
       </div>
-      <button
-        onclick={downloadAlbum}
-        disabled={isDownloading}
-        class="p-2.5 rounded-full transition-all disabled:opacity-50"
-        style="background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.08); color: var(--text-primary);"
-        aria-label="Download album"
-      >
-        {#if isDownloading}
-          <Check size={14} style="color: var(--success-light);" />
-        {:else}
-          <CloudDownload size={14} />
-        {/if}
-      </button>
     </div>
 
-    <!-- Subtle gradient overlay at bottom -->
-    <div
-      class="absolute inset-x-0 bottom-0 h-12 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-300"
-      style="background: linear-gradient(to top, rgba(0, 0, 0, 0.5), transparent);"
-    ></div>
-  </div>
+    <div class="min-w-0 px-0.5">
+      <h3 class="text-sm font-medium truncate leading-snug" style="color: var(--album-card-text);">
+        {album.name}
+      </h3>
+      <p
+        class="text-xs truncate leading-snug mt-0.5"
+        style="color: var(--album-card-text-secondary);"
+      >
+        {album.artist}{album.year ? ` · ${album.year}` : ''}
+      </p>
+    </div>
+  </a>
 
-  <div class="min-w-0 px-0.5">
-    <p
-      class="text-sm font-medium truncate leading-snug mb-0.5 transition-colors duration-200"
-      style="color: var(--text-primary);"
+  <!-- Download button outside link -->
+  <div
+    class="absolute top-2 left-2 z-20 opacity-0 group-hover:opacity-100 transition-all duration-200"
+  >
+    <button
+      onclick={downloadAlbum}
+      disabled={isDownloading}
+      class="p-2 rounded-full transition-all disabled:opacity-50"
+      style="background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.08); color: var(--text-primary);"
+      aria-label="Download album {album.name}"
     >
-      {album.name}
-    </p>
-    <p class="text-xs truncate leading-snug" style="color: var(--text-tertiary);">
-      {album.artist}{album.year ? ` · ${album.year}` : ''}
-    </p>
+      {#if isDownloading}
+        <Check size={14} style="color: var(--success-light);" />
+      {:else}
+        <CloudDownload size={14} />
+      {/if}
+    </button>
   </div>
-</a>
+</article>
