@@ -104,10 +104,8 @@
           {#each results.artists as artist (artist.id)}
             <a
               href="/artist/{artist.id}"
-              class="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors no-underline"
+              class="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors no-underline hover:bg-white/[0.04]"
               style="color: var(--text-primary);"
-              onmouseenter={(e) => (e.currentTarget.style.background = 'var(--track-row-bg-hover)')}
-              onmouseleave={(e) => (e.currentTarget.style.background = 'transparent')}
             >
               <Artwork
                 letterFallback={artist.name[0]?.toUpperCase()}
@@ -144,10 +142,8 @@
             {@const albumCover = getCoverArtUrl(auth, album.cover_art, '100')}
             <a
               href="/album/{album.id}"
-              class="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors no-underline"
+              class="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors no-underline hover:bg-white/[0.04]"
               style="color: var(--text-primary); background: transparent;"
-              onmouseenter={(e) => (e.currentTarget.style.background = 'var(--track-row-bg-hover)')}
-              onmouseleave={(e) => (e.currentTarget.style.background = 'transparent')}
             >
               <Artwork
                 src={albumCover}

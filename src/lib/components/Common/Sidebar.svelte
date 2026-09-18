@@ -40,7 +40,7 @@
     <a href="/" class="flex items-center gap-2.5 no-underline">
       <div
         class="w-8 h-8 rounded-lg flex items-center justify-center"
-        style="background: linear-gradient(135deg, var(--color-gold-500), var(--color-amber-400));"
+        style="background: linear-gradient(135deg, var(--color-amber-400), var(--color-coral-500));"
       >
         <Music size={16} style="color: white;" strokeWidth={2.5} />
       </div>
@@ -60,16 +60,10 @@
       <a
         href={item.href}
         aria-current={active ? 'page' : undefined}
-        class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 no-underline"
+        class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 no-underline hover:bg-white/[0.04]"
         style={active
           ? 'background: var(--sidebar-item-bg-active); color: var(--sidebar-item-text-active);'
           : 'color: var(--sidebar-item-text);'}
-        onmouseenter={(e) => {
-          if (!active) e.currentTarget.style.background = 'var(--sidebar-item-bg-hover)';
-        }}
-        onmouseleave={(e) => {
-          if (!active) e.currentTarget.style.background = 'transparent';
-        }}
       >
         <item.icon size={18} strokeWidth={active ? 2.2 : 1.8} />
         {item.label}
@@ -93,16 +87,10 @@
       <a
         href={item.href}
         aria-current={active ? 'page' : undefined}
-        class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 no-underline"
+        class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 no-underline hover:bg-white/[0.04]"
         style={active
           ? 'background: var(--sidebar-item-bg-active); color: var(--sidebar-item-text-active);'
           : 'color: var(--sidebar-item-text);'}
-        onmouseenter={(e) => {
-          if (!active) e.currentTarget.style.background = 'var(--sidebar-item-bg-hover)';
-        }}
-        onmouseleave={(e) => {
-          if (!active) e.currentTarget.style.background = 'transparent';
-        }}
       >
         <item.icon size={18} strokeWidth={active ? 2.2 : 1.8} />
         {item.label}
@@ -118,10 +106,8 @@
     <div class="mx-2 mb-2" style="border-top: 1px solid var(--sidebar-border);"></div>
     <a
       href="/settings"
-      class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 no-underline"
+      class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 no-underline hover:bg-white/[0.04]"
       style="color: var(--sidebar-item-text);"
-      onmouseenter={(e) => (e.currentTarget.style.background = 'var(--sidebar-item-bg-hover)')}
-      onmouseleave={(e) => (e.currentTarget.style.background = 'transparent')}
     >
       <Settings size={18} strokeWidth={1.8} />
       Settings

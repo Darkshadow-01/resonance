@@ -100,7 +100,7 @@
 {:else if auth.isAuthenticated}
   <div class="min-h-full">
     <!-- Header -->
-    <header class="sticky top-0 z-30 glass" style="background: rgba(0, 0, 0, 0.7);">
+    <header class="sticky top-0 z-30" style="background: var(--color-surface-0);">
       <div class="flex items-center justify-between px-4 sm:px-8 py-4">
         <div class="flex items-center gap-3">
           <h1
@@ -126,9 +126,13 @@
       </div>
 
       <!-- Tabs -->
-      <div class="flex items-center gap-1 px-4 sm:px-8 pb-3 overflow-x-auto scrollbar-hide">
+      <div class="flex items-center gap-1 px-4 sm:px-8 pb-3 overflow-x-auto scrollbar-hide" role="tablist" aria-label="Browse library">
         {#each [{ id: 'discover', label: 'Listen Now', icon: Sparkles }, { id: 'albums', label: 'Albums', icon: Disc3 }, { id: 'artists', label: 'Artists', icon: Users }, { id: 'starred', label: 'Favorites', icon: Heart }] as tab (tab.id)}
           <button
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            aria-controls="tab-panel-{tab.id}"
+            id="tab-{tab.id}"
             onclick={() => (activeTab = tab.id as typeof activeTab)}
             class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-full transition-all duration-150 whitespace-nowrap"
             style={activeTab === tab.id
@@ -147,7 +151,8 @@
       {#if syncError}
         <div
           class="p-3 rounded-xl text-sm mb-6"
-          style="background: var(--error-muted); border: 1px solid rgba(250, 45, 72, 0.2); color: var(--error-light);"
+          style="background: var(--error-muted); border: 1px solid rgba(239, 68, 68, 0.2); color: var(--error-light);"
+          role="alert"
         >
           {syncError}
         </div>
@@ -157,6 +162,7 @@
         <div
           class="flex flex-col items-center justify-center py-32"
           style="color: var(--text-tertiary);"
+          role="status"
         >
           <div
             class="w-10 h-10 border-2 rounded-full animate-spin mb-4"
@@ -165,6 +171,7 @@
           <p class="text-sm">{syncProgressText || 'Syncing your library...'}</p>
         </div>
       {:else if activeTab === 'discover'}
+        <div id="tab-panel-discover" role="tabpanel" aria-labelledby="tab-discover">
         {#if albums.length === 0}
           <EmptyState
             icon={Disc3}
@@ -306,7 +313,9 @@
             </section>
           {/if}
         {/if}
+        </div>
       {:else if activeTab === 'albums'}
+        <div id="tab-panel-albums" role="tabpanel" aria-labelledby="tab-albums">
         {#if albums.length === 0}
           <EmptyState
             icon={Disc3}
@@ -322,7 +331,9 @@
             {/each}
           </div>
         {/if}
+        </div>
       {:else if activeTab === 'artists'}
+        <div id="tab-panel-artists" role="tabpanel" aria-labelledby="tab-artists">
         {#if artists.length === 0}
           <EmptyState
             icon={Users}
@@ -362,7 +373,9 @@
             {/each}
           </div>
         {/if}
+        </div>
       {:else if activeTab === 'starred'}
+        <div id="tab-panel-starred" role="tabpanel" aria-labelledby="tab-starred">
         {#if starredAlbums.length === 0 && starredArtists.length === 0 && starredTracks.length === 0}
           <EmptyState
             icon={Heart}
@@ -429,6 +442,7 @@
             </section>
           {/if}
         {/if}
+        </div>
       {/if}
     </div>
   </div>

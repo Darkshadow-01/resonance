@@ -1,8 +1,18 @@
-@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=Righteous&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400&display=swap');
 @import 'tailwindcss';
 @import './design-tokens.css';
 
 @theme {
+  --color-surface-0: #141210;
+  --color-surface-1: #1C1A17;
+  --color-surface-2: #252220;
+  --color-surface-3: #2E2A26;
+  --color-surface-4: #373229;
+  --color-surface-5: #403a30;
+  --color-surface-6: #494238;
+  --color-amber-brand: #E8A43A;
+  --color-coral-brand: #E07A5F;
+  --color-teal-brand: #5B9A8B;
   --color-zinc-850: #1e1e22;
 }
 
@@ -10,15 +20,43 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 body {
   margin: 0;
   background-color: var(--bg);
   color: var(--text-primary);
   font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
 }
 
+/* Selection */
+::selection {
+  background: rgba(232, 164, 58, 0.3);
+  color: var(--color-white);
+}
+
+/* Range input — Apple Music style */
 input[type='range'] {
   -webkit-appearance: none;
   appearance: none;
@@ -27,7 +65,7 @@ input[type='range'] {
 }
 
 input[type='range']::-webkit-slider-runnable-track {
-  height: 4px;
+  height: 3px;
   background: var(--range-track);
   border-radius: var(--radius-full);
 }
@@ -35,27 +73,216 @@ input[type='range']::-webkit-slider-runnable-track {
 input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
+  width: 0;
+  height: 0;
+  background: transparent;
+  border-radius: var(--radius-full);
+  margin-top: 0;
+  transition:
+    width var(--transition-fast),
+    height var(--transition-fast);
+}
+
+input[type='range']:hover::-webkit-slider-thumb {
   width: 12px;
   height: 12px;
-  background: var(--range-thumb);
-  border-radius: var(--radius-full);
-  margin-top: -4px;
+  background: var(--color-white);
+  margin-top: -4.5px;
 }
 
 input[type='range']::-moz-range-track {
-  height: 4px;
+  height: 3px;
   background: var(--range-track);
   border-radius: var(--radius-full);
 }
 
 input[type='range']::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
-  background: var(--range-thumb);
+  width: 0;
+  height: 0;
+  background: transparent;
   border-radius: var(--radius-full);
   border: none;
+  transition:
+    width var(--transition-fast),
+    height var(--transition-fast);
+}
+
+input[type='range']:hover::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  background: var(--color-white);
 }
 
 input[type='search']::-webkit-search-cancel-button {
   -webkit-appearance: none;
+}
+
+/* Focus visible */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Animations */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes slide-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-subtle {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+@keyframes now-playing-bar {
+  0%,
+  100% {
+    height: 3px;
+  }
+  50% {
+    height: 14px;
+  }
+}
+
+@layer utilities {
+  .animate-fade-in {
+    animation: fade-in 250ms ease-out both;
+  }
+
+  .animate-fade-in-up {
+    animation: fade-in-up 350ms ease-out both;
+  }
+
+  .animate-scale-in {
+    animation: scale-in 200ms ease-out both;
+  }
+
+  .animate-slide-up {
+    animation: slide-up 300ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  .stagger-1 {
+    animation-delay: 30ms;
+  }
+  .stagger-2 {
+    animation-delay: 60ms;
+  }
+  .stagger-3 {
+    animation-delay: 90ms;
+  }
+  .stagger-4 {
+    animation-delay: 120ms;
+  }
+  .stagger-5 {
+    animation-delay: 150ms;
+  }
+  .stagger-6 {
+    animation-delay: 180ms;
+  }
+  .stagger-7 {
+    animation-delay: 210ms;
+  }
+  .stagger-8 {
+    animation-delay: 240ms;
+  }
+
+  .now-playing-indicator {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 14px;
+  }
+
+  .now-playing-indicator span {
+    display: block;
+    width: 2px;
+    background: var(--accent);
+    border-radius: 1px;
+    animation: now-playing-bar 0.8s ease-in-out infinite;
+  }
+
+  .now-playing-indicator span:nth-child(1) {
+    animation-delay: 0s;
+  }
+  .now-playing-indicator span:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  .now-playing-indicator span:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+  .now-playing-indicator span:nth-child(4) {
+    animation-delay: 0.45s;
+  }
+
+  /* Text gradient */
+  .text-gradient {
+    background: linear-gradient(135deg, var(--color-amber-400), var(--color-coral-400));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  /* Hover lift — replaces JS hover handlers */
+  .hover-lift {
+    transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+  }
+  .hover-lift:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+  }
+  .hover-lift:active {
+    transform: translateY(0);
+    box-shadow: var(--shadow-sm);
+  }
+}
+
+/* Hide scrollbar utility */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
 }

@@ -1,10 +1,12 @@
 <script lang="ts">
   import { player } from '$lib/stores/player.svelte';
-  import { getCoverArtUrl, handleImageError } from '$lib/services/coverart';
+  import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import { formatDuration } from '$lib/utils/format';
   import StarButton from '$lib/components/Common/StarButton.svelte';
   import QueuePanel from './QueuePanel.svelte';
+  import Artwork from '$lib/components/Common/Artwork.svelte';
+  import { onMount, tick } from 'svelte';
   import {
     Play,
     Pause,
@@ -20,10 +22,11 @@
 
   const SPEEDS = [0.5, 1, 1.5, 2] as const;
 
-  let { onClose }: { onClose: () => void } = $props();
+  let { onClose, isMobile = false }: { onClose: () => void; isMobile?: boolean } = $props();
   let showQueue = $state(false);
   let isDragging = $state(false);
   let dragTime = $state(0);
+  let overlayRef: HTMLElement;
 
   function cycleSpeed() {
     const idx = SPEEDS.indexOf(player.playbackRate as (typeof SPEEDS)[number]);
@@ -32,7 +35,7 @@
   }
 
   const coverUrl = $derived(
-    player.currentTrack ? getCoverArtUrl(auth, player.currentTrack.cover_art, '500') : null,
+    player.currentTrack ? getCoverArtUrl(auth, player.currentTrack.cover_art, '600') : null,
   );
 
   const displayTime = $derived(isDragging ? dragTime : player.currentTime);
@@ -50,93 +53,156 @@
       end: (range.end / player.duration) * 100,
     }));
   });
+
+  function handleKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+    }
+    if (e.key === 'Tab') {
+      const focusable = overlayRef?.querySelectorAll(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusable || focusable.length === 0) return;
+      const first = focusable[0] as HTMLElement;
+      const last = focusable[focusable.length - 1] as HTMLElement;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  }
+
+  onMount(() => {
+    tick().then(() => {
+      const closeBtn = overlayRef?.querySelector('button') as HTMLElement | null;
+      closeBtn?.focus();
+    });
+    document.addEventListener('keydown', handleKeydown);
+    return () => {
+      document.removeEventListener('keydown', handleKeydown);
+    };
+  });
 </script>
 
-<div class="fixed inset-0 z-50 flex flex-col" style="background: var(--bg);">
+<div
+  bind:this={overlayRef}
+  class="fixed inset-0 z-50 flex flex-col animate-slide-up"
+  style="background: var(--bg); padding-top: env(safe-area-inset-top);"
+  role="dialog"
+  aria-modal="true"
+  aria-label="Full player"
+>
   <!-- Background blur -->
   {#if coverUrl}
     <div class="absolute inset-0 overflow-hidden pointer-events-none">
       <img
         src={coverUrl}
         alt=""
-        class="w-full h-full object-cover scale-110 blur-[80px] opacity-20"
+        class="w-full h-full object-cover scale-125 blur-[80px] opacity-25"
       />
+      <div
+        class="absolute inset-0"
+        style="background: radial-gradient(ellipse at center, transparent 0%, var(--bg) 75%);"
+      ></div>
     </div>
   {/if}
 
   <!-- Header -->
   <div class="relative flex items-center justify-between px-6 py-4">
-    <button
-      onclick={onClose}
-      class="transition-colors"
-      style="color: var(--text-secondary);"
-      aria-label="Close player"
-    >
-      <ChevronDown size={24} />
-    </button>
-    <p
-      class="text-xs font-semibold uppercase tracking-wider"
-      style="color: var(--text-secondary); font-family: var(--font-heading);"
-    >
+    {#if isMobile}
+      <!-- Mobile: swipe down handle -->
+      <div
+        class="absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1 rounded-full"
+        style="background: rgba(255,255,255,0.2);"
+      ></div>
+      <div class="w-10"></div>
+    {:else}
+      <button
+        onclick={onClose}
+        class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06]"
+        style="color: var(--text-secondary);"
+        aria-label="Close player"
+      >
+        <ChevronDown size={22} />
+      </button>
+    {/if}
+
+    <p class="text-xs font-semibold uppercase tracking-widest" style="color: var(--text-tertiary);">
       Now Playing
     </p>
+
     <button
       onclick={() => (showQueue = !showQueue)}
-      class="transition-colors"
-      style="color: var(--text-secondary);"
-      aria-label="Toggle queue"
+      class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06]"
+      style={showQueue ? 'color: var(--accent);' : 'color: var(--text-secondary);'}
+      aria-label={showQueue ? 'Hide queue' : 'Show queue'}
+      aria-expanded={showQueue}
     >
       <ListMusic size={20} />
     </button>
   </div>
 
   <!-- Main content -->
-  <div class="relative flex-1 flex flex-col items-center justify-center px-6 min-h-0">
+  <div
+    class="relative flex-1 flex flex-col items-center justify-center min-h-0"
+    style={isMobile ? 'padding: 0 1.5rem;' : 'padding: 0 2rem;'}
+  >
     {#if player.currentTrack}
       {#if showQueue}
         <QueuePanel />
       {:else}
         <!-- Album Art -->
         <div
-          class="w-72 h-72 md:w-80 md:h-80 rounded-xl overflow-hidden shadow-2xl mb-10 shrink-0"
-          style="background: var(--bg-elevated);"
+          class="mb-6 shrink-0 animate-scale-in"
+          style={isMobile
+            ? 'width: min(75vw, 280px); height: min(75vw, 280px);'
+            : 'width: 20rem; height: 20rem;'}
         >
-          {#if coverUrl}
-            <img
-              src={coverUrl}
-              alt={player.currentTrack.title}
-              class="w-full h-full object-cover"
-              onerror={handleImageError}
-            />
-          {:else}
-            <div class="w-full h-full flex items-center justify-center">
-              <Music size={64} style="color: var(--text-muted);" />
-            </div>
-          {/if}
+          <Artwork
+            src={coverUrl}
+            alt={player.currentTrack.title}
+            fallbackIcon={Music}
+            className="w-full h-full rounded-2xl shadow-2xl"
+          />
         </div>
 
         <!-- Track Info -->
-        <div class="w-full max-w-md text-center mb-6">
+        <div class="w-full text-center mb-5 animate-fade-in" style="max-width: 28rem;">
           <h2
-            class="text-2xl font-bold tracking-tight truncate"
-            style="color: var(--text-primary); font-family: var(--font-heading);"
+            class="font-bold tracking-tight truncate"
+            style="color: var(--text-primary); {isMobile
+              ? 'font-size: 1.375rem;'
+              : 'font-size: 1.5rem;'}"
           >
             {player.currentTrack.title}
           </h2>
-          <p class="mt-1 truncate" style="color: var(--text-secondary);">
+          <p
+            class="truncate mt-1"
+            style="color: var(--text-secondary); {isMobile
+              ? 'font-size: 0.9375rem;'
+              : 'font-size: 1rem;'}"
+          >
             {player.currentTrack.artist}
           </p>
         </div>
 
         <!-- Seek Bar -->
-        <div class="w-full max-w-md mb-8">
+        <div class="w-full mb-5" style="max-width: 28rem;">
           <div
-            class="relative h-1 rounded-full cursor-pointer group"
-            style="background: var(--range-track); touch-action: none;"
+            class="relative rounded-full cursor-pointer group"
+            style="background: var(--range-track); touch-action: none; {isMobile
+              ? 'height: 4px;'
+              : 'height: 4px;'}"
             role="slider"
             tabindex="0"
             aria-label="Seek"
             aria-valuenow={Math.round(progressPercent)}
+            aria-valuemin={0}
+            aria-valuemax={100}
             onpointerdown={(e) => {
               isDragging = true;
               const rect = e.currentTarget.getBoundingClientRect();
@@ -166,19 +232,21 @@
           >
             {#each bufferedPercents as range (range.start)}
               <div
-                class="absolute top-0 h-full"
-                style="background: var(--color-white); opacity: 0.3; left: {range.start}%; width: {range.end -
+                class="absolute top-0 h-full rounded-full"
+                style="background: rgba(255,255,255,0.15); left: {range.start}%; width: {range.end -
                   range.start}%;"
               ></div>
             {/each}
             <div
-              class="absolute left-0 top-0 h-full rounded-full transition-all"
+              class="absolute left-0 top-0 h-full rounded-full transition-none"
               style="background: var(--color-white); width: {progressPercent}%;"
             ></div>
-            <div
-              class="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
-              style="background: var(--color-white); left: calc({progressPercent}% - 6px);"
-            ></div>
+            {#if !isMobile}
+              <div
+                class="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-100"
+                style="background: var(--color-white); left: calc({progressPercent}% - 7px); box-shadow: 0 0 8px rgba(255,255,255,0.3);"
+              ></div>
+            {/if}
           </div>
           <div class="flex justify-between mt-2">
             <span class="text-xs tabular-nums" style="color: var(--text-muted);">
@@ -191,76 +259,89 @@
         </div>
 
         <!-- Controls -->
-        <div class="flex items-center gap-8">
+        <div class="flex items-center" style="gap: {isMobile ? '2rem;' : '1.5rem;'}">
           <button
             onclick={() => player.toggleShuffle()}
-            class="transition-colors"
-            style="color: {player.shuffle ? 'var(--text-primary)' : 'var(--text-secondary)'};"
-            aria-label="Shuffle"
+            class="transition-colors duration-100"
+            style="color: {player.shuffle ? 'var(--accent)' : 'var(--text-secondary)'};"
+            aria-label={player.shuffle ? 'Shuffle on' : 'Shuffle off'}
           >
-            <Shuffle size={20} />
+            <Shuffle size={isMobile ? 22 : 20} />
           </button>
+
           <button
             onclick={() => player.playPrevious()}
-            class="transition-colors"
+            class="transition-colors duration-100"
             style="color: var(--text-secondary);"
             aria-label="Previous"
           >
-            <SkipBack size={24} fill="currentColor" />
+            <SkipBack size={isMobile ? 30 : 26} fill="currentColor" />
           </button>
+
           <button
             onclick={() => player.togglePlay()}
-            class="w-16 h-16 rounded-full flex items-center justify-center hover:scale-105 transition-transform shadow-lg"
-            style="background: var(--color-white); color: var(--color-zinc-950);"
+            class="rounded-full flex items-center justify-center transition-all duration-150 active:scale-95 shadow-lg"
+            style="{isMobile
+              ? 'width: 4.25rem; height: 4.25rem;'
+              : 'width: 4rem; height: 4rem;'} background: var(--color-white); color: var(--color-surface-0);"
             aria-label={player.isPlaying ? 'Pause' : 'Play'}
           >
             {#if player.isPlaying}
-              <Pause size={28} fill="currentColor" />
+              <Pause size={isMobile ? 30 : 28} fill="currentColor" />
             {:else}
-              <Play size={28} fill="currentColor" class="ml-1" />
+              <Play size={isMobile ? 30 : 28} fill="currentColor" class="ml-1" />
             {/if}
           </button>
+
           <button
             onclick={() => player.playNext()}
-            class="transition-colors"
+            class="transition-colors duration-100"
             style="color: var(--text-secondary);"
             aria-label="Next"
           >
-            <SkipForward size={24} fill="currentColor" />
+            <SkipForward size={isMobile ? 30 : 26} fill="currentColor" />
           </button>
+
           <button
             onclick={() => player.toggleRepeat()}
-            class="transition-colors"
-            style="color: {player.repeat !== 'off'
-              ? 'var(--text-primary)'
-              : 'var(--text-secondary)'};"
-            aria-label="Repeat"
+            class="transition-colors duration-100"
+            style="color: {player.repeat !== 'off' ? 'var(--accent)' : 'var(--text-secondary)'};"
+            aria-label={player.repeat === 'one' ? 'Repeat one' : player.repeat === 'all' ? 'Repeat all' : 'Repeat off'}
           >
             {#if player.repeat === 'one'}
-              <Repeat1 size={20} />
+              <Repeat1 size={isMobile ? 22 : 20} />
             {:else}
-              <Repeat size={20} />
+              <Repeat size={isMobile ? 22 : 20} />
             {/if}
-          </button>
-          <button
-            onclick={cycleSpeed}
-            class="transition-colors text-xs font-semibold"
-            style="color: {player.playbackRate !== 1
-              ? 'var(--text-primary)'
-              : 'var(--text-secondary)'};"
-            aria-label="Playback speed"
-          >
-            {player.playbackRate}x
           </button>
         </div>
 
-        <!-- Star + Extra actions -->
-        <div class="flex items-center gap-6 mt-8">
+        <!-- Star + Speed -->
+        <div class="flex items-center gap-6 mt-5">
           <StarButton
             id={player.currentTrack.id}
             type="track"
             starred={!!player.currentTrack.starred}
           />
+          {#if player.playbackRate !== 1}
+            <button
+              onclick={cycleSpeed}
+              class="text-xs font-semibold px-2 py-0.5 rounded"
+              style="color: var(--accent); background: var(--accent-muted);"
+              aria-label="Playback speed"
+            >
+              {player.playbackRate}x
+            </button>
+          {:else}
+            <button
+              onclick={cycleSpeed}
+              class="text-xs font-medium transition-colors"
+              style="color: var(--text-muted);"
+              aria-label="Playback speed"
+            >
+              {player.playbackRate}x
+            </button>
+          {/if}
         </div>
       {/if}
     {:else}
