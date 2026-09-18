@@ -69,15 +69,20 @@
       password = '';
 
       await goto('/');
-      toast.success('Login successful', 'Welcome back!');
+      toast.showToast({ type: 'success', title: 'Login successful', message: 'Welcome back!' });
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg =
+        e && typeof e === 'object' && 'message' in e
+          ? String((e as { message: unknown }).message)
+          : e instanceof Error
+            ? e.message
+            : String(e);
       if (msg.includes('401')) {
-        toast.error('Invalid credentials', 'Please check your username and password');
+        toast.showToast({ type: 'error', title: 'Invalid credentials', message: 'Please check your username and password' });
       } else if (msg.includes('ECONNREFUSED')) {
-        toast.error('Unable to connect', 'Check server address and try again');
+        toast.showToast({ type: 'error', title: 'Unable to connect', message: 'Check server address and try again' });
       } else {
-        toast.error('Login failed', 'An unexpected error occurred');
+        toast.showToast({ type: 'error', title: 'Login failed', message: 'An unexpected error occurred' });
       }
       errorMessage = 'Failed to connect to server.';
       httpStep = 0;
@@ -117,6 +122,7 @@
       <div
         class="p-3 rounded-lg mb-6 text-sm"
         style="background: var(--error-muted); border: 1px solid var(--error); color: var(--error-light);"
+        role="alert"
       >
         {errorMessage}
       </div>
@@ -126,9 +132,12 @@
       <div
         class="p-4 rounded-lg mb-6 text-sm"
         style="background: var(--warning-muted); border: 1px solid var(--warning); color: var(--warning-light);"
+        role="alertdialog"
+        aria-labelledby="http-warning-title"
+        aria-describedby="http-warning-desc"
       >
-        <p class="font-medium mb-2">Insecure Connection Warning</p>
-        <p class="mb-3">
+        <p id="http-warning-title" class="font-medium mb-2">Insecure Connection Warning</p>
+        <p id="http-warning-desc" class="mb-3">
           You are about to connect over unencrypted HTTP. Your credentials (MD5 token) will be
           transmitted in plaintext. This is only safe on a trusted local network.
         </p>
@@ -218,6 +227,7 @@
           disabled={isLoading}
           class="w-full font-medium py-2.5 rounded-lg transition-colors mt-6 disabled:opacity-50 disabled:cursor-not-allowed flex justify-center"
           style="background: var(--accent); color: var(--color-white);"
+          aria-label={isLoading ? 'Connecting...' : undefined}
         >
           {#if isLoading}
             <div

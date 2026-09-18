@@ -43,6 +43,9 @@ export async function pingServer(
     await invoke('ping_server', { serverUrl, username, token, salt });
     return true;
   } catch (error: unknown) {
+    if (error && typeof error === 'object' && 'message' in error) {
+      throw new Error(String((error as { message: unknown }).message));
+    }
     throw error instanceof Error ? error : new Error(String(error));
   }
 }

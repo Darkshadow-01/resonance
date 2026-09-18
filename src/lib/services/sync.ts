@@ -7,8 +7,12 @@ export async function triggerSync(): Promise<{ ok: boolean; error?: string }> {
   try {
     await invoke('start_sync');
     return { ok: true };
-  } catch (error) {
-    return { ok: false, error: String(error) };
+  } catch (error: unknown) {
+    const msg =
+      error && typeof error === 'object' && 'message' in error
+        ? String((error as { message: unknown }).message)
+        : String(error);
+    return { ok: false, error: msg };
   }
 }
 
@@ -25,12 +29,12 @@ export async function runSync(options: SyncOptions = {}): Promise<void> {
     const result = await triggerSync();
     if (result.ok) {
       syncProgress.completeSync();
-      toast.success('Sync complete', 'Library updated successfully');
+      toast.showToast({ type: 'success', title: 'Sync complete', message: 'Library updated successfully' });
       await options.onSuccess?.();
     } else {
       const msg = result.error ?? 'Unknown error';
       syncProgress.failSync(msg);
-      toast.error('Sync failed', 'Unable to update library');
+      toast.showToast({ type: 'error', title: 'Sync failed', message: 'Unable to update library' });
       options.onError?.(msg);
     }
   } catch (e: unknown) {
