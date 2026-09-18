@@ -45,7 +45,14 @@ pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<En
         });
     }
 
-    let fts_query = format!("\"{}\"*", sanitized);
+    let terms: Vec<&str> = sanitized.split_whitespace().collect();
+    let fts_query = if terms.len() > 1 {
+        let prefixed: Vec<String> = terms.iter().map(|t| format!("\"{}\"*", t)).collect();
+        prefixed.join(" OR ")
+    } else {
+        format!("{}*", sanitized)
+    };
+
     let conn = db_state
         .conn
         .lock()
@@ -191,8 +198,21 @@ mod tests {
     fn sanitize_preserves_search_after_cleaning() {
         let result = sanitize_fts_input("  Radiohead  ");
         assert_eq!(result, "Radiohead");
-        // Verify it produces valid FTS5 query
-        let fts_query = format!("\"{}\"*", result);
-        assert_eq!(fts_query, "\"Radiohead\"*");
+        // Verify it produces valid FTS5 query (single term uses prefix query)
+        let fts_query = format!("{}*", result);
+        assert_eq!(fts_query, "Radiohead*");
+    }
+
+    #[test]
+    fn multi_word_query_produces_or_prefix() {
+        let result = sanitize_fts_input("  OK  Computer  ");
+        let terms: Vec<&str> = result.split_whitespace().collect();
+        let fts_query = if terms.len() > 1 {
+            let prefixed: Vec<String> = terms.iter().map(|t| format!("\"{}\"*", t)).collect();
+            prefixed.join(" OR ")
+        } else {
+            format!("{}*", result)
+        };
+        assert_eq!(fts_query, "\"OK\"* OR \"Computer\"*");
     }
 }
