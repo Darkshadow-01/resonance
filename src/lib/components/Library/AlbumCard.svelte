@@ -29,7 +29,7 @@
 
 <article
   class="group relative flex flex-col w-full min-w-0 rounded-xl transition-all duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:shadow-sm"
-  style="border: 1px solid rgba(255,255,255,0.06);"
+  style="border: 1px solid rgba(255,255,255,0.06); will-change: transform;"
 >
   <a
     href="/album/{album.id}"

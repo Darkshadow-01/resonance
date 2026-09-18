@@ -56,6 +56,7 @@
 <style>
   .animate-star {
     animation: star-pop 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    will-change: transform;
   }
 
   @keyframes star-pop {

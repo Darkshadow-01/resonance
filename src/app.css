@@ -267,6 +267,7 @@ input[type='search']::-webkit-search-cancel-button {
   /* Hover lift — replaces JS hover handlers */
   .hover-lift {
     transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+    will-change: transform;
   }
   .hover-lift:hover {
     transform: translateY(-2px);

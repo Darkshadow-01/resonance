@@ -25,10 +25,16 @@
     {@const active = isActive(item.href, $page.url.pathname)}
     <a
       href={item.href}
-      class="flex flex-col items-center gap-0.5 py-2 px-4 rounded-xl transition-all duration-150 no-underline min-w-[60px]"
+      class="relative flex flex-col items-center gap-0.5 py-2 px-4 rounded-xl transition-all duration-150 no-underline min-w-[60px]"
       style={active ? 'color: var(--accent);' : 'color: var(--text-tertiary);'}
     >
       <item.icon size={22} strokeWidth={active ? 2.2 : 1.6} />
+      {#if active}
+        <span
+          class="absolute -bottom-0.5 w-1 h-1 rounded-full"
+          style="background: var(--color-coral-500);"
+        ></span>
+      {/if}
       <span class="text-2xs font-medium">{item.label}</span>
     </a>
   {/each}
