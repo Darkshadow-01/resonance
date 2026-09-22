@@ -2,15 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const {
   mockInvoke,
-  mockToastSuccess,
-  mockToastError,
+  mockShowToast,
   mockStartSync,
   mockCompleteSync,
   mockFailSync,
 } = vi.hoisted(() => ({
   mockInvoke: vi.fn(),
-  mockToastSuccess: vi.fn(),
-  mockToastError: vi.fn(),
+  mockShowToast: vi.fn(),
   mockStartSync: vi.fn(),
   mockCompleteSync: vi.fn(),
   mockFailSync: vi.fn(),
@@ -21,7 +19,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 vi.mock('$lib/stores/toast.svelte', () => ({
-  toast: { success: mockToastSuccess, error: mockToastError },
+  toast: { showToast: mockShowToast },
 }));
 
 vi.mock('$lib/stores/sync-progress.svelte', () => ({
@@ -70,7 +68,11 @@ describe('runSync', () => {
     mockInvoke.mockResolvedValue(undefined);
     await runSync();
     expect(mockCompleteSync).toHaveBeenCalledOnce();
-    expect(mockToastSuccess).toHaveBeenCalledWith('Sync complete', 'Library updated successfully');
+    expect(mockShowToast).toHaveBeenCalledWith({
+      type: 'success',
+      title: 'Sync complete',
+      message: 'Library updated successfully',
+    });
   });
 
   it('calls onSuccess callback on success', async () => {
@@ -84,13 +86,17 @@ describe('runSync', () => {
     mockInvoke.mockRejectedValue('network timeout');
     await runSync();
     expect(mockFailSync).toHaveBeenCalledWith('network timeout');
-    expect(mockToastError).toHaveBeenCalledWith('Sync failed', 'Unable to update library');
+    expect(mockShowToast).toHaveBeenCalledWith({
+      type: 'error',
+      title: 'Sync failed',
+      message: 'Unable to update library',
+    });
   });
 
   it('fails sync when invoke throws Error', async () => {
     mockInvoke.mockRejectedValue(new Error('connection refused'));
     await runSync();
-    expect(mockFailSync).toHaveBeenCalledWith('Error: connection refused');
+    expect(mockFailSync).toHaveBeenCalledWith('connection refused');
   });
 
   it('uses String(error) for non-Error exceptions', async () => {
@@ -110,14 +116,14 @@ describe('runSync', () => {
     const onError = vi.fn();
     mockInvoke.mockRejectedValue(new Error('boom'));
     await runSync({ onError });
-    expect(onError).toHaveBeenCalledWith('Error: boom');
+    expect(onError).toHaveBeenCalledWith('boom');
   });
 
   it('does not call failSync when sync succeeds', async () => {
     mockInvoke.mockResolvedValue(undefined);
     await runSync();
     expect(mockFailSync).not.toHaveBeenCalled();
-    expect(mockToastError).not.toHaveBeenCalled();
+    expect(mockShowToast).toHaveBeenCalledTimes(1);
   });
 
   it('calls async onSuccess', async () => {

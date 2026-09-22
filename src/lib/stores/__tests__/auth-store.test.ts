@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { AuthStore, createAuthStore, type AuthDependencies } from '../auth.svelte';
+import { AuthStore, type AuthDependencies } from '../auth.svelte';
 
 function fakeDeps(overrides: Partial<AuthDependencies> = {}): AuthDependencies {
   return {
@@ -175,13 +175,6 @@ describe('AuthStore', () => {
       expect(store.token).toBeNull();
       expect(store.salt).toBeNull();
       expect(store.isAuthenticated).toBe(false);
-    });
-  });
-
-  describe('createAuthStore', () => {
-    it('returns an AuthStore instance', () => {
-      const store = createAuthStore(deps);
-      expect(store).toBeInstanceOf(AuthStore);
     });
   });
 });

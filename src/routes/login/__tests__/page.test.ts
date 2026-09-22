@@ -14,9 +14,7 @@ const {
   mockClearCredentials,
   mockPingServer,
   mockGoto,
-  mockToastSuccess,
-  mockToastError,
-  mockToastInfo,
+  mockShowToast,
 } = vi.hoisted(() => ({
   mockGenerateSalt: vi.fn(() => 'testsalt'),
   mockGenerateToken: vi.fn(() => 'testtoken'),
@@ -26,9 +24,7 @@ const {
   mockClearCredentials: vi.fn(),
   mockPingServer: vi.fn().mockResolvedValue(true),
   mockGoto: vi.fn(),
-  mockToastSuccess: vi.fn(),
-  mockToastError: vi.fn(),
-  mockToastInfo: vi.fn(),
+  mockShowToast: vi.fn(),
 }));
 
 vi.mock('$lib/services/auth', () => ({
@@ -50,9 +46,7 @@ vi.mock('$app/navigation', () => ({
 
 vi.mock('$lib/stores/toast.svelte', () => ({
   toast: {
-    success: mockToastSuccess,
-    error: mockToastError,
-    info: mockToastInfo,
+    showToast: mockShowToast,
   },
 }));
 
@@ -149,7 +143,11 @@ describe('Login page', () => {
       'testsalt',
     );
     expect(mockGoto).toHaveBeenCalledWith('/');
-    expect(mockToastSuccess).toHaveBeenCalledWith('Login successful', 'Welcome back!');
+    expect(mockShowToast).toHaveBeenCalledWith({
+      type: 'success',
+      title: 'Login successful',
+      message: 'Welcome back!',
+    });
   });
 
   it('shows URL validation error for invalid URL and does not call pingServer', async () => {
@@ -210,6 +208,10 @@ describe('Login page', () => {
       'testsalt',
     );
     expect(mockGoto).toHaveBeenCalledWith('/');
-    expect(mockToastSuccess).toHaveBeenCalledWith('Login successful', 'Welcome back!');
+    expect(mockShowToast).toHaveBeenCalledWith({
+      type: 'success',
+      title: 'Login successful',
+      message: 'Welcome back!',
+    });
   });
 });

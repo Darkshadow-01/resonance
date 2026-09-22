@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   DownloadStore,
-  createDownloadStore,
   type DownloadsDependencies,
 } from '../downloads.svelte';
 import type { DownloadedTrack, DownloadProgress, StorageUsage } from '../../services/download';
@@ -213,13 +212,6 @@ describe('DownloadStore (injectable)', () => {
     it('returns null for non-matching track', () => {
       const store = new DownloadStore(deps);
       expect(store.getFilePath('nonexistent')).toBeNull();
-    });
-  });
-
-  describe('createDownloadStore', () => {
-    it('returns a DownloadStore instance', () => {
-      const store = createDownloadStore(deps);
-      expect(store).toBeInstanceOf(DownloadStore);
     });
   });
 });
