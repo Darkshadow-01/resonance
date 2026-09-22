@@ -67,8 +67,12 @@ A minimal track representation for the queue: `id`, `url`, `title`, `artist`, `d
 _Avoid_: QueueItem, PlaybackTrack
 
 **AudioEngine**:
-A Rust struct wrapping `rodio::Player`. Managed as Tauri state (not a global singleton). Handles decode + output. Commands (`play`, `pause`, `resume`, `stop`, `seek`, `set_volume`) are Tauri IPC handlers that take `State<'_, AudioEngine>`.
-_Avoid_: AudioPlayer, PlaybackEngine
+Desktop playback backend. A Rust struct wrapping `rodio::Player`, managed as Tauri state. Handles decode + output for local files and streams.
+_Avoid_: AudioPlayer, PlaybackEngine (and do not use for Android — that is NativeAudio)
+
+**NativeAudio**:
+Android playback backend. Provided by the native-audio plugin (ExoPlayer + MediaSessionService). Owns background playback, media notification, and lock-screen controls on Android. Desktop uses AudioEngine instead.
+_Avoid_: AudioEngine (desktop-only), MediaPlayer
 
 **PlaybackRouter**:
 A TypeScript module that resolves playback sources (local file vs remote stream) and builds authenticated Subsonic stream URLs. Accepts `AuthLike` and `DownloadsLike` dependencies via constructor (dependency injection). Maps `TrackRow` → `QueuedTrack`. Does not import singletons directly — testable via injected seams.
