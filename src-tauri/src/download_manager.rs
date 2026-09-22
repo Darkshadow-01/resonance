@@ -41,6 +41,18 @@ pub struct StorageUsage {
     pub track_count: i64,
 }
 
+/// Builds a download path, rejecting track ids that could escape downloads_dir (CWE-22).
+fn safe_download_path(downloads_dir: &PathBuf, track_id: &str) -> AppResult<PathBuf> {
+    if track_id.is_empty()
+        || track_id.contains('/')
+        || track_id.contains('\\')
+        || track_id.contains("..")
+    {
+        return Err(AppError::Storage(format!("Invalid track id: {track_id}")));
+    }
+    Ok(downloads_dir.join(format!("{track_id}.mp3")))
+}
+
 impl DownloadManager {
     pub fn new(app_handle: tauri::AppHandle) -> Self {
         let downloads_dir = app_handle
@@ -219,7 +231,7 @@ impl DownloadManager {
         track_id: &str,
         conn: &std::sync::Mutex<Connection>,
     ) -> AppResult<()> {
-        let dest_path = self.downloads_dir.join(format!("{}.mp3", track_id));
+        let dest_path = safe_download_path(&self.downloads_dir, track_id)?;
         self.download_track(auth, track_id, dest_path.clone())
             .await?;
 
@@ -433,6 +445,24 @@ mod tests {
     use super::*;
     use crate::db;
 
+    #[test]
+    fn test_safe_download_path_rejects_traversal() {
+        let dir = PathBuf::from("/cache/downloads");
+        assert!(safe_download_path(&dir, "../evil").is_err());
+        assert!(safe_download_path(&dir, "a/b").is_err());
+        assert!(safe_download_path(&dir, "a\\b").is_err());
+        assert!(safe_download_path(&dir, "..").is_err());
+        assert!(safe_download_path(&dir, "").is_err());
+        assert_eq!(
+            safe_download_path(&dir, "t1").unwrap(),
+            dir.join("t1.mp3")
+        );
+        assert_eq!(
+            safe_download_path(&dir, "123-abc_DEF").unwrap(),
+            dir.join("123-abc_DEF.mp3")
+        );
+    }
+
     fn setup_db() -> Connection {
         let conn = db::in_memory_db();
         conn.execute(
@@ -440,6 +470,18 @@ mod tests {
             [],
         )
         .unwrap();
+        conn
+    }
+
+    fn setup_db_with_tracks(ids: &[&str]) -> Connection {
+        let conn = db::in_memory_db();
+        for (i, id) in ids.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO tracks (id, title, album, artist, duration) VALUES (?1, ?2, 'Album', 'Artist', 180)",
+                rusqlite::params![id, format!("Song {}", i)],
+            )
+            .unwrap();
+        }
         conn
     }
 
@@ -523,5 +565,78 @@ mod tests {
         let usage = DownloadManager::storage_usage(&mutex_conn).unwrap();
         assert_eq!(usage.cache_size_bytes, 1024);
         assert_eq!(usage.track_count, 1);
+    }
+
+    #[test]
+    fn test_cache_size_multiple_tracks() {
+        let conn = setup_db_with_tracks(&["t1", "t2", "t3"]);
+        update_download_status(&conn, "t1", "completed", "/a.mp3", 1000).unwrap();
+        update_download_status(&conn, "t2", "completed", "/b.mp3", 2000).unwrap();
+        update_download_status(&conn, "t3", "completed", "/c.mp3", 3000).unwrap();
+        let size = get_cache_size(&conn).unwrap();
+        assert_eq!(size, 6000);
+    }
+
+    #[test]
+    fn test_storage_usage_multiple_tracks() {
+        let conn = setup_db_with_tracks(&["t1", "t2"]);
+        update_download_status(&conn, "t1", "completed", "/a.mp3", 1000).unwrap();
+        update_download_status(&conn, "t2", "completed", "/b.mp3", 2000).unwrap();
+        let mutex_conn = std::sync::Mutex::new(conn);
+        let usage = DownloadManager::storage_usage(&mutex_conn).unwrap();
+        assert_eq!(usage.cache_size_bytes, 3000);
+        assert_eq!(usage.track_count, 2);
+    }
+
+    #[test]
+    fn test_lru_orders_by_last_played_nulls_first() {
+        let conn = setup_db_with_tracks(&["t1", "t2"]);
+        // Insert tracks with different last_played_at values
+        update_download_status(&conn, "t1", "completed", "/a.mp3", 1000).unwrap();
+        conn.execute(
+            "UPDATE track_downloads SET last_played_at = '2024-01-02' WHERE track_id = 't1'",
+            [],
+        )
+        .unwrap();
+        update_download_status(&conn, "t2", "completed", "/b.mp3", 2000).unwrap();
+        // t2 has NULL last_played_at, should come first
+        let tracks = get_lru_tracks_for_eviction(&conn, 10).unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].track_id, "t2");
+        assert_eq!(tracks[1].track_id, "t1");
+    }
+
+    #[test]
+    fn test_lru_respects_limit() {
+        let conn = setup_db_with_tracks(&["t1", "t2", "t3"]);
+        update_download_status(&conn, "t1", "completed", "/a.mp3", 1000).unwrap();
+        update_download_status(&conn, "t2", "completed", "/b.mp3", 2000).unwrap();
+        update_download_status(&conn, "t3", "completed", "/c.mp3", 3000).unwrap();
+        let tracks = get_lru_tracks_for_eviction(&conn, 2).unwrap();
+        assert_eq!(tracks.len(), 2);
+    }
+
+    #[test]
+    fn test_lru_excludes_non_completed() {
+        let conn = setup_db_with_tracks(&["t1", "t2"]);
+        update_download_status(&conn, "t1", "completed", "/a.mp3", 1000).unwrap();
+        update_download_status(&conn, "t2", "pending", "/b.mp3", 2000).unwrap();
+        let tracks = get_lru_tracks_for_eviction(&conn, 10).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].track_id, "t1");
+    }
+
+    #[test]
+    fn test_cache_size_empty_is_zero() {
+        let conn = setup_db();
+        let size = get_cache_size(&conn).unwrap();
+        assert_eq!(size, 0);
+    }
+
+    #[test]
+    fn test_get_lru_empty_is_empty() {
+        let conn = setup_db();
+        let tracks = get_lru_tracks_for_eviction(&conn, 10).unwrap();
+        assert!(tracks.is_empty());
     }
 }
