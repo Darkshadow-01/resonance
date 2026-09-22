@@ -1,6 +1,6 @@
-# Resonance — Domain Context
+# Aurora — Domain Context
 
-Resonance is a desktop Subsonic/Navidrome client. It syncs library metadata from a remote Subsonic server into a local SQLite database, and plays audio streams from the server.
+Aurora is a desktop/Android Subsonic/Navidrome client. It syncs library metadata from a remote Subsonic server into a local SQLite database, and plays audio streams from the server.
 
 ## Language
 
@@ -21,7 +21,7 @@ A user-curated ordered list of Tracks, stored on the Subsonic server. Distinct f
 _Avoid_: List, collection
 
 **Queue**:
-The in-memory ordered list of Tracks prepared for playback. ephemeral — not saved to the database or the server. Managed by the player.
+The runtime ordered list of Tracks prepared for playback. Owned by the player. A snapshot (tracks, index, shuffle, repeat) persists to local SQLite so the Queue can restore on next launch; never synced to the server. Distinct from Playlist.
 _Avoid_: Playlist (use Queue for playback, Playlist for persisted lists)
 
 **Library**:

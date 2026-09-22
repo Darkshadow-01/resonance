@@ -10,8 +10,10 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 test-results/
 playwright-report/
+coverage/
 *.webm
 *.mp4
 __pycache__/
 .vitest/json/output.json
 graphify-out/
+*.apk
