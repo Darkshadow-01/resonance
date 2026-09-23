@@ -11,7 +11,7 @@ export class ToastStore {
   toasts: Toast[] = $state([]);
   private counter = 0;
 
-  showToast({ type, title, message, timeout = 5000 }: Omit<Toast, 'id' | 'createdAt'>) {
+  showToast({ type, title, message, timeout = 5000 }: Omit<Toast, 'id' | 'createdAt' | 'timeout'> & { timeout?: number }) {
     const id = `toast-${++this.counter}`;
     const newToast: Toast = {
       id,
@@ -33,18 +33,6 @@ export class ToastStore {
 
   dismissToast(id: string) {
     this.toasts = this.toasts.filter((t) => t.id !== id);
-  }
-
-  success(title: string, message: string, timeout?: number) {
-    return this.showToast({ type: 'success', title, message, timeout: timeout ?? 5000 });
-  }
-
-  error(title: string, message: string, timeout?: number) {
-    return this.showToast({ type: 'error', title, message, timeout: timeout ?? 5000 });
-  }
-
-  info(title: string, message: string, timeout?: number) {
-    return this.showToast({ type: 'info', title, message, timeout: timeout ?? 5000 });
   }
 }
 

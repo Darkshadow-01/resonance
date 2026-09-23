@@ -4,6 +4,7 @@
   import { player } from '$lib/stores/player.svelte';
   import { formatBytes } from '$lib/utils/format';
   import { CloudDownload, Trash2, Play } from '@lucide/svelte';
+  import EmptyState from '$lib/components/Common/EmptyState.svelte';
 
   onMount(() => {
     downloads.init();
@@ -61,6 +62,11 @@
             <div
               class="w-full rounded-full h-1.5 overflow-hidden"
               style="background: var(--bg-elevated);"
+              role="progressbar"
+              aria-valuenow={download.totalBytes > 0 ? Math.round((download.bytesDownloaded / download.totalBytes) * 100) : 0}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Download progress for {download.trackId}"
             >
               <div
                 class="h-1.5 rounded-full transition-all duration-300 ease-out"
@@ -85,27 +91,18 @@
       Downloaded
     </h2>
     {#if downloads.downloadedTracks.length === 0}
-      <div class="flex flex-col items-center justify-center py-20 text-center">
-        <div
-          class="w-16 h-16 rounded-2xl flex items-center justify-center mb-5"
-          style="background: var(--bg-elevated); border: 1px solid var(--border-strong);"
-        >
-          <CloudDownload size={28} style="color: var(--text-muted);" />
-        </div>
-        <p class="font-medium mb-1" style="color: var(--text-secondary);">No downloads yet</p>
-        <p class="text-sm max-w-[240px]" style="color: var(--text-muted);">
-          Download albums or playlists to listen offline
-        </p>
-      </div>
+      <EmptyState
+        icon={CloudDownload}
+        title="No downloads yet"
+        description="Download albums or playlists to listen offline."
+      />
     {:else}
-      <div class="flex flex-col gap-0.5">
+      <div class="flex flex-col gap-0.5" role="list" aria-label="Downloaded tracks">
         {#each downloads.downloadedTracks as track (track.track_id)}
           <div
-            class="group grid grid-cols-[1fr_auto_auto] gap-4 px-4 py-3 rounded-xl transition-colors items-center"
+            class="group grid grid-cols-[1fr_auto_auto] gap-4 px-4 py-3 rounded-xl transition-colors items-center hover:bg-[var(--track-row-bg-hover)]"
             role="listitem"
             style="background: transparent;"
-            onmouseenter={(e) => (e.currentTarget.style.background = 'var(--track-row-bg-hover)')}
-            onmouseleave={(e) => (e.currentTarget.style.background = 'transparent')}
           >
             <div class="min-w-0">
               <p class="text-sm truncate font-medium" style="color: var(--text-primary);">
@@ -117,7 +114,7 @@
             </div>
             <button
               onclick={() => playTrack(track.track_id)}
-              class="p-1.5 transition-colors opacity-0 group-hover:opacity-100 rounded-lg"
+              class="p-1.5 transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded-lg"
               style="color: var(--text-secondary);"
               aria-label="Play track"
             >
@@ -125,7 +122,7 @@
             </button>
             <button
               onclick={() => downloads.deleteDownload(track.track_id)}
-              class="p-1.5 transition-colors opacity-0 group-hover:opacity-100 rounded-lg"
+              class="p-1.5 transition-colors opacity-0 group-hover:opacity-100 focus-visible:opacity-100 rounded-lg"
               style="color: var(--text-secondary);"
               aria-label="Delete download"
             >

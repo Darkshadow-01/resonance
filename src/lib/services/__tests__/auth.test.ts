@@ -74,7 +74,7 @@ describe('generateToken', () => {
 });
 
 describe('saveCredentials', () => {
-  it('calls secureStorage.setItem for each credential', async () => {
+  it('calls secureStorage.setItem for each credential (HTTPS path: no allowInsecure)', async () => {
     await saveCredentials('https://server.com', 'admin', 'tok123', 'salt456');
 
     expect(secureStorage.setItem).toHaveBeenCalledTimes(4);
@@ -82,6 +82,13 @@ describe('saveCredentials', () => {
     expect(secureStorage.setItem).toHaveBeenCalledWith('username', 'admin');
     expect(secureStorage.setItem).toHaveBeenCalledWith('token', 'tok123');
     expect(secureStorage.setItem).toHaveBeenCalledWith('salt', 'salt456');
+    expect(secureStorage.removeItem).toHaveBeenCalledWith('allowInsecure');
+  });
+
+  it('persists allowInsecure when HTTP was confirmed', async () => {
+    await saveCredentials('http://192.168.1.10:4533', 'admin', 'tok123', 'salt456', true);
+
+    expect(secureStorage.setItem).toHaveBeenCalledWith('allowInsecure', '1');
   });
 });
 
@@ -124,13 +131,14 @@ describe('loadCredentials', () => {
 });
 
 describe('clearCredentials', () => {
-  it('calls secureStorage.removeItem for each key', async () => {
+  it('calls secureStorage.removeItem for each key including allowInsecure', async () => {
     await clearCredentials();
 
-    expect(secureStorage.removeItem).toHaveBeenCalledTimes(4);
+    expect(secureStorage.removeItem).toHaveBeenCalledTimes(5);
     expect(secureStorage.removeItem).toHaveBeenCalledWith('serverUrl');
     expect(secureStorage.removeItem).toHaveBeenCalledWith('username');
     expect(secureStorage.removeItem).toHaveBeenCalledWith('token');
     expect(secureStorage.removeItem).toHaveBeenCalledWith('salt');
+    expect(secureStorage.removeItem).toHaveBeenCalledWith('allowInsecure');
   });
 });

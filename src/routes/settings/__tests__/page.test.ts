@@ -18,7 +18,7 @@ vi.mock('$app/navigation', () => ({
   goto: vi.fn(),
 }));
 
-vi.mock('$lib/services/sync-orchestrator', () => ({
+vi.mock('$lib/services/sync', () => ({
   runSync: vi.fn(),
 }));
 
@@ -36,6 +36,8 @@ vi.mock('$lib/utils/format', () => ({
 
 const mockGet = vi.fn();
 const mockSet = vi.fn();
+const mockGetScrobble = vi.fn();
+const mockSetScrobble = vi.fn();
 
 vi.mock('$lib/services/prefs', () => ({
   get getRestoreQueueOnStartup() {
@@ -44,6 +46,12 @@ vi.mock('$lib/services/prefs', () => ({
   get setRestoreQueueOnStartup() {
     return mockSet;
   },
+  get getScrobbleEnabled() {
+    return mockGetScrobble;
+  },
+  get setScrobbleEnabled() {
+    return mockSetScrobble;
+  },
 }));
 
 import SettingsPage from '../+page.svelte';
@@ -51,6 +59,7 @@ import SettingsPage from '../+page.svelte';
 describe('Settings page — restore queue on startup', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetScrobble.mockReturnValue(true);
   });
 
   afterEach(() => {
@@ -60,14 +69,14 @@ describe('Settings page — restore queue on startup', () => {
   it('renders checkbox checked when preference is true', () => {
     mockGet.mockReturnValue(true);
     render(SettingsPage);
-    const checkbox = screen.getByRole('checkbox');
+    const checkbox = screen.getByRole('checkbox', { name: /Restore queue on startup/i });
     expect(checkbox).toBeChecked();
   });
 
   it('renders checkbox unchecked when preference is false', () => {
     mockGet.mockReturnValue(false);
     render(SettingsPage);
-    const checkbox = screen.getByRole('checkbox');
+    const checkbox = screen.getByRole('checkbox', { name: /Restore queue on startup/i });
     expect(checkbox).not.toBeChecked();
   });
 
@@ -90,7 +99,7 @@ describe('Settings page — restore queue on startup', () => {
     const user = userEvent.setup();
     render(SettingsPage);
 
-    const checkbox = screen.getByRole('checkbox');
+    const checkbox = screen.getByRole('checkbox', { name: /Restore queue on startup/i });
     await user.click(checkbox);
 
     expect(mockSet).toHaveBeenCalledWith(false);
@@ -101,9 +110,29 @@ describe('Settings page — restore queue on startup', () => {
     const user = userEvent.setup();
     render(SettingsPage);
 
-    const checkbox = screen.getByRole('checkbox');
+    const checkbox = screen.getByRole('checkbox', { name: /Restore queue on startup/i });
     await user.click(checkbox);
 
     expect(mockSet).toHaveBeenCalledWith(true);
+  });
+
+  it('renders scrobble checkbox checked when preference is true', () => {
+    mockGet.mockReturnValue(true);
+    mockGetScrobble.mockReturnValue(true);
+    render(SettingsPage);
+    const checkbox = screen.getByRole('checkbox', { name: /Scrobble plays/i });
+    expect(checkbox).toBeChecked();
+  });
+
+  it('calls setScrobbleEnabled(false) when scrobble unchecked', async () => {
+    mockGet.mockReturnValue(true);
+    mockGetScrobble.mockReturnValue(true);
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    const checkbox = screen.getByRole('checkbox', { name: /Scrobble plays/i });
+    await user.click(checkbox);
+
+    expect(mockSetScrobble).toHaveBeenCalledWith(false);
   });
 });

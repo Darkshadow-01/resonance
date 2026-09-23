@@ -1,4 +1,4 @@
-# Contributing to Aurora
+# Contributing to Resonance
 
 ## Prerequisites
 
@@ -85,7 +85,7 @@ See `CONTEXT.md` for domain terminology and `docs/` for specs and ADRs.
 
 ## Stores and Services
 
-Aurora uses a **factory + singleton** pattern for Svelte stores. Each store class accepts its dependencies via constructor injection, and a production singleton is exported for convenient import.
+Resonance uses a **factory + singleton** pattern for Svelte stores. Each store class accepts its dependencies via constructor injection, and a production singleton is exported for convenient import.
 
 ### Pattern
 

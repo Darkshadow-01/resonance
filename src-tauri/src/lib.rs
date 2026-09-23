@@ -15,9 +15,8 @@ use auth::AuthState;
 use commands::download as download_cmds;
 use commands::queue as queue_cmds;
 use commands::sync as sync_cmds;
-use db::{init_db, DbState};
+use db::init_db;
 use download_manager::DownloadManager;
-use std::sync::Mutex;
 use subsonic_client::SubsonicClient;
 use tauri::Manager;
 
@@ -35,14 +34,12 @@ pub fn run() {
         )
         .init();
 
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Starting Aurora");
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Starting Resonance");
 
     tauri::Builder::default()
         .setup(|app| {
-            let conn = init_db(app.handle()).expect("Failed to initialize database");
-            app.manage(DbState {
-                conn: Mutex::new(conn),
-            });
+            let db_state = init_db(app.handle()).expect("Failed to initialize database");
+            app.manage(db_state);
             app.manage(AuthState::new());
             app.manage(crate::commands::rate_limit::RateLimitState::new());
             app.manage(SubsonicClient::new());
@@ -67,20 +64,22 @@ pub fn run() {
             queries::get_all_artists,
             queries::get_artist,
             queries::get_all_albums,
+            queries::get_discover_picks,
             queries::get_albums_by_artist,
             queries::get_tracks_by_album,
             queries::get_starred,
             queries::get_playlists,
             queries::get_playlist_tracks,
             queries::search_local,
+            queries::get_genres,
+            queries::get_albums_by_genre,
+            queries::get_years,
+            queries::get_albums_by_year,
             download_cmds::download_track,
             download_cmds::get_downloaded_tracks,
             download_cmds::delete_download,
             download_cmds::clear_cache,
             download_cmds::get_storage_usage,
-            download_cmds::evict_cache,
-            download_cmds::set_max_cache_size,
-            download_cmds::get_max_cache_size,
             download_cmds::download_album_tracks,
             sync_cmds::run_delta_sync,
             sync_cmds::update_auth,
@@ -89,6 +88,11 @@ pub fn run() {
             queue_cmds::load_queue_state,
             queue_cmds::prune_stale_queue_state,
             queue_cmds::load_queue_track_json,
+            crate::commands::scrobble::now_playing,
+            crate::commands::scrobble::submit_scrobble,
+            crate::commands::scrobble::flush_scrobbles,
+            crate::commands::lyrics::get_lyrics,
+            crate::commands::search::search_remote,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

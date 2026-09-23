@@ -26,9 +26,13 @@ pub(crate) fn map_artist(row: &Row) -> rusqlite::Result<ArtistRow> {
 #[tauri::command]
 pub fn get_all_artists(db_state: State<'_, DbState>) -> AppResult<Vec<ArtistRow>> {
     let conn = db_state
-        .conn
+        .reader
         .lock()
         .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+    get_all_artists_inner(&conn)
+}
+
+pub(crate) fn get_all_artists_inner(conn: &rusqlite::Connection) -> AppResult<Vec<ArtistRow>> {
     let mut stmt = conn.prepare(
         "SELECT id, name, album_count, cover_art, starred FROM artists ORDER BY name COLLATE NOCASE",
     )?;
@@ -41,7 +45,7 @@ pub fn get_all_artists(db_state: State<'_, DbState>) -> AppResult<Vec<ArtistRow>
 #[tauri::command]
 pub fn get_artist(artist_id: String, db_state: State<'_, DbState>) -> AppResult<Option<ArtistRow>> {
     let conn = db_state
-        .conn
+        .reader
         .lock()
         .map_err(|e| crate::error::AppError::System(e.to_string()))?;
     let mut stmt = conn
@@ -84,14 +88,7 @@ mod tests {
             "INSERT OR IGNORE INTO artists (id, name, album_count, starred) VALUES ('ar-1', 'Radiohead', 9, '2024-01-01');
              INSERT OR IGNORE INTO artists (id, name, album_count) VALUES ('ar-2', 'Björk', 5);",
         ).unwrap();
-        let mut stmt = conn
-            .prepare("SELECT id, name, album_count, cover_art, starred FROM artists ORDER BY name COLLATE NOCASE")
-            .unwrap();
-        let rows: Vec<ArtistRow> = stmt
-            .query_map([], map_artist)
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
+        let rows = get_all_artists_inner(&conn).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].name, "Björk");
         assert_eq!(rows[1].name, "Radiohead");

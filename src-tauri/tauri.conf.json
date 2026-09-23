@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Aurora",
+        "title": "Resonance",
         "width": 1200,
         "height": 800,
         "minWidth": 800,
@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' https:; media-src https: blob:; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; object-src 'none'"
+      "csp": "default-src 'self'; connect-src 'self' http: https:; media-src http: https: blob:; img-src 'self' http: https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; object-src 'none'"
     }
   },
   "bundle": {
@@ -38,7 +38,7 @@
       "minimumSystemVersion": "15.0"
     },
     "android": {
-      "minSdkVersion": 24,
+      "minSdkVersion": 26,
       "autoIncrementVersionCode": false
     }
   }

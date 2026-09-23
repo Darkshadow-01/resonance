@@ -6,6 +6,8 @@
   import { formatDuration } from '$lib/utils/format';
   import { ListMusic, Music, Clock, RefreshCw } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
+  import Skeleton from '$lib/components/Common/Skeleton.svelte';
+  import Heading from '$lib/components/Common/Heading.svelte';
 
   let playlists: PlaylistRow[] = $state([]);
   let isLoading = $state(true);
@@ -35,12 +37,11 @@
 
 <div class="p-6 max-w-5xl mx-auto">
   <div class="flex items-center justify-between mb-8">
-    <h1 class="text-2xl font-bold tracking-tight" style="color: var(--text-primary);">Playlists</h1>
+    <Heading level={1} class="text-2xl">Playlists</Heading>
     <button
       onclick={sync}
       disabled={isSyncing}
-      class="flex items-center gap-2 text-xs px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50"
-      style="color: var(--text-secondary); border: 1px solid var(--border);"
+      class="btn btn-secondary btn-sm"
     >
       <RefreshCw size={14} class={isSyncing ? 'animate-spin' : ''} />
       {isSyncing ? 'Syncing...' : 'Sync'}
@@ -48,11 +49,17 @@
   </div>
 
   {#if isLoading}
-    <div class="flex justify-center py-24">
-      <div
-        class="w-8 h-8 border-2 rounded-full animate-spin"
-        style="border-color: rgba(255,255,255,0.3); border-top-color: var(--color-white);"
-      ></div>
+    <div class="flex flex-col gap-3" role="status" aria-busy="true" aria-label="Loading playlists">
+      {#each Array.from({ length: 8 }) as _, i (i)}
+        <div class="flex items-center gap-4 p-4 rounded-xl">
+          <Skeleton width="3.5rem" height="3.5rem" radius="var(--radius-lg)" />
+          <div class="flex flex-col gap-2 flex-1">
+            <Skeleton width="40%" height="0.9rem" />
+            <Skeleton width="25%" height="0.7rem" />
+          </div>
+        </div>
+      {/each}
+      <span class="sr-only">Loading playlists...</span>
     </div>
   {:else if playlists.length === 0}
     <EmptyState

@@ -1,6 +1,6 @@
 use crate::error::{AppError, AppResult};
 use reqwest::Client;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 // Maximum response body size for metadata endpoints (20 MB).
@@ -38,6 +38,45 @@ pub fn build_url(auth: &AuthConfig, endpoint: &str) -> String {
     format!("{}{}?{}", base, path, query)
 }
 
+/// Subsonic error code → fixed client-side string. Never echo `server_msg` into UI.
+/// Raw server messages may be attacker-controlled when the connection is HTTP/MITM.
+pub fn user_facing_auth_message(code: u64) -> &'static str {
+    match code {
+        0 => "Authentication failed.",
+        10 => "Required parameter missing — server may be incompatible.",
+        20 => "User not found.",
+        21 => "Wrong username or password.",
+        22 => "Unsupported Subsonic API version.",
+        23 => "Server is in trial mode.",
+        24 => "License required.",
+        30 => "Server not compatible with Resonance.",
+        40 => "Session expired — sign in again.",
+        41 => "Wrong username or password for this server.",
+        42 => "Account temporarily locked.",
+        50 => "Track or album not found.",
+        51 => "Album not found.",
+        52 => "Artist not found.",
+        60 => "User is not authorized.",
+        70 => "Insufficient permissions.",
+        _ => "Authentication failed.",
+    }
+}
+
+/// Generic non-auth failure surface (still no raw server_msg).
+pub fn user_facing_api_message(code: u64) -> &'static str {
+    match code {
+        0 | 50 => "Request failed on server.",
+        10 => "Required parameter missing — server may be incompatible.",
+        21 => "Wrong username or password.",
+        22 => "Unsupported Subsonic API version.",
+        30 => "Server not compatible with Resonance.",
+        40 => "Session expired — sign in again.",
+        60 => "User is not authorized.",
+        70 => "Insufficient permissions.",
+        _ => "Server rejected the request.",
+    }
+}
+
 #[allow(async_fn_in_trait)]
 pub trait SyncApiClient: Send + Sync {
     async fn ping(&self, auth: &AuthConfig) -> AppResult<()>;
@@ -66,6 +105,87 @@ pub trait StarApiClient: Send + Sync {
     async fn unstar(&self, auth: &AuthConfig, id: &str) -> AppResult<()>;
 }
 
+#[allow(async_fn_in_trait)]
+pub trait ScrobbleApiClient: Send + Sync {
+    async fn scrobble(
+        &self,
+        auth: &AuthConfig,
+        id: &str,
+        time_ms: i64,
+        submission: bool,
+    ) -> AppResult<()>;
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone, Default)]
+pub struct StructuredLyrics {
+    #[serde(rename = "displayArtist", default)]
+    pub display_artist: Option<String>,
+    #[serde(rename = "displayTitle", default)]
+    pub display_title: Option<String>,
+    #[serde(default)]
+    pub lang: Option<String>,
+    #[serde(default)]
+    pub offset: Option<i64>,
+    #[serde(default)]
+    pub synced: Option<bool>,
+    #[serde(default)]
+    pub line: Vec<LyricsLine>,
+}
+
+#[derive(Deserialize, Serialize, Debug, Clone, Default)]
+pub struct LyricsLine {
+    #[serde(default)]
+    pub start: Option<i64>,
+    #[serde(default)]
+    pub value: String,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct LyricsList {
+    #[serde(rename = "structuredLyrics", default)]
+    pub structured_lyrics: Vec<StructuredLyrics>,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct LyricsData {
+    #[serde(rename = "lyricsList", default)]
+    pub lyrics_list: Option<LyricsList>,
+}
+
+#[allow(async_fn_in_trait)]
+pub trait LyricsApiClient: Send + Sync {
+    async fn get_lyrics(&self, auth: &AuthConfig, song_id: &str)
+        -> AppResult<Vec<StructuredLyrics>>;
+}
+
+#[derive(Deserialize, Debug, Default)]
+pub struct SearchResult3Data {
+    #[serde(rename = "searchResult3", default)]
+    pub search_result3: SearchResult3,
+}
+
+#[derive(Deserialize, Debug, Default)]
+pub struct SearchResult3 {
+    #[serde(default)]
+    pub artist: Vec<Artist>,
+    #[serde(default)]
+    pub album: Vec<Album>,
+    #[serde(default)]
+    pub song: Vec<AlbumSong>,
+}
+
+#[allow(async_fn_in_trait)]
+pub trait SearchApiClient: Send + Sync {
+    async fn search3(
+        &self,
+        auth: &AuthConfig,
+        query: &str,
+        artist_count: u32,
+        album_count: u32,
+        song_count: u32,
+    ) -> AppResult<SearchResult3>;
+}
+
 pub struct SubsonicClient {
     pub(crate) http: Client,
 }
@@ -78,6 +198,24 @@ impl SubsonicClient {
             http: Client::builder()
                 .timeout(Duration::from_secs(30))
                 .connect_timeout(Duration::from_secs(10))
+                // SSRF hardening: follow at most 3 redirects, same host only.
+                // Malicious/misconfigured servers must not 302 us into internal networks.
+                .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                    if attempt.previous().len() > 3 {
+                        return attempt.error("too many redirects");
+                    }
+                    // previous()[0] is the original request URL (origin host).
+                    let origin_host = attempt
+                        .previous()
+                        .first()
+                        .and_then(|u| u.host_str())
+                        .map(|s| s.to_string());
+                    let next_host = attempt.url().host_str().map(|s| s.to_string());
+                    match (origin_host, next_host) {
+                        (Some(a), Some(b)) if a == b => attempt.follow(),
+                        _ => attempt.error("cross-host redirect blocked"),
+                    }
+                }))
                 .build()
                 .expect("Failed to create HTTP client"),
         }
@@ -126,12 +264,19 @@ impl SyncApiClient for SubsonicClient {
             .unwrap_or("failed");
 
         if status == "failed" {
+            let code = data
+                .pointer("/subsonic-response/error/code")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
             let server_msg = data
                 .pointer("/subsonic-response/error/message")
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown");
-            tracing::debug!(target: "auth", server_msg = %server_msg, "ping failed");
-            return Err(AppError::Authentication("Authentication failed".into()));
+            // Log raw message server-side only; UI gets a fixed string.
+            tracing::debug!(target: "auth", server_msg = %server_msg, code = code, "ping failed");
+            return Err(AppError::Authentication(
+                user_facing_auth_message(code).into(),
+            ));
         }
 
         Ok(())
@@ -286,10 +431,99 @@ impl StarApiClient for SubsonicClient {
     }
 }
 
+impl ScrobbleApiClient for SubsonicClient {
+    async fn scrobble(
+        &self,
+        auth: &AuthConfig,
+        id: &str,
+        time_ms: i64,
+        submission: bool,
+    ) -> AppResult<()> {
+        let url = format!(
+            "{}&id={}&time={}&submission={}",
+            build_url(auth, "scrobble"),
+            urlencoding::encode(id),
+            time_ms,
+            submission
+        );
+        let res: SubsonicResponse<serde_json::Value> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "scrobble",
+        )?;
+        Ok(())
+    }
+}
+
+impl LyricsApiClient for SubsonicClient {
+    async fn get_lyrics(
+        &self,
+        auth: &AuthConfig,
+        song_id: &str,
+    ) -> AppResult<Vec<StructuredLyrics>> {
+        let url = format!(
+            "{}&id={}",
+            build_url(auth, "getLyricsBySongId"),
+            urlencoding::encode(song_id)
+        );
+        let res: SubsonicResponse<LyricsData> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "getLyricsBySongId",
+        )?;
+        Ok(res
+            .subsonic_response
+            .data
+            .and_then(|d| d.lyrics_list)
+            .map(|l| l.structured_lyrics)
+            .unwrap_or_default())
+    }
+}
+
+impl SearchApiClient for SubsonicClient {
+    async fn search3(
+        &self,
+        auth: &AuthConfig,
+        query: &str,
+        artist_count: u32,
+        album_count: u32,
+        song_count: u32,
+    ) -> AppResult<SearchResult3> {
+        let url = format!(
+            "{}&query={}&artistCount={}&albumCount={}&songCount={}",
+            build_url(auth, "search3"),
+            urlencoding::encode(query),
+            artist_count,
+            album_count,
+            song_count
+        );
+        let res: SubsonicResponse<SearchResult3Data> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "search3",
+        )?;
+        Ok(res
+            .subsonic_response
+            .data
+            .map(|d| d.search_result3)
+            .unwrap_or_default())
+    }
+}
+
 fn check_status(status: &str, error: Option<&SubsonicError>, action: &str) -> AppResult<()> {
     if status == "failed" {
-        let msg = error.map(|e| e.message.as_str()).unwrap_or("unknown error");
-        return Err(AppError::Network(format!("{} failed: {}", action, msg)));
+        let code = error.and_then(|e| e.code).unwrap_or(0);
+        let server_msg = error.map(|e| e.message.as_str()).unwrap_or("unknown");
+        // Raw server_msg only for debug logs — UI receives fixed client string.
+        tracing::debug!(target: "subsonic", action = action, server_msg = %server_msg, code = code, "api failed");
+        return Err(AppError::Network(format!(
+            "{} failed: {}",
+            action,
+            user_facing_api_message(code)
+        )));
     }
     Ok(())
 }
@@ -311,6 +545,8 @@ pub struct SubsonicEnvelope<T> {
 #[derive(Deserialize, Debug)]
 pub struct SubsonicError {
     pub message: String,
+    #[serde(default)]
+    pub code: Option<u64>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -704,21 +940,52 @@ mod tests {
     }
 
     #[test]
+    fn check_status_ok_returns_ok() {
+        let result = check_status("ok", None, "getArtists");
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn check_status_failed_maps_code_to_client_string() {
+        let err = SubsonicError {
+            message: "Token mismatch".into(),
+            code: Some(21),
+        };
+        let result = check_status("failed", Some(&err), "getArtists");
+        assert!(result.is_err());
+        match result.unwrap_err() {
+            AppError::Network(msg) => {
+                assert_eq!(msg, "getArtists failed: Wrong username or password.");
+                assert!(!msg.contains("Token mismatch"), "must not echo server_msg: {msg}");
+            }
+            other => panic!("Expected Network error, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn check_status_failed_no_error_uses_generic() {
+        let result = check_status("failed", None, "ping");
+        assert!(result.is_err());
+        match result.unwrap_err() {
+            AppError::Network(msg) => assert_eq!(msg, "ping failed: Request failed on server."),
+            other => panic!("Expected Network error, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn auth_message_does_not_echo_server_msg() {
+        assert_eq!(user_facing_auth_message(21), "Wrong username or password.");
+        assert_eq!(user_facing_auth_message(999), "Authentication failed.");
+        // Codes are fixed strings — never contain dynamic content
+        for code in 0..100u64 {
+            let s = user_facing_auth_message(code);
+            assert!(!s.contains('\n'), "code {code}");
+        }
+    }
+
+    #[test]
     fn max_metadata_bytes_is_20_mb() {
         assert_eq!(MAX_METADATA_BYTES, 20 * 1024 * 1024);
-    }
-
-    #[test]
-    fn deserialize_valid_json_succeeds() {
-        let json = r#"{"subsonic-response": {"status": "ok"}}"#;
-        let res: serde_json::Value = serde_json::from_str(json).unwrap();
-        assert_eq!(res.pointer("/subsonic-response/status").unwrap(), "ok");
-    }
-
-    #[test]
-    fn deserialize_malformed_json_fails() {
-        let result = serde_json::from_str::<serde_json::Value>("not valid json {{{");
-        assert!(result.is_err());
     }
 
     #[test]

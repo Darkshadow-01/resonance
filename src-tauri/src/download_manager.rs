@@ -65,6 +65,23 @@ impl DownloadManager {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(300)) // 5 min for large files
             .connect_timeout(Duration::from_secs(10))
+            // Same-host redirect only (SSRF hardening), max 3 hops.
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() > 3 {
+                    return attempt.error("too many redirects");
+                }
+                // previous()[0] is the original request URL (origin host).
+                let origin_host = attempt
+                    .previous()
+                    .first()
+                    .and_then(|u| u.host_str())
+                    .map(|s| s.to_string());
+                let next_host = attempt.url().host_str().map(|s| s.to_string());
+                match (origin_host, next_host) {
+                    (Some(a), Some(b)) if a == b => attempt.follow(),
+                    _ => attempt.error("cross-host redirect blocked"),
+                }
+            }))
             .build()
             .expect("Failed to create HTTP client");
 

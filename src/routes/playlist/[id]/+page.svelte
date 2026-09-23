@@ -8,6 +8,8 @@
   import { downloads } from '$lib/stores/downloads.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
   import { ArrowLeft, Play, ListMusic, CloudDownload, Check } from '@lucide/svelte';
+  import EmptyState from '$lib/components/Common/EmptyState.svelte';
+  import Artwork from '$lib/components/Common/Artwork.svelte';
 
   let playlistId = $page.params.id;
   let playlist: PlaylistRow | null = $state(null);
@@ -45,7 +47,7 @@
 
 <div class="p-6 max-w-5xl mx-auto">
   <header class="flex items-center gap-4 mb-6">
-    <a href="/playlists" class="transition-colors" style="color: var(--text-secondary);">
+    <a href="/playlists" class="transition-colors" style="color: var(--text-secondary);" aria-label="Go back to playlists">
       <ArrowLeft size={20} />
     </a>
     <h1 class="text-lg font-bold tracking-tight truncate" style="color: var(--text-primary);">
@@ -62,12 +64,11 @@
     </div>
   {:else if playlist}
     <div class="flex items-center gap-6 mb-8">
-      <div
-        class="w-40 h-40 rounded-xl flex items-center justify-center shrink-0 shadow-xl"
-        style="background: var(--bg-elevated);"
-      >
-        <ListMusic size={40} style="color: var(--text-muted);" />
-      </div>
+      <Artwork
+        fallbackIcon={ListMusic}
+        fadeIn={false}
+        className="w-40 h-40 rounded-xl shrink-0 shadow-xl"
+      />
       <div>
         <p
           class="text-xs font-semibold uppercase tracking-wider mb-2"
@@ -125,9 +126,17 @@
         {/each}
       </div>
     {:else}
-      <p class="text-center py-12" style="color: var(--text-tertiary);">This playlist is empty</p>
+      <EmptyState
+        icon={ListMusic}
+        title="This playlist is empty"
+        description="Add tracks to this playlist in Navidrome."
+      />
     {/if}
   {:else}
-    <p class="text-center py-24" style="color: var(--text-tertiary);">Playlist not found</p>
+    <EmptyState
+      icon={ListMusic}
+      title="Playlist not found"
+      description="This playlist may have been removed."
+    />
   {/if}
 </div>

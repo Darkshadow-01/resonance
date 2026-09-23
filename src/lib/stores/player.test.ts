@@ -4,6 +4,11 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
 }));
 
+const mockShowToast = vi.hoisted(() => vi.fn());
+vi.mock('./toast.svelte', () => ({
+  toast: { showToast: mockShowToast },
+}));
+
 const lsStore: Record<string, string> = {};
 vi.stubGlobal('localStorage', {
   getItem: (key: string) => lsStore[key] ?? null,
@@ -131,6 +136,18 @@ class MockAudioController implements AudioController {
     return () => {};
   }
 
+  onError(cb: (message: string) => void) {
+    this.listeners.error = this.listeners.error || [];
+    this.listeners.error.push(cb);
+    return () => {};
+  }
+
+  onStalled(cb: () => void) {
+    this.listeners.stalled = this.listeners.stalled || [];
+    this.listeners.stalled.push(cb);
+    return () => {};
+  }
+
   get currentTime() {
     return 0;
   }
@@ -149,6 +166,14 @@ class MockAudioController implements AudioController {
 
   emitProgress(buffered: import('./audio_controller').BufferedRange[]) {
     this.listeners.progress?.forEach((cb) => cb(buffered));
+  }
+
+  emitError(message = 'Media error') {
+    this.listeners.error?.forEach((cb) => cb(message));
+  }
+
+  emitStalled() {
+    this.listeners.stalled?.forEach((cb) => cb());
   }
 }
 
@@ -325,6 +350,37 @@ describe('PlayerStore', () => {
     store.playQueuedTrack(track, [track]);
     audio.emitEnded();
     expect(store.currentTrack?.id).toBe('t1');
+  });
+
+  it('shows toast on stalled', () => {
+    mockShowToast.mockClear();
+    store.isPlaying = true;
+    audio.emitStalled();
+    expect(mockShowToast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'info', title: 'Buffering' }),
+    );
+  });
+
+  it('retries once then skips on repeated error', async () => {
+    mockShowToast.mockClear();
+    const tracks: QueuedTrack[] = [
+      { id: 't1', url: 'url1', title: 'A', artist: 'X', duration: 100, cover_art: null, starred: null },
+      { id: 't2', url: 'url2', title: 'B', artist: 'Y', duration: 200, cover_art: null, starred: null },
+    ];
+    store.playQueuedTrack(tracks[0]!, tracks);
+    // First error: retries current track
+    audio.emitError('Media error 4');
+    expect(store.currentTrack?.id).toBe('t1');
+    expect(audio.src).toBe('url1');
+    expect(mockShowToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Playback failed', message: expect.stringContaining('Retrying') }),
+    );
+    // Second error: skip to next
+    audio.emitError('Media error 4');
+    expect(store.currentTrack?.id).toBe('t2');
+    expect(mockShowToast).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Media error 4' }),
+    );
   });
 
   describe('playTrack', () => {
@@ -815,8 +871,8 @@ describe('PlayerStore', () => {
     it('restores valid queue with correct index', async () => {
       const savedState: QueueState = {
         tracks: [
-          { id: 't1', url: 'http://s/t1', title: 'A', artist: 'X', duration: 100, cover_art: null, starred: null },
-          { id: 't2', url: 'http://s/t2', title: 'B', artist: 'Y', duration: 200, cover_art: null, starred: null },
+          { id: 't1', title: 'A', artist: 'X', duration: 100, cover_art: null, starred: null },
+          { id: 't2', title: 'B', artist: 'Y', duration: 200, cover_art: null, starred: null },
         ],
         index: 1,
         shuffle: true,
@@ -828,10 +884,24 @@ describe('PlayerStore', () => {
         if (cmd === 'prune_stale_queue_state') return JSON.stringify(savedState.tracks);
         return null;
       });
-      const s = new PlayerStore();
+      const s = new PlayerStore({
+        playbackRouter: {
+          resolveSource: async (track) => ({ url: `http://s/${track.id}`, isLocal: false }),
+          toQueuedTrack: (track) => ({
+            id: track.id,
+            url: `http://s/${track.id}`,
+            title: track.title,
+            artist: track.artist ?? '',
+            duration: track.duration,
+            cover_art: track.cover_art,
+            starred: track.starred,
+          }),
+        },
+      });
 
       await s.restoreQueue();
       expect(s.queue).toHaveLength(2);
+      expect(s.queue[0]?.url).toBe('http://s/t1');
       expect(s.currentTrack?.id).toBe('t2');
       expect(s.shuffle).toBe(true);
       expect(s.repeat).toBe('all');
@@ -840,15 +910,15 @@ describe('PlayerStore', () => {
     it('prunes stale tracks and re-saves', async () => {
       const savedState: QueueState = {
         tracks: [
-          { id: 't1', url: 'http://s/t1', title: 'A', artist: 'X', duration: 100, cover_art: null, starred: null },
-          { id: 't2', url: 'http://s/t2', title: 'B', artist: 'Y', duration: 200, cover_art: null, starred: null },
+          { id: 't1', title: 'A', artist: 'X', duration: 100, cover_art: null, starred: null },
+          { id: 't2', title: 'B', artist: 'Y', duration: 200, cover_art: null, starred: null },
         ],
         index: 0,
         shuffle: false,
         repeat_mode: 'off',
       };
       const prunedTracks = [
-        { id: 't1', url: 'http://s/t1', title: 'A', artist: 'X', duration: 100, cover_art: null, starred: null },
+        { id: 't1', title: 'A', artist: 'X', duration: 100, cover_art: null, starred: null },
       ];
       vi.mocked(invoke).mockImplementation(async (cmd: string) => {
         if (cmd === 'load_queue_state') return savedState;
@@ -857,18 +927,32 @@ describe('PlayerStore', () => {
         if (cmd === 'save_queue_state') return undefined;
         return null;
       });
-      const s = new PlayerStore();
+      const s = new PlayerStore({
+        playbackRouter: {
+          resolveSource: async (track) => ({ url: `http://s/${track.id}`, isLocal: false }),
+          toQueuedTrack: (track) => ({
+            id: track.id,
+            url: `http://s/${track.id}`,
+            title: track.title,
+            artist: track.artist ?? '',
+            duration: track.duration,
+            cover_art: track.cover_art,
+            starred: track.starred,
+          }),
+        },
+      });
 
       await s.restoreQueue();
       expect(vi.mocked(invoke)).toHaveBeenCalledWith('save_queue_state', expect.anything());
       expect(s.queue).toHaveLength(1);
       expect(s.queue[0]?.id).toBe('t1');
+      expect(s.queue[0]?.url).toBe('http://s/t1');
     });
 
     it('handles all tracks becoming stale', async () => {
       const savedState: QueueState = {
         tracks: [
-          { id: 't99', url: 'http://s/t99', title: 'X', artist: 'Y', duration: 100, cover_art: null, starred: null },
+          { id: 't99', title: 'X', artist: 'Y', duration: 100, cover_art: null, starred: null },
         ],
         index: 0,
         shuffle: false,

@@ -44,8 +44,8 @@ export async function pingServer(
     return true;
   } catch (error: unknown) {
     if (error && typeof error === 'object' && 'message' in error) {
-      throw new Error(String((error as { message: unknown }).message));
+      throw new Error(String((error as { message: unknown }).message), { cause: error });
     }
-    throw error instanceof Error ? error : new Error(String(error));
+    throw error instanceof Error ? error : new Error(String(error), { cause: error });
   }
 }

@@ -43,7 +43,7 @@
 
   {#if action || secondaryAction}
     <div class="flex flex-col sm:flex-row items-center gap-3">
-      {#each [action, secondaryAction] as btn}
+      {#each [action, secondaryAction] as btn, i (i)}
         {#if btn}
           {@const primary = btn === action}
           {#if btn.href}

@@ -10,6 +10,7 @@
   import NowPlaying from '$lib/components/Player/NowPlaying.svelte';
   import FullPlayer from '$lib/components/Player/FullPlayer.svelte';
   import Sidebar from '$lib/components/Common/Sidebar.svelte';
+  import BottomNav from '$lib/components/Common/BottomNav.svelte';
   import ToastContainer from '$lib/components/Common/ToastContainer.svelte';
   import SyncProgressBar from '$lib/components/Common/SyncProgressBar.svelte';
   import { initKeyboardShortcuts } from '$lib/services/keyboardShortcuts';
@@ -18,6 +19,7 @@
   let { children } = $props();
   let audioRef: HTMLAudioElement;
   let showFullPlayer = $state(false);
+  let isMobile = $state(false);
 
   const isLoginPage = $derived($page.url.pathname === '/login');
 
@@ -28,11 +30,13 @@
   });
 
   onMount(async () => {
-    await auth.init();
+    const initPromise = auth.init();
+    const timeoutPromise = new Promise<void>((resolve) => setTimeout(resolve, 3000));
+    await Promise.race([initPromise, timeoutPromise]);
   });
 
   onMount(() => {
-    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 768;
     if (isMobile) {
       player.init(new NativeAudioController());
     } else {
@@ -40,48 +44,84 @@
     }
     const cleanupShortcuts = initKeyboardShortcuts();
 
-    const unlistenPromise = listen<string>('sync-progress', (event) => {
-      if (syncProgress.isSyncing) {
-        const msg = event.payload;
-        const match = msg.match(/(\d+)%/);
-        if (match) {
-          syncProgress.updateProgress(parseInt(match[1]!, 10));
+    let unlistenCleanup: (() => void) | null = null;
+    try {
+      const unlistenPromise = listen<string>('sync-progress', (event) => {
+        if (syncProgress.isSyncing) {
+          const msg = event.payload;
+          const match = msg.match(/(\d+)%/);
+          if (match) {
+            syncProgress.updateProgress(parseInt(match[1]!, 10));
+          }
         }
-      }
-    });
+      });
+      unlistenPromise
+        .then((unlisten) => {
+          unlistenCleanup = unlisten;
+        })
+        .catch(() => {});
+    } catch {
+      // Tauri API not available in browser context
+    }
 
     return () => {
       cleanupShortcuts();
-      unlistenPromise.then((unlisten) => unlisten());
+      unlistenCleanup?.();
     };
   });
 </script>
 
-<audio bind:this={audioRef}></audio>
+<audio bind:this={audioRef} aria-hidden="true" tabindex="-1"></audio>
 
 <ToastContainer />
 <SyncProgressBar />
 
-<div class="flex h-screen" style="background: var(--bg); color: var(--text-primary);">
-  {#if auth.isAuthenticated && !isLoginPage}
+<a
+  href="#main-content"
+  class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[999] focus:px-4 focus:py-2 focus:rounded-lg focus:font-medium focus:text-sm"
+  style="background: var(--accent); color: var(--color-white);"
+>
+  Skip to content
+</a>
+
+<div
+  class="flex h-screen overflow-hidden"
+  style="background: var(--bg); color: var(--text-primary);"
+>
+  {#if auth.isAuthenticated && !isLoginPage && !isMobile}
     <Sidebar />
   {/if}
 
-  <main class="flex-1 min-h-0 overflow-y-auto {player.currentTrack ? 'pb-20' : ''}">
+  <main
+    id="main-content"
+    class="flex-1 min-h-0 overflow-y-auto scroll-smooth"
+    style={player.currentTrack
+      ? isMobile
+        ? 'padding-bottom: 11rem;'
+        : 'padding-bottom: 5rem;'
+      : isMobile
+        ? 'padding-bottom: 4rem;'
+        : ''}
+  >
     {@render children()}
   </main>
 </div>
 
-{#if auth.isAuthenticated}
+{#if auth.isAuthenticated && !isLoginPage}
+  {#if isMobile}
+    <BottomNav />
+  {/if}
+
   <button
-    type="button"
     onclick={() => (showFullPlayer = true)}
-    class="w-full text-left border-0 bg-transparent p-0 cursor-pointer"
+    onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showFullPlayer = true; } }}
+    class="cursor-pointer w-full text-left"
+    aria-label="Open full player"
   >
-    <NowPlaying />
+    <NowPlaying {isMobile} />
   </button>
 {/if}
 
 {#if showFullPlayer}
-  <FullPlayer onClose={() => (showFullPlayer = false)} />
+  <FullPlayer onClose={() => (showFullPlayer = false)} {isMobile} />
 {/if}

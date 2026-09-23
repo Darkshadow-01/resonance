@@ -49,15 +49,22 @@ pub fn get_tracks_by_album(
     db_state: State<'_, DbState>,
 ) -> AppResult<Vec<TrackRow>> {
     let conn = db_state
-        .conn
+        .reader
         .lock()
         .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+    get_tracks_by_album_inner(&conn, &album_id)
+}
+
+pub(crate) fn get_tracks_by_album_inner(
+    conn: &rusqlite::Connection,
+    album_id: &str,
+) -> AppResult<Vec<TrackRow>> {
     let mut stmt = conn.prepare(
         "SELECT id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred
          FROM tracks WHERE album_id = ?1 ORDER BY track ASC",
     )?;
     let rows = stmt
-        .query_map([&album_id], map_track)?
+        .query_map([album_id], map_track)?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
@@ -68,9 +75,16 @@ pub fn get_playlist_tracks(
     db_state: State<'_, DbState>,
 ) -> AppResult<Vec<TrackRow>> {
     let conn = db_state
-        .conn
+        .reader
         .lock()
         .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+    get_playlist_tracks_inner(&conn, &playlist_id)
+}
+
+pub(crate) fn get_playlist_tracks_inner(
+    conn: &rusqlite::Connection,
+    playlist_id: &str,
+) -> AppResult<Vec<TrackRow>> {
     let mut stmt = conn.prepare(
         "SELECT t.id, t.title, t.album, t.artist, t.track, t.year, t.genre, t.cover_art,
                 t.size, t.duration, t.bit_rate, t.path, t.album_id, t.artist_id, t.starred
@@ -80,7 +94,7 @@ pub fn get_playlist_tracks(
          ORDER BY pt.position ASC",
     )?;
     let rows = stmt
-        .query_map([&playlist_id], map_track)?
+        .query_map([playlist_id], map_track)?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
@@ -122,14 +136,7 @@ mod tests {
     fn get_tracks_by_album_ordered_by_track() {
         let conn = db::in_memory_db();
         seed_tracks(&conn);
-        let mut stmt = conn
-            .prepare("SELECT id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred FROM tracks WHERE album_id = 'al-1' ORDER BY track ASC")
-            .unwrap();
-        let rows: Vec<TrackRow> = stmt
-            .query_map([], map_track)
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
+        let rows = get_tracks_by_album_inner(&conn, "al-1").unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].title, "Paranoid Android");
         assert_eq!(rows[1].title, "Let Down");
@@ -144,14 +151,7 @@ mod tests {
              INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES ('pl-1', 'tr-2', 0);
              INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES ('pl-1', 'tr-1', 1);",
         ).unwrap();
-        let mut stmt = conn
-            .prepare("SELECT t.id, t.title, t.album, t.artist, t.track, t.year, t.genre, t.cover_art, t.size, t.duration, t.bit_rate, t.path, t.album_id, t.artist_id, t.starred FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id WHERE pt.playlist_id = 'pl-1' ORDER BY pt.position ASC")
-            .unwrap();
-        let rows: Vec<TrackRow> = stmt
-            .query_map([], map_track)
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
+        let rows = get_playlist_tracks_inner(&conn, "pl-1").unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].title, "Let Down");
         assert_eq!(rows[1].title, "Paranoid Android");

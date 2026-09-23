@@ -1,7 +1,7 @@
 [package]
 name = "resonance"
 version = "0.1.0"
-description = "Aurora — Premium Navidrome client"
+description = "Resonance — Premium Navidrome client"
 authors = ["you"]
 edition = "2021"
 

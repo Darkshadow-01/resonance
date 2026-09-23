@@ -1,6 +1,6 @@
-# Aurora — Domain Context
+# Resonance — Domain Context
 
-Aurora is a desktop/Android Subsonic/Navidrome client. It syncs library metadata from a remote Subsonic server into a local SQLite database, and plays audio streams from the server.
+Resonance is a desktop/Android Subsonic/Navidrome client. It syncs library metadata from a remote Subsonic server into a local SQLite database, and plays audio streams from the server.
 
 ## Language
 

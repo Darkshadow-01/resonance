@@ -3,25 +3,18 @@
   import {
     Home,
     Search,
+    ListMusic,
     CloudDownload,
     Settings,
-    Disc3,
-    Users,
-    ListMusic,
-    Heart,
     Music,
+    Tag,
   } from '@lucide/svelte';
 
-  const mainNav = [
+  const navItems = [
     { href: '/', label: 'Home', icon: Home },
     { href: '/search', label: 'Search', icon: Search },
+    { href: '/genres', label: 'Browse', icon: Tag },
     { href: '/playlists', label: 'Playlists', icon: ListMusic },
-  ];
-
-  const libraryNav = [
-    { href: '/?tab=artists', label: 'Artists', icon: Users },
-    { href: '/?tab=albums', label: 'Albums', icon: Disc3 },
-    { href: '/?tab=starred', label: 'Favorites', icon: Heart },
     { href: '/downloads', label: 'Downloads', icon: CloudDownload },
   ];
 
@@ -36,33 +29,33 @@
   style="background: var(--sidebar-bg); border-right: 1px solid var(--sidebar-border);"
 >
   <!-- Logo -->
-  <div class="px-5 pt-6 pb-4">
-    <a href="/" class="flex items-center gap-2.5 no-underline">
+  <div class="px-5 pt-6 pb-5">
+    <a href="/" class="flex items-center gap-2.5 no-underline group btn-tactile">
       <div
-        class="w-8 h-8 rounded-lg flex items-center justify-center"
-        style="background: linear-gradient(135deg, var(--color-amber-400), var(--color-coral-500));"
+        class="w-8 h-8 rounded-lg flex items-center justify-center transition-all duration-150"
+        style="background: linear-gradient(135deg, var(--color-amber-400), var(--color-coral-500)); box-shadow: 0 2px 10px rgba(232, 164, 58, 0.25);"
       >
-        <Music size={16} style="color: white;" strokeWidth={2.5} />
+        <Music size={16} style="color: #141210;" strokeWidth={2.5} />
       </div>
       <h1
-        class="text-lg font-bold tracking-tight"
+        class="text-xl font-bold tracking-tight"
         style="font-family: var(--font-display); color: var(--text-primary);"
       >
-        Aurora
+        Resonance
       </h1>
     </a>
   </div>
 
-  <!-- Main Nav -->
-  <nav class="px-3 mb-2" aria-label="Main navigation">
-    {#each mainNav as item (item.href)}
+  <!-- Primary Navigation -->
+  <nav class="px-3 space-y-1" aria-label="Main navigation">
+    {#each navItems as item (item.href)}
       {@const active = isActive(item.href, $page.url.pathname)}
       <a
         href={item.href}
         aria-current={active ? 'page' : undefined}
-        class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 no-underline hover:bg-white/[0.04]"
+        class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150 no-underline btn-tactile hover:bg-white/[0.04]"
         style={active
-          ? 'background: var(--sidebar-item-bg-active); color: var(--sidebar-item-text-active);'
+          ? 'background: var(--sidebar-item-bg-active); color: var(--sidebar-item-text-active); font-weight: 600;'
           : 'color: var(--sidebar-item-text);'}
       >
         <item.icon size={18} strokeWidth={active ? 2.2 : 1.8} />
@@ -71,47 +64,23 @@
     {/each}
   </nav>
 
-  <!-- Divider -->
-  <div class="mx-5 my-2" style="border-top: 1px solid var(--sidebar-border);"></div>
-
-  <!-- Library Section -->
-  <div class="px-3 mb-2">
-    <h2
-      class="px-3 py-1.5 text-2xs font-semibold uppercase tracking-widest"
-      style="color: var(--text-muted);"
-    >
-      Library
-    </h2>
-    {#each libraryNav as item (item.href)}
-      {@const active = $page.url.searchParams.get('tab') === item.href.split('tab=')[1]}
-      <a
-        href={item.href}
-        aria-current={active ? 'page' : undefined}
-        class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 no-underline hover:bg-white/[0.04]"
-        style={active
-          ? 'background: var(--sidebar-item-bg-active); color: var(--sidebar-item-text-active);'
-          : 'color: var(--sidebar-item-text);'}
-      >
-        <item.icon size={18} strokeWidth={active ? 2.2 : 1.8} />
-        {item.label}
-      </a>
-    {/each}
-  </div>
-
   <!-- Spacer -->
   <div class="flex-1"></div>
 
-  <!-- Settings + Version -->
+  <!-- Settings & Version Footer -->
   <div class="px-3 pb-4">
     <div class="mx-2 mb-2" style="border-top: 1px solid var(--sidebar-border);"></div>
     <a
       href="/settings"
-      class="flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 no-underline hover:bg-white/[0.04]"
-      style="color: var(--sidebar-item-text);"
+      aria-current={$page.url.pathname.startsWith('/settings') ? 'page' : undefined}
+      class="flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-all duration-150 no-underline btn-tactile hover:bg-white/[0.04]"
+      style={$page.url.pathname.startsWith('/settings')
+        ? 'background: var(--sidebar-item-bg-active); color: var(--sidebar-item-text-active); font-weight: 600;'
+        : 'color: var(--sidebar-item-text);'}
     >
-      <Settings size={18} strokeWidth={1.8} />
+      <Settings size={18} strokeWidth={$page.url.pathname.startsWith('/settings') ? 2.2 : 1.8} />
       Settings
     </a>
-    <p class="px-3 pt-1 text-2xs" style="color: var(--text-muted);">Aurora v0.1.0</p>
+    <p class="px-3 pt-2 text-2xs" style="color: var(--text-muted);">Resonance v0.1.0 · Audiophile</p>
   </div>
 </aside>

@@ -23,10 +23,10 @@ pub(crate) fn sanitize_fts_input(input: &str) -> String {
         trimmed
     };
 
-    // Strip FTS5 special characters that could manipulate query syntax
+    // Replace any punctuation / special characters with space to separate tokens
     let sanitized: String = truncated
         .chars()
-        .filter(|c| !matches!(c, '"' | '*' | '(' | ')' | '-' | '+' | ':' | '^'))
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
         .collect();
 
     // Collapse multiple spaces
@@ -34,9 +34,11 @@ pub(crate) fn sanitize_fts_input(input: &str) -> String {
     collapsed.join(" ")
 }
 
-#[tauri::command]
-pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<EntityResults> {
-    let sanitized = sanitize_fts_input(&query);
+pub(crate) fn search_local_inner(
+    conn: &rusqlite::Connection,
+    query: &str,
+) -> AppResult<EntityResults> {
+    let sanitized = sanitize_fts_input(query);
     if sanitized.is_empty() {
         return Ok(EntityResults {
             artists: vec![],
@@ -47,16 +49,11 @@ pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<En
 
     let terms: Vec<&str> = sanitized.split_whitespace().collect();
     let fts_query = if terms.len() > 1 {
-        let prefixed: Vec<String> = terms.iter().map(|t| format!("\"{}\"*", t)).collect();
+        let prefixed: Vec<String> = terms.iter().map(|t| format!("{}*", t)).collect();
         prefixed.join(" OR ")
     } else {
         format!("{}*", sanitized)
     };
-
-    let conn = db_state
-        .conn
-        .lock()
-        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
 
     let mut stmt = conn.prepare(
         "SELECT a.id, a.name, a.album_count, a.cover_art, a.starred
@@ -103,10 +100,20 @@ pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<En
     })
 }
 
+#[tauri::command]
+pub fn search_local(query: String, db_state: State<'_, DbState>) -> AppResult<EntityResults> {
+    let conn = db_state
+        .reader
+        .lock()
+        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+    search_local_inner(&conn, &query)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::db::in_memory_db;
 
     #[test]
     fn sanitize_empty_input() {
@@ -147,23 +154,21 @@ mod tests {
 
     #[test]
     fn sanitize_strips_fts5_colon() {
-        assert_eq!(sanitize_fts_input("title:hello"), "titlehello");
+        assert_eq!(sanitize_fts_input("title:hello"), "title hello");
     }
 
     #[test]
     fn sanitize_strips_fts5_caret() {
-        assert_eq!(sanitize_fts_input("radio^head"), "radiohead");
+        assert_eq!(sanitize_fts_input("radio^head"), "radio head");
     }
 
     #[test]
     fn sanitize_strips_fts5_plus_minus() {
-        assert_eq!(sanitize_fts_input("a+b-c"), "abc");
+        assert_eq!(sanitize_fts_input("a+b-c"), "a b c");
     }
 
     #[test]
     fn sanitize_boolean_operators() {
-        // FTS5 boolean operators like AND, OR, NOT should be stripped of special chars
-        // but the words themselves remain
         assert_eq!(sanitize_fts_input("rock AND roll"), "rock AND roll");
     }
 
@@ -187,20 +192,10 @@ mod tests {
 
     #[test]
     fn sanitize_fts_injection_attempt() {
-        // Attempt to inject FTS5 syntax
         let result = sanitize_fts_input(r#"test" OR 1=1 --"#);
-        // Should strip quotes and special chars, leaving safe text
         assert!(!result.contains('"'));
         assert!(!result.contains('-'));
-    }
-
-    #[test]
-    fn sanitize_preserves_search_after_cleaning() {
-        let result = sanitize_fts_input("  Radiohead  ");
-        assert_eq!(result, "Radiohead");
-        // Verify it produces valid FTS5 query (single term uses prefix query)
-        let fts_query = format!("{}*", result);
-        assert_eq!(fts_query, "Radiohead*");
+        assert_eq!(result, "test OR 1 1");
     }
 
     #[test]
@@ -208,11 +203,54 @@ mod tests {
         let result = sanitize_fts_input("  OK  Computer  ");
         let terms: Vec<&str> = result.split_whitespace().collect();
         let fts_query = if terms.len() > 1 {
-            let prefixed: Vec<String> = terms.iter().map(|t| format!("\"{}\"*", t)).collect();
+            let prefixed: Vec<String> = terms.iter().map(|t| format!("{}*", t)).collect();
             prefixed.join(" OR ")
         } else {
             format!("{}*", result)
         };
-        assert_eq!(fts_query, "\"OK\"* OR \"Computer\"*");
+        assert_eq!(fts_query, "OK* OR Computer*");
+    }
+
+    #[test]
+    fn search_local_inner_finds_entities() {
+        let conn = in_memory_db();
+        conn.execute(
+            "INSERT INTO artists (id, name, album_count) VALUES ('ar1', 'Radiohead', 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO albums (id, name, artist, artist_id, song_count, duration) VALUES ('al1', 'OK Computer', 'Radiohead', 'ar1', 12, 3180)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO tracks (id, title, album, artist, duration, album_id, artist_id) VALUES ('t1', 'Paranoid Android', 'OK Computer', 'Radiohead', 382, 'al1', 'ar1')",
+            [],
+        )
+        .unwrap();
+
+        // Search single word
+        let res = search_local_inner(&conn, "radiohead").unwrap();
+        assert_eq!(res.artists.len(), 1);
+        assert_eq!(res.artists[0].name, "Radiohead");
+
+        // Search album multi-word
+        let res = search_local_inner(&conn, "OK Computer").unwrap();
+        assert_eq!(res.albums.len(), 1);
+        assert_eq!(res.albums[0].name, "OK Computer");
+
+        // Search track
+        let res = search_local_inner(&conn, "Paranoid").unwrap();
+        assert_eq!(res.tracks.len(), 1);
+        assert_eq!(res.tracks[0].title, "Paranoid Android");
+
+        // Search special chars and punctuation
+        let res = search_local_inner(&conn, "Radio-head!").unwrap();
+        assert_eq!(res.artists.len(), 1);
+
+        // Search empty
+        let res = search_local_inner(&conn, "   ").unwrap();
+        assert!(res.artists.is_empty() && res.albums.is_empty() && res.tracks.is_empty());
     }
 }

@@ -16,7 +16,7 @@ test.describe('Downloads Page', () => {
     if (isOnDownloads) {
       await expect(page.getByRole('heading', { name: 'Downloads' })).toBeVisible();
     } else {
-      await expect(page.getByRole('heading', { name: 'Aurora' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Resonance' })).toBeVisible();
     }
   });
 

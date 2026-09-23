@@ -55,15 +55,8 @@ export interface SearchResults {
   tracks: TrackRow[];
 }
 
-export interface StarredResults {
-  artists: ArtistRow[];
-  albums: AlbumRow[];
-  tracks: TrackRow[];
-}
-
 export interface QueuedTrackDto {
   id: string;
-  url: string;
   title: string;
   artist: string;
   duration: number;

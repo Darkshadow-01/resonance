@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Aurora are documented here.
+All notable changes to Resonance are documented here.
 
 ## [Unreleased]
 
@@ -8,7 +8,7 @@ No unreleased changes.
 
 ## [0.1.0-beta.1] — 2026-09-11
 
-First public beta release of Aurora.
+First public beta release of Resonance.
 
 ### Added
 
@@ -47,7 +47,7 @@ First public beta release of Aurora.
 
 ### Known limitations
 
-- Login rate limiting is client-side and stored in `sessionStorage`; it can be bypassed by a local attacker and resets when the application window/session ends.
+- Login rate limiting is authoritative Rust-side (in-memory on `ping_server`, 3 failures → 30s lockout, resets on app restart); it can be bypassed by a local attacker and does not replace server-side rate limiting.
 - Media and cover-art requests may use webview networking by design; authentication-related probing uses Rust IPC.
 - Playwright E2E specifications exist but are not yet executed in CI.
 - The project is an early public beta and may contain undiscovered defects.

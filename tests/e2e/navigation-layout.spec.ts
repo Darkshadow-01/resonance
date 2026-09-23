@@ -10,12 +10,12 @@ test.describe('Navigation & Layout', () => {
     await page.goto('/login');
     // After login redirect, sidebar should be visible if authenticated
     // For unauthenticated, we test the login page structure
-    await expect(page.getByRole('heading', { name: 'Aurora' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Resonance' })).toBeVisible();
   });
 
   test('login page has correct page title structure', async ({ page }) => {
     await page.goto('/login');
-    const heading = page.getByRole('heading', { name: 'Aurora' });
+    const heading = page.getByRole('heading', { name: 'Resonance' });
     await expect(heading).toBeVisible();
     await expect(heading).toHaveCSS('font-family', /Righteous/);
   });
@@ -37,7 +37,7 @@ test.describe('Responsive Layout', () => {
   test('login form adapts to mobile viewport', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.goto('/login');
-    await expect(page.getByRole('heading', { name: 'Aurora' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Resonance' })).toBeVisible();
     await expect(page.getByLabel('Server URL')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Connect' })).toBeVisible();
   });
@@ -45,14 +45,14 @@ test.describe('Responsive Layout', () => {
   test('login form adapts to tablet viewport', async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 1024 });
     await page.goto('/login');
-    await expect(page.getByRole('heading', { name: 'Aurora' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Resonance' })).toBeVisible();
     await expect(page.getByLabel('Server URL')).toBeVisible();
   });
 
   test('login form adapts to desktop viewport', async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto('/login');
-    await expect(page.getByRole('heading', { name: 'Aurora' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Resonance' })).toBeVisible();
     await expect(page.getByLabel('Server URL')).toBeVisible();
   });
 

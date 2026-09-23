@@ -1,3 +1,5 @@
+import { loadCredentials, clearCredentials, updateAuth } from '../services/auth';
+
 export interface AuthDependencies {
   loadCredentials(): Promise<{
     serverUrl: string;
@@ -58,16 +60,4 @@ export class AuthStore {
   }
 }
 
-export function createAuthStore(deps: AuthDependencies): AuthStore {
-  return new AuthStore(deps);
-}
-
-import { loadCredentials, clearCredentials, updateAuth } from '../services/auth';
-
-const productionAuthDependencies: AuthDependencies = {
-  loadCredentials,
-  clearCredentials,
-  updateAuth,
-};
-
-export const auth = createAuthStore(productionAuthDependencies);
+export const auth = new AuthStore({ loadCredentials, clearCredentials, updateAuth });

@@ -31,18 +31,19 @@
       <p class="text-sm">Queue is empty</p>
     </div>
   {:else}
-    <div class="flex-1 overflow-y-auto space-y-0.5 min-h-0">
+    <div class="flex-1 overflow-y-auto space-y-0.5 min-h-0" role="list" aria-label="Queue">
       {#each player.queue as track, i (track.id + '-' + i)}
         {@const isCurrent = player.currentTrack?.id === track.id}
         {@const trackCover = getCoverArtUrl(auth, track.cover_art, '60')}
         <div
           class="flex items-center gap-3 p-2 rounded-lg transition-colors group hover:bg-[var(--track-row-bg-hover)]"
           role="listitem"
+          aria-current={isCurrent ? 'true' : undefined}
           style={isCurrent ? 'background: var(--track-row-bg-active);' : 'background: transparent;'}
         >
           <div class="w-6 text-center">
             {#if isCurrent && player.isPlaying}
-              <div class="flex items-center justify-center gap-0.5">
+              <div class="flex items-center justify-center gap-0.5" aria-hidden="true">
                 <div
                   class="w-0.5 h-3 rounded-full animate-pulse"
                   style="background: var(--accent);"
@@ -63,7 +64,7 @@
 
           <Artwork
             src={trackCover}
-            alt=""
+            alt={track.title}
             fallbackIcon={Music}
             fadeIn={false}
             className="w-9 h-9 rounded-lg shrink-0"
@@ -91,7 +92,7 @@
           </span>
 
           <!-- Reorder controls -->
-          <div class="flex flex-col opacity-0 group-hover:opacity-100 transition-all shrink-0">
+          <div class="flex flex-col opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-all shrink-0">
             <button
               onclick={() => player.moveTrack(i, i - 1)}
               disabled={i === 0}
@@ -114,7 +115,7 @@
 
           <button
             onclick={() => player.removeFromQueue(i)}
-            class="opacity-0 group-hover:opacity-100 transition-all shrink-0"
+            class="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all shrink-0"
             style="color: var(--text-tertiary);"
             aria-label="Remove from queue"
           >

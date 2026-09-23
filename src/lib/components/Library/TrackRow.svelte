@@ -37,14 +37,14 @@
   <!-- Track number / playing indicator -->
   <div
     class="w-8 text-center text-sm tabular-nums transition-colors duration-150"
-    style={isCurrent ? 'color: var(--color-coral-500); font-weight: 500;' : 'color: var(--text-muted);'}
+    style={isCurrent ? 'color: var(--color-amber-400); font-weight: 500;' : 'color: var(--text-muted);'}
   >
     {#if isCurrent && player.isPlaying}
-      <div class="now-playing-indicator mx-auto" style="--accent: var(--color-coral-500);">
-        <span style="background: var(--color-coral-500);"></span>
-        <span style="background: var(--color-coral-500);"></span>
-        <span style="background: var(--color-coral-500);"></span>
-        <span style="background: var(--color-coral-500);"></span>
+      <div class="now-playing-indicator mx-auto" style="--accent: var(--color-amber-400);">
+        <span style="background: var(--color-amber-400);"></span>
+        <span style="background: var(--color-amber-400);"></span>
+        <span style="background: var(--color-amber-400);"></span>
+        <span style="background: var(--color-amber-400);"></span>
       </div>
     {:else}
       <span class="group-hover:hidden">{index !== undefined ? index + 1 : track.track || '—'}</span>
@@ -65,7 +65,7 @@
       <p
         class="text-sm truncate leading-snug transition-colors duration-150"
         style={isCurrent
-          ? 'color: var(--color-coral-500); font-weight: 500;'
+          ? 'color: var(--color-amber-400); font-weight: 500;'
           : 'color: var(--text-primary);'}
       >
         {track.title}
@@ -80,7 +80,7 @@
   </div>
 
   <!-- Duration -->
-  <span class="text-sm tabular-nums" style="color: var(--text-muted);">
+  <span class="text-sm font-mono-num" style="color: var(--text-muted);">
     {formatDuration(track.duration)}
   </span>
 

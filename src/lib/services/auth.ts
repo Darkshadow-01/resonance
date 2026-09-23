@@ -32,17 +32,24 @@ export function generateToken(password: string, salt: string): string {
 
 /**
  * Saves credentials securely. We do not store the raw password.
+ * `allowInsecure` is only written when the user confirmed HTTP (cleartext) login.
  */
 export async function saveCredentials(
   serverUrl: string,
   username: string,
   token: string,
   salt: string,
+  allowInsecure = false,
 ): Promise<void> {
   await secureStorage.setItem('serverUrl', serverUrl);
   await secureStorage.setItem('username', username);
   await secureStorage.setItem('token', token);
   await secureStorage.setItem('salt', salt);
+  if (allowInsecure) {
+    await secureStorage.setItem('allowInsecure', '1');
+  } else {
+    await secureStorage.removeItem('allowInsecure');
+  }
 }
 
 /**
@@ -68,6 +75,7 @@ export async function clearCredentials(): Promise<void> {
   await secureStorage.removeItem('username');
   await secureStorage.removeItem('token');
   await secureStorage.removeItem('salt');
+  await secureStorage.removeItem('allowInsecure');
 }
 
 /**

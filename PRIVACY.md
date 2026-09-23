@@ -2,18 +2,18 @@
 
 Effective date: [date to be added]
 
-> **Note:** This policy describes Aurora's current data practices based on the open-source
-> codebase. Maintainers should review this document for the jurisdictions in which Aurora
+> **Note:** This policy describes Resonance's current data practices based on the open-source
+> codebase. Maintainers should review this document for the jurisdictions in which Resonance
 > is distributed and consult legal counsel where appropriate.
 
 ## Scope
 
-This policy applies to Aurora, an open-source Navidrome/Subsonic music client built with
+This policy applies to Resonance, an open-source Navidrome/Subsonic music client built with
 SvelteKit and Tauri. It covers data handled by the application on the user's device.
 
-## Data Aurora Handles
+## Data Resonance Handles
 
-Aurora processes the following categories of data, all of which remain on the user's
+Resonance processes the following categories of data, all of which remain on the user's
 device or are transmitted only to the user's own Navidrome server:
 
 - **Server connection details:** The URL, username, and authentication token for the
@@ -26,7 +26,7 @@ device or are transmitted only to the user's own Navidrome server:
 
 ## Credentials and Authentication
 
-Aurora authenticates with Navidrome servers using the standard Subsonic token-based
+Resonance authenticates with Navidrome servers using the standard Subsonic token-based
 authentication protocol (MD5 password hash plus salt). This protocol is mandated by the
 Subsonic/OpenSubsonic API specification.
 
@@ -41,7 +41,7 @@ server URL are retained after authentication.
 ## Network Communication
 
 All network requests are made exclusively to the user-configured Navidrome server.
-Aurora does not contact any other network destination.
+Resonance does not contact any other network destination.
 
 - **API requests** (library sync, star/unstar, server ping) are routed through the
   Rust backend via Tauri IPC.
@@ -49,11 +49,11 @@ Aurora does not contact any other network destination.
   authenticated Subsonic API URLs. These requests go to the same user-configured
   server.
 
-Aurora does not operate any central server, analytics endpoint, or telemetry service.
+Resonance does not operate any central server, analytics endpoint, or telemetry service.
 
 ## Local Storage
 
-Aurora uses the following local storage mechanisms:
+Resonance uses the following local storage mechanisms:
 
 - **SQLite database** (in the OS application data directory): Library metadata, sync
   state, queue state, and download records. No credentials are stored in the database.
@@ -79,25 +79,25 @@ Downloaded files remain on the user's device until:
 
 Listening activity (play counts, scrobbling) may be reported to the user's Navidrome
 server as part of the standard Subsonic protocol when the user plays tracks. This
-behavior is controlled by the server's configuration, not by Aurora.
+behavior is controlled by the server's configuration, not by Resonance.
 
-Aurora does not independently track, record, or transmit listening activity to any
+Resonance does not independently track, record, or transmit listening activity to any
 third party.
 
 ## Telemetry and Analytics
 
-Aurora does not include any telemetry, analytics, crash reporting, or usage tracking.
+Resonance does not include any telemetry, analytics, crash reporting, or usage tracking.
 No data is sent to the developers or any third-party service.
 
 ## Third-Party Services
 
-Aurora does not integrate with any third-party analytics, advertising, or tracking
+Resonance does not integrate with any third-party analytics, advertising, or tracking
 services. The only external communication is with the user's own Navidrome server.
 
 ## Data Retention
 
 All data is retained locally on the user's device. There is no cloud synchronization,
-no remote backup, and no server-side data storage by Aurora.
+no remote backup, and no server-side data storage by Resonance.
 
 - Credentials persist in the OS keychain until the user signs out.
 - Library metadata persists in the local SQLite database until the user clears the
@@ -115,8 +115,8 @@ Users can control their data through the following actions:
 - **Uninstall:** Removes the application. User data in the OS keychain and filesystem
   may require manual cleanup depending on the operating system.
 
-Aurora does not provide a single "delete all data" button. Users should sign out,
-clear the cache, and uninstall the application to remove all Aurora data.
+Resonance does not provide a single "delete all data" button. Users should sign out,
+clear the cache, and uninstall the application to remove all Resonance data.
 
 ## Security Safeguards
 
@@ -131,7 +131,7 @@ See [SECURITY.md](SECURITY.md) for detailed security documentation.
 
 ## Children's Privacy
 
-Aurora is not directed at children under 13. It does not knowingly collect information
+Resonance is not directed at children under 13. It does not knowingly collect information
 from children.
 
 ## Policy Changes
@@ -144,7 +144,7 @@ Contact: [maintainer contact to be added]
 
 ## Legal Review
 
-This privacy policy is provided as a description of Aurora's technical data practices.
+This privacy policy is provided as a description of Resonance's technical data practices.
 It does not constitute legal advice. Maintainers should review this document with
 qualified legal counsel for compliance with applicable privacy regulations (such as
 GDPR, CCPA, or other regional requirements) before public distribution.

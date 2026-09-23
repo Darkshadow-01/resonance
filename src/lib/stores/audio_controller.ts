@@ -17,6 +17,8 @@ export interface AudioController {
   onPause(cb: () => void): () => void;
   onEnded(cb: () => void): () => void;
   onProgress(cb: (buffered: BufferedRange[]) => void): () => void;
+  onError(cb: (message: string) => void): () => void;
+  onStalled(cb: () => void): () => void;
 
   readonly currentTime: number;
   readonly duration: number;
@@ -96,6 +98,20 @@ export class HtmlAudioController implements AudioController {
     return () => this.el.removeEventListener('progress', handler);
   }
 
+  onError(cb: (message: string) => void): () => void {
+    const handler = () => {
+      const err = this.el.error;
+      cb(err ? `Media error ${err.code}` : 'Media error');
+    };
+    this.el.addEventListener('error', handler);
+    return () => this.el.removeEventListener('error', handler);
+  }
+
+  onStalled(cb: () => void): () => void {
+    this.el.addEventListener('stalled', cb);
+    return () => this.el.removeEventListener('stalled', cb);
+  }
+
   get currentTime() {
     return this.el.currentTime;
   }
@@ -109,6 +125,8 @@ export class HtmlAudioController implements AudioController {
   }
 }
 
+type AudioEventListener = (...args: unknown[]) => void;
+
 export class NativeAudioController implements AudioController {
   private _currentTime = 0;
   private _duration = 0;
@@ -118,10 +136,7 @@ export class NativeAudioController implements AudioController {
   private _endedCallback: (() => void) | null = null;
   private _unlisten: (() => void) | null = null;
 
-  private timeUpdateCbs: ((time: number) => void)[] = [];
-  private loadedMetadataCbs: ((duration: number) => void)[] = [];
-  private playCbs: (() => void)[] = [];
-  private pauseCbs: (() => void)[] = [];
+  private callbacks = new Map<string, Set<AudioEventListener>>();
 
   private static async ensureInitialized() {
     if (!this._initialized) {
@@ -133,6 +148,16 @@ export class NativeAudioController implements AudioController {
 
   private static _initialized = false;
 
+  private on(event: string, cb: (...args: never[]) => void): () => void {
+    if (!this.callbacks.has(event)) this.callbacks.set(event, new Set());
+    this.callbacks.get(event)!.add(cb as AudioEventListener);
+    return () => this.callbacks.get(event)?.delete(cb as AudioEventListener);
+  }
+
+  private emit(event: string, ...args: unknown[]) {
+    this.callbacks.get(event)?.forEach((cb) => cb(...(args as never[])));
+  }
+
   async setSrc(url: string) {
     await NativeAudioController.ensureInitialized();
     const { setSource, addStateListener } = await import('tauri-plugin-native-audio-api');
@@ -140,33 +165,23 @@ export class NativeAudioController implements AudioController {
     this._unlisten?.();
     this._playing = false;
 
-    await setSource({
-      src: url,
-      title: '',
-      artist: '',
-    });
+    await setSource({ src: url, title: '', artist: '' });
 
     this._unlisten = await addStateListener(
       (state: { isPlaying: boolean; progress?: number; duration?: number; ended?: boolean }) => {
         if (state.progress !== undefined) {
           this._currentTime = state.progress;
-          for (const cb of this.timeUpdateCbs) cb(state.progress);
+          this.emit('timeupdate', state.progress);
         }
-        if (
-          state.duration !== undefined &&
-          state.duration > 0 &&
-          state.duration !== this._duration
-        ) {
+        if (state.duration !== undefined && state.duration > 0 && state.duration !== this._duration) {
           this._duration = state.duration;
-          for (const cb of this.loadedMetadataCbs) cb(state.duration);
+          this.emit('loadedmetadata', state.duration);
         }
-        if (state.ended && this._endedCallback) {
-          this._endedCallback();
-        }
+        if (state.ended) this.emit('ended');
         if (state.isPlaying !== this._playing) {
           this._playing = state.isPlaying;
           this._paused = !state.isPlaying;
-          for (const cb of state.isPlaying ? this.playCbs : this.pauseCbs) cb();
+          this.emit(state.isPlaying ? 'play' : 'pause');
         }
       },
     );
@@ -187,61 +202,22 @@ export class NativeAudioController implements AudioController {
     await seekTo(time);
   }
 
-  // No-op: tauri-plugin-native-audio does not expose a volume API.
-  // Volume on mobile is controlled via OS hardware buttons.
   setVolume(_vol: number) {}
-
-  // No-op: tauri-plugin-native-audio does not expose a playback rate API.
   setPlaybackRate(_rate: number) {}
 
-  onTimeUpdate(cb: (time: number) => void): () => void {
-    this.timeUpdateCbs.push(cb);
-    return () => {
-      this.timeUpdateCbs = this.timeUpdateCbs.filter((c) => c !== cb);
-    };
-  }
-
-  onLoadedMetadata(cb: (duration: number) => void): () => void {
-    this.loadedMetadataCbs.push(cb);
-    return () => {
-      this.loadedMetadataCbs = this.loadedMetadataCbs.filter((c) => c !== cb);
-    };
-  }
-
-  onPlay(cb: () => void): () => void {
-    this.playCbs.push(cb);
-    return () => {
-      this.playCbs = this.playCbs.filter((c) => c !== cb);
-    };
-  }
-
-  onPause(cb: () => void): () => void {
-    this.pauseCbs.push(cb);
-    return () => {
-      this.pauseCbs = this.pauseCbs.filter((c) => c !== cb);
-    };
-  }
-
-  onEnded(cb: () => void): () => void {
+  onTimeUpdate(cb: (time: number) => void) { return this.on('timeupdate', cb); }
+  onLoadedMetadata(cb: (duration: number) => void) { return this.on('loadedmetadata', cb); }
+  onPlay(cb: () => void) { return this.on('play', cb); }
+  onPause(cb: () => void) { return this.on('pause', cb); }
+  onEnded(cb: () => void) {
     this._endedCallback = cb;
-    return () => {
-      this._endedCallback = null;
-    };
+    return this.on('ended', cb);
   }
+  onProgress(_cb: (buffered: BufferedRange[]) => void) { return () => {}; }
+  onError(cb: (message: string) => void) { return this.on('error', cb); }
+  onStalled(cb: () => void) { return this.on('stalled', cb); }
 
-  onProgress(_cb: (buffered: BufferedRange[]) => void): () => void {
-    return () => {};
-  }
-
-  get currentTime() {
-    return this._currentTime;
-  }
-
-  get duration() {
-    return this._duration;
-  }
-
-  get paused() {
-    return this._paused;
-  }
+  get currentTime() { return this._currentTime; }
+  get duration() { return this._duration; }
+  get paused() { return this._paused; }
 }

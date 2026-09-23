@@ -1,4 +1,12 @@
 import type { DownloadedTrack, DownloadProgress, StorageUsage } from '../services/download';
+import {
+  downloadTrack as downloadTrackService,
+  getDownloadedTracks as getDownloadedTracksService,
+  deleteDownload as deleteDownloadService,
+  getStorageUsage as getStorageUsageService,
+  clearCache as clearCacheService,
+  onDownloadProgress,
+} from '../services/download';
 
 export interface DownloadsDependencies {
   downloadTrack(trackId: string): Promise<void>;
@@ -118,26 +126,11 @@ export class DownloadStore {
   }
 }
 
-export function createDownloadStore(deps: DownloadsDependencies): DownloadStore {
-  return new DownloadStore(deps);
-}
-
-import {
-  downloadTrack as downloadTrackService,
-  getDownloadedTracks as getDownloadedTracksService,
-  deleteDownload as deleteDownloadService,
-  getStorageUsage as getStorageUsageService,
-  clearCache as clearCacheService,
-  onDownloadProgress,
-} from '../services/download';
-
-const productionDownloadDependencies: DownloadsDependencies = {
+export const downloads = new DownloadStore({
   downloadTrack: downloadTrackService,
   getDownloadedTracks: getDownloadedTracksService,
   deleteDownload: deleteDownloadService,
   getStorageUsage: getStorageUsageService,
   clearCache: clearCacheService,
   onDownloadProgress,
-};
-
-export const downloads = createDownloadStore(productionDownloadDependencies);
+});

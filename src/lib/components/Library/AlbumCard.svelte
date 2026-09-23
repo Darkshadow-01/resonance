@@ -36,12 +36,12 @@
     class="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] rounded-xl"
     aria-label="Open album {album.name} by {album.artist}"
   >
-    <div class="relative mb-2.5">
+    <div class="relative mb-2.5 overflow-hidden rounded-xl">
       <Artwork
         src={coverUrl}
         alt=""
         fallbackIcon={Disc3}
-        className="aspect-square rounded-xl"
+        className="aspect-square rounded-xl transition-transform duration-300 group-hover:scale-[1.04]"
         showGradient
       />
 
@@ -51,7 +51,7 @@
       >
         <div
           class="flex items-center justify-center p-1.5 rounded-full"
-          style="background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.08);"
+          style="background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 255, 255, 0.1);"
         >
           <StarButton id={album.id} type="album" starred={!!album.starred} />
         </div>
@@ -79,7 +79,7 @@
       onclick={downloadAlbum}
       disabled={isDownloading}
       class="p-2 rounded-full transition-all disabled:opacity-50"
-      style="background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.08); color: var(--text-primary);"
+      style="background: rgba(0, 0, 0, 0.55); border: 1px solid rgba(255, 255, 255, 0.1); color: var(--text-primary);"
       aria-label="Download album {album.name}"
     >
       {#if isDownloading}

@@ -1,6 +1,6 @@
 # Release Checklist
 
-Steps to cut a public beta release of Aurora.
+Steps to cut a public beta release of Resonance.
 
 ## Pre-release checks
 
@@ -38,7 +38,7 @@ The application version remains `0.1.0`. The prerelease identifier is represente
 ```bash
 git status
 git add CHANGELOG.md SECURITY.md RELEASE.md
-git commit -m "chore: prepare Aurora 0.1.0-beta.1"
+git commit -m "chore: prepare Resonance 0.1.0-beta.1"
 ```
 
 ## Tag and release
@@ -46,7 +46,7 @@ git commit -m "chore: prepare Aurora 0.1.0-beta.1"
 Create the tag only after all checks pass and the commit is reviewed:
 
 ```bash
-git tag -a v0.1.0-beta.1 -m "Aurora 0.1.0-beta.1"
+git tag -a v0.1.0-beta.1 -m "Resonance 0.1.0-beta.1"
 git push origin main
 git push origin v0.1.0-beta.1
 ```

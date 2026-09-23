@@ -5,7 +5,6 @@ import { QueueManager, type QueuedTrack, type RepeatMode } from '../queue_manage
 function dto(id: string): QueuedTrackDto {
   return {
     id,
-    url: `http://stream/${id}`,
     title: `Track ${id}`,
     artist: 'Artist',
     duration: 180,
@@ -36,7 +35,6 @@ describe('Queue persistence round-trip', () => {
     const serialized: QueueState = {
       tracks: qm.queue.map((t) => ({
         id: t.id,
-        url: t.url,
         title: t.title,
         artist: t.artist,
         duration: t.duration,
@@ -48,11 +46,11 @@ describe('Queue persistence round-trip', () => {
       repeat_mode: qm.repeat,
     };
 
-    // Simulate restore
+    // Simulate restore (urls re-resolved by PlaybackRouter in real path)
     const restored = new QueueManager();
     restored.queue = serialized.tracks.map((t) => ({
       id: t.id,
-      url: t.url,
+      url: `http://stream/${t.id}`,
       title: t.title,
       artist: t.artist,
       duration: t.duration,
@@ -70,18 +68,18 @@ describe('Queue persistence round-trip', () => {
     expect(restored.currentTrack?.id).toBe(qm.currentTrack?.id);
   });
 
-  it('filters out tracks with missing id or url', () => {
+  it('filters out tracks with missing id', () => {
     const input: QueuedTrackDto[] = [
       dto('1'),
-      { id: '', url: '', title: '', artist: '', duration: 0, cover_art: null, starred: null },
+      { id: '', title: '', artist: '', duration: 0, cover_art: null, starred: null },
       dto('3'),
     ];
 
     const filtered = input
-      .filter((t) => t.id && t.url)
+      .filter((t) => t.id)
       .map((t) => ({
         id: t.id,
-        url: t.url,
+        url: `http://stream/${t.id}`,
         title: t.title,
         artist: t.artist,
         duration: t.duration,
@@ -108,7 +106,7 @@ describe('Queue persistence round-trip', () => {
       repeat_mode: 'off',
     };
 
-    const validTracks = state.tracks.filter((t) => t.id && t.url);
+    const validTracks = state.tracks.filter((t) => t.id);
     expect(validTracks).toHaveLength(0);
   });
 

@@ -14,10 +14,13 @@ import {
   setVolumePreference,
   getPlaybackSpeed,
   setPlaybackSpeedPreference,
+  VALID_SPEEDS,
 } from '../services/prefs';
+import { isScrobbleEligible, notifyNowPlaying, submitScrobble } from '../services/scrobble';
 import type { QueuedTrackDto } from '../services/types';
 import { auth } from './auth.svelte';
 import { downloads } from './downloads.svelte';
+import { toast } from './toast.svelte';
 
 export type { RepeatMode, QueuedTrack } from './queue_manager';
 
@@ -107,6 +110,11 @@ export class PlayerStore {
   private _flushPersist: () => void;
   private _onVisibilityChange: (() => void) | null = null;
   private _onBeforeUnload: ((e: BeforeUnloadEvent) => void) | null = null;
+  private _scrobbleTrackId: string | null = null;
+  private _scrobbleStartTimeMs = 0;
+  private _scrobbleDone = false;
+  private _errorRetried = false;
+  private _stalledToastShown = false;
 
   constructor(deps: PlayerDependencies = {}) {
     this.qm = deps.queueManager ?? new QueueManager();
@@ -124,6 +132,7 @@ export class PlayerStore {
     this.audio = controller;
     controller.onTimeUpdate((t) => {
       this.currentTime = t;
+      this.maybeScrobble(t);
     });
     controller.onLoadedMetadata((d) => {
       this.duration = d;
@@ -139,6 +148,29 @@ export class PlayerStore {
     });
     controller.onProgress((buffered) => {
       this.buffered = buffered;
+    });
+    controller.onError((message) => {
+      this._errorRetried = !this._errorRetried;
+      if (this._errorRetried && this.currentTrack) {
+        toast.showToast({ type: 'error', title: 'Playback failed', message: `Retrying ${this.currentTrack.title}` });
+        this.audio?.setSrc(this.currentTrack.url);
+        this.audio?.play().catch(() => {
+          toast.showToast({ type: 'error', title: 'Playback failed', message: 'Skipping to next track' });
+          this._errorRetried = false;
+          this.playNext();
+        });
+      } else {
+        toast.showToast({ type: 'error', title: 'Playback failed', message: message || 'Skipping to next track' });
+        this._errorRetried = false;
+        this.playNext();
+      }
+    });
+    controller.onStalled(() => {
+      if (this.isPlaying && !this._stalledToastShown) {
+        this._stalledToastShown = true;
+        toast.showToast({ type: 'info', title: 'Buffering', message: 'Stream stalled, catching up…' });
+        setTimeout(() => (this._stalledToastShown = false), 5000);
+      }
     });
 
     this.qm.onChange(() => this._debouncedPersist());
@@ -176,6 +208,7 @@ export class PlayerStore {
     target.url = url;
     this.qm.playTrack(target, queuedTracks);
     this.syncState();
+    this.beginScrobbleSession(track.id);
 
     this.audio.setSrc(url);
     this.audio.play().catch(console.error);
@@ -185,6 +218,7 @@ export class PlayerStore {
     if (!this.audio) return;
     this.qm.playTrack(track, queue.length > 0 ? queue : [track]);
     this.syncState();
+    this.beginScrobbleSession(track.id);
     this.audio.setSrc(track.url);
     this.audio.play().catch(console.error);
   }
@@ -267,7 +301,7 @@ export class PlayerStore {
   }
 
   setPlaybackRate(rate: number) {
-    const valid = [0.5, 1, 1.5, 2].includes(rate) ? rate : 1;
+    const valid = VALID_SPEEDS.includes(rate) ? rate : 1;
     if (this.audio) {
       this.audio.setPlaybackRate(valid);
     }
@@ -308,8 +342,30 @@ export class PlayerStore {
     const track = this.qm.jumpTo(index);
     if (track) {
       this.syncState();
+      this.beginScrobbleSession(track.id);
       this.audio?.setSrc(track.url);
       this.audio?.play().catch(console.error);
+    }
+  }
+
+  private beginScrobbleSession(trackId: string) {
+    this._errorRetried = false;
+    this._stalledToastShown = false;
+    if (trackId === 'local') {
+      this._scrobbleTrackId = null;
+      return;
+    }
+    this._scrobbleTrackId = trackId;
+    this._scrobbleStartTimeMs = Date.now();
+    this._scrobbleDone = false;
+    void notifyNowPlaying(trackId);
+  }
+
+  private maybeScrobble(positionSec: number) {
+    if (!this._scrobbleTrackId || this._scrobbleDone) return;
+    if (isScrobbleEligible(this.duration, positionSec)) {
+      this._scrobbleDone = true;
+      void submitScrobble(this._scrobbleTrackId, this._scrobbleStartTimeMs);
     }
   }
 
@@ -322,9 +378,9 @@ export class PlayerStore {
 
   private async persistQueue() {
     try {
+      // Never persist stream URLs — they embed Subsonic auth query params (u/t/s).
       const tracks: QueuedTrackDto[] = this.qm.queue.map((t) => ({
         id: t.id,
-        url: t.url,
         title: t.title,
         artist: t.artist,
         duration: t.duration,
@@ -352,17 +408,29 @@ export class PlayerStore {
         }
       }
 
-      const validTracks: QueuedTrack[] = state.tracks
-        .filter((t) => t.id && t.url)
-        .map((t) => ({
+      // Re-resolve stream sources at restore time (DTO has no url field).
+      const validTracks: QueuedTrack[] = [];
+      for (const t of state.tracks) {
+        if (!t.id) continue;
+        const { url } = await this.router.resolveSource({
           id: t.id,
-          url: t.url,
           title: t.title,
           artist: t.artist,
           duration: t.duration,
           cover_art: t.cover_art,
           starred: t.starred,
-        }));
+        } as TrackRow);
+        if (!url) continue;
+        validTracks.push({
+          id: t.id,
+          url,
+          title: t.title,
+          artist: t.artist,
+          duration: t.duration,
+          cover_art: t.cover_art,
+          starred: t.starred,
+        });
+      }
 
       if (validTracks.length === 0) return;
 
@@ -379,6 +447,18 @@ export class PlayerStore {
     } catch (e) {
       console.error('Failed to restore queue:', e);
     }
+  }
+
+  destroy() {
+    if (this._onVisibilityChange && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._onVisibilityChange);
+      this._onVisibilityChange = null;
+    }
+    if (this._onBeforeUnload && typeof window !== 'undefined') {
+      window.removeEventListener('beforeunload', this._onBeforeUnload);
+      this._onBeforeUnload = null;
+    }
+    this.audio?.pause();
   }
 }
 

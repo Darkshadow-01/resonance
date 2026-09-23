@@ -29,10 +29,13 @@ pub struct EntityResults {
 #[tauri::command]
 pub fn get_starred(db_state: State<'_, DbState>) -> AppResult<EntityResults> {
     let conn = db_state
-        .conn
+        .reader
         .lock()
         .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+    get_starred_inner(&conn)
+}
 
+pub(crate) fn get_starred_inner(conn: &rusqlite::Connection) -> AppResult<EntityResults> {
     let mut stmt = conn.prepare(
         "SELECT id, name, album_count, cover_art, starred FROM artists WHERE starred IS NOT NULL ORDER BY starred DESC",
     )?;
@@ -86,15 +89,10 @@ mod tests {
     fn get_starred_returns_only_starred() {
         let conn = db::in_memory_db();
         seed_all(&conn);
-        let mut stmt = conn
-            .prepare("SELECT id, name, album_count, cover_art, starred FROM artists WHERE starred IS NOT NULL ORDER BY starred DESC")
-            .unwrap();
-        let rows: Vec<artists::ArtistRow> = stmt
-            .query_map([], map_artist)
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].id, "ar-1");
+        let result = get_starred_inner(&conn).unwrap();
+        assert_eq!(result.artists.len(), 1);
+        assert_eq!(result.artists[0].id, "ar-1");
+        assert_eq!(result.albums.len(), 1);
+        assert_eq!(result.tracks.len(), 1);
     }
 }

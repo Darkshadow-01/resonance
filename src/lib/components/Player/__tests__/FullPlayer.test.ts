@@ -124,16 +124,34 @@ describe('FullPlayer', () => {
     expect(screen.getByRole('slider', { name: 'Seek' })).toBeInTheDocument();
   });
 
-  it('calls seek on pointerdown', async () => {
+  it('commits seek on pointerup, not pointerdown', async () => {
     render(FullPlayer, { props: { onClose: vi.fn() } });
 
     const seekBar = screen.getByRole('slider', { name: 'Seek' });
-    const rect = { left: 0, width: 200, top: 0, right: 200, bottom: 4, height: 4 };
+    const rect = { left: 0, width: 200, top: 0, right: 200, bottom: 16, height: 16 };
     vi.spyOn(seekBar, 'getBoundingClientRect').mockReturnValue(rect as DOMRect);
 
     await fireEvent.pointerDown(seekBar, { clientX: 100, pointerId: 1 });
+    expect(mockSeek).not.toHaveBeenCalled();
 
-    expect(mockSeek).toHaveBeenCalled();
+    await fireEvent.pointerUp(seekBar, { clientX: 100, pointerId: 1 });
+    expect(mockSeek).toHaveBeenCalledWith(150);
+  });
+
+  it('updates drag preview on pointermove without seeking', async () => {
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const seekBar = screen.getByRole('slider', { name: 'Seek' });
+    const rect = { left: 0, width: 200, top: 0, right: 200, bottom: 16, height: 16 };
+    vi.spyOn(seekBar, 'getBoundingClientRect').mockReturnValue(rect as DOMRect);
+
+    await fireEvent.pointerDown(seekBar, { clientX: 50, pointerId: 1 });
+    await fireEvent.pointerMove(seekBar, { clientX: 150, pointerId: 1 });
+    expect(mockSeek).not.toHaveBeenCalled();
+
+    await fireEvent.pointerUp(seekBar, { clientX: 150, pointerId: 1 });
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+    expect(mockSeek).toHaveBeenCalledWith(225);
   });
 
   it('calls seek on keyboard ArrowRight', async () => {

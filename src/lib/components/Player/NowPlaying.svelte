@@ -40,8 +40,8 @@
   >
     <!-- Progress bar at top of player -->
     <div
-      class="relative w-full cursor-pointer group"
-      style="background: var(--range-track); {isMobile ? 'height: 2px;' : 'height: 3px;'}"
+      class="relative w-full cursor-pointer group py-1.5 -my-1.5"
+      style="touch-action: none;"
       role="slider"
       tabindex="0"
       aria-label="Seek"
@@ -53,7 +53,6 @@
         const rect = e.currentTarget.getBoundingClientRect();
         const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
         dragTime = pct * player.duration;
-        player.seek(dragTime);
         e.currentTarget.setPointerCapture?.(e.pointerId);
       }}
       onpointermove={(e) => {
@@ -61,12 +60,13 @@
         const rect = e.currentTarget.getBoundingClientRect();
         const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
         dragTime = pct * player.duration;
-        player.seek(dragTime);
       }}
       onpointerup={() => {
+        if (isDragging) player.seek(dragTime);
         isDragging = false;
       }}
       onlostpointercapture={() => {
+        if (isDragging) player.seek(dragTime);
         isDragging = false;
       }}
       onkeydown={(e) => {
@@ -74,26 +74,31 @@
         else if (e.key === 'ArrowLeft') player.seek(Math.max(player.currentTime - 5, 0));
       }}
     >
-      <!-- Buffered -->
-      {#each bufferedPercents as range (range.start)}
-        <div
-          class="absolute top-0 h-full"
-          style="background: rgba(255,255,255,0.15); left: {range.start}%; width: {range.end -
-            range.start}%;"
-        ></div>
-      {/each}
-      <!-- Progress fill -->
       <div
-        class="absolute left-0 top-0 h-full transition-none"
-        style="background: var(--accent); width: {progressPercent}%;"
-      ></div>
-      <!-- Hover thumb (desktop only) -->
-      {#if !isMobile}
+        class="relative w-full"
+        style="background: var(--range-track); {isMobile ? 'height: 2px;' : 'height: 3px;'}"
+      >
+        <!-- Buffered -->
+        {#each bufferedPercents as range (range.start)}
+          <div
+            class="absolute top-0 h-full"
+            style="background: rgba(255,255,255,0.15); left: {range.start}%; width: {range.end -
+              range.start}%;"
+          ></div>
+        {/each}
+        <!-- Progress fill -->
         <div
-          class="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-100"
-          style="background: var(--accent); left: calc({progressPercent}% - 6px); box-shadow: 0 0 6px rgba(201, 152, 46, 0.4);"
+          class="absolute left-0 top-0 h-full transition-none"
+          style="background: var(--accent); width: {progressPercent}%;"
         ></div>
-      {/if}
+        <!-- Hover thumb (desktop only) -->
+        {#if !isMobile}
+          <div
+            class="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-100"
+            style="background: var(--accent); left: calc({progressPercent}% - 6px); box-shadow: 0 0 6px rgba(201, 152, 46, 0.4);"
+          ></div>
+        {/if}
+      </div>
     </div>
 
     {#if isMobile}

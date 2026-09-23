@@ -1,18 +1,27 @@
 <script lang="ts">
-  import { searchLocal } from '$lib/services/queries';
+  import { searchLibrary } from '$lib/services/queries';
+  import { getRecentSearches, addRecentSearch, clearRecentSearches, removeRecentSearch } from '$lib/services/recent-searches';
   import type { SearchResults } from '$lib/services/types';
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
-  import { Search, Music, SearchX } from '@lucide/svelte';
+  import { Search, Music, SearchX, History, X } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
 
   let query = $state('');
   let results: SearchResults = $state({ artists: [], albums: [], tracks: [] });
   let isSearching = $state(false);
   let errorMessage = $state('');
+  let recents = $state<string[]>([]);
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  $effect(() => {
+    // Refresh recents whenever query clears (effect re-runs on query change)
+    if (!query.trim()) {
+      recents = getRecentSearches();
+    }
+  });
 
   $effect(() => {
     const q = query;
@@ -28,7 +37,14 @@
       isSearching = true;
       errorMessage = '';
       try {
-        results = await searchLocal(q);
+        results = await searchLibrary(q);
+        if (
+          results.artists.length > 0 ||
+          results.albums.length > 0 ||
+          results.tracks.length > 0
+        ) {
+          recents = addRecentSearch(q);
+        }
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : String(e);
         console.error('Search failed:', msg);
@@ -70,19 +86,76 @@
   </div>
 
   {#if !query.trim()}
+    {#if recents.length > 0}
+      <section class="mb-8" aria-label="Recent searches">
+        <div class="flex items-center justify-between mb-3">
+          <h2
+            class="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider"
+            style="color: var(--text-secondary);"
+          >
+            <History size={14} />
+            Recent searches
+          </h2>
+          <button
+            onclick={() => {
+              clearRecentSearches();
+              recents = [];
+            }}
+            class="text-xs underline transition-opacity hover:opacity-80"
+            style="color: var(--text-tertiary);"
+          >
+            Clear
+          </button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          {#each recents as term (term)}
+            <div class="relative">
+              <button
+                onclick={() => (query = term)}
+                class="px-4 py-2 pr-9 rounded-full text-sm font-medium transition-all btn-tactile hover:scale-[1.02]"
+                style="background: var(--color-surface-2); color: var(--text-primary); border: 1px solid var(--border);"
+              >
+                {term}
+              </button>
+              <button
+                onclick={() => {
+                  recents = removeRecentSearch(term);
+                }}
+                class="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-full transition-colors hover:bg-white/10"
+                aria-label={`Remove ${term} from recent searches`}
+              >
+                <X size={12} style="color: var(--text-tertiary);" />
+              </button>
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
     <EmptyState
       icon={Search}
       title="Search your library"
       description="Find artists, albums, and tracks — results appear instantly."
     />
+  {:else if errorMessage && !isSearching}
+    <div
+      class="p-4 rounded-xl text-sm flex items-center justify-between my-6"
+      style="background: var(--error-muted); border: 1px solid rgba(239, 68, 68, 0.25); color: var(--error-light);"
+      role="alert"
+    >
+      <span>{errorMessage}</span>
+      <button
+        onclick={() => (query = query)}
+        class="text-xs font-semibold underline hover:opacity-80 transition-opacity cursor-pointer"
+      >
+        Retry
+      </button>
+    </div>
   {:else if !hasResults && !isSearching}
     <EmptyState
       icon={SearchX}
       title="No results for &ldquo;{query}&rdquo;"
-      description="Try a different search term or sync your library."
+      description="Try checking spelling or syncing your library."
     />
-  {:else if errorMessage && !isSearching}
-    <p class="text-sm" style="color: var(--error-light);">{errorMessage}</p>
   {:else}
     <div role="status" aria-live="polite" class="sr-only">
       {#if results.artists.length > 0 || results.albums.length > 0 || results.tracks.length > 0}

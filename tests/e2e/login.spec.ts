@@ -6,7 +6,7 @@ test.describe('Login Page', () => {
   });
 
   test('renders login form with all fields', async ({ page }) => {
-    await expect(page.getByRole('heading', { name: 'Aurora' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Resonance' })).toBeVisible();
     await expect(page.getByText('Connect to your Navidrome server')).toBeVisible();
 
     await expect(page.getByLabel('Server URL')).toBeVisible();

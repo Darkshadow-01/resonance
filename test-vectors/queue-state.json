@@ -1,0 +1,40 @@
+[
+  {
+    "description": "canonical QueuedTrackDto array — both Rust and TS must serialize to this shape (credential-free; stream URLs are minted at play time)",
+    "tracks": [
+      {
+        "id": "tr-1",
+        "title": "Paranoid Android",
+        "artist": "Radiohead",
+        "duration": 382.0,
+        "cover_art": "https://example.com/rest/getCoverArt?id=al-1",
+        "starred": "2024-01-15T10:30:00Z"
+      },
+      {
+        "id": "tr-2",
+        "title": "Let Down",
+        "artist": "Radiohead",
+        "duration": 298.0,
+        "cover_art": null,
+        "starred": null
+      }
+    ]
+  },
+  {
+    "description": "empty queue",
+    "tracks": []
+  },
+  {
+    "description": "single track with all optional fields populated",
+    "tracks": [
+      {
+        "id": "tr-99",
+        "title": "Local Track",
+        "artist": "Local Artist",
+        "duration": 120.5,
+        "cover_art": "https://example.com/art.jpg",
+        "starred": "2024-06-01T00:00:00Z"
+      }
+    ]
+  }
+]

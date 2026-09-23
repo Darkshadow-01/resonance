@@ -26,6 +26,7 @@
         stroke-linecap="round"
         stroke-linejoin="round"
         style="color: var(--error-light);"
+        aria-hidden="true"
       >
         <circle cx="12" cy="12" r="10" />
         <line x1="12" y1="8" x2="12" y2="12" />

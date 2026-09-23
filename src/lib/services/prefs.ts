@@ -30,7 +30,7 @@ export function setVolumePreference(vol: number): void {
 
 const PREF_PLAYBACK_SPEED = 'aurora.playback_speed';
 const DEFAULT_SPEED = 1;
-const VALID_SPEEDS = [0.5, 1, 1.5, 2];
+export const VALID_SPEEDS = [0.5, 1, 1.5, 2];
 
 export function getPlaybackSpeed(): number {
   if (typeof localStorage === 'undefined') return DEFAULT_SPEED;
@@ -45,4 +45,17 @@ export function setPlaybackSpeedPreference(speed: number): void {
   if (typeof localStorage === 'undefined') return;
   const clamped = VALID_SPEEDS.includes(speed) ? speed : DEFAULT_SPEED;
   localStorage.setItem(PREF_PLAYBACK_SPEED, String(clamped));
+}
+
+const PREF_SCOBBLE = 'aurora.scrobble_enabled';
+
+export function getScrobbleEnabled(): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  const val = localStorage.getItem(PREF_SCOBBLE);
+  return val !== 'false';
+}
+
+export function setScrobbleEnabled(value: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(PREF_SCOBBLE, String(value));
 }

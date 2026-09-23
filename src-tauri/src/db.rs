@@ -1,10 +1,13 @@
 use crate::error::AppResult;
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 use std::sync::Mutex;
 use tauri::Manager;
 
 pub struct DbState {
+    /// Write connection (mutex-guarded).
     pub conn: Mutex<Connection>,
+    /// Second read-only connection for list/search queries (WAL allows concurrent readers).
+    pub reader: Mutex<Connection>,
 }
 
 /// All DDL statements as a single constant.
@@ -94,8 +97,21 @@ pub const SCHEMA: &str = "
         updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS scrobble_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id TEXT NOT NULL,
+        time_ms INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at INTEGER NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_track_downloads_status ON track_downloads(status);
     CREATE INDEX IF NOT EXISTS idx_track_downloads_last_played ON track_downloads(last_played_at);
+    CREATE INDEX IF NOT EXISTS idx_scrobble_queue_next ON scrobble_queue(next_attempt_at);
+    CREATE INDEX IF NOT EXISTS idx_albums_genre ON albums(genre);
+    CREATE INDEX IF NOT EXISTS idx_albums_year ON albums(year);
+    CREATE INDEX IF NOT EXISTS idx_tracks_genre ON tracks(genre);
+    CREATE INDEX IF NOT EXISTS idx_tracks_year ON tracks(year);
 ";
 
 pub const FTS_SCHEMA: &str = "
@@ -149,7 +165,7 @@ pub fn in_memory_db() -> Connection {
     conn
 }
 
-pub fn init_db(app_handle: &tauri::AppHandle) -> AppResult<Connection> {
+pub fn init_db(app_handle: &tauri::AppHandle) -> AppResult<DbState> {
     let app_dir = app_handle
         .path()
         .app_data_dir()
@@ -157,7 +173,7 @@ pub fn init_db(app_handle: &tauri::AppHandle) -> AppResult<Connection> {
     std::fs::create_dir_all(&app_dir).unwrap_or_default();
 
     let db_path = app_dir.join("resonance.sqlite");
-    let conn = Connection::open(db_path)?;
+    let conn = Connection::open(&db_path)?;
 
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
@@ -167,7 +183,21 @@ pub fn init_db(app_handle: &tauri::AppHandle) -> AppResult<Connection> {
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(FTS_SCHEMA)?;
 
-    Ok(conn)
+    // P0: strip legacy credential-bearing queue URLs on open (one-shot, idempotent).
+    if let Err(e) = crate::commands::queue::migrate_strip_queue_urls(&conn) {
+        tracing::warn!(target: "db", "queue URL migration failed: {}", e);
+    }
+
+    // Second read-only connection for list/search (WAL: concurrent readers OK).
+    let reader = Connection::open_with_flags(
+        &db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )?;
+
+    Ok(DbState {
+        conn: Mutex::new(conn),
+        reader: Mutex::new(reader),
+    })
 }
 
 #[cfg(test)]

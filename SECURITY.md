@@ -2,55 +2,59 @@
 
 ## Beta Notice
 
-Aurora is in beta. Features may change. Report security issues responsibly — do not open public GitHub issues.
+Resonance is in beta. Features may change. Report security issues responsibly — do not open public GitHub issues.
 
 ## Authentication
 
-Aurora uses the standard Subsonic token auth protocol: `token = MD5(password + salt)`. The salt is 16 characters of cryptographic randomness. MD5 is weak but mandated by the Subsonic API; the client cannot upgrade without protocol changes.
+Resonance uses the standard Subsonic token auth protocol: `token = MD5(password + salt)`. The salt is 16 characters of cryptographic randomness. MD5 is weak but mandated by the Subsonic API; the client cannot upgrade without protocol changes.
 
 The raw password is **never** stored. Only the MD5 token, salt, username, and server URL persist, stored in the OS keychain via `tauri-plugin-secure-storage` (Linux: Secret Service, macOS: Keychain, Windows: Credential Manager).
 
 ## Network Security
 
 - All Subsonic API calls go to the user-configured server URL only.
+- HTTP redirects are limited to **3 hops**, **same host only** (SSRF hardening in both the Subsonic client and the download client).
 - No telemetry, analytics, or crash reporting.
-- Login rate limiting operates at two layers:
-  - **Rust-side (authoritative):** In-memory rate limiter on the `ping_server` IPC command. 3 failed attempts trigger a 30-second lockout. Resets when the application restarts.
-  - **Client-side (UI convenience):** `sessionStorage`-based counter in the login page. 3 failed attempts show a lockout message. Resets when the app window is closed.
-    Neither layer replaces server-side rate limiting on the Navidrome server.
-- Aurora shows a warning when connecting over HTTP but does not currently provide a persistent "Require HTTPS" setting. HTTPS enforcement is planned work. Users should prefer HTTPS whenever their server supports it.
-- Auth-related server probing (`pingServer`) goes through Rust IPC — the webview never constructs or handles auth-bearing URLs for server connectivity checks. Subsonic server error messages are sanitized; the frontend always receives a generic "Authentication failed" message.
+- Login rate limiting operates on the **Rust-side `ping_server` IPC command** (authoritative): 3 failed attempts trigger a 30-second lockout; resets when the application restarts. There is **no separate `sessionStorage` counter** in the login page.
+    Rate limiting does not replace server-side rate limiting on the Navidrome server.
+- HTTP (cleartext) login is allowed only after explicit user confirmation: a single confirm for private/local hosts (RFC1918, localhost, `.local`), and a **typed hostname confirmation** for public hosts. The choice is persisted as `allowInsecure` in secure storage.
+- Auth-related server probing (`pingServer`) goes through Rust IPC — the webview never constructs or handles auth-bearing URLs for server connectivity checks. Subsonic server error messages are mapped to fixed client-side strings by error code; the frontend never receives raw `server_msg` from the server.
+- Persisted queue state (`QueuedTrackDto`) is **credential-free** — stream URLs with `u`/`t`/`s` query params are minted at play time and never written to disk. A one-shot migration strips legacy URLs on open.
 - Media streams and cover art are loaded directly by the webview via `<audio>` and `<img>` elements — these do not go through Rust IPC, as they require no credential handling beyond the Subsonic query params.
 
 ## Content Security Policy
 
+Source of truth: `src-tauri/tauri.conf.json` (`app.security.csp`):
+
 ```
 default-src 'self';
-connect-src 'self' https:;
-media-src https: blob:;
-img-src 'self' https: data:;
+connect-src 'self' http: https:;
+media-src http: https: blob:;
+img-src 'self' http: https: data:;
 style-src 'self' 'unsafe-inline';
 script-src 'self';
 frame-ancestors 'none';
 object-src 'none'
 ```
 
-- `connect-src 'self' https:` — the webview can make HTTPS requests (required for media streams via `<audio>` elements). Auth-related probing is routed through Rust IPC for credential isolation.
-- `media-src https:` — audio streams loaded via `<audio>` elements require this.
+- `connect-src 'self' http: https:` — the webview can make HTTP **and** HTTPS requests. HTTP is intentional: many self-hosted Navidrome servers run on LAN over cleartext HTTP; login is gated by the confirmation flow above. Auth-related probing is still routed through Rust IPC for credential isolation.
+- `media-src http: https: blob:` — audio streams loaded via `<audio>` elements require HTTP and HTTPS (same LAN-HTTP rationale).
 - `unsafe-inline` for styles — required by Tauri/SvelteKit; cannot use nonces in this setup.
 
 ## Data Storage
 
 - **Library metadata:** Local SQLite (artist/album/track/playlist data, sync state). No credentials.
+- **Queue state:** SQLite `queue_state.track_json` — track id/metadata only; **no stream URLs or auth params**.
 - **Downloads:** OS cache directory (`~/.cache/resonance/downloads/`). Filesystem permissions apply.
 
 ## Known Limitations
 
-- Rate limiters have limited scope: the Rust-side limiter resets on application restart, and the client-side limiter resets when the app window is closed. Neither replaces server-side rate limiting on the Navidrome server.
+- The Rust-side rate limiter resets on application restart. It does not replace server-side rate limiting on the Navidrome server.
 - `unsafe-inline` in CSP for styles is a known Tauri tradeoff.
 - MD5 token auth is protocol-mandated; cannot be replaced client-side.
 - No certificate pinning — relies on system CA store (appropriate for self-hosted servers).
 - Media streams and cover art are fetched directly by the webview, not through Rust IPC.
+- HTTP login is allowed for self-hosted LAN servers after explicit confirmation; there is no global “Require HTTPS” kill-switch yet.
 
 ## Build Security
 
@@ -70,7 +74,7 @@ Please report suspected security vulnerabilities privately rather than opening a
 
 Include:
 
-- Aurora version and platform.
+- Resonance version and platform.
 - A concise description of the issue.
 - Reproduction steps or a minimal proof of concept.
 - Relevant logs or screenshots with passwords, tokens, server URLs containing credentials, and other secrets removed.

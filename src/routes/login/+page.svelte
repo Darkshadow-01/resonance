@@ -10,7 +10,9 @@
   let password = $state('');
   let isLoading = $state(false);
   let errorMessage = $state('');
-  let httpStep = $state(0); // 0 = not started, 1 = first attempt, 2 = confirmed
+  let httpStep = $state(0); // 0 = idle, 1 = private-host confirm, 2 = public-host typed confirm
+  let httpConfirmText = $state('');
+  let allowInsecure = false;
 
   function validateUrl(url: string): string | null {
     if (!url) return 'Server URL is required.';
@@ -28,27 +30,36 @@
     return null;
   }
 
-  async function handleLogin(e: Event) {
-    e.preventDefault();
-    if (!serverUrl || !username || !password) {
-      errorMessage = 'Please fill in all fields.';
-      return;
+  /** RFC1918 + loopback + link-local + .local — treated as "trusted LAN" for single-confirm HTTP. */
+  function isPrivateHost(url: string): boolean {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      if (host === 'localhost' || host === '::1' || host === '[::1]') return true;
+      if (host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.internal')) return true;
+      const v4 = host.split('.').map((p) => Number(p));
+      if (v4.length === 4 && v4.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+        const [a, b] = v4 as [number, number, number, number];
+        if (a === 10) return true;
+        if (a === 127) return true;
+        if (a === 192 && b === 168) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 169 && b === 254) return true;
+      }
+      return false;
+    } catch {
+      return false;
     }
+  }
 
-    // Validate URL format
-    const urlError = validateUrl(serverUrl);
-    if (urlError) {
-      errorMessage = urlError;
-      return;
+  function hostOf(url: string): string {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return '';
     }
+  }
 
-    // HTTPS enforcement: require double-confirm for HTTP
-    if (serverUrl.startsWith('http://') && httpStep === 0) {
-      httpStep = 1;
-      errorMessage = '';
-      return;
-    }
-
+  async function attemptLogin() {
     isLoading = true;
     errorMessage = '';
 
@@ -57,7 +68,13 @@
       const token = generateToken(password, salt);
 
       await pingServer(serverUrl, username, token, salt);
-      await saveCredentials(serverUrl, username, token, salt);
+
+      // Save credentials — non-fatal if secure storage fails on Android
+      try {
+        await saveCredentials(serverUrl, username, token, salt, allowInsecure);
+      } catch (storageErr) {
+        console.warn('Secure storage unavailable, using in-memory credentials:', storageErr);
+      }
 
       auth.serverUrl = serverUrl;
       auth.username = username;
@@ -79,20 +96,80 @@
             : String(e);
       if (msg.includes('401')) {
         toast.showToast({ type: 'error', title: 'Invalid credentials', message: 'Please check your username and password' });
+        errorMessage = 'Invalid credentials.';
       } else if (msg.includes('ECONNREFUSED')) {
         toast.showToast({ type: 'error', title: 'Unable to connect', message: 'Check server address and try again' });
+        errorMessage = 'Connection refused. Is the server running.';
       } else {
-        toast.showToast({ type: 'error', title: 'Login failed', message: 'An unexpected error occurred' });
+        toast.showToast({ type: 'error', title: 'Login failed', message: msg || 'Unknown error' });
+        errorMessage = msg || 'Failed to connect to server.';
       }
-      errorMessage = 'Failed to connect to server.';
       httpStep = 0;
+      httpConfirmText = '';
+      allowInsecure = false;
     } finally {
       isLoading = false;
     }
   }
 
+  async function handleLogin(e: Event) {
+    e.preventDefault();
+    if (!serverUrl || !username || !password) {
+      errorMessage = 'Please fill in all fields.';
+      return;
+    }
+
+    const urlError = validateUrl(serverUrl);
+    if (urlError) {
+      errorMessage = urlError;
+      return;
+    }
+
+    // HTTPS path
+    if (!serverUrl.startsWith('http://')) {
+      allowInsecure = false;
+      await attemptLogin();
+      return;
+    }
+
+    // HTTP: private host → single confirm; public host → typed hostname confirm
+    if (httpStep === 0) {
+      if (isPrivateHost(serverUrl)) {
+        httpStep = 1;
+      } else {
+        httpStep = 2;
+        httpConfirmText = '';
+      }
+      errorMessage = '';
+      return;
+    }
+
+    if (httpStep === 2) {
+      const expected = hostOf(serverUrl);
+      if (httpConfirmText.trim().toLowerCase() !== expected.toLowerCase()) {
+        errorMessage = `Type the server hostname exactly to continue over HTTP: ${expected}`;
+        return;
+      }
+      allowInsecure = true;
+      httpStep = 0;
+      httpConfirmText = '';
+      await attemptLogin();
+      return;
+    }
+
+    // httpStep === 1 → private host "Connect Anyway" button calls confirmPrivateHttp
+  }
+
+  async function confirmPrivateHttp() {
+    allowInsecure = true;
+    httpStep = 0;
+    await attemptLogin();
+  }
+
   function cancelHttp() {
     httpStep = 0;
+    httpConfirmText = '';
+    allowInsecure = false;
     errorMessage = '';
   }
 </script>
@@ -107,7 +184,7 @@
   >
     <div class="text-center mb-8">
       <h1 class="text-3xl font-bold tracking-tight mb-2" style="font-family: var(--font-display);">
-        Aurora
+        Resonance
         <span
           class="ml-2 px-2 py-0.5 text-xs rounded-full"
           style="background: var(--accent-muted); color: var(--accent-light); border: 1px solid var(--accent-muted);"
@@ -138,16 +215,15 @@
       >
         <p id="http-warning-title" class="font-medium mb-2">Insecure Connection Warning</p>
         <p id="http-warning-desc" class="mb-3">
-          You are about to connect over unencrypted HTTP. Your credentials (MD5 token) will be
-          transmitted in plaintext. This is only safe on a trusted local network.
+          You are about to connect over unencrypted HTTP to a local/private host. Your credentials
+          (MD5 token) will be transmitted in plaintext on this network.
         </p>
         <p class="text-xs mb-3" style="opacity: 0.7;">
-          We strongly recommend using HTTPS. Most Navidrome servers support it via Let's Encrypt or
-          reverse proxy.
+          We strongly recommend using HTTPS whenever your server supports it.
         </p>
         <div class="flex gap-2">
           <button
-            onclick={handleLogin}
+            onclick={confirmPrivateHttp}
             disabled={isLoading}
             class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm"
             style="background: var(--color-yellow-600); color: var(--color-white);"
@@ -165,7 +241,54 @@
       </div>
     {/if}
 
-    {#if httpStep !== 1}
+    {#if httpStep === 2}
+      <div
+        class="p-4 rounded-lg mb-6 text-sm"
+        style="background: var(--error-muted); border: 1px solid var(--error); color: var(--error-light);"
+        role="alertdialog"
+        aria-labelledby="http-public-title"
+        aria-describedby="http-public-desc"
+      >
+        <p id="http-public-title" class="font-medium mb-2">Public HTTP Server</p>
+        <p id="http-public-desc" class="mb-3">
+          This host is not private. Connecting over HTTP sends your password-derived token in
+          plaintext over the public internet. Type the hostname below to confirm you understand the
+          risk.
+        </p>
+        <label for="httpConfirm" class="block text-xs font-medium uppercase tracking-wider mb-1">
+          Hostname
+        </label>
+        <input
+          id="httpConfirm"
+          type="text"
+          bind:value={httpConfirmText}
+          placeholder={hostOf(serverUrl)}
+          class="w-full rounded-lg px-3 py-2 mb-3"
+          style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <div class="flex gap-2">
+          <button
+            onclick={handleLogin}
+            disabled={isLoading}
+            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm"
+            style="background: var(--color-red-600); color: var(--color-white);"
+          >
+            Connect Over HTTP
+          </button>
+          <button
+            onclick={cancelHttp}
+            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm"
+            style="background: var(--bg-elevated); color: var(--text-secondary);"
+          >
+            Go Back
+          </button>
+        </div>
+      </div>
+    {/if}
+
+    {#if httpStep !== 1 && httpStep !== 2}
       <form onsubmit={handleLogin} class="space-y-4">
         <div>
           <label

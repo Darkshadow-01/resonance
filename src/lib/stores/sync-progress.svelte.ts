@@ -1,80 +1,37 @@
 export class SyncProgressStore {
-  private state: {
-    isSyncing: boolean;
-    albumsProcessed: number;
-    albumsTotal: number;
-    percent: number;
-    lastSyncedAt: number | null;
-    error: string | null;
-  } = $state({
-    isSyncing: false,
-    albumsProcessed: 0,
-    albumsTotal: 0,
-    percent: 0,
-    lastSyncedAt: null,
-    error: null,
-  });
-
-  get isSyncing() {
-    return this.state.isSyncing;
-  }
-  get albumsProcessed() {
-    return this.state.albumsProcessed;
-  }
-  get albumsTotal() {
-    return this.state.albumsTotal;
-  }
-  get percent() {
-    return this.state.percent;
-  }
-  get lastSyncedAt() {
-    return this.state.lastSyncedAt;
-  }
-  get error() {
-    return this.state.error;
-  }
+  isSyncing = $state(false);
+  albumsProcessed = $state(0);
+  albumsTotal = $state(0);
+  percent = $state(0);
+  lastSyncedAt: number | null = $state(null);
+  error: string | null = $state(null);
 
   startSync(total: number = 0) {
-    this.state = {
-      isSyncing: true,
-      albumsProcessed: 0,
-      albumsTotal: total,
-      percent: 0,
-      lastSyncedAt: this.state.lastSyncedAt,
-      error: null,
-    };
+    this.isSyncing = true;
+    this.albumsProcessed = 0;
+    this.albumsTotal = total;
+    this.percent = 0;
+    this.error = null;
   }
 
   updateProgress(processed: number) {
-    if (!this.state.isSyncing) return;
-
-    const percent =
-      this.state.albumsTotal > 0 ? Math.round((processed / this.state.albumsTotal) * 100) : 0;
-
-    this.state = {
-      ...this.state,
-      albumsProcessed: processed,
-      percent,
-    };
+    if (!this.isSyncing) return;
+    this.albumsProcessed = processed;
+    this.percent =
+      this.albumsTotal > 0 ? Math.round((processed / this.albumsTotal) * 100) : 0;
   }
 
   completeSync() {
-    this.state = {
-      isSyncing: false,
-      albumsProcessed: this.state.albumsTotal,
-      albumsTotal: this.state.albumsTotal,
-      percent: 100,
-      lastSyncedAt: Date.now(),
-      error: null,
-    };
+    this.isSyncing = false;
+    this.albumsProcessed = this.albumsTotal;
+    this.percent = 100;
+    this.lastSyncedAt = Date.now();
+    this.error = null;
   }
 
   failSync(error: string) {
-    this.state = {
-      ...this.state,
-      isSyncing: false,
-      error,
-    };
+    this.isSyncing = false;
+    this.error = error;
   }
 }
 

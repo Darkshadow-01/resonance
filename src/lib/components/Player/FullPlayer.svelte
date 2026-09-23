@@ -6,6 +6,7 @@
   import StarButton from '$lib/components/Common/StarButton.svelte';
   import QueuePanel from './QueuePanel.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
+  import { fetchLyrics, type StructuredLyrics } from '$lib/services/lyrics';
   import { onMount, tick } from 'svelte';
   import {
     Play,
@@ -18,12 +19,18 @@
     Shuffle,
     Music,
     ListMusic,
+    Mic2,
   } from '@lucide/svelte';
 
   const SPEEDS = [0.5, 1, 1.5, 2] as const;
 
   let { onClose, isMobile = false }: { onClose: () => void; isMobile?: boolean } = $props();
   let showQueue = $state(false);
+  let showLyrics = $state(false);
+  let lyrics = $state<StructuredLyrics | null>(null);
+  let lyricsLoading = $state(false);
+  let lyricsTrackId = $state<string | null>(null);
+  let lyricsDebounce: ReturnType<typeof setTimeout> | null = null;
   let isDragging = $state(false);
   let dragTime = $state(0);
   let overlayRef: HTMLElement;
@@ -33,6 +40,33 @@
     const next = SPEEDS[(idx + 1) % SPEEDS.length]!;
     player.setPlaybackRate(next);
   }
+
+  function toggleLyrics() {
+    showLyrics = !showLyrics;
+    if (showLyrics) loadLyricsForTrack(player.currentTrack?.id ?? null);
+  }
+
+  function loadLyricsForTrack(trackId: string | null) {
+    if (lyricsDebounce) clearTimeout(lyricsDebounce);
+    if (!trackId) {
+      lyrics = null;
+      lyricsTrackId = null;
+      return;
+    }
+    if (lyricsTrackId === trackId && lyrics) return;
+    lyricsDebounce = setTimeout(async () => {
+      lyricsLoading = true;
+      lyricsTrackId = trackId;
+      lyrics = await fetchLyrics(trackId);
+      lyricsLoading = false;
+    }, 300);
+  }
+
+  // Re-fetch when track changes while lyrics panel open.
+  $effect(() => {
+    const id = player.currentTrack?.id ?? null;
+    if (showLyrics) loadLyricsForTrack(id);
+  });
 
   const coverUrl = $derived(
     player.currentTrack ? getCoverArtUrl(auth, player.currentTrack.cover_art, '600') : null,
@@ -135,15 +169,26 @@
       Now Playing
     </p>
 
-    <button
-      onclick={() => (showQueue = !showQueue)}
-      class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06]"
-      style={showQueue ? 'color: var(--accent);' : 'color: var(--text-secondary);'}
-      aria-label={showQueue ? 'Hide queue' : 'Show queue'}
-      aria-expanded={showQueue}
-    >
-      <ListMusic size={20} />
-    </button>
+    <div class="flex items-center gap-1">
+      <button
+        onclick={toggleLyrics}
+        class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06]"
+        style={showLyrics ? 'color: var(--accent);' : 'color: var(--text-secondary);'}
+        aria-label={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
+        aria-expanded={showLyrics}
+      >
+        <Mic2 size={20} />
+      </button>
+      <button
+        onclick={() => (showQueue = !showQueue)}
+        class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06]"
+        style={showQueue ? 'color: var(--accent);' : 'color: var(--text-secondary);'}
+        aria-label={showQueue ? 'Hide queue' : 'Show queue'}
+        aria-expanded={showQueue}
+      >
+        <ListMusic size={20} />
+      </button>
+    </div>
   </div>
 
   <!-- Main content -->
@@ -154,6 +199,55 @@
     {#if player.currentTrack}
       {#if showQueue}
         <QueuePanel />
+      {:else if showLyrics}
+        <div
+          class="w-full max-w-lg mx-auto overflow-y-auto scrollbar-hide animate-fade-in"
+          style="max-height: min(60vh, 480px);"
+          role="region"
+          aria-label="Lyrics"
+          aria-busy={lyricsLoading}
+        >
+          {#if lyricsLoading}
+            <div class="space-y-3" aria-live="polite">
+              {#each Array(8) as _, i (i)}
+                <div
+                  class="h-4 rounded animate-pulse"
+                  style="background: rgba(255,255,255,0.08); width: {70 + ((i * 13) % 30)}%;"
+                ></div>
+              {/each}
+            </div>
+          {:else if !lyrics || lyrics.line.length === 0}
+            <div class="flex flex-col items-center justify-center py-16" style="color: var(--text-muted);">
+              <Mic2 size={40} class="mb-3 opacity-50" />
+              <p class="text-sm">No lyrics available for this track.</p>
+            </div>
+          {:else}
+            <div class="space-y-2 text-center py-4">
+              {#each lyrics.line as line, i (i)}
+                {#if lyrics.synced}
+                  {@const active =
+                    line.start != null &&
+                    player.currentTime * 1000 >= (line.start + (lyrics.offset ?? 0)) &&
+                    (i === lyrics.line.length - 1 ||
+                      (lyrics.line[i + 1]?.start ?? Infinity) + (lyrics.offset ?? 0) >
+                         player.currentTime * 1000)}
+                  <p
+                    class="transition-colors duration-200 leading-relaxed"
+                    style="color: {active
+                      ? 'var(--text-primary); font-weight: 600;'
+                      : 'var(--text-tertiary);'}"
+                  >
+                    {line.value}
+                  </p>
+                {:else}
+                  <p class="transition-colors duration-200 leading-relaxed" style="color: var(--text-secondary);">
+                    {line.value}
+                  </p>
+                {/if}
+              {/each}
+            </div>
+          {/if}
+        </div>
       {:else}
         <!-- Album Art -->
         <div
@@ -193,10 +287,8 @@
         <!-- Seek Bar -->
         <div class="w-full mb-5" style="max-width: 28rem;">
           <div
-            class="relative rounded-full cursor-pointer group"
-            style="background: var(--range-track); touch-action: none; {isMobile
-              ? 'height: 4px;'
-              : 'height: 4px;'}"
+            class="w-full py-2 -my-2 cursor-pointer group"
+            style="touch-action: none;"
             role="slider"
             tabindex="0"
             aria-label="Seek"
@@ -208,7 +300,6 @@
               const rect = e.currentTarget.getBoundingClientRect();
               const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
               dragTime = pct * player.duration;
-              player.seek(dragTime);
               e.currentTarget.setPointerCapture?.(e.pointerId);
             }}
             onpointermove={(e) => {
@@ -216,12 +307,13 @@
               const rect = e.currentTarget.getBoundingClientRect();
               const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
               dragTime = pct * player.duration;
-              player.seek(dragTime);
             }}
             onpointerup={() => {
+              if (isDragging) player.seek(dragTime);
               isDragging = false;
             }}
             onlostpointercapture={() => {
+              if (isDragging) player.seek(dragTime);
               isDragging = false;
             }}
             onkeydown={(e) => {
@@ -230,23 +322,28 @@
               else if (e.key === 'ArrowLeft') player.seek(Math.max(player.currentTime - 5, 0));
             }}
           >
-            {#each bufferedPercents as range (range.start)}
-              <div
-                class="absolute top-0 h-full rounded-full"
-                style="background: rgba(255,255,255,0.15); left: {range.start}%; width: {range.end -
-                  range.start}%;"
-              ></div>
-            {/each}
             <div
-              class="absolute left-0 top-0 h-full rounded-full transition-none"
-              style="background: var(--color-white); width: {progressPercent}%;"
-            ></div>
-            {#if !isMobile}
+              class="relative w-full rounded-full"
+              style="background: var(--range-track); height: 4px;"
+            >
+              {#each bufferedPercents as range (range.start)}
+                <div
+                  class="absolute top-0 h-full rounded-full"
+                  style="background: rgba(255,255,255,0.15); left: {range.start}%; width: {range.end -
+                    range.start}%;"
+                ></div>
+              {/each}
               <div
-                class="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-100"
-                style="background: var(--color-white); left: calc({progressPercent}% - 7px); box-shadow: 0 0 8px rgba(255,255,255,0.3);"
+                class="absolute left-0 top-0 h-full rounded-full transition-none"
+                style="background: var(--color-white); width: {progressPercent}%;"
               ></div>
-            {/if}
+              {#if !isMobile}
+                <div
+                  class="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-100"
+                  style="background: var(--color-white); left: calc({progressPercent}% - 7px); box-shadow: 0 0 8px rgba(255,255,255,0.3);"
+                ></div>
+              {/if}
+            </div>
           </div>
           <div class="flex justify-between mt-2">
             <span class="text-xs tabular-nums" style="color: var(--text-muted);">

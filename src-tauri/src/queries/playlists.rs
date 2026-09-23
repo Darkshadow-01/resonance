@@ -32,7 +32,7 @@ pub(crate) fn map_playlist(row: &Row) -> rusqlite::Result<PlaylistRow> {
 #[tauri::command]
 pub fn get_playlists(db_state: State<'_, DbState>) -> AppResult<Vec<PlaylistRow>> {
     let conn = db_state
-        .conn
+        .reader
         .lock()
         .map_err(|e| crate::error::AppError::System(e.to_string()))?;
     let mut stmt = conn.prepare(

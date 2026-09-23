@@ -131,6 +131,7 @@ describe('Login page', () => {
       'admin',
       'testtoken',
       'testsalt',
+      false,
     );
     expect(auth.serverUrl).toBe('https://music.example.com');
     expect(auth.username).toBe('admin');

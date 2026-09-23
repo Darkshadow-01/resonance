@@ -41,12 +41,8 @@ const shortcuts: Shortcut[] = [
   },
 ];
 
-const sequenceShortcuts: Record<string, Shortcut[]> = {
-  g: [{ key: 'l', description: 'Go to Library', action: () => goto('/') }],
-};
-
-let currentSequence: string | null = null;
-let sequenceTimeout: ReturnType<typeof setTimeout> | null = null;
+let pendingG = false;
+let gTimeout: ReturnType<typeof setTimeout> | null = null;
 
 function isInputFocused(): boolean {
   const active = document.activeElement;
@@ -60,25 +56,22 @@ function isInputFocused(): boolean {
 function handleKeydown(event: KeyboardEvent) {
   if (isInputFocused()) return;
 
-  if (currentSequence) {
-    const sequence = sequenceShortcuts[currentSequence];
-    const shortcut = sequence?.find((s) => s.key === event.code);
-    if (shortcut) {
-      event.preventDefault();
-      shortcut.action();
-      currentSequence = null;
-      if (sequenceTimeout) clearTimeout(sequenceTimeout);
-      return;
-    }
-    currentSequence = null;
-    if (sequenceTimeout) clearTimeout(sequenceTimeout);
+  // g→l sequence: "Go to Library"
+  if (pendingG && event.code === 'KeyL') {
+    event.preventDefault();
+    pendingG = false;
+    if (gTimeout) clearTimeout(gTimeout);
+    goto('/');
+    return;
+  }
+  if (pendingG) {
+    pendingG = false;
+    if (gTimeout) clearTimeout(gTimeout);
   }
 
   if (event.code === 'KeyG' && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-    currentSequence = 'g';
-    sequenceTimeout = setTimeout(() => {
-      currentSequence = null;
-    }, 1000);
+    pendingG = true;
+    gTimeout = setTimeout(() => { pendingG = false; }, 1000);
     return;
   }
 

@@ -1,0 +1,99 @@
+<script lang="ts">
+  import { Music } from '@lucide/svelte';
+  import type { Component } from 'svelte';
+
+  let {
+    src,
+    alt = '',
+    fallbackIcon: FallbackIcon = Music,
+    letterFallback,
+    fadeIn = true,
+    showGradient = false,
+    showPlayAffordance = false,
+    className = '',
+    ariaLabel,
+  }: {
+    src?: string | null;
+    alt?: string;
+    fallbackIcon?: Component;
+    letterFallback?: string;
+    fadeIn?: boolean;
+    showGradient?: boolean;
+    showPlayAffordance?: boolean;
+    className?: string;
+    ariaLabel?: string;
+  } = $props();
+
+  let isImageLoaded = $state(false);
+  let hasError = $state(false);
+
+  function handleImageError() {
+    hasError = true;
+    isImageLoaded = false;
+  }
+</script>
+
+<div
+  class="relative overflow-hidden bg-[var(--bg-elevated)] {className}"
+  role={ariaLabel ? 'img' : undefined}
+  aria-label={ariaLabel || undefined}
+>
+  {#if src && !hasError}
+    <img
+      {src}
+      {alt}
+      class="w-full h-full object-cover {fadeIn ? 'transition-opacity duration-300 ease-in' : ''}"
+      style="opacity: {isImageLoaded ? 1 : 0};"
+      onload={() => (isImageLoaded = true)}
+      loading="lazy"
+      onerror={handleImageError}
+    />
+  {/if}
+
+  {#if !isImageLoaded}
+    <div
+      class="absolute inset-0 -z-10 flex items-center justify-center"
+      style="color: var(--text-muted);"
+      aria-hidden="true"
+    >
+      {#if letterFallback}
+        <span class="font-bold" style="font-size: min(2.5em, 40%);">
+          {letterFallback}
+        </span>
+      {:else}
+        <FallbackIcon size={40} strokeWidth={1.5} />
+      {/if}
+    </div>
+  {/if}
+
+  {#if showGradient}
+    <div
+      class="absolute inset-x-0 bottom-0 h-16 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10"
+      style="background: linear-gradient(to top, rgba(0, 0, 0, 0.6), transparent);"
+      aria-hidden="true"
+    ></div>
+  {/if}
+
+  {#if showPlayAffordance}
+    <div
+      class="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10"
+      aria-hidden="true"
+    >
+      <div
+        class="rounded-full p-3"
+        style="background: rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px);"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="white"
+          stroke="none"
+        >
+          <polygon points="6 3 20 12 6 21 6 3" />
+        </svg>
+      </div>
+    </div>
+  {/if}
+</div>

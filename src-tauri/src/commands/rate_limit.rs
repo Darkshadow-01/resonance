@@ -3,54 +3,43 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub struct RateLimitState {
-    pub attempts: Mutex<u32>,
-    pub lockout_until: Mutex<Option<Instant>>,
+    pub(crate) inner: Mutex<(u32, Option<Instant>)>,
 }
 
-impl Default for RateLimitState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
+#[allow(clippy::new_without_default)]
 impl RateLimitState {
     pub fn new() -> Self {
         Self {
-            attempts: Mutex::new(0),
-            lockout_until: Mutex::new(None),
+            inner: Mutex::new((0, None)),
         }
     }
 
     pub fn check(&self) -> AppResult<()> {
-        let mut lockout = self.lockout_until.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(until) = *lockout {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(until) = state.1 {
             if Instant::now() < until {
                 return Err(crate::error::AppError::Authentication(
                     "Too many failed attempts. Try again later.".into(),
                 ));
-            } else {
-                *lockout = None;
-                let mut attempts = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
-                *attempts = 0;
             }
+            state.0 = 0;
+            state.1 = None;
         }
         Ok(())
     }
 
     pub fn record_failure(&self) {
-        let mut attempts = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
-        *attempts += 1;
-        if *attempts >= 3 {
-            let mut lockout = self.lockout_until.lock().unwrap_or_else(|e| e.into_inner());
-            *lockout = Some(Instant::now() + Duration::from_secs(30));
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.0 += 1;
+        if state.0 >= 3 {
+            state.1 = Some(Instant::now() + Duration::from_secs(30));
         }
     }
 
     pub fn record_success(&self) {
-        let mut attempts = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
-        *attempts = 0;
-        let mut lockout = self.lockout_until.lock().unwrap_or_else(|e| e.into_inner());
-        *lockout = None;
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.0 = 0;
+        state.1 = None;
     }
 }
 
@@ -131,13 +120,13 @@ mod tests {
         assert!(rl.check().is_err());
         // Manually expire the lockout by setting it to the past
         {
-            let mut lockout = rl.lockout_until.lock().unwrap();
-            *lockout = Some(Instant::now() - Duration::from_secs(1));
+            let mut state = rl.inner.lock().unwrap();
+            state.1 = Some(Instant::now() - Duration::from_secs(1));
         }
         assert!(rl.check().is_ok());
         // Attempts should be reset
-        let attempts = *rl.attempts.lock().unwrap();
-        assert_eq!(attempts, 0);
+        let state = rl.inner.lock().unwrap();
+        assert_eq!(state.0, 0);
     }
 
     #[test]
@@ -163,12 +152,6 @@ mod tests {
             h.join().unwrap();
         }
         // After all threads, success was last so state should be clean
-        assert!(rl.check().is_ok());
-    }
-
-    #[test]
-    fn default_matches_new() {
-        let rl = RateLimitState::default();
         assert!(rl.check().is_ok());
     }
 }

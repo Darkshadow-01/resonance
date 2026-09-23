@@ -4,8 +4,8 @@
 
 {#if syncProgress.isSyncing || syncProgress.error}
   <div
-    class="fixed top-0 left-0 right-0 z-40"
-    style="background: var(--bg-surface); border-bottom: 1px solid var(--border);"
+    class="fixed top-0 left-0 right-0 z-40 glass"
+    style="background: rgba(10, 10, 10, 0.9); border-bottom: 1px solid var(--border);"
   >
     <div class="max-w-7xl mx-auto px-4 py-2">
       {#if syncProgress.isSyncing}
@@ -21,7 +21,15 @@
                 {syncProgress.albumsProcessed} of {syncProgress.albumsTotal} albums
               </span>
             </div>
-            <div class="w-full rounded-full h-2" style="background: var(--bg-elevated);">
+            <div
+              class="w-full rounded-full h-2"
+              style="background: var(--bg-elevated);"
+              role="progressbar"
+              aria-valuenow={syncProgress.percent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Sync progress"
+            >
               <div
                 class="h-2 rounded-full transition-all duration-300"
                 style="background: var(--accent); width: {syncProgress.percent}%;"
@@ -30,7 +38,7 @@
           </div>
         </div>
       {:else if syncProgress.error}
-        <div class="flex items-center gap-3" style="color: var(--error-light);">
+        <div class="flex items-center gap-3" style="color: var(--error-light);" role="alert">
           <span>⚠</span>
           <span class="flex-1">Sync failed: {syncProgress.error}</span>
           <button

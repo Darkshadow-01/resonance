@@ -18,6 +18,12 @@ export default defineConfig(async () => ({
   test: {
     include: ['src/**/*.{test,spec}.{js,ts}'],
     setupFiles: ['./vitest-setup.js'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'lcov'],
+      include: ['src/lib/**/*.{ts,js}', 'src/routes/**/*.{ts,js}'],
+      exclude: ['src/lib/**/__tests__/**', 'src/**/*.d.ts'],
+    },
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

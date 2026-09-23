@@ -57,54 +57,67 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
 
         let mut result = DeltaSyncResult::default();
 
-        for index in &indexes.index {
-            for artist in &index.artist {
-                let conn = lock_conn(conn)?;
-                let existing: Option<String> = conn
-                    .query_row(
-                        "SELECT id FROM artists WHERE id = ?1",
-                        rusqlite::params![artist.id],
-                        |row| row.get(0),
-                    )
-                    .ok();
-
-                if existing.is_some() {
-                    result.artists_updated += 1;
-                } else {
-                    result.artists_added += 1;
-                }
-
-                conn.execute(
+        {
+            let mut guard = lock_conn(conn)?;
+            let tx = guard.transaction()?;
+            {
+                let mut artist_stmt = tx.prepare(
                     "INSERT INTO artists (id, name, album_count, cover_art)
                      VALUES (?1, ?2, ?3, NULL)
                      ON CONFLICT(id) DO UPDATE SET name = excluded.name, album_count = excluded.album_count, cover_art = NULL",
-                    rusqlite::params![artist.id, artist.name, artist.albumCount],
+                )?;
+                let mut album_stmt = tx.prepare(
+                    "INSERT INTO albums (id, name, artist, artist_id, song_count, duration, created, cover_art, year, genre, starred)
+                     VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, NULL, NULL, ?8)
+                     ON CONFLICT(id) DO UPDATE SET name = excluded.name, artist = excluded.artist, artist_id = excluded.artist_id, duration = excluded.duration, created = excluded.created, cover_art = excluded.cover_art, starred = excluded.starred",
                 )?;
 
-                for album in &artist.album {
-                    let existing: Option<String> = conn
-                        .query_row(
-                            "SELECT id FROM albums WHERE id = ?1",
-                            rusqlite::params![album.id],
-                            |row| row.get(0),
-                        )
-                        .ok();
+                for index in &indexes.index {
+                    for artist in &index.artist {
+                        let existing: Option<String> = tx
+                            .query_row(
+                                "SELECT id FROM artists WHERE id = ?1",
+                                rusqlite::params![artist.id],
+                                |row| row.get(0),
+                            )
+                            .ok();
 
-                    if existing.is_some() {
-                        result.albums_updated += 1;
-                    } else {
-                        result.albums_added += 1;
+                        if existing.is_some() {
+                            result.artists_updated += 1;
+                        } else {
+                            result.artists_added += 1;
+                        }
+
+                        artist_stmt.execute(rusqlite::params![
+                            artist.id, artist.name, artist.albumCount
+                        ])?;
+
+                        for album in &artist.album {
+                            let existing: Option<String> = tx
+                                .query_row(
+                                    "SELECT id FROM albums WHERE id = ?1",
+                                    rusqlite::params![album.id],
+                                    |row| row.get(0),
+                                )
+                                .ok();
+
+                            if existing.is_some() {
+                                result.albums_updated += 1;
+                            } else {
+                                result.albums_added += 1;
+                            }
+
+                            album_stmt.execute(rusqlite::params![
+                                album.id, album.title, album.artist.as_deref().unwrap_or(""),
+                                artist.id, album.duration, album.created_at,
+                                album.cover_art, album.starred
+                            ])?;
+                        }
                     }
-
-                    conn.execute(
-                        "INSERT INTO albums (id, name, artist, artist_id, song_count, duration, created, cover_art, year, genre, starred)
-                         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, NULL, NULL, ?8)
-                         ON CONFLICT(id) DO UPDATE SET name = excluded.name, artist = excluded.artist, artist_id = excluded.artist_id, duration = excluded.duration, created = excluded.created, cover_art = excluded.cover_art, starred = excluded.starred",
-                        rusqlite::params![album.id, album.title, album.artist.as_deref().unwrap_or(""), artist.id, album.duration, album.created_at, album.cover_art, album.starred],
-                    )?;
                 }
             }
-        }
+            tx.commit()?;
+        } // guard dropped here
 
         let new_ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -117,6 +130,8 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                 "INSERT OR REPLACE INTO sync_state (key, value) VALUES ('last_sync_ts', ?1)",
                 rusqlite::params![new_ts.to_string()],
             )?;
+            // Invalidate discover picks so next home load reshuffles
+            conn.execute("DELETE FROM sync_state WHERE key = 'discover_picks'", [])?;
         }
 
         on_progress(format!(
@@ -166,7 +181,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             let count = albums.len();
 
             {
-                let mut conn = lock_conn(conn)?;
+            let mut conn = lock_conn(conn)?;
                 let tx = conn.transaction()?;
                 for a in &albums {
                     tx.execute(
@@ -203,27 +218,42 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             rows.collect::<Result<Vec<_>, _>>()?
         };
 
+        let total = album_ids.len();
+
+        // Fetch all album details first (HTTP, no lock held)
+        let mut all_songs: Vec<Vec<crate::subsonic_client::AlbumSong>> = Vec::new();
         for (i, album_id) in album_ids.iter().enumerate() {
             let album_detail = match self.client.get_album(self.auth, album_id).await {
                 Ok(v) => v,
                 Err(_) => continue,
             };
-
-            let mut conn = lock_conn(conn)?;
-            let tx = conn.transaction()?;
-            for song in &album_detail.song {
-                tx.execute(
-                    "INSERT OR REPLACE INTO tracks (id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-                    rusqlite::params![song.id, song.title, song.album, song.artist, song.track, song.year, song.genre, song.cover_art, song.size, song.duration, song.bit_rate, song.path, song.album_id, song.artist_id, song.starred],
-                )?;
-            }
-            tx.commit()?;
+            all_songs.push(album_detail.song);
 
             if i % 10 == 0 {
-                on_progress(format!("Syncing Tracks... ({}/{})", i + 1, album_ids.len()));
+                on_progress(format!("Syncing Tracks... ({}/{})", i + 1, total));
             }
         }
+
+        // Single lock + single transaction for all DB writes
+        let mut conn = lock_conn(conn)?;
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO tracks (id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            )?;
+
+            for songs in &all_songs {
+                for song in songs {
+                    stmt.execute(rusqlite::params![
+                        song.id, song.title, song.album, song.artist, song.track, song.year,
+                        song.genre, song.cover_art, song.size, song.duration, song.bit_rate,
+                        song.path, song.album_id, song.artist_id, song.starred
+                    ])?;
+                }
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -236,20 +266,12 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
 
         let playlists = self.client.get_playlists(self.auth).await?;
 
-        for pl in &playlists {
+        // Fetch all playlist entries first (HTTP, no lock held)
+        let mut playlist_data: Vec<(usize, &crate::subsonic_client::Playlist, Vec<crate::subsonic_client::AlbumSong>)> = Vec::new();
+        for (i, pl) in playlists.iter().enumerate() {
             if pl.id.is_empty() {
                 continue;
             }
-
-            {
-                let conn = lock_conn(conn)?;
-                conn.execute(
-                    "INSERT OR REPLACE INTO playlists (id, name, comment, owner, song_count, duration, created, cover_art)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    rusqlite::params![pl.id, pl.name, pl.comment, pl.owner, pl.song_count, pl.duration, pl.created, pl.cover_art],
-                )?;
-            }
-
             let entries = match self.client.get_playlist(self.auth, &pl.id).await {
                 Ok(v) => v,
                 Err(e) => {
@@ -257,29 +279,49 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                     continue;
                 }
             };
-
-            let mut conn = lock_conn(conn)?;
-            let tx = conn.transaction()?;
-            tx.execute(
-                "DELETE FROM playlist_tracks WHERE playlist_id = ?1",
-                rusqlite::params![pl.id],
-            )?;
-            for (pos, entry) in entries.iter().enumerate() {
-                if entry.id.is_empty() {
-                    continue;
-                }
-                tx.execute(
-                    "INSERT OR IGNORE INTO tracks (id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-                    rusqlite::params![entry.id, entry.title, entry.album, entry.artist, entry.track, entry.year, entry.genre, entry.cover_art, entry.size, entry.duration, entry.bit_rate, entry.path, entry.album_id, entry.artist_id, entry.starred],
-                )?;
-                tx.execute(
-                    "INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?1, ?2, ?3)",
-                    rusqlite::params![pl.id, entry.id, pos as i32],
-                )?;
-            }
-            tx.commit()?;
+            playlist_data.push((i, pl, entries));
         }
+
+        // Single lock acquisition for all DB operations
+        let mut conn = lock_conn(conn)?;
+        let tx = conn.transaction()?;
+        {
+            let mut playlist_stmt = tx.prepare(
+                "INSERT OR REPLACE INTO playlists (id, name, comment, owner, song_count, duration, created, cover_art)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            let mut delete_tracks_stmt = tx.prepare(
+                "DELETE FROM playlist_tracks WHERE playlist_id = ?1",
+            )?;
+            let mut insert_track_stmt = tx.prepare(
+                "INSERT OR IGNORE INTO tracks (id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            )?;
+            let mut insert_pl_track_stmt = tx.prepare(
+                "INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?1, ?2, ?3)",
+            )?;
+
+            for (_i, pl, entries) in &playlist_data {
+                playlist_stmt.execute(rusqlite::params![
+                    pl.id, pl.name, pl.comment, pl.owner, pl.song_count, pl.duration, pl.created, pl.cover_art
+                ])?;
+
+                delete_tracks_stmt.execute(rusqlite::params![pl.id])?;
+
+                for (pos, entry) in entries.iter().enumerate() {
+                    if entry.id.is_empty() {
+                        continue;
+                    }
+                    insert_track_stmt.execute(rusqlite::params![
+                        entry.id, entry.title, entry.album, entry.artist, entry.track, entry.year,
+                        entry.genre, entry.cover_art, entry.size, entry.duration, entry.bit_rate,
+                        entry.path, entry.album_id, entry.artist_id, entry.starred
+                    ])?;
+                    insert_pl_track_stmt.execute(rusqlite::params![pl.id, entry.id, pos as i32])?;
+                }
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 }

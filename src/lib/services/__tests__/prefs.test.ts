@@ -22,6 +22,8 @@ import {
   setVolumePreference,
   getPlaybackSpeed,
   setPlaybackSpeedPreference,
+  getScrobbleEnabled,
+  setScrobbleEnabled,
 } from '../prefs';
 
 describe('prefs', () => {
@@ -120,5 +122,26 @@ describe('playback speed prefs', () => {
   it('defaults to 1 for out-of-range speed', () => {
     localStorage.setItem('aurora.playback_speed', '3');
     expect(getPlaybackSpeed()).toBe(1);
+  });
+});
+
+describe('scrobble prefs', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('defaults to true when key is absent', () => {
+    expect(getScrobbleEnabled()).toBe(true);
+  });
+
+  it('returns false when set to false', () => {
+    setScrobbleEnabled(false);
+    expect(getScrobbleEnabled()).toBe(false);
+  });
+
+  it('returns true when set to true', () => {
+    setScrobbleEnabled(false);
+    setScrobbleEnabled(true);
+    expect(getScrobbleEnabled()).toBe(true);
   });
 });

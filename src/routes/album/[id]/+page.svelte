@@ -4,11 +4,22 @@
   import { getTracksByAlbum, getAllAlbums } from '$lib/services/queries';
   import type { TrackRow, AlbumRow } from '$lib/services/types';
   import { player } from '$lib/stores/player.svelte';
-  import { getCoverArtUrl, handleImageError } from '$lib/services/coverart';
+  import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
-  import { ArrowLeft, Play, Music, CloudDownload, Check } from '@lucide/svelte';
+  import Artwork from '$lib/components/Common/Artwork.svelte';
+  import {
+    ArrowLeft,
+    Play,
+    Pause,
+    Shuffle,
+    Music,
+    CloudDownload,
+    Check,
+    Disc3,
+  } from '@lucide/svelte';
+  import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import { toast } from '$lib/stores/toast.svelte';
   import { downloadAlbumTracks } from '$lib/services/download';
 
@@ -33,8 +44,31 @@
 
   const coverUrl = $derived.by(() => {
     const a = album;
-    return a ? getCoverArtUrl(auth, a.cover_art, '500') : null;
+    return a ? getCoverArtUrl(auth, a.cover_art, '600') : null;
   });
+
+  const isAlbumPlaying = $derived(
+    player.currentTrack && tracks.some((t) => t.id === player.currentTrack?.id),
+  );
+
+  function playAlbum() {
+    const first = tracks[0];
+    if (first) player.playTrack(first, tracks);
+  }
+
+  function togglePlay() {
+    if (isAlbumPlaying && player.isPlaying) {
+      player.togglePlay();
+    } else {
+      playAlbum();
+    }
+  }
+
+  function shufflePlay() {
+    const shuffled = [...tracks].sort(() => Math.random() - 0.5);
+    const first = shuffled[0];
+    if (first) player.playTrack(first, shuffled);
+  }
 
   async function downloadAlbum() {
     if (!albumId || isDownloading) return;
@@ -42,121 +76,178 @@
     try {
       const enqueued = await downloadAlbumTracks(albumId);
       if (enqueued.length === 0) {
-        toast.info('Album downloaded', 'All tracks are already downloaded');
+        toast.showToast({ type: 'info', title: 'Album downloaded', message: 'All tracks are already downloaded' });
       } else {
-        toast.success('Download started', `Downloading ${enqueued.length} tracks`);
+        toast.showToast({ type: 'success', title: 'Download started', message: `Downloading ${enqueued.length} tracks` });
       }
     } catch (e) {
-      toast.error('Download failed', 'Unable to start album download');
+      toast.showToast({ type: 'error', title: 'Download failed', message: 'Unable to start album download' });
       console.error('Download failed:', e);
     } finally {
       isDownloading = false;
     }
   }
+
+  const totalDuration = $derived(tracks.reduce((acc, t) => acc + (t.duration || 0), 0));
+
+  function formatTotalDuration(seconds: number) {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    if (h > 0) return `${h} hr ${m} min`;
+    return `${m} min`;
+  }
 </script>
 
-<div class="p-6 max-w-5xl mx-auto">
-  <header class="flex items-center gap-4 mb-6">
-    <a href="/" class="transition-colors" style="color: var(--text-secondary);">
-      <ArrowLeft size={20} />
-    </a>
-    <h1 class="text-lg font-bold tracking-tight truncate" style="color: var(--text-primary);">
-      {album ? album.name : 'Loading...'}
-    </h1>
-  </header>
-
+<div class="min-h-full">
   {#if isLoading}
-    <div class="flex justify-center py-24">
+    <div class="flex items-center justify-center py-32" role="status">
       <div
         class="w-8 h-8 border-2 rounded-full animate-spin"
-        style="border-color: rgba(255,255,255,0.3); border-top-color: var(--color-white);"
+        style="border-color: rgba(255,255,255,0.1); border-top-color: var(--accent);"
       ></div>
+      <span class="sr-only">Loading album...</span>
     </div>
   {:else if album}
-    <div class="flex flex-col md:flex-row gap-8 mb-8">
-      <div
-        class="w-56 h-56 shrink-0 rounded-lg overflow-hidden shadow-2xl flex items-center justify-center"
-        style="background: var(--bg-elevated);"
-      >
-        {#if coverUrl}
+    <!-- Hero Section with Blurred Background -->
+    <div class="relative">
+      <!-- Blurred background -->
+      {#if coverUrl}
+        <div class="absolute inset-0 overflow-hidden" style="height: 340px;">
           <img
             src={coverUrl}
-            alt={album.name}
-            class="w-full h-full object-cover"
-            onerror={handleImageError}
+            alt=""
+            class="w-full h-full object-cover scale-110 blur-[60px] opacity-30"
           />
-        {:else}
-          <Music size={48} style="color: var(--text-muted);" />
-        {/if}
-      </div>
-      <div class="flex flex-col justify-end">
-        <p
-          class="text-xs font-semibold uppercase tracking-wider mb-2"
+          <div
+            class="absolute inset-0"
+            style="background: linear-gradient(to bottom, transparent 0%, var(--bg) 100%);"
+          ></div>
+        </div>
+      {/if}
+
+      <div class="relative px-8 pt-6 pb-8">
+        <!-- Back button -->
+        <a
+          href="/"
+          class="inline-flex items-center gap-1.5 text-sm font-medium mb-6 transition-colors no-underline"
           style="color: var(--text-secondary);"
         >
-          Album
-        </p>
-        <h2
-          class="text-4xl md:text-5xl font-bold tracking-tight mb-4"
-          style="color: var(--text-primary); font-family: var(--font-heading);"
-        >
-          {album.name}
-        </h2>
-        <p class="text-xl mb-2" style="color: var(--text-secondary);">{album.artist}</p>
-        <p class="text-sm" style="color: var(--text-tertiary);">
-          {album.year ? `${album.year} · ` : ''}{tracks.length} songs
-        </p>
+          <ArrowLeft size={16} />
+          Back
+        </a>
 
-        <div class="mt-6 flex items-center gap-3">
-          <button
-            onclick={() => {
-              const first = tracks[0];
-              if (first) player.playTrack(first, tracks);
-            }}
-            class="rounded-full p-4 transition-transform hover:scale-105 shadow-lg flex items-center justify-center"
-            style="background: var(--color-white); color: var(--color-zinc-950); box-shadow: 0 4px 20px rgba(255,255,255,0.1);"
-            aria-label="Play album"
-          >
-            <Play size={24} fill="currentColor" />
-          </button>
-          <button
-            onclick={downloadAlbum}
-            disabled={isDownloading}
-            class="rounded-full p-4 transition-all shadow-lg flex items-center justify-center disabled:opacity-50"
-            style="background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border-strong);"
-            aria-label="Download album"
-          >
-            {#if isDownloading}
-              <Check size={20} style="color: var(--success-light);" />
-            {:else}
-              <CloudDownload size={20} />
-            {/if}
-          </button>
-          {#if album}
-            <StarButton id={album.id} type="album" starred={!!album.starred} />
-          {/if}
+        <!-- Album hero layout -->
+        <div class="flex flex-col md:flex-row items-start gap-8">
+          <!-- Artwork -->
+          <div class="w-52 h-52 md:w-56 md:h-56 shrink-0 animate-scale-in">
+            <Artwork
+              src={coverUrl}
+              alt={album.name}
+              fallbackIcon={Music}
+              className="w-full h-full rounded-xl shadow-2xl"
+            />
+          </div>
+
+          <!-- Info -->
+          <div class="flex flex-col justify-end flex-1 min-w-0 pt-2 animate-fade-in">
+            <p
+              class="text-xs font-semibold uppercase tracking-widest mb-2"
+              style="color: var(--text-tertiary);"
+            >
+              Album
+            </p>
+            <h1
+              class="text-4xl md:text-5xl font-black tracking-tight leading-tight mb-3"
+              style="color: var(--text-primary); font-family: var(--font-heading);"
+            >
+              {album.name}
+            </h1>
+            <p class="text-lg font-medium mb-1" style="color: var(--text-secondary);">
+              {album.artist}
+            </p>
+            <p class="text-sm" style="color: var(--text-tertiary);">
+              {album.year ? `${album.year} · ` : ''}{tracks.length} songs{totalDuration > 0
+                ? ` · ${formatTotalDuration(totalDuration)}`
+                : ''}
+            </p>
+
+            <!-- Action buttons -->
+            <div class="flex items-center gap-3 mt-6">
+              <button
+                onclick={togglePlay}
+                class="flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold transition-all duration-150 hover:scale-[1.02] active:scale-[0.98]"
+                style="background: var(--accent); color: white;"
+                aria-label={isAlbumPlaying && player.isPlaying ? 'Pause album' : 'Play album'}
+              >
+                {#if isAlbumPlaying && player.isPlaying}
+                  <Pause size={16} fill="currentColor" />
+                {:else}
+                  <Play size={16} fill="currentColor" class="ml-0.5" />
+                {/if}
+                Play
+              </button>
+
+              <button
+                onclick={shufflePlay}
+                class="flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold transition-all duration-150 hover:scale-[1.02] active:scale-[0.98]"
+                style="background: rgba(255,255,255,0.08); color: var(--text-primary);"
+                aria-label="Shuffle play album"
+              >
+                <Shuffle size={16} />
+                Shuffle
+              </button>
+
+              <button
+                onclick={downloadAlbum}
+                disabled={isDownloading}
+                class="p-2.5 rounded-full transition-all disabled:opacity-50"
+                style="color: var(--text-secondary);"
+                aria-label="Download album"
+              >
+                {#if isDownloading}
+                  <Check size={18} style="color: var(--success-light);" />
+                {:else}
+                  <CloudDownload size={18} />
+                {/if}
+              </button>
+
+              <StarButton id={album.id} type="album" starred={!!album.starred} />
+            </div>
+          </div>
         </div>
       </div>
     </div>
 
-    <div class="mt-8">
+    <!-- Track List -->
+    <div class="px-8 pb-12">
       <div
-        class="grid grid-cols-[auto_1fr_auto_auto] gap-4 px-4 py-2 text-xs font-medium uppercase tracking-wider"
-        style="border-bottom: 1px solid var(--border); color: var(--text-secondary);"
+        class="rounded-xl overflow-hidden animate-fade-in"
+        style="background: var(--color-surface-2);"
       >
-        <div class="w-8 text-center">#</div>
-        <div>Title</div>
-        <div class="w-16 text-right">Duration</div>
-        <div class="w-8"></div>
-      </div>
+        <!-- Header row -->
+        <div
+          class="grid grid-cols-[2.5rem_1fr_3.5rem_2.5rem] gap-4 px-4 py-2.5 text-xs font-medium uppercase tracking-wider"
+          style="border-bottom: 1px solid var(--border-subtle); color: var(--text-muted);"
+        >
+          <div class="text-center">#</div>
+          <div>Title</div>
+          <div class="text-right">Time</div>
+          <div></div>
+        </div>
 
-      <div class="mt-2 flex flex-col gap-0.5">
+        <!-- Tracks -->
         {#each tracks as track, i (track.id)}
           <TrackRowComponent {track} index={i} queue={tracks} />
         {/each}
       </div>
     </div>
   {:else}
-    <p class="text-center py-24" style="color: var(--text-tertiary);">Album not found</p>
+    <div class="px-8 py-16">
+      <EmptyState
+        icon={Disc3}
+        title="Album not found"
+        description="This album may have been removed."
+      />
+    </div>
   {/if}
 </div>

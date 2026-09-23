@@ -1,6 +1,8 @@
-# Aurora
+# Resonance
 
-A premium Navidrome/Subsonic client for Linux. Built with SvelteKit + Tauri 2 (Rust).
+A premium, private Navidrome/Subsonic client for Linux. Built with SvelteKit + Tauri 2 (Rust).
+
+> **Resonance — a warm, private, Linux-first Navidrome client with offline-first design and no telemetry.**
 
 ## Features
 

@@ -5,7 +5,12 @@
   import { runSync } from '$lib/services/sync';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { formatBytes } from '$lib/utils/format';
-  import { getRestoreQueueOnStartup, setRestoreQueueOnStartup } from '$lib/services/prefs';
+  import {
+    getRestoreQueueOnStartup,
+    setRestoreQueueOnStartup,
+    getScrobbleEnabled,
+    setScrobbleEnabled,
+  } from '$lib/services/prefs';
   import {
     Settings,
     Server,
@@ -21,6 +26,7 @@
   let showClearConfirm = $state(false);
   let showSignOutConfirm = $state(false);
   let restoreQueue = $state(getRestoreQueueOnStartup());
+  let scrobbleEnabled = $state(getScrobbleEnabled());
 
   onMount(() => {
     downloads.refreshStorageUsage();
@@ -177,6 +183,27 @@
           </span>
           <p class="text-xs mt-1" style="color: var(--text-tertiary);">
             When enabled, your last queue is restored when you open the app.
+          </p>
+        </div>
+      </label>
+      <label class="flex items-start gap-3 cursor-pointer mt-4">
+        <input
+          type="checkbox"
+          checked={scrobbleEnabled}
+          onchange={(e) => {
+            const val = (e.target as HTMLInputElement).checked;
+            scrobbleEnabled = val;
+            setScrobbleEnabled(val);
+          }}
+          class="mt-0.5 h-4 w-4 rounded"
+          style="accent-color: var(--accent);"
+        />
+        <div>
+          <span class="text-sm font-medium" style="color: var(--text-primary);">
+            Scrobble plays
+          </span>
+          <p class="text-xs mt-1" style="color: var(--text-tertiary);">
+            Report listens to your server (Last.fm / play counts) after half the track or 4 minutes.
           </p>
         </div>
       </label>
