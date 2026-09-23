@@ -35,7 +35,8 @@ pub(crate) fn map_album(row: &Row) -> rusqlite::Result<AlbumRow> {
     })
 }
 
-const ALBUM_COLS: &str = "id, name, artist, artist_id, song_count, duration, created, cover_art, year, genre, starred";
+const ALBUM_COLS: &str =
+    "id, name, artist, artist_id, song_count, duration, created, cover_art, year, genre, starred";
 
 /// Paginated album list. `limit=None` → no LIMIT (legacy callers).
 #[tauri::command]
@@ -115,7 +116,9 @@ pub fn get_discover_picks(db_state: State<'_, DbState>) -> AppResult<Vec<AlbumRo
     get_discover_picks_inner(&mut conn)
 }
 
-pub(crate) fn get_discover_picks_inner(conn: &mut rusqlite::Connection) -> AppResult<Vec<AlbumRow>> {
+pub(crate) fn get_discover_picks_inner(
+    conn: &mut rusqlite::Connection,
+) -> AppResult<Vec<AlbumRow>> {
     // Read cache
     let cached: Option<String> = conn
         .query_row(
@@ -173,17 +176,15 @@ pub(crate) fn get_discover_picks_inner(conn: &mut rusqlite::Connection) -> AppRe
     load_albums_by_ids(conn, &all_ids)
 }
 
-fn load_albums_by_ids(
-    conn: &rusqlite::Connection,
-    ids: &[String],
-) -> AppResult<Vec<AlbumRow>> {
+fn load_albums_by_ids(conn: &rusqlite::Connection, ids: &[String]) -> AppResult<Vec<AlbumRow>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
     let sql = format!("SELECT {ALBUM_COLS} FROM albums WHERE id IN ({placeholders})");
     let mut stmt = conn.prepare(&sql)?;
-    let params: Vec<&dyn rusqlite::ToSql> = ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+    let params: Vec<&dyn rusqlite::ToSql> =
+        ids.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
     let rows = stmt.query_map(params.as_slice(), map_album)?;
     let mut albums = rows.collect::<Result<Vec<_>, _>>()?;
     // Preserve shuffle order
@@ -430,7 +431,7 @@ mod tests {
         seed(&conn);
         let picks1 = get_discover_picks_inner(&mut conn).unwrap();
         assert_eq!(picks1.len(), 3); // seed has 3 albums
-        // Cached
+                                     // Cached
         let cached: String = conn
             .query_row(
                 "SELECT value FROM sync_state WHERE key = 'discover_picks'",

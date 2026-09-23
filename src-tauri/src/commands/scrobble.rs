@@ -82,10 +82,16 @@ fn apply_result(
     now: i64,
 ) -> AppResult<()> {
     if ok {
-        conn.execute("DELETE FROM scrobble_queue WHERE id = ?1", params![item.row_id])?;
+        conn.execute(
+            "DELETE FROM scrobble_queue WHERE id = ?1",
+            params![item.row_id],
+        )?;
     } else if item.attempts + 1 >= MAX_ATTEMPTS {
         tracing::warn!(target: "scrobble", track_id = %item.track_id, "dropping scrobble after max attempts");
-        conn.execute("DELETE FROM scrobble_queue WHERE id = ?1", params![item.row_id])?;
+        conn.execute(
+            "DELETE FROM scrobble_queue WHERE id = ?1",
+            params![item.row_id],
+        )?;
     } else {
         let delay = RETRY_DELAYS_SEC[item.attempts as usize % RETRY_DELAYS_SEC.len()];
         conn.execute(
@@ -114,7 +120,10 @@ pub async fn flush_scrobbles_inner(
     let mut flushed = 0u32;
     for item in due {
         // Network call with no DB lock held.
-        let ok = client.scrobble(auth, &item.track_id, item.time_ms, true).await.is_ok();
+        let ok = client
+            .scrobble(auth, &item.track_id, item.time_ms, true)
+            .await
+            .is_ok();
         let conn = db
             .lock()
             .map_err(|e| crate::error::AppError::System(e.to_string()))?;
@@ -156,7 +165,7 @@ pub async fn submit_scrobble(
             .map_err(|e| crate::error::AppError::System(e.to_string()))?;
         enqueue_scrobble(&conn, &track_id, time_ms)?;
     }
-    let _ = flush_scrobbles_inner(&db.conn, &*client, &auth).await;
+    let _ = flush_scrobbles_inner(&db.conn, &client, &auth).await;
     Ok(())
 }
 
@@ -168,7 +177,7 @@ pub async fn flush_scrobbles(
     client: State<'_, SubsonicClient>,
 ) -> AppResult<()> {
     let auth = auth_state.get()?;
-    let _ = flush_scrobbles_inner(&db.conn, &*client, &auth).await;
+    let _ = flush_scrobbles_inner(&db.conn, &client, &auth).await;
     Ok(())
 }
 

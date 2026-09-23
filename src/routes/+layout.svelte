@@ -14,7 +14,10 @@
   import ToastContainer from '$lib/components/Common/ToastContainer.svelte';
   import SyncProgressBar from '$lib/components/Common/SyncProgressBar.svelte';
   import { initKeyboardShortcuts } from '$lib/services/keyboardShortcuts';
+  import { migrateLegacyKeys } from '$lib/services/prefs';
   import { listen } from '@tauri-apps/api/event';
+
+  migrateLegacyKeys();
 
   let { children } = $props();
   let audioRef: HTMLAudioElement;

@@ -56,7 +56,14 @@ describe('recent searches', () => {
   });
 
   it('survives corrupt JSON', () => {
-    localStorage.setItem('aurora.recent_searches', '{not json');
+    localStorage.setItem('resonance.recent_searches', '{not json');
     expect(getRecentSearches()).toEqual([]);
+  });
+
+  it('migrates legacy aurora key on read', () => {
+    localStorage.setItem('aurora.recent_searches', JSON.stringify(['old']));
+    expect(getRecentSearches()).toEqual(['old']);
+    expect(localStorage.getItem('resonance.recent_searches')).toBe(JSON.stringify(['old']));
+    expect(localStorage.getItem('aurora.recent_searches')).toBeNull();
   });
 });

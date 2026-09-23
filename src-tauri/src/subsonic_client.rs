@@ -154,8 +154,11 @@ pub struct LyricsData {
 
 #[allow(async_fn_in_trait)]
 pub trait LyricsApiClient: Send + Sync {
-    async fn get_lyrics(&self, auth: &AuthConfig, song_id: &str)
-        -> AppResult<Vec<StructuredLyrics>>;
+    async fn get_lyrics(
+        &self,
+        auth: &AuthConfig,
+        song_id: &str,
+    ) -> AppResult<Vec<StructuredLyrics>>;
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -956,7 +959,10 @@ mod tests {
         match result.unwrap_err() {
             AppError::Network(msg) => {
                 assert_eq!(msg, "getArtists failed: Wrong username or password.");
-                assert!(!msg.contains("Token mismatch"), "must not echo server_msg: {msg}");
+                assert!(
+                    !msg.contains("Token mismatch"),
+                    "must not echo server_msg: {msg}"
+                );
             }
             other => panic!("Expected Network error, got {:?}", other),
         }

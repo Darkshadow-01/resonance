@@ -1,3 +1,4 @@
+pub mod cover;
 pub mod download;
 pub mod lyrics;
 pub mod queue;

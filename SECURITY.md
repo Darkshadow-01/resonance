@@ -20,7 +20,7 @@ The raw password is **never** stored. Only the MD5 token, salt, username, and se
 - HTTP (cleartext) login is allowed only after explicit user confirmation: a single confirm for private/local hosts (RFC1918, localhost, `.local`), and a **typed hostname confirmation** for public hosts. The choice is persisted as `allowInsecure` in secure storage.
 - Auth-related server probing (`pingServer`) goes through Rust IPC — the webview never constructs or handles auth-bearing URLs for server connectivity checks. Subsonic server error messages are mapped to fixed client-side strings by error code; the frontend never receives raw `server_msg` from the server.
 - Persisted queue state (`QueuedTrackDto`) is **credential-free** — stream URLs with `u`/`t`/`s` query params are minted at play time and never written to disk. A one-shot migration strips legacy URLs on open.
-- Media streams and cover art are loaded directly by the webview via `<audio>` and `<img>` elements — these do not go through Rust IPC, as they require no credential handling beyond the Subsonic query params.
+- Media streams are loaded directly by the webview via `<audio>` elements. Cover art is loaded via the local `cover://` custom protocol: the webview never holds Subsonic credentials for images; Rust mints the signed `getCoverArt` URL from `AuthState` and serves from an LRU disk cache (`app_cache_dir/covers/`, 100 MB cap).
 
 ## Content Security Policy
 
@@ -30,7 +30,7 @@ Source of truth: `src-tauri/tauri.conf.json` (`app.security.csp`):
 default-src 'self';
 connect-src 'self' http: https:;
 media-src http: https: blob:;
-img-src 'self' http: https: data:;
+img-src 'self' http: https: data: cover:;
 style-src 'self' 'unsafe-inline';
 script-src 'self';
 frame-ancestors 'none';

@@ -11,6 +11,10 @@ vi.mock('$lib/stores/auth.svelte', () => ({
     serverUrl: 'https://navidrome.example.com',
     username: 'testuser',
     logout: vi.fn(),
+    servers: [],
+    refreshServers: vi.fn().mockResolvedValue(undefined),
+    switchTo: vi.fn().mockResolvedValue(true),
+    removeServer: vi.fn().mockResolvedValue(undefined),
   },
 }));
 
@@ -38,6 +42,8 @@ const mockGet = vi.fn();
 const mockSet = vi.fn();
 const mockGetScrobble = vi.fn();
 const mockSetScrobble = vi.fn();
+const mockGetMaxBitRate = vi.fn(() => 0);
+const mockSetMaxBitRate = vi.fn();
 
 vi.mock('$lib/services/prefs', () => ({
   get getRestoreQueueOnStartup() {
@@ -52,6 +58,14 @@ vi.mock('$lib/services/prefs', () => ({
   get setScrobbleEnabled() {
     return mockSetScrobble;
   },
+  get getMaxBitRate() {
+    return mockGetMaxBitRate;
+  },
+  get setMaxBitRate() {
+    return mockSetMaxBitRate;
+  },
+  VALID_BITRATES: [0, 128, 192, 256, 320],
+  migrateLegacyKeys: vi.fn(),
 }));
 
 import SettingsPage from '../+page.svelte';

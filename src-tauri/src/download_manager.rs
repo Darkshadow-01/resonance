@@ -3,7 +3,7 @@ use crate::subsonic_client::{build_url, AuthConfig};
 use futures_util::StreamExt;
 use rusqlite::Connection;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::Emitter;
@@ -42,7 +42,7 @@ pub struct StorageUsage {
 }
 
 /// Builds a download path, rejecting track ids that could escape downloads_dir (CWE-22).
-fn safe_download_path(downloads_dir: &PathBuf, track_id: &str) -> AppResult<PathBuf> {
+fn safe_download_path(downloads_dir: &Path, track_id: &str) -> AppResult<PathBuf> {
     if track_id.is_empty()
         || track_id.contains('/')
         || track_id.contains('\\')
@@ -470,10 +470,7 @@ mod tests {
         assert!(safe_download_path(&dir, "a\\b").is_err());
         assert!(safe_download_path(&dir, "..").is_err());
         assert!(safe_download_path(&dir, "").is_err());
-        assert_eq!(
-            safe_download_path(&dir, "t1").unwrap(),
-            dir.join("t1.mp3")
-        );
+        assert_eq!(safe_download_path(&dir, "t1").unwrap(), dir.join("t1.mp3"));
         assert_eq!(
             safe_download_path(&dir, "123-abc_DEF").unwrap(),
             dir.join("123-abc_DEF.mp3")

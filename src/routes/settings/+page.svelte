@@ -10,6 +10,10 @@
     setRestoreQueueOnStartup,
     getScrobbleEnabled,
     setScrobbleEnabled,
+    getMaxBitRate,
+    setMaxBitRate,
+    VALID_BITRATES,
+    type MaxBitRate,
   } from '$lib/services/prefs';
   import {
     Settings,
@@ -19,6 +23,8 @@
     HardDrive,
     Trash2,
     ListMusic,
+    Check,
+    X,
   } from '@lucide/svelte';
 
   let isSyncing = $state(false);
@@ -27,10 +33,38 @@
   let showSignOutConfirm = $state(false);
   let restoreQueue = $state(getRestoreQueueOnStartup());
   let scrobbleEnabled = $state(getScrobbleEnabled());
+  let maxBitRate = $state<MaxBitRate>(getMaxBitRate());
+  let switchError = $state('');
 
   onMount(() => {
     downloads.refreshStorageUsage();
+    void auth.refreshServers();
   });
+
+  function isActiveServer(id: string): boolean {
+    const s = auth.servers.find((x) => x.id === id);
+    if (!s || !auth.serverUrl || !auth.username) return false;
+    return s.serverUrl === auth.serverUrl && s.username === auth.username;
+  }
+
+  async function switchToServer(id: string) {
+    switchError = '';
+    try {
+      const ok = await auth.switchTo(id);
+      if (!ok) switchError = 'Could not switch server.';
+    } catch (e) {
+      switchError = e instanceof Error ? e.message : 'Could not switch server.';
+    }
+  }
+
+  async function removeServer(id: string) {
+    switchError = '';
+    try {
+      await auth.removeServer(id);
+    } catch (e) {
+      switchError = e instanceof Error ? e.message : 'Could not remove server.';
+    }
+  }
 
   async function sync() {
     isSyncing = true;
@@ -81,6 +115,58 @@
           <span class="text-sm" style="color: var(--text-primary);">{auth.username}</span>
         </div>
       </div>
+      {#if auth.servers.length > 1}
+        <div class="mt-4 space-y-2">
+          <p class="text-xs font-semibold uppercase tracking-widest mb-2" style="color: var(--text-tertiary);">
+            Saved servers
+          </p>
+          {#each auth.servers as server (server.id)}
+            <div
+              class="flex items-center justify-between gap-3 rounded-xl px-4 py-3"
+              style="background: var(--color-surface-2);"
+            >
+              <div class="min-w-0">
+                <p class="text-sm truncate" style="color: var(--text-primary);">
+                  {server.serverUrl}
+                </p>
+                <p class="text-xs truncate" style="color: var(--text-tertiary);">
+                  {server.username}
+                </p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                {#if isActiveServer(server.id)}
+                  <span class="inline-flex items-center gap-1 text-xs" style="color: var(--success-light);">
+                    <Check size={12} aria-hidden="true" />
+                    Active
+                  </span>
+                {:else}
+                  <button
+                    type="button"
+                    onclick={() => switchToServer(server.id)}
+                    class="px-3 py-1.5 text-xs font-medium rounded-full transition-all hover:scale-[1.02]"
+                    style="background: var(--accent); color: var(--color-white);"
+                    aria-label={`Switch to ${server.serverUrl}`}
+                  >
+                    Switch
+                  </button>
+                {/if}
+                <button
+                  type="button"
+                  onclick={() => removeServer(server.id)}
+                  class="p-1.5 rounded-full transition-colors hover:bg-white/[0.06]"
+                  style="color: var(--text-tertiary);"
+                  aria-label={`Remove ${server.serverUrl}`}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          {/each}
+          {#if switchError}
+            <p class="text-xs" style="color: var(--error-light);" role="alert">{switchError}</p>
+          {/if}
+        </div>
+      {/if}
     </section>
 
     <!-- Actions -->
@@ -205,6 +291,27 @@
           <p class="text-xs mt-1" style="color: var(--text-tertiary);">
             Report listens to your server (Last.fm / play counts) after half the track or 4 minutes.
           </p>
+        </div>
+      </label>
+      <label class="flex items-start gap-3 cursor-pointer mt-4">
+        <div class="w-full">
+          <span class="text-sm font-medium" style="color: var(--text-primary);">
+            Max bitrate
+          </span>
+          <p class="text-xs mt-1 mb-2" style="color: var(--text-tertiary);">
+            Transcode streams above this rate. Original keeps full quality.
+          </p>
+          <select
+            bind:value={maxBitRate}
+            onchange={() => setMaxBitRate(maxBitRate)}
+            class="w-full rounded-lg px-3 py-2 text-sm"
+            style="background: var(--color-surface-3); color: var(--text-primary); border: 1px solid var(--border);"
+            aria-label="Max bitrate"
+          >
+            {#each VALID_BITRATES as rate (rate)}
+              <option value={rate}>{rate === 0 ? 'Original' : `${rate} kbps`}</option>
+            {/each}
+          </select>
         </div>
       </label>
     </div>

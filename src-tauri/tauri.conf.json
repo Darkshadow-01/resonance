@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' http: https:; media-src http: https: blob:; img-src 'self' http: https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; object-src 'none'"
+      "csp": "default-src 'self'; connect-src 'self' http: https:; media-src http: https: blob:; img-src 'self' http: https: data: cover:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; object-src 'none'"
     }
   },
   "bundle": {

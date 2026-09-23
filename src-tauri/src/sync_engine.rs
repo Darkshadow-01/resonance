@@ -89,7 +89,9 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                         }
 
                         artist_stmt.execute(rusqlite::params![
-                            artist.id, artist.name, artist.albumCount
+                            artist.id,
+                            artist.name,
+                            artist.albumCount
                         ])?;
 
                         for album in &artist.album {
@@ -108,9 +110,14 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                             }
 
                             album_stmt.execute(rusqlite::params![
-                                album.id, album.title, album.artist.as_deref().unwrap_or(""),
-                                artist.id, album.duration, album.created_at,
-                                album.cover_art, album.starred
+                                album.id,
+                                album.title,
+                                album.artist.as_deref().unwrap_or(""),
+                                artist.id,
+                                album.duration,
+                                album.created_at,
+                                album.cover_art,
+                                album.starred
                             ])?;
                         }
                     }
@@ -181,7 +188,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             let count = albums.len();
 
             {
-            let mut conn = lock_conn(conn)?;
+                let mut conn = lock_conn(conn)?;
                 let tx = conn.transaction()?;
                 for a in &albums {
                     tx.execute(
@@ -246,9 +253,21 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             for songs in &all_songs {
                 for song in songs {
                     stmt.execute(rusqlite::params![
-                        song.id, song.title, song.album, song.artist, song.track, song.year,
-                        song.genre, song.cover_art, song.size, song.duration, song.bit_rate,
-                        song.path, song.album_id, song.artist_id, song.starred
+                        song.id,
+                        song.title,
+                        song.album,
+                        song.artist,
+                        song.track,
+                        song.year,
+                        song.genre,
+                        song.cover_art,
+                        song.size,
+                        song.duration,
+                        song.bit_rate,
+                        song.path,
+                        song.album_id,
+                        song.artist_id,
+                        song.starred
                     ])?;
                 }
             }
@@ -267,7 +286,11 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
         let playlists = self.client.get_playlists(self.auth).await?;
 
         // Fetch all playlist entries first (HTTP, no lock held)
-        let mut playlist_data: Vec<(usize, &crate::subsonic_client::Playlist, Vec<crate::subsonic_client::AlbumSong>)> = Vec::new();
+        let mut playlist_data: Vec<(
+            usize,
+            &crate::subsonic_client::Playlist,
+            Vec<crate::subsonic_client::AlbumSong>,
+        )> = Vec::new();
         for (i, pl) in playlists.iter().enumerate() {
             if pl.id.is_empty() {
                 continue;
@@ -290,9 +313,8 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                 "INSERT OR REPLACE INTO playlists (id, name, comment, owner, song_count, duration, created, cover_art)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )?;
-            let mut delete_tracks_stmt = tx.prepare(
-                "DELETE FROM playlist_tracks WHERE playlist_id = ?1",
-            )?;
+            let mut delete_tracks_stmt =
+                tx.prepare("DELETE FROM playlist_tracks WHERE playlist_id = ?1")?;
             let mut insert_track_stmt = tx.prepare(
                 "INSERT OR IGNORE INTO tracks (id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
@@ -303,7 +325,14 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
 
             for (_i, pl, entries) in &playlist_data {
                 playlist_stmt.execute(rusqlite::params![
-                    pl.id, pl.name, pl.comment, pl.owner, pl.song_count, pl.duration, pl.created, pl.cover_art
+                    pl.id,
+                    pl.name,
+                    pl.comment,
+                    pl.owner,
+                    pl.song_count,
+                    pl.duration,
+                    pl.created,
+                    pl.cover_art
                 ])?;
 
                 delete_tracks_stmt.execute(rusqlite::params![pl.id])?;
@@ -313,9 +342,21 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                         continue;
                     }
                     insert_track_stmt.execute(rusqlite::params![
-                        entry.id, entry.title, entry.album, entry.artist, entry.track, entry.year,
-                        entry.genre, entry.cover_art, entry.size, entry.duration, entry.bit_rate,
-                        entry.path, entry.album_id, entry.artist_id, entry.starred
+                        entry.id,
+                        entry.title,
+                        entry.album,
+                        entry.artist,
+                        entry.track,
+                        entry.year,
+                        entry.genre,
+                        entry.cover_art,
+                        entry.size,
+                        entry.duration,
+                        entry.bit_rate,
+                        entry.path,
+                        entry.album_id,
+                        entry.artist_id,
+                        entry.starred
                     ])?;
                     insert_pl_track_stmt.execute(rusqlite::params![pl.id, entry.id, pos as i32])?;
                 }

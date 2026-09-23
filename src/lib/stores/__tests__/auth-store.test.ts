@@ -6,6 +6,9 @@ function fakeDeps(overrides: Partial<AuthDependencies> = {}): AuthDependencies {
     loadCredentials: vi.fn().mockResolvedValue(null),
     clearCredentials: vi.fn().mockResolvedValue(undefined),
     updateAuth: vi.fn().mockResolvedValue(undefined),
+    listServers: vi.fn().mockResolvedValue([]),
+    switchServer: vi.fn().mockResolvedValue(null),
+    removeServer: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 }
@@ -175,6 +178,75 @@ describe('AuthStore', () => {
       expect(store.token).toBeNull();
       expect(store.salt).toBeNull();
       expect(store.isAuthenticated).toBe(false);
+    });
+  });
+
+  describe('multi-server', () => {
+    it('refreshServers loads server list on init', async () => {
+      deps.listServers = vi.fn().mockResolvedValue([
+        { id: 'a', serverUrl: 'https://a.com', username: 'alice' },
+        { id: 'b', serverUrl: 'https://b.com', username: 'bob' },
+      ]);
+      const store = new AuthStore(deps);
+      await store.init();
+      expect(store.servers).toHaveLength(2);
+    });
+
+    it('switchTo updates credentials and calls updateAuth', async () => {
+      deps.switchServer = vi.fn().mockResolvedValue({
+        serverUrl: 'https://b.com',
+        username: 'bob',
+        token: 't2',
+        salt: 's2',
+      });
+      deps.listServers = vi.fn().mockResolvedValue([]);
+      const store = new AuthStore(deps);
+      const ok = await store.switchTo('b');
+      expect(ok).toBe(true);
+      expect(store.isAuthenticated).toBe(true);
+      expect(store.serverUrl).toBe('https://b.com');
+      expect(deps.updateAuth).toHaveBeenCalledWith('https://b.com', 'bob', 't2', 's2');
+    });
+
+    it('switchTo returns false when switchServer returns null', async () => {
+      deps.switchServer = vi.fn().mockResolvedValue(null);
+      const store = new AuthStore(deps);
+      expect(await store.switchTo('missing')).toBe(false);
+      expect(store.isAuthenticated).toBe(false);
+    });
+
+    it('removeServer drops inactive entry without clearing session', async () => {
+      deps.loadCredentials = vi.fn().mockResolvedValue({
+        serverUrl: 'https://a.com',
+        username: 'alice',
+        token: 't1',
+        salt: 's1',
+      });
+      deps.listServers = vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 'a', serverUrl: 'https://a.com', username: 'alice' }])
+        .mockResolvedValueOnce([{ id: 'a', serverUrl: 'https://a.com', username: 'alice' }]);
+      const store = new AuthStore(deps);
+      await store.init();
+      await store.removeServer('b');
+      expect(store.isAuthenticated).toBe(true);
+      expect(deps.removeServer).toHaveBeenCalledWith('b');
+    });
+
+    it('removeServer of active entry clears session', async () => {
+      deps.loadCredentials = vi.fn().mockResolvedValue({
+        serverUrl: 'https://a.com',
+        username: 'alice',
+        token: 't1',
+        salt: 's1',
+      });
+      deps.listServers = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([]);
+      const store = new AuthStore(deps);
+      await store.init();
+      await store.removeServer('a');
+      expect(store.isAuthenticated).toBe(false);
+      expect(deps.updateAuth).toHaveBeenLastCalledWith('', '', '', '');
     });
   });
 });

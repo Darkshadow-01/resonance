@@ -55,7 +55,7 @@ describe('scrobble service', () => {
   });
 
   it('notifyNowPlaying skips when disabled', async () => {
-    localStorage.setItem('aurora.scrobble_enabled', 'false');
+    localStorage.setItem('resonance.scrobble_enabled', 'false');
     await notifyNowPlaying('t1');
     expect(invoke).not.toHaveBeenCalled();
   });
@@ -69,7 +69,7 @@ describe('scrobble service', () => {
   });
 
   it('submitScrobble skips when disabled', async () => {
-    localStorage.setItem('aurora.scrobble_enabled', 'false');
+    localStorage.setItem('resonance.scrobble_enabled', 'false');
     await submitScrobble('t1', 1);
     expect(invoke).not.toHaveBeenCalled();
   });

@@ -238,10 +238,18 @@ mod tests {
         assert_eq!(loaded.tracks[1].id, "t2");
         // P0: persisted JSON must never contain stream URLs / tokens
         let raw: String = conn
-            .query_row("SELECT track_json FROM queue_state WHERE id = 1", [], |r| r.get(0))
+            .query_row("SELECT track_json FROM queue_state WHERE id = 1", [], |r| {
+                r.get(0)
+            })
             .unwrap();
-        assert!(!raw.contains("http"), "queue_state must not store URLs: {raw}");
-        assert!(!raw.contains("\"url\""), "queue_state must not store url field: {raw}");
+        assert!(
+            !raw.contains("http"),
+            "queue_state must not store URLs: {raw}"
+        );
+        assert!(
+            !raw.contains("\"url\""),
+            "queue_state must not store url field: {raw}"
+        );
     }
 
     #[test]
@@ -417,12 +425,17 @@ mod tests {
         migrate_strip_queue_urls(&conn).unwrap();
 
         let raw: String = conn
-            .query_row("SELECT track_json FROM queue_state WHERE id = 1", [], |r| r.get(0))
+            .query_row("SELECT track_json FROM queue_state WHERE id = 1", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert!(!raw.contains("deadbeef"), "token must be gone: {raw}");
         assert!(!raw.contains("\"url\""), "url field must be gone: {raw}");
         assert!(!raw.contains("http"), "URL must be gone: {raw}");
-        assert!(raw.contains("Paranoid Android"), "metadata must remain: {raw}");
+        assert!(
+            raw.contains("Paranoid Android"),
+            "metadata must remain: {raw}"
+        );
 
         let loaded = load_queue_state_inner(&conn).unwrap().unwrap();
         assert_eq!(loaded.tracks[0].id, "t1");

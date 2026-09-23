@@ -13,6 +13,10 @@ vi.stubGlobal('localStorage', {
   clear: () => {
     for (const k of Object.keys(store)) delete store[k];
   },
+  key: (i: number) => Object.keys(store)[i] ?? null,
+  get length() {
+    return Object.keys(store).length;
+  },
 });
 
 import {
@@ -24,6 +28,9 @@ import {
   setPlaybackSpeedPreference,
   getScrobbleEnabled,
   setScrobbleEnabled,
+  getMaxBitRate,
+  setMaxBitRate,
+  migrateLegacyKeys,
 } from '../prefs';
 
 describe('prefs', () => {
@@ -47,10 +54,10 @@ describe('prefs', () => {
   });
 
   it('treats any non-"false" value as true', () => {
-    localStorage.setItem('aurora.restore_queue_on_startup', 'true');
+    localStorage.setItem('resonance.restore_queue_on_startup', 'true');
     expect(getRestoreQueueOnStartup()).toBe(true);
 
-    localStorage.setItem('aurora.restore_queue_on_startup', 'banana');
+    localStorage.setItem('resonance.restore_queue_on_startup', 'banana');
     expect(getRestoreQueueOnStartup()).toBe(true);
   });
 });
@@ -70,17 +77,17 @@ describe('volume prefs', () => {
   });
 
   it('defaults to 1.0 for NaN', () => {
-    localStorage.setItem('aurora.volume', 'banana');
+    localStorage.setItem('resonance.volume', 'banana');
     expect(getVolume()).toBe(1);
   });
 
   it('clamps negative to 0', () => {
-    localStorage.setItem('aurora.volume', '-0.5');
+    localStorage.setItem('resonance.volume', '-0.5');
     expect(getVolume()).toBe(0);
   });
 
   it('clamps > 1 to 1', () => {
-    localStorage.setItem('aurora.volume', '1.5');
+    localStorage.setItem('resonance.volume', '1.5');
     expect(getVolume()).toBe(1);
   });
 });
@@ -115,12 +122,12 @@ describe('playback speed prefs', () => {
   });
 
   it('defaults to 1 for NaN', () => {
-    localStorage.setItem('aurora.playback_speed', 'banana');
+    localStorage.setItem('resonance.playback_speed', 'banana');
     expect(getPlaybackSpeed()).toBe(1);
   });
 
   it('defaults to 1 for out-of-range speed', () => {
-    localStorage.setItem('aurora.playback_speed', '3');
+    localStorage.setItem('resonance.playback_speed', '3');
     expect(getPlaybackSpeed()).toBe(1);
   });
 });
@@ -143,5 +150,57 @@ describe('scrobble prefs', () => {
     setScrobbleEnabled(false);
     setScrobbleEnabled(true);
     expect(getScrobbleEnabled()).toBe(true);
+  });
+});
+
+describe('max bitrate prefs', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('defaults to 0 (original) when key is absent', () => {
+    expect(getMaxBitRate()).toBe(0);
+  });
+
+  it('saves and restores bitrate', () => {
+    setMaxBitRate(320);
+    expect(getMaxBitRate()).toBe(320);
+  });
+
+  it('falls back to 0 for invalid value', () => {
+    localStorage.setItem('resonance.max_bitrate', '999');
+    expect(getMaxBitRate()).toBe(0);
+    localStorage.setItem('resonance.max_bitrate', 'banana');
+    expect(getMaxBitRate()).toBe(0);
+  });
+});
+
+describe('migrateLegacyKeys', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('moves aurora.* keys to resonance.* and removes legacy', () => {
+    localStorage.setItem('aurora.volume', '0.4');
+    localStorage.setItem('aurora.scrobble_enabled', 'false');
+    migrateLegacyKeys();
+    expect(localStorage.getItem('resonance.volume')).toBe('0.4');
+    expect(localStorage.getItem('resonance.scrobble_enabled')).toBe('false');
+    expect(localStorage.getItem('aurora.volume')).toBeNull();
+    expect(localStorage.getItem('aurora.scrobble_enabled')).toBeNull();
+  });
+
+  it('does not overwrite existing resonance.* value', () => {
+    localStorage.setItem('aurora.volume', '0.9');
+    localStorage.setItem('resonance.volume', '0.2');
+    migrateLegacyKeys();
+    expect(localStorage.getItem('resonance.volume')).toBe('0.2');
+    expect(localStorage.getItem('aurora.volume')).toBeNull();
+  });
+
+  it('is a no-op when no legacy keys', () => {
+    localStorage.setItem('resonance.volume', '1');
+    migrateLegacyKeys();
+    expect(localStorage.getItem('resonance.volume')).toBe('1');
   });
 });

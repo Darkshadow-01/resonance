@@ -490,7 +490,7 @@ describe('PlayerStore', () => {
     });
 
     it('restores saved volume on init', () => {
-      localStorage.setItem('aurora.volume', '0.5');
+      localStorage.setItem('resonance.volume', '0.5');
       const s = new PlayerStore();
       const a = new MockAudioController();
       s.init(a);
@@ -500,7 +500,7 @@ describe('PlayerStore', () => {
     });
 
     it('clamps saved volume > 1 to 1', () => {
-      localStorage.setItem('aurora.volume', '1.5');
+      localStorage.setItem('resonance.volume', '1.5');
       const s = new PlayerStore();
       const a = new MockAudioController();
       s.init(a);
@@ -510,7 +510,7 @@ describe('PlayerStore', () => {
     });
 
     it('clamps saved volume < 0 to 0', () => {
-      localStorage.setItem('aurora.volume', '-0.3');
+      localStorage.setItem('resonance.volume', '-0.3');
       const s = new PlayerStore();
       const a = new MockAudioController();
       s.init(a);
@@ -520,7 +520,7 @@ describe('PlayerStore', () => {
     });
 
     it('defaults to 1.0 for NaN saved volume', () => {
-      localStorage.setItem('aurora.volume', 'banana');
+      localStorage.setItem('resonance.volume', 'banana');
       const s = new PlayerStore();
       const a = new MockAudioController();
       s.init(a);
@@ -533,17 +533,17 @@ describe('PlayerStore', () => {
       store.setVolume(0.3);
       expect(store.volume).toBe(0.3);
       expect(audio.lastVolume).toBe(0.3);
-      expect(localStorage.getItem('aurora.volume')).toBe('0.3');
+      expect(localStorage.getItem('resonance.volume')).toBe('0.3');
     });
 
     it('clamps volume on setVolume', () => {
       store.setVolume(1.5);
       expect(store.volume).toBe(1);
-      expect(localStorage.getItem('aurora.volume')).toBe('1');
+      expect(localStorage.getItem('resonance.volume')).toBe('1');
 
       store.setVolume(-0.5);
       expect(store.volume).toBe(0);
-      expect(localStorage.getItem('aurora.volume')).toBe('0');
+      expect(localStorage.getItem('resonance.volume')).toBe('0');
     });
   });
 
@@ -582,7 +582,7 @@ describe('PlayerStore', () => {
     });
 
     it('restores saved speed on init', () => {
-      localStorage.setItem('aurora.playback_speed', '1.5');
+      localStorage.setItem('resonance.playback_speed', '1.5');
       const s = new PlayerStore();
       const a = new MockAudioController();
       s.init(a);
@@ -595,7 +595,7 @@ describe('PlayerStore', () => {
       store.setPlaybackRate(2);
       expect(store.playbackRate).toBe(2);
       expect(audio.lastPlaybackRate).toBe(2);
-      expect(localStorage.getItem('aurora.playback_speed')).toBe('2');
+      expect(localStorage.getItem('resonance.playback_speed')).toBe('2');
     });
 
     it('clamps invalid speed to 1', () => {

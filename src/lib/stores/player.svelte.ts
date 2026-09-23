@@ -15,12 +15,19 @@ import {
   getPlaybackSpeed,
   setPlaybackSpeedPreference,
   VALID_SPEEDS,
+  getMaxBitRate,
 } from '../services/prefs';
 import { isScrobbleEligible, notifyNowPlaying, submitScrobble } from '../services/scrobble';
 import type { QueuedTrackDto } from '../services/types';
 import { auth } from './auth.svelte';
 import { downloads } from './downloads.svelte';
 import { toast } from './toast.svelte';
+import { getCoverArtUrl } from '../services/coverart';
+import {
+  installMediaSession,
+  setMediaSessionMetadata,
+  setMediaSessionPlaybackState,
+} from '../services/media_session';
 
 export type { RepeatMode, QueuedTrack } from './queue_manager';
 
@@ -49,18 +56,26 @@ export function createDefaultRouter(
   authStore: { serverUrl: string | null; username: string | null; token: string | null; salt: string | null },
   downloadStore: { getFilePath(id: string): string | null },
 ): PlaybackRouter {
+  const applyBitrate = (url: URL) => {
+    const max = getMaxBitRate();
+    if (max > 0) url.searchParams.set('maxBitRate', String(max));
+    url.searchParams.set('format', 'raw');
+    return url;
+  };
   return {
     resolveSource: async (track: TrackRow) => {
       const localPath = downloadStore.getFilePath(track.id);
       if (localPath) return { url: `file://${localPath}`, isLocal: true };
       if (!authStore.serverUrl || !authStore.username || !authStore.token || !authStore.salt)
         return { url: '', isLocal: false };
-      const url = buildSubsonicUrl(
-        authStore.serverUrl,
-        'stream',
-        authStore.username,
-        authStore.token,
-        authStore.salt,
+      const url = applyBitrate(
+        buildSubsonicUrl(
+          authStore.serverUrl,
+          'stream',
+          authStore.username,
+          authStore.token,
+          authStore.salt,
+        ),
       );
       url.searchParams.set('id', track.id);
       return { url: url.toString(), isLocal: false };
@@ -68,12 +83,14 @@ export function createDefaultRouter(
     toQueuedTrack: (track: TrackRow): QueuedTrack => {
       let url = '';
       if (authStore.serverUrl && authStore.username && authStore.token && authStore.salt) {
-        const u = buildSubsonicUrl(
-          authStore.serverUrl,
-          'stream',
-          authStore.username,
-          authStore.token,
-          authStore.salt,
+        const u = applyBitrate(
+          buildSubsonicUrl(
+            authStore.serverUrl,
+            'stream',
+            authStore.username,
+            authStore.token,
+            authStore.salt,
+          ),
         );
         u.searchParams.set('id', track.id);
         url = u.toString();
@@ -115,6 +132,7 @@ export class PlayerStore {
   private _scrobbleDone = false;
   private _errorRetried = false;
   private _stalledToastShown = false;
+  private _mediaSessionCleanup: (() => void) | null = null;
 
   constructor(deps: PlayerDependencies = {}) {
     this.qm = deps.queueManager ?? new QueueManager();
@@ -139,9 +157,11 @@ export class PlayerStore {
     });
     controller.onPlay(() => {
       this.isPlaying = true;
+      setMediaSessionPlaybackState('playing');
     });
     controller.onPause(() => {
       this.isPlaying = false;
+      setMediaSessionPlaybackState('paused');
     });
     controller.onEnded(() => {
       this.playNext();
@@ -195,6 +215,31 @@ export class PlayerStore {
     if (getRestoreQueueOnStartup()) {
       this.restoreQueue();
     }
+
+    this._mediaSessionCleanup = installMediaSession({
+      play: () => this.audio?.play().catch(() => {}),
+      pause: () => this.audio?.pause(),
+      nextTrack: () => this.playNext(),
+      previousTrack: () => this.playPrevious(),
+      seekTo: (seconds: number) => this.seek(seconds),
+    });
+    this.updateMediaSession();
+  }
+
+  private updateMediaSession() {
+    const t = this.currentTrack;
+    if (!t) {
+      setMediaSessionMetadata(null);
+      setMediaSessionPlaybackState('none');
+      return;
+    }
+    const artworkUrl = getCoverArtUrl(auth, t.cover_art, '300');
+    setMediaSessionMetadata({
+      title: t.title,
+      artist: t.artist,
+      artworkUrl,
+    });
+    setMediaSessionPlaybackState(this.isPlaying ? 'playing' : 'paused');
   }
 
   async playTrack(track: TrackRow, queue: TrackRow[] = []) {
@@ -211,6 +256,7 @@ export class PlayerStore {
     this.beginScrobbleSession(track.id);
 
     this.audio.setSrc(url);
+    this.updateMediaSession();
     this.audio.play().catch(console.error);
   }
 
@@ -219,6 +265,7 @@ export class PlayerStore {
     this.qm.playTrack(track, queue.length > 0 ? queue : [track]);
     this.syncState();
     this.beginScrobbleSession(track.id);
+    this.updateMediaSession();
     this.audio.setSrc(track.url);
     this.audio.play().catch(console.error);
   }
@@ -238,6 +285,7 @@ export class PlayerStore {
 
     this.qm.playTrack(queuedTrack, [queuedTrack]);
     this.syncState();
+    this.updateMediaSession();
 
     this.audio.setSrc(`file://${filePath}`);
     this.audio.play().catch(console.error);
@@ -336,6 +384,7 @@ export class PlayerStore {
     this.syncState();
     this.currentTrack = null;
     this.isPlaying = false;
+    this.updateMediaSession();
   }
 
   playTrackInQueue(index: number) {
@@ -343,6 +392,7 @@ export class PlayerStore {
     if (track) {
       this.syncState();
       this.beginScrobbleSession(track.id);
+      this.updateMediaSession();
       this.audio?.setSrc(track.url);
       this.audio?.play().catch(console.error);
     }
@@ -444,12 +494,15 @@ export class PlayerStore {
       this.shuffle = this.qm.shuffle;
       this.repeat = this.qm.repeat;
       this.syncState();
+      this.updateMediaSession();
     } catch (e) {
       console.error('Failed to restore queue:', e);
     }
   }
 
   destroy() {
+    this._mediaSessionCleanup?.();
+    this._mediaSessionCleanup = null;
     if (this._onVisibilityChange && typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this._onVisibilityChange);
       this._onVisibilityChange = null;

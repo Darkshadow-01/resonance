@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('$lib/services/subsonic', () => ({
@@ -52,9 +53,21 @@ describe('getCoverArtUrl', () => {
     expect(url).toContain('s=xyz789');
   });
 
-  it('returns null when auth fields are missing', () => {
+  it('returns null when auth fields are missing (non-Tauri fallback)', () => {
     expect(
       getCoverArtUrl({ serverUrl: null, username: null, token: null, salt: null }, 'al-1'),
     ).toBeNull();
+  });
+
+  it('uses credential-free cover:// protocol inside Tauri', () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    try {
+      const url = getCoverArtUrl(testAuth, 'al-123abc', '600');
+      expect(url).toBe('cover://localhost/al-123abc?size=600');
+      expect(url).not.toContain('token');
+      expect(url).not.toContain('abc123');
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    }
   });
 });

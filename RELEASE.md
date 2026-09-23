@@ -59,11 +59,52 @@ Then on GitHub:
 4. Attach verified build artifacts if the release workflow produces them.
 5. Never attach artifacts containing credentials, development databases, or local configuration.
 
-## Post-release
+## Code signing (env-based, no secrets in repo)
 
-- Verify published artifact checksums or signatures if available.
-- Perform a clean-install smoke test.
-- Monitor issue reports and security reports.
-- Announce known limitations.
-- Record any hotfixes under `[Unreleased]` in `CHANGELOG.md`.
-- Prioritize Tauri E2E CI and release signing after beta feedback.
+Signing is configured entirely through environment variables. Never commit certificates, keystores, or passwords.
+
+### Linux (deb / AppImage)
+
+```bash
+export LINUX_SIGNING_KEY_ID="..."        # GPG key id (optional; deb)
+export LINUX_SIGNING_KEY_PASSPHRASE="..." # if key requires passphrase
+```
+
+Deb packages are signed with `dpkg-sig` or the Tauri updater signing key when publishing AppImage updates.
+
+### macOS (app / dmg)
+
+```bash
+export APPLE_SIGNING_IDENTITY="Developer ID Application: ..."  # codesign identity
+export APPLE_ID="..."                                          # for notarization (optional)
+export APPLE_PASSWORD="..."                                    # app-specific password or team token
+export APPLE_TEAM_ID="..."
+export APPLE_API_ISSUER="..."
+export APPLE_API_KEY_PATH="/path/to/AuthKey.p8"
+```
+
+If `APPLE_SIGNING_IDENTITY` is unset, Tauri builds ad-hoc (unsigned) — fine for local testing, not for public distribution.
+
+### Windows (nsis)
+
+```bash
+export WINDOWS_SIGNING_CERTIFICATE="..." # path to .pfx or base64 cert
+export WINDOWS_SIGNING_PASSWORD="..."    # cert password
+```
+
+Or use `signtool` manually after `tauri build`.
+
+### Updater (optional)
+
+```bash
+export TAURI_SIGNING_PRIVATE_KEY="..."        # ed25519 private key (base64 or file path)
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="..."
+```
+
+Generate with `pnpm tauri signer generate -w ~/.tauri/resonance.key`. Public key goes into `tauri.conf.json` → `plugins.updater.pubkey`. Do not commit the private key.
+
+### CI notes
+
+- No GitHub Actions workflow exists yet; when added, inject the above via repository secrets.
+- Verify unsigned builds locally before wiring CI: `npm run tauri build` with no signing env should still succeed (ad-hoc).
+- Release artifacts must never contain credentials, keystores, or local config (see pre-release checklist above).
