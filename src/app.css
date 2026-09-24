@@ -4,15 +4,15 @@
 
 @theme {
   --color-surface-0: #141210;
-  --color-surface-1: #1C1A17;
+  --color-surface-1: #1c1a17;
   --color-surface-2: #252220;
-  --color-surface-3: #2E2A26;
+  --color-surface-3: #2e2a26;
   --color-surface-4: #373229;
   --color-surface-5: #403a30;
   --color-surface-6: #494238;
-  --color-amber-brand: #E8A43A;
-  --color-coral-brand: #E07A5F;
-  --color-teal-brand: #5B9A8B;
+  --color-amber-brand: #e8a43a;
+  --color-coral-brand: #e07a5f;
+  --color-teal-brand: #5b9a8b;
   --color-zinc-850: #1e1e22;
 }
 
@@ -266,7 +266,9 @@ input[type='search']::-webkit-search-cancel-button {
 
   /* Hover lift — replaces JS hover handlers */
   .hover-lift {
-    transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+    transition:
+      transform var(--transition-fast),
+      box-shadow var(--transition-fast);
     will-change: transform;
   }
   .hover-lift:hover {
@@ -280,7 +282,10 @@ input[type='search']::-webkit-search-cancel-button {
 
   /* Tactile button push */
   .btn-tactile {
-    transition: transform var(--transition-fast), opacity var(--transition-fast), background-color var(--transition-fast);
+    transition:
+      transform var(--transition-fast),
+      opacity var(--transition-fast),
+      background-color var(--transition-fast);
     touch-action: manipulation;
   }
   .btn-tactile:active {

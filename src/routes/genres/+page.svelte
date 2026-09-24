@@ -126,10 +126,20 @@
         {#if selectedYear !== null}
           <div class="mt-6 animate-fade-in">
             {#if yearAlbums === null}
-              <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5" role="status" aria-busy="true" aria-label="Loading albums">
+              <div
+                class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5"
+                role="status"
+                aria-busy="true"
+                aria-label="Loading albums"
+              >
                 {#each Array.from({ length: 6 }) as _, i (i)}
                   <div class="flex flex-col gap-2.5">
-                    <Skeleton width="100%" height="auto" radius="var(--radius-lg)" class="aspect-square" />
+                    <Skeleton
+                      width="100%"
+                      height="auto"
+                      radius="var(--radius-lg)"
+                      class="aspect-square"
+                    />
                     <Skeleton width="70%" height="0.85rem" />
                     <Skeleton width="50%" height="0.7rem" />
                   </div>
@@ -137,7 +147,9 @@
                 <span class="sr-only">Loading albums...</span>
               </div>
             {:else if yearAlbums.length === 0}
-              <p class="text-sm" style="color: var(--text-tertiary);">No albums from {selectedYear}.</p>
+              <p class="text-sm" style="color: var(--text-tertiary);">
+                No albums from {selectedYear}.
+              </p>
             {:else}
               <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
                 {#each yearAlbums as album (album.id)}

@@ -3,17 +3,33 @@
 
   function getIcon(type: Toast['type']) {
     switch (type) {
-      case 'success': return '\u2713';
-      case 'error': return '\u2715';
-      case 'warning': return '\u26A0';
-      case 'info': return '\u2139';
+      case 'success':
+        return '\u2713';
+      case 'error':
+        return '\u2715';
+      case 'warning':
+        return '\u26A0';
+      case 'info':
+        return '\u2139';
     }
   }
 
   const TOAST_COLORS: Record<Toast['type'], { bg: string; border: string; text: string }> = {
-    success: { bg: 'var(--toast-success-bg)', border: 'var(--toast-success-border)', text: 'var(--success-light)' },
-    error: { bg: 'var(--toast-error-bg)', border: 'var(--toast-error-border)', text: 'var(--error-light)' },
-    warning: { bg: 'var(--toast-warning-bg)', border: 'var(--toast-warning-border)', text: 'var(--warning-light)' },
+    success: {
+      bg: 'var(--toast-success-bg)',
+      border: 'var(--toast-success-border)',
+      text: 'var(--success-light)',
+    },
+    error: {
+      bg: 'var(--toast-error-bg)',
+      border: 'var(--toast-error-border)',
+      text: 'var(--error-light)',
+    },
+    warning: {
+      bg: 'var(--toast-warning-bg)',
+      border: 'var(--toast-warning-border)',
+      text: 'var(--warning-light)',
+    },
     info: { bg: 'var(--accent-muted)', border: 'var(--accent)', text: 'var(--accent-light)' },
   };
 </script>

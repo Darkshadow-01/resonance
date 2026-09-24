@@ -117,7 +117,12 @@
 
   <button
     onclick={() => (showFullPlayer = true)}
-    onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showFullPlayer = true; } }}
+    onkeydown={(e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        showFullPlayer = true;
+      }
+    }}
     class="cursor-pointer w-full text-left"
     aria-label="Open full player"
   >

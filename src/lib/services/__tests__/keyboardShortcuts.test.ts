@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const { mockTogglePlay, mockPlayNext, mockPlayPrevious, mockSetVolume, mockGoto } = vi.hoisted(() => ({
-  mockTogglePlay: vi.fn(),
-  mockPlayNext: vi.fn(),
-  mockPlayPrevious: vi.fn(),
-  mockSetVolume: vi.fn(),
-  mockGoto: vi.fn(),
-}));
+const { mockTogglePlay, mockPlayNext, mockPlayPrevious, mockSetVolume, mockGoto } = vi.hoisted(
+  () => ({
+    mockTogglePlay: vi.fn(),
+    mockPlayNext: vi.fn(),
+    mockPlayPrevious: vi.fn(),
+    mockSetVolume: vi.fn(),
+    mockGoto: vi.fn(),
+  }),
+);
 
 vi.mock('$lib/stores/player.svelte', () => ({
   player: {
-    get volume() { return 0.5; },
+    get volume() {
+      return 0.5;
+    },
     togglePlay: mockTogglePlay,
     playNext: mockPlayNext,
     playPrevious: mockPlayPrevious,
@@ -38,7 +42,11 @@ beforeEach(() => {
   mockPlayPrevious.mockClear();
   mockSetVolume.mockClear();
   mockGoto.mockClear();
-  Object.defineProperty(document, 'activeElement', { value: null, writable: true, configurable: true });
+  Object.defineProperty(document, 'activeElement', {
+    value: null,
+    writable: true,
+    configurable: true,
+  });
   cleanup = initKeyboardShortcuts();
 });
 
@@ -102,14 +110,22 @@ describe('keyboardShortcuts', () => {
 
   it('ignores shortcuts when input is focused', () => {
     const input = document.createElement('input');
-    Object.defineProperty(document, 'activeElement', { value: input, writable: true, configurable: true });
+    Object.defineProperty(document, 'activeElement', {
+      value: input,
+      writable: true,
+      configurable: true,
+    });
     window.dispatchEvent(keyEvent('Space'));
     expect(mockTogglePlay).not.toHaveBeenCalled();
   });
 
   it('ignores shortcuts when textarea is focused', () => {
     const textarea = document.createElement('textarea');
-    Object.defineProperty(document, 'activeElement', { value: textarea, writable: true, configurable: true });
+    Object.defineProperty(document, 'activeElement', {
+      value: textarea,
+      writable: true,
+      configurable: true,
+    });
     window.dispatchEvent(keyEvent('Space'));
     expect(mockTogglePlay).not.toHaveBeenCalled();
   });

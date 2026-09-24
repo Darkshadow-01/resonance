@@ -23,18 +23,21 @@ describe('media_session', () => {
     vi.stubGlobal('navigator', {
       mediaSession: mediaSessionMock,
     });
-    vi.stubGlobal('MediaMetadata', class MediaMetadata {
-      title: string;
-      artist: string;
-      album: string;
-      artwork: unknown;
-      constructor(init: MediaMetadataInit) {
-        this.title = init.title;
-        this.artist = init.artist;
-        this.album = init.album;
-        this.artwork = init.artwork;
-      }
-    });
+    vi.stubGlobal(
+      'MediaMetadata',
+      class MediaMetadata {
+        title: string;
+        artist: string;
+        album: string;
+        artwork: unknown;
+        constructor(init: MediaMetadataInit) {
+          this.title = init.title;
+          this.artist = init.artist;
+          this.album = init.album;
+          this.artwork = init.artwork;
+        }
+      },
+    );
   });
 
   afterEach(() => {
@@ -57,7 +60,10 @@ describe('media_session', () => {
 
     expect(mediaSessionMock.setActionHandler).toHaveBeenCalledWith('play', expect.any(Function));
     expect(mediaSessionMock.setActionHandler).toHaveBeenCalledWith('pause', expect.any(Function));
-    expect(mediaSessionMock.setActionHandler).toHaveBeenCalledWith('nexttrack', expect.any(Function));
+    expect(mediaSessionMock.setActionHandler).toHaveBeenCalledWith(
+      'nexttrack',
+      expect.any(Function),
+    );
     expect(mediaSessionMock.setActionHandler).toHaveBeenCalledWith(
       'previoustrack',
       expect.any(Function),

@@ -10,9 +10,9 @@
 :root {
   /* Surface scale — warm charcoals */
   --color-surface-0: #141210;
-  --color-surface-1: #1C1A17;
+  --color-surface-1: #1c1a17;
   --color-surface-2: #252220;
-  --color-surface-3: #2E2A26;
+  --color-surface-3: #2e2a26;
   --color-surface-4: #373229;
   --color-surface-5: #403a30;
   --color-surface-6: #494238;
@@ -33,19 +33,19 @@
 
   /* Amber accent (primary brand) — tube amp glow */
   --color-amber-300: #f0b86a;
-  --color-amber-400: #E8A43A;
+  --color-amber-400: #e8a43a;
   --color-amber-500: #d4912a;
   --color-amber-600: #b87d20;
 
   /* Coral accent (secondary) — warmth */
   --color-coral-300: #f0a08a;
-  --color-coral-400: #E8907A;
-  --color-coral-500: #E07A5F;
+  --color-coral-400: #e8907a;
+  --color-coral-500: #e07a5f;
   --color-coral-600: #c96648;
 
   /* Teal accent (utility) — calm contrast */
   --color-teal-300: #7ab8a5;
-  --color-teal-400: #5B9A8B;
+  --color-teal-400: #5b9a8b;
   --color-teal-500: #4a8577;
   --color-teal-600: #3d7063;
 
@@ -175,11 +175,11 @@
   --border-focus: var(--color-amber-400);
 
   /* Text — soft, warm whites */
-  --text-primary: #F0EDE8;
-  --text-secondary: #9A9490;
-  --text-tertiary: #807A74;
-  --text-muted: #6B6560;
-  --text-disabled: #5A5550;
+  --text-primary: #f0ede8;
+  --text-secondary: #9a9490;
+  --text-tertiary: #807a74;
+  --text-muted: #6b6560;
+  --text-disabled: #5a5550;
   --text-inverse: var(--color-surface-0);
 
   /* Accent (primary brand — amber) */

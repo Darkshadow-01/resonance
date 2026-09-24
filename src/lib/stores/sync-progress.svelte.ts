@@ -17,8 +17,7 @@ export class SyncProgressStore {
   updateProgress(processed: number) {
     if (!this.isSyncing) return;
     this.albumsProcessed = processed;
-    this.percent =
-      this.albumsTotal > 0 ? Math.round((processed / this.albumsTotal) * 100) : 0;
+    this.percent = this.albumsTotal > 0 ? Math.round((processed / this.albumsTotal) * 100) : 0;
   }
 
   completeSync() {

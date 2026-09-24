@@ -92,7 +92,9 @@
           </span>
 
           <!-- Reorder controls -->
-          <div class="flex flex-col opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-all shrink-0">
+          <div
+            class="flex flex-col opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-all shrink-0"
+          >
             <button
               onclick={() => player.moveTrack(i, i - 1)}
               disabled={i === 0}

@@ -71,7 +71,9 @@ function handleKeydown(event: KeyboardEvent) {
 
   if (event.code === 'KeyG' && !event.ctrlKey && !event.altKey && !event.shiftKey) {
     pendingG = true;
-    gTimeout = setTimeout(() => { pendingG = false; }, 1000);
+    gTimeout = setTimeout(() => {
+      pendingG = false;
+    }, 1000);
     return;
   }
 
@@ -93,5 +95,3 @@ export function initKeyboardShortcuts() {
   window.addEventListener('keydown', handleKeydown);
   return () => window.removeEventListener('keydown', handleKeydown);
 }
-
-

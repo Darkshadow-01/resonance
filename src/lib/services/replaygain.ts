@@ -11,7 +11,10 @@ export interface ReplayGainFields {
  * Linear gain factor from ReplayGain dB (10^(dB/20)), peak-clamped.
  * Returns 1 (unity) when mode is off or gain data is missing.
  */
-export function computeGainFactor(mode: ReplayGainMode, rg: ReplayGainFields | null | undefined): number {
+export function computeGainFactor(
+  mode: ReplayGainMode,
+  rg: ReplayGainFields | null | undefined,
+): number {
   if (mode === 'off' || !rg) return 1;
 
   const useAlbum = mode === 'album';

@@ -1,18 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const {
-  mockInvoke,
-  mockShowToast,
-  mockStartSync,
-  mockCompleteSync,
-  mockFailSync,
-} = vi.hoisted(() => ({
-  mockInvoke: vi.fn(),
-  mockShowToast: vi.fn(),
-  mockStartSync: vi.fn(),
-  mockCompleteSync: vi.fn(),
-  mockFailSync: vi.fn(),
-}));
+const { mockInvoke, mockShowToast, mockStartSync, mockCompleteSync, mockFailSync } = vi.hoisted(
+  () => ({
+    mockInvoke: vi.fn(),
+    mockShowToast: vi.fn(),
+    mockStartSync: vi.fn(),
+    mockCompleteSync: vi.fn(),
+    mockFailSync: vi.fn(),
+  }),
+);
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: mockInvoke,

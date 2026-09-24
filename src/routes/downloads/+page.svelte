@@ -63,7 +63,9 @@
               class="w-full rounded-full h-1.5 overflow-hidden"
               style="background: var(--bg-elevated);"
               role="progressbar"
-              aria-valuenow={download.totalBytes > 0 ? Math.round((download.bytesDownloaded / download.totalBytes) * 100) : 0}
+              aria-valuenow={download.totalBytes > 0
+                ? Math.round((download.bytesDownloaded / download.totalBytes) * 100)
+                : 0}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-label="Download progress for {download.trackId}"

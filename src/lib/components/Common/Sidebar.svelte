@@ -1,14 +1,6 @@
 <script lang="ts">
   import { page } from '$app/stores';
-  import {
-    Home,
-    Search,
-    ListMusic,
-    CloudDownload,
-    Settings,
-    Music,
-    Tag,
-  } from '@lucide/svelte';
+  import { Home, Search, ListMusic, CloudDownload, Settings, Music, Tag } from '@lucide/svelte';
 
   const navItems = [
     { href: '/', label: 'Home', icon: Home },
@@ -81,6 +73,8 @@
       <Settings size={18} strokeWidth={$page.url.pathname.startsWith('/settings') ? 2.2 : 1.8} />
       Settings
     </a>
-    <p class="px-3 pt-2 text-2xs" style="color: var(--text-muted);">Resonance v0.1.0 · Audiophile</p>
+    <p class="px-3 pt-2 text-2xs" style="color: var(--text-muted);">
+      Resonance v0.1.0 · Audiophile
+    </p>
   </div>
 </aside>

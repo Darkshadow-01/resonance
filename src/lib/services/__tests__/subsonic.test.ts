@@ -96,13 +96,7 @@ describe('pingServer', () => {
 describe('buildSubsonicUrl contract vectors', () => {
   for (const v of vectors) {
     it(v.description, () => {
-      const url = buildSubsonicUrl(
-        v.serverUrl,
-        v.endpoint,
-        v.username,
-        v.token,
-        v.salt,
-      );
+      const url = buildSubsonicUrl(v.serverUrl, v.endpoint, v.username, v.token, v.salt);
 
       const parsed = new URL(url);
       expect(parsed.pathname).toBe(v.expectedPath);

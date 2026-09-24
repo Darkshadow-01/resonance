@@ -29,7 +29,11 @@ export async function runSync(options: SyncOptions = {}): Promise<void> {
     const result = await triggerSync();
     if (result.ok) {
       syncProgress.completeSync();
-      toast.showToast({ type: 'success', title: 'Sync complete', message: 'Library updated successfully' });
+      toast.showToast({
+        type: 'success',
+        title: 'Sync complete',
+        message: 'Library updated successfully',
+      });
       await options.onSuccess?.();
     } else {
       const msg = result.error ?? 'Unknown error';

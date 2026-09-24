@@ -11,7 +11,12 @@ export class ToastStore {
   toasts: Toast[] = $state([]);
   private counter = 0;
 
-  showToast({ type, title, message, timeout = 5000 }: Omit<Toast, 'id' | 'createdAt' | 'timeout'> & { timeout?: number }) {
+  showToast({
+    type,
+    title,
+    message,
+    timeout = 5000,
+  }: Omit<Toast, 'id' | 'createdAt' | 'timeout'> & { timeout?: number }) {
     const id = `toast-${++this.counter}`;
     const newToast: Toast = {
       id,

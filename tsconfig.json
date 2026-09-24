@@ -13,9 +13,5 @@
     "moduleResolution": "bundler",
     "types": ["@testing-library/jest-dom"]
   },
-  "exclude": [
-    "node_modules/**",
-    "src/**/*.test.ts",
-    "src/**/*.spec.ts"
-  ]
+  "exclude": ["node_modules/**", "src/**/*.test.ts", "src/**/*.spec.ts"]
 }

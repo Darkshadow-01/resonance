@@ -173,7 +173,11 @@ export class NativeAudioController implements AudioController {
           this._currentTime = state.progress;
           this.emit('timeupdate', state.progress);
         }
-        if (state.duration !== undefined && state.duration > 0 && state.duration !== this._duration) {
+        if (
+          state.duration !== undefined &&
+          state.duration > 0 &&
+          state.duration !== this._duration
+        ) {
           this._duration = state.duration;
           this.emit('loadedmetadata', state.duration);
         }
@@ -205,19 +209,39 @@ export class NativeAudioController implements AudioController {
   setVolume(_vol: number) {}
   setPlaybackRate(_rate: number) {}
 
-  onTimeUpdate(cb: (time: number) => void) { return this.on('timeupdate', cb); }
-  onLoadedMetadata(cb: (duration: number) => void) { return this.on('loadedmetadata', cb); }
-  onPlay(cb: () => void) { return this.on('play', cb); }
-  onPause(cb: () => void) { return this.on('pause', cb); }
+  onTimeUpdate(cb: (time: number) => void) {
+    return this.on('timeupdate', cb);
+  }
+  onLoadedMetadata(cb: (duration: number) => void) {
+    return this.on('loadedmetadata', cb);
+  }
+  onPlay(cb: () => void) {
+    return this.on('play', cb);
+  }
+  onPause(cb: () => void) {
+    return this.on('pause', cb);
+  }
   onEnded(cb: () => void) {
     this._endedCallback = cb;
     return this.on('ended', cb);
   }
-  onProgress(_cb: (buffered: BufferedRange[]) => void) { return () => {}; }
-  onError(cb: (message: string) => void) { return this.on('error', cb); }
-  onStalled(cb: () => void) { return this.on('stalled', cb); }
+  onProgress(_cb: (buffered: BufferedRange[]) => void) {
+    return () => {};
+  }
+  onError(cb: (message: string) => void) {
+    return this.on('error', cb);
+  }
+  onStalled(cb: () => void) {
+    return this.on('stalled', cb);
+  }
 
-  get currentTime() { return this._currentTime; }
-  get duration() { return this._duration; }
-  get paused() { return this._paused; }
+  get currentTime() {
+    return this._currentTime;
+  }
+  get duration() {
+    return this._duration;
+  }
+  get paused() {
+    return this._paused;
+  }
 }

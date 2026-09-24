@@ -1,8 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {
-  DownloadStore,
-  type DownloadsDependencies,
-} from '../downloads.svelte';
+import { DownloadStore, type DownloadsDependencies } from '../downloads.svelte';
 import type { DownloadedTrack, DownloadProgress, StorageUsage } from '../../services/download';
 
 function fakeDeps(overrides: Partial<DownloadsDependencies> = {}): DownloadsDependencies {

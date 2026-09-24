@@ -76,12 +76,24 @@
     try {
       const enqueued = await downloadAlbumTracks(albumId);
       if (enqueued.length === 0) {
-        toast.showToast({ type: 'info', title: 'Album downloaded', message: 'All tracks are already downloaded' });
+        toast.showToast({
+          type: 'info',
+          title: 'Album downloaded',
+          message: 'All tracks are already downloaded',
+        });
       } else {
-        toast.showToast({ type: 'success', title: 'Download started', message: `Downloading ${enqueued.length} tracks` });
+        toast.showToast({
+          type: 'success',
+          title: 'Download started',
+          message: `Downloading ${enqueued.length} tracks`,
+        });
       }
     } catch (e) {
-      toast.showToast({ type: 'error', title: 'Download failed', message: 'Unable to start album download' });
+      toast.showToast({
+        type: 'error',
+        title: 'Download failed',
+        message: 'Unable to start album download',
+      });
       console.error('Download failed:', e);
     } finally {
       isDownloading = false;

@@ -34,8 +34,8 @@ describe('QueuedTrackDto type contract', () => {
         expect(typeof t.title).toBe('string');
         expect(typeof t.artist).toBe('string');
         expect(typeof t.duration).toBe('number');
-        expect(t.cover_art === null || typeof t.cover_art === ('string')).toBe(true);
-        expect(t.starred === null || typeof t.starred === ('string')).toBe(true);
+        expect(t.cover_art === null || typeof t.cover_art === 'string').toBe(true);
+        expect(t.starred === null || typeof t.starred === 'string').toBe(true);
         expect('url' in t).toBe(false);
       }
     }

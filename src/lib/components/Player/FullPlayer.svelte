@@ -113,7 +113,7 @@
     }
     if (e.key === 'Tab') {
       const focusable = overlayRef?.querySelectorAll(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
       );
       if (!focusable || focusable.length === 0) return;
       const first = focusable[0] as HTMLElement;
@@ -241,7 +241,10 @@
               {/each}
             </div>
           {:else if !lyrics || lyrics.line.length === 0}
-            <div class="flex flex-col items-center justify-center py-16" style="color: var(--text-muted);">
+            <div
+              class="flex flex-col items-center justify-center py-16"
+              style="color: var(--text-muted);"
+            >
               <Mic2 size={40} class="mb-3 opacity-50" />
               <p class="text-sm">No lyrics available for this track.</p>
             </div>
@@ -251,10 +254,10 @@
                 {#if lyrics.synced}
                   {@const active =
                     line.start != null &&
-                    player.currentTime * 1000 >= (line.start + (lyrics.offset ?? 0)) &&
+                    player.currentTime * 1000 >= line.start + (lyrics.offset ?? 0) &&
                     (i === lyrics.line.length - 1 ||
                       (lyrics.line[i + 1]?.start ?? Infinity) + (lyrics.offset ?? 0) >
-                         player.currentTime * 1000)}
+                        player.currentTime * 1000)}
                   <p
                     class="transition-colors duration-200 leading-relaxed"
                     style="color: {active
@@ -264,7 +267,10 @@
                     {line.value}
                   </p>
                 {:else}
-                  <p class="transition-colors duration-200 leading-relaxed" style="color: var(--text-secondary);">
+                  <p
+                    class="transition-colors duration-200 leading-relaxed"
+                    style="color: var(--text-secondary);"
+                  >
                     {line.value}
                   </p>
                 {/if}
@@ -427,7 +433,11 @@
             onclick={() => player.toggleRepeat()}
             class="transition-colors duration-100"
             style="color: {player.repeat !== 'off' ? 'var(--accent)' : 'var(--text-secondary)'};"
-            aria-label={player.repeat === 'one' ? 'Repeat one' : player.repeat === 'all' ? 'Repeat all' : 'Repeat off'}
+            aria-label={player.repeat === 'one'
+              ? 'Repeat one'
+              : player.repeat === 'all'
+                ? 'Repeat all'
+                : 'Repeat off'}
           >
             {#if player.repeat === 'one'}
               <Repeat1 size={isMobile ? 22 : 20} />

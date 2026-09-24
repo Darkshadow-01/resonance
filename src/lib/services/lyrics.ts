@@ -18,10 +18,7 @@ export interface StructuredLyrics {
 export function pickBestLyrics(entries: StructuredLyrics[]): StructuredLyrics | null {
   if (!entries.length) return null;
   return (
-    entries.find((l) => l.synced) ??
-    entries.find((l) => l.lang !== 'xxx') ??
-    entries[0] ??
-    null
+    entries.find((l) => l.synced) ?? entries.find((l) => l.lang !== 'xxx') ?? entries[0] ?? null
   );
 }
 
