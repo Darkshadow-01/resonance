@@ -16,10 +16,11 @@ The raw password is **never** stored. Only the MD5 token, salt, username, and se
 - HTTP redirects are limited to **3 hops**, **same host only** (SSRF hardening in both the Subsonic client and the download client).
 - No telemetry, analytics, or crash reporting.
 - Login rate limiting operates on the **Rust-side `ping_server` IPC command** (authoritative): 3 failed attempts trigger a 30-second lockout; resets when the application restarts. There is **no separate `sessionStorage` counter** in the login page.
-    Rate limiting does not replace server-side rate limiting on the Navidrome server.
+  Rate limiting does not replace server-side rate limiting on the Navidrome server.
 - HTTP (cleartext) login is allowed only after explicit user confirmation: a single confirm for private/local hosts (RFC1918, localhost, `.local`), and a **typed hostname confirmation** for public hosts. The choice is persisted as `allowInsecure` in secure storage.
 - Auth-related server probing (`pingServer`) goes through Rust IPC — the webview never constructs or handles auth-bearing URLs for server connectivity checks. Subsonic server error messages are mapped to fixed client-side strings by error code; the frontend never receives raw `server_msg` from the server.
 - Persisted queue state (`QueuedTrackDto`) is **credential-free** — stream URLs with `u`/`t`/`s` query params are minted at play time and never written to disk. A one-shot migration strips legacy URLs on open.
+- An opt-in **"Require HTTPS"** preference (Settings → Security, stored in `localStorage`, default off) blocks HTTP login when enabled; the login page shows a fixed error directing the user to Settings.
 - Media streams are loaded directly by the webview via `<audio>` elements. Cover art is loaded via the local `cover://` custom protocol: the webview never holds Subsonic credentials for images; Rust mints the signed `getCoverArt` URL from `AuthState` and serves from an LRU disk cache (`app_cache_dir/covers/`, 100 MB cap).
 
 ## Content Security Policy
@@ -54,7 +55,7 @@ object-src 'none'
 - MD5 token auth is protocol-mandated; cannot be replaced client-side.
 - No certificate pinning — relies on system CA store (appropriate for self-hosted servers).
 - Media streams and cover art are fetched directly by the webview, not through Rust IPC.
-- HTTP login is allowed for self-hosted LAN servers after explicit confirmation; there is no global “Require HTTPS” kill-switch yet.
+- HTTP login is allowed for self-hosted LAN servers after explicit confirmation; an opt-in **"Require HTTPS"** preference (Settings → Security, default off) blocks HTTP login entirely when enabled.
 
 ## Build Security
 

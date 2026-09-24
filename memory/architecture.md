@@ -38,8 +38,12 @@
 - `sync.ts` — Returns `{ ok, error? }` result (no UI coupling)
 - `queries.ts` — Tauri IPC wrappers for all library queries
 - `star.ts` — Tauri IPC wrapper for star/unstar
+- `playlists.ts` — Tauri IPC wrappers for playlist CRUD + OpenSubsonic extensions
 - `coverart.ts` — Cover art URL builder
-- `error.ts` — Error type mapper
+- `prefs.ts` — Playback preferences (volume, speed, require-HTTPS, etc.)
+- `download.ts` — Download service wrappers
+- `scrobble.ts` — Scrobble enqueue/flush wrappers
+- `error.ts` — **not present as a standalone module**; error mapping lives in `subsonic_client.rs` (`user_facing_auth_message` / `user_facing_api_message`) and UI catch blocks
 
 ### Frontend stores
 
@@ -60,7 +64,7 @@ All stores use the **factory + singleton** pattern: constructor injection for te
 
 ### IPC boundary
 
-- 30 Tauri commands registered in lib.rs
+- 43 Tauri commands registered in lib.rs
 - Frontend invokes via @tauri-apps/api/core invoke()
 - Commands take State<'_, DbState>, State<'_, AuthState>, or State<'_, DownloadManager>
 - Commands return AppResult<T> (tagged union serialized)
@@ -98,5 +102,5 @@ User clicks track
 
 ## Test Counts
 
-- Rust: 44 tests (subsonic_client: 8, sync_engine: 10, star: 5, queries: 8, download_manager: 13)
-- TypeScript: 100 tests (queue_manager: 15, playback_router: 6, player: 4, downloads: 14, auth: 11, subsonic: 7, coverart: 5, download service: 11, error: 1, domain: 1)
+- Rust: 167 tests (subsonic_client, sync_engine, star, queries, download_manager, commands/*, etc.)
+- TypeScript: 482 tests (37 files: queue_manager, playback_router, player, downloads, auth, subsonic, coverart, download service, prefs, playlists, queries, search, settings, login, TrackRow, FullPlayer, etc.)

@@ -97,6 +97,31 @@ pub trait SyncApiClient: Send + Sync {
         auth: &AuthConfig,
         if_modified_since: Option<i64>,
     ) -> AppResult<Indexes>;
+    async fn get_starred2(&self, auth: &AuthConfig) -> AppResult<Starred2>;
+}
+
+#[allow(async_fn_in_trait)]
+pub trait PlaylistApiClient: Send + Sync {
+    async fn create_playlist(&self, auth: &AuthConfig, name: &str) -> AppResult<Playlist>;
+    async fn rename_playlist(
+        &self,
+        auth: &AuthConfig,
+        playlist_id: &str,
+        name: &str,
+    ) -> AppResult<()>;
+    async fn delete_playlist(&self, auth: &AuthConfig, playlist_id: &str) -> AppResult<()>;
+    async fn add_track_to_playlist(
+        &self,
+        auth: &AuthConfig,
+        playlist_id: &str,
+        track_id: &str,
+    ) -> AppResult<()>;
+    async fn remove_track_from_playlist(
+        &self,
+        auth: &AuthConfig,
+        playlist_id: &str,
+        index: u32,
+    ) -> AppResult<()>;
 }
 
 #[allow(async_fn_in_trait)]
@@ -408,6 +433,129 @@ impl SyncApiClient for SubsonicClient {
             .map(|d| d.indexes)
             .unwrap_or_default())
     }
+
+    async fn get_starred2(&self, auth: &AuthConfig) -> AppResult<Starred2> {
+        let url = build_url(auth, "getStarred2");
+        let res: SubsonicResponse<Starred2Data> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "getStarred2",
+        )?;
+        Ok(res
+            .subsonic_response
+            .data
+            .map(|d| d.starred2)
+            .unwrap_or_default())
+    }
+}
+
+impl PlaylistApiClient for SubsonicClient {
+    async fn create_playlist(&self, auth: &AuthConfig, name: &str) -> AppResult<Playlist> {
+        let url = format!(
+            "{}&name={}",
+            build_url(auth, "createPlaylist"),
+            urlencoding::encode(name)
+        );
+        let res: SubsonicResponse<CreatePlaylistData> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "createPlaylist",
+        )?;
+        Ok(res
+            .subsonic_response
+            .data
+            .map(|d| d.playlist)
+            .unwrap_or_else(|| Playlist {
+                id: String::new(),
+                name: name.to_string(),
+                comment: None,
+                owner: None,
+                song_count: Some(0),
+                duration: None,
+                created: None,
+                cover_art: None,
+            }))
+    }
+
+    async fn rename_playlist(
+        &self,
+        auth: &AuthConfig,
+        playlist_id: &str,
+        name: &str,
+    ) -> AppResult<()> {
+        let url = format!(
+            "{}&playlistId={}&name={}",
+            build_url(auth, "updatePlaylist"),
+            urlencoding::encode(playlist_id),
+            urlencoding::encode(name)
+        );
+        let res: SubsonicResponse<serde_json::Value> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "updatePlaylist",
+        )?;
+        Ok(())
+    }
+
+    async fn delete_playlist(&self, auth: &AuthConfig, playlist_id: &str) -> AppResult<()> {
+        let url = format!(
+            "{}&playlistId={}",
+            build_url(auth, "deletePlaylist"),
+            urlencoding::encode(playlist_id)
+        );
+        let res: SubsonicResponse<serde_json::Value> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "deletePlaylist",
+        )?;
+        Ok(())
+    }
+
+    async fn add_track_to_playlist(
+        &self,
+        auth: &AuthConfig,
+        playlist_id: &str,
+        track_id: &str,
+    ) -> AppResult<()> {
+        let url = format!(
+            "{}&playlistId={}&songId={}",
+            build_url(auth, "updatePlaylist"),
+            urlencoding::encode(playlist_id),
+            urlencoding::encode(track_id)
+        );
+        let res: SubsonicResponse<serde_json::Value> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "updatePlaylist",
+        )?;
+        Ok(())
+    }
+
+    async fn remove_track_from_playlist(
+        &self,
+        auth: &AuthConfig,
+        playlist_id: &str,
+        index: u32,
+    ) -> AppResult<()> {
+        let url = format!(
+            "{}&playlistId={}&songIndexToRemove={}",
+            build_url(auth, "updatePlaylist"),
+            urlencoding::encode(playlist_id),
+            index
+        );
+        let res: SubsonicResponse<serde_json::Value> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "updatePlaylist",
+        )?;
+        Ok(())
+    }
 }
 
 impl StarApiClient for SubsonicClient {
@@ -512,6 +660,27 @@ impl SearchApiClient for SubsonicClient {
             .subsonic_response
             .data
             .map(|d| d.search_result3)
+            .unwrap_or_default())
+    }
+}
+
+impl SubsonicClient {
+    /// Discover OpenSubsonic extensions supported by the server (best-effort).
+    pub async fn get_open_subsonic_extensions(&self, auth: &AuthConfig) -> AppResult<Vec<String>> {
+        let url = build_url(auth, "getOpenSubsonicExtensions");
+        let res: SubsonicResponse<OpenSubsonicExtensionsData> = self.fetch_json(&url).await?;
+        // Older servers may fail this endpoint — treat as empty capability list.
+        if res.subsonic_response.status != "ok" {
+            tracing::debug!(
+                target: "subsonic",
+                "getOpenSubsonicExtensions not available"
+            );
+            return Ok(Vec::new());
+        }
+        Ok(res
+            .subsonic_response
+            .data
+            .map(|d| d.extensions)
             .unwrap_or_default())
     }
 }
@@ -630,6 +799,20 @@ pub struct AlbumSong {
     pub album_id: Option<String>,
     pub artist_id: Option<String>,
     pub starred: Option<String>,
+    #[serde(rename = "replayGain")]
+    pub replay_gain: Option<ReplayGainData>,
+}
+
+/// OpenSubsonic ReplayGain object on Child responses.
+#[derive(Deserialize, Debug, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayGainData {
+    pub track_gain: Option<f64>,
+    pub album_gain: Option<f64>,
+    pub track_peak: Option<f64>,
+    pub album_peak: Option<f64>,
+    pub base_gain: Option<f64>,
+    pub fallback_gain: Option<f64>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -662,7 +845,7 @@ pub struct Playlist {
     pub cover_art: Option<String>,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Default)]
 pub struct PlaylistDetailData {
     pub playlist: PlaylistEntries,
 }
@@ -671,6 +854,35 @@ pub struct PlaylistDetailData {
 pub struct PlaylistEntries {
     #[serde(default)]
     pub entry: Vec<AlbumSong>,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct CreatePlaylistData {
+    pub playlist: Playlist,
+}
+
+/// OpenSubsonic / Subsonic getStarred2 payload.
+#[derive(Deserialize, Debug, Default, Clone)]
+pub struct Starred2Data {
+    #[serde(rename = "starred2", default)]
+    pub starred2: Starred2,
+}
+
+#[derive(Deserialize, Debug, Default, Clone)]
+pub struct Starred2 {
+    #[serde(default)]
+    pub artist: Vec<Artist>,
+    #[serde(default)]
+    pub album: Vec<Album>,
+    #[serde(default)]
+    pub song: Vec<AlbumSong>,
+}
+
+/// OpenSubsonic getOpenSubsonicExtensions payload.
+#[derive(Deserialize, Debug, Default)]
+pub struct OpenSubsonicExtensionsData {
+    #[serde(rename = "openSubsonicExtensions", default)]
+    pub extensions: Vec<String>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -862,6 +1074,91 @@ mod tests {
         let res: SubsonicResponse<PlaylistsData> = serde_json::from_str(json).unwrap();
         let data = res.subsonic_response.data.unwrap();
         assert!(data.playlists.playlist.is_empty());
+    }
+
+    #[test]
+    fn deserialize_create_playlist_response() {
+        let json = r#"{
+            "subsonic-response": {
+                "status": "ok",
+                "playlist": {
+                    "id": "pl-9",
+                    "name": "Road Trip",
+                    "songCount": 0,
+                    "owner": "admin"
+                }
+            }
+        }"#;
+        let res: SubsonicResponse<CreatePlaylistData> = serde_json::from_str(json).unwrap();
+        let data = res.subsonic_response.data.unwrap();
+        assert_eq!(data.playlist.id, "pl-9");
+        assert_eq!(data.playlist.name, "Road Trip");
+    }
+
+    #[test]
+    fn deserialize_starred2_happy_path() {
+        let json = r#"{
+            "subsonic-response": {
+                "status": "ok",
+                "starred2": {
+                    "artist": [{ "id": "ar-1", "name": "Radiohead", "starred": "2024-01-01" }],
+                    "album": [{ "id": "al-1", "name": "OK Computer", "artist": "Radiohead", "artistId": "ar-1", "starred": "2024-01-02" }],
+                    "song": [{ "id": "tr-1", "title": "Karma Police", "duration": 200, "starred": "2024-01-03" }]
+                }
+            }
+        }"#;
+        let res: SubsonicResponse<Starred2Data> = serde_json::from_str(json).unwrap();
+        let data = res.subsonic_response.data.unwrap();
+        assert_eq!(data.starred2.artist.len(), 1);
+        assert_eq!(data.starred2.album.len(), 1);
+        assert_eq!(data.starred2.song.len(), 1);
+        assert_eq!(data.starred2.song[0].id, "tr-1");
+        assert_eq!(
+            data.starred2.artist[0].starred.as_deref(),
+            Some("2024-01-01")
+        );
+    }
+
+    #[test]
+    fn deserialize_starred2_empty_defaults() {
+        let json = r#"{
+            "subsonic-response": {
+                "status": "ok",
+                "starred2": {}
+            }
+        }"#;
+        let res: SubsonicResponse<Starred2Data> = serde_json::from_str(json).unwrap();
+        let data = res.subsonic_response.data.unwrap();
+        assert!(data.starred2.artist.is_empty());
+        assert!(data.starred2.album.is_empty());
+        assert!(data.starred2.song.is_empty());
+    }
+
+    #[test]
+    fn deserialize_open_subsonic_extensions() {
+        let json = r#"{
+            "subsonic-response": {
+                "status": "ok",
+                "openSubsonicExtensions": ["comments", "replayGain", "tags"]
+            }
+        }"#;
+        let res: SubsonicResponse<OpenSubsonicExtensionsData> = serde_json::from_str(json).unwrap();
+        let data = res.subsonic_response.data.unwrap();
+        assert_eq!(data.extensions, vec!["comments", "replayGain", "tags"]);
+    }
+
+    #[test]
+    fn deserialize_open_subsonic_extensions_missing_field() {
+        let json = r#"{
+            "subsonic-response": {
+                "status": "ok"
+            }
+        }"#;
+        let res: SubsonicResponse<OpenSubsonicExtensionsData> = serde_json::from_str(json).unwrap();
+        // flatten Option: missing field → data None or default extensions
+        if let Some(data) = res.subsonic_response.data {
+            assert!(data.extensions.is_empty());
+        }
     }
 
     #[test]

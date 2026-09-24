@@ -6,6 +6,7 @@ import {
   clearCache,
   getStorageUsage,
   onDownloadProgress,
+  wipeAllData,
   type DownloadedTrack,
   type StorageUsage,
 } from '../download';
@@ -65,6 +66,14 @@ describe('download service', () => {
       mockInvoke.mockResolvedValue(undefined);
       await clearCache();
       expect(mockInvoke).toHaveBeenCalledWith('clear_cache');
+    });
+  });
+
+  describe('wipeAllData', () => {
+    it('calls invoke with wipe_all_data command', async () => {
+      mockInvoke.mockResolvedValue(undefined);
+      await wipeAllData();
+      expect(mockInvoke).toHaveBeenCalledWith('wipe_all_data');
     });
   });
 

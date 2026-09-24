@@ -296,7 +296,7 @@ describe('PlayerStore', () => {
     expect(store.isPlaying).toBe(false);
   });
 
-  it('sets src when playQueuedTrack is called', () => {
+  it('sets src when playQueuedTrack is called', async () => {
     const track: QueuedTrack = {
       id: 't1',
       url: 'http://example.com/stream?id=t1',
@@ -306,12 +306,14 @@ describe('PlayerStore', () => {
       cover_art: null,
       starred: null,
     };
-    store.playQueuedTrack(track, [track]);
+    await store.playQueuedTrack(track, [track]);
+    // Re-resolved via default router (auth empty => falls back to stored URL
+    // only when resolve returns empty; default router returns '' without auth).
     expect(audio.src).toBe('http://example.com/stream?id=t1');
     expect(store.currentTrack?.id).toBe('t1');
   });
 
-  it('advances to next track on ended', () => {
+  it('advances to next track on ended', async () => {
     const tracks: QueuedTrack[] = [
       {
         id: 't1',
@@ -332,12 +334,15 @@ describe('PlayerStore', () => {
         starred: null,
       },
     ];
-    store.playQueuedTrack(tracks[0]!, tracks);
+    await store.playQueuedTrack(tracks[0]!, tracks);
     audio.emitEnded();
+    // playNext is fire-and-forget async; flush microtasks for re-resolve.
+    await Promise.resolve();
+    await Promise.resolve();
     expect(store.currentTrack?.id).toBe('t2');
   });
 
-  it('does not advance past end of queue', () => {
+  it('does not advance past end of queue', async () => {
     const track: QueuedTrack = {
       id: 't1',
       url: 'url1',
@@ -347,7 +352,7 @@ describe('PlayerStore', () => {
       cover_art: null,
       starred: null,
     };
-    store.playQueuedTrack(track, [track]);
+    await store.playQueuedTrack(track, [track]);
     audio.emitEnded();
     expect(store.currentTrack?.id).toBe('t1');
   });
@@ -364,19 +369,42 @@ describe('PlayerStore', () => {
   it('retries once then skips on repeated error', async () => {
     mockShowToast.mockClear();
     const tracks: QueuedTrack[] = [
-      { id: 't1', url: 'url1', title: 'A', artist: 'X', duration: 100, cover_art: null, starred: null },
-      { id: 't2', url: 'url2', title: 'B', artist: 'Y', duration: 200, cover_art: null, starred: null },
+      {
+        id: 't1',
+        url: 'url1',
+        title: 'A',
+        artist: 'X',
+        duration: 100,
+        cover_art: null,
+        starred: null,
+      },
+      {
+        id: 't2',
+        url: 'url2',
+        title: 'B',
+        artist: 'Y',
+        duration: 200,
+        cover_art: null,
+        starred: null,
+      },
     ];
-    store.playQueuedTrack(tracks[0]!, tracks);
-    // First error: retries current track
+    await store.playQueuedTrack(tracks[0]!, tracks);
+    // First error: retries current track (async re-resolve)
     audio.emitError('Media error 4');
+    await Promise.resolve();
+    await Promise.resolve();
     expect(store.currentTrack?.id).toBe('t1');
     expect(audio.src).toBe('url1');
     expect(mockShowToast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Playback failed', message: expect.stringContaining('Retrying') }),
+      expect.objectContaining({
+        title: 'Playback failed',
+        message: expect.stringContaining('Retrying'),
+      }),
     );
     // Second error: skip to next
     audio.emitError('Media error 4');
+    await Promise.resolve();
+    await Promise.resolve();
     expect(store.currentTrack?.id).toBe('t2');
     expect(mockShowToast).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'Media error 4' }),
@@ -461,7 +489,7 @@ describe('PlayerStore', () => {
   });
 
   describe('injected QueueManager', () => {
-    it('uses the injected QueueManager instance', () => {
+    it('uses the injected QueueManager instance', async () => {
       const qm = new QueueManager();
       const s = new PlayerStore({ queueManager: qm });
       const a = new MockAudioController();
@@ -476,7 +504,7 @@ describe('PlayerStore', () => {
         cover_art: null,
         starred: null,
       };
-      s.playQueuedTrack(track, [track]);
+      await s.playQueuedTrack(track, [track]);
 
       expect(qm.queue).toHaveLength(1);
       expect(qm.currentTrack?.id).toBe('t1');
@@ -653,7 +681,7 @@ describe('PlayerStore', () => {
       const a = new MockAudioController();
       s.init(a);
 
-      s.playQueuedTrack(
+      await s.playQueuedTrack(
         {
           id: 't1',
           url: 'url1',
@@ -696,8 +724,8 @@ describe('PlayerStore', () => {
   });
 
   describe('clearQueue', () => {
-    it('empties the queue', () => {
-      store.playQueuedTrack(
+    it('empties the queue', async () => {
+      await store.playQueuedTrack(
         {
           id: 't1',
           url: 'url1',
@@ -732,8 +760,8 @@ describe('PlayerStore', () => {
       expect(store.queue).toHaveLength(0);
     });
 
-    it('stops playback', () => {
-      store.playQueuedTrack(
+    it('stops playback', async () => {
+      await await store.playQueuedTrack(
         {
           id: 't1',
           url: 'url1',
@@ -759,8 +787,8 @@ describe('PlayerStore', () => {
       expect(store.isPlaying).toBe(false);
     });
 
-    it('clears currentTrack', () => {
-      store.playQueuedTrack(
+    it('clears currentTrack', async () => {
+      await store.playQueuedTrack(
         {
           id: 't1',
           url: 'url1',
@@ -788,7 +816,7 @@ describe('PlayerStore', () => {
   });
 
   describe('playTrackInQueue', () => {
-    it('jumps to the track at the given index and plays it', () => {
+    it('jumps to the track at the given index and plays it', async () => {
       const tracks: QueuedTrack[] = [
         {
           id: 't1',
@@ -818,14 +846,14 @@ describe('PlayerStore', () => {
           starred: null,
         },
       ];
-      store.playQueuedTrack(tracks[0]!, tracks);
-      store.playTrackInQueue(2);
+      await store.playQueuedTrack(tracks[0]!, tracks);
+      await store.playTrackInQueue(2);
 
       expect(store.currentTrack?.id).toBe('t3');
       expect(audio.src).toBe('url3');
     });
 
-    it('does nothing for out-of-bounds index', () => {
+    it('does nothing for out-of-bounds index', async () => {
       const track: QueuedTrack = {
         id: 't1',
         url: 'url1',
@@ -835,8 +863,8 @@ describe('PlayerStore', () => {
         cover_art: null,
         starred: null,
       };
-      store.playQueuedTrack(track, [track]);
-      store.playTrackInQueue(5);
+      await store.playQueuedTrack(track, [track]);
+      await store.playTrackInQueue(5);
 
       expect(store.currentTrack?.id).toBe('t1');
     });
@@ -858,7 +886,8 @@ describe('PlayerStore', () => {
 
     it('no-ops when saved queue is empty', async () => {
       vi.mocked(invoke).mockImplementation(async (cmd: string) => {
-        if (cmd === 'load_queue_state') return { tracks: [], index: 0, shuffle: false, repeat_mode: 'off' };
+        if (cmd === 'load_queue_state')
+          return { tracks: [], index: 0, shuffle: false, repeat_mode: 'off' };
         if (cmd === 'load_queue_track_json') return '[]';
         return null;
       });

@@ -4,7 +4,34 @@ All notable changes to Resonance are documented here.
 
 ## [Unreleased]
 
-No unreleased changes.
+### Added
+
+- Settings → Storage → **Delete All Data**: wipes local library DB, queue, pending scrobbles, downloads, cover cache, saved servers (keychain), and preferences, then signs out.
+- Opt-in **Require HTTPS** preference (Settings → Security, default off): blocks HTTP login when enabled.
+- **Playlist CRUD** against the server: create, rename, delete playlists; add/remove tracks (UI on playlists list, playlist detail, and TrackRow context menu).
+- **`getStarred2` sync**: server-side favorites reconcile into local `starred` flags during full sync (non-fatal on failure).
+- **Artist pagination**: `get_all_artists` with `limit`/`offset` (matches album pagination).
+- OpenSubsonic **`getOpenSubsonicExtensions`** discovery (IPC command + frontend wrapper).
+- Filesystem permissions tightened to `0600`/`0700` for DB, downloads, and cover cache.
+
+### Changed
+
+- Playback re-resolves stream URLs at play time (`resolvePlayUrl`); skips `file://` and falls back on empty/throw — queue state stays credential-free.
+- Search page uses a generation counter so stale FTS responses cannot overwrite fresh results.
+- Login shows a clear error when storage save fails (credentials may not persist).
+- Home labels adjusted to match actual data sources (no "for you" claim over random picks).
+
+### Fixed
+
+- Identity/docs cleanup: LICENSE, CONTRIBUTING, Android `strings.xml`, `.env.example`, `package.json` name consistency.
+- SECURITY.md, PRIVACY.md, PRD, PHASE_1_SPEC, and `memory/architecture.md` now match the codebase (Require HTTPS, command count, test counts, no phantom `error.ts`).
+
+### Known limitations (still open)
+
+- `getArtistInfo2` (artist bio) and `getSong` (standalone track detail) are documented in TRD but not wired; artist page uses local album data only.
+- No unified frontend `error.ts`; UI catch blocks use `e instanceof Error` + Rust-side `user_facing_*` maps.
+- MPRIS / OS media keys not wired (`media_session.ts` note).
+- Log export UI not implemented.
 
 ## [0.1.0-beta.1] — 2026-09-11
 

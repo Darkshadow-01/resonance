@@ -36,6 +36,10 @@ export interface TrackRow {
   album_id: string | null;
   artist_id: string | null;
   starred: string | null;
+  track_gain?: number | null;
+  album_gain?: number | null;
+  track_peak?: number | null;
+  album_peak?: number | null;
 }
 
 export interface PlaylistRow {

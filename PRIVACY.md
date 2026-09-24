@@ -112,11 +112,11 @@ Users can control their data through the following actions:
 - **Sign out:** Clears credentials from the OS keychain and resets authentication state.
   Does not automatically delete library metadata or downloaded files.
 - **Clear cache:** Deletes all downloaded audio files and their database records.
+- **Delete all data:** Settings → Storage → "Delete All Data" wipes the local library
+  database, queue, pending scrobbles, downloads, cover cache, saved servers (keychain),
+  and preferences, then signs you out. This is the complete local wipe button.
 - **Uninstall:** Removes the application. User data in the OS keychain and filesystem
   may require manual cleanup depending on the operating system.
-
-Resonance does not provide a single "delete all data" button. Users should sign out,
-clear the cache, and uninstall the application to remove all Resonance data.
 
 ## Security Safeguards
 

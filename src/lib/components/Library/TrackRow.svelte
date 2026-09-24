@@ -5,7 +5,10 @@
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import { formatDuration } from '$lib/utils/format';
-  import { CloudCheck, ListPlus, Music } from '@lucide/svelte';
+  import { getPlaylists } from '$lib/services/queries';
+  import { addTrackToPlaylist } from '$lib/services/playlists';
+  import { toast } from '$lib/stores/toast.svelte';
+  import { CloudCheck, ListPlus, ListMusic, Music } from '@lucide/svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
 
@@ -18,6 +21,48 @@
   const isCurrent = $derived(player.currentTrack?.id === track.id);
   const coverUrl = $derived(getCoverArtUrl(auth, track.cover_art, '100'));
   const isDownloaded = $derived(downloads.downloadedTracks.some((t) => t.track_id === track.id));
+
+  let showPlaylistMenu = $state(false);
+  let playlists = $state<{ id: string; name: string }[]>([]);
+  let isLoadingPlaylists = $state(false);
+  let isAdding = $state(false);
+
+  async function openPlaylistMenu() {
+    if (showPlaylistMenu) {
+      showPlaylistMenu = false;
+      return;
+    }
+    showPlaylistMenu = true;
+    if (playlists.length === 0 && !isLoadingPlaylists) {
+      isLoadingPlaylists = true;
+      try {
+        const all = await getPlaylists();
+        playlists = all.map((p) => ({ id: p.id, name: p.name }));
+      } catch {
+        playlists = [];
+      } finally {
+        isLoadingPlaylists = false;
+      }
+    }
+  }
+
+  async function addToPlaylist(playlistId: string, name: string) {
+    if (isAdding) return;
+    isAdding = true;
+    try {
+      await addTrackToPlaylist(playlistId, track.id);
+      toast.showToast({ type: 'success', title: 'Added to playlist', message: name });
+      showPlaylistMenu = false;
+    } catch (e: unknown) {
+      toast.showToast({
+        type: 'error',
+        title: 'Add failed',
+        message: e instanceof Error ? e.message : 'Could not add to playlist',
+      });
+    } finally {
+      isAdding = false;
+    }
+  }
 </script>
 
 <div
@@ -37,7 +82,9 @@
   <!-- Track number / playing indicator -->
   <div
     class="w-8 text-center text-sm tabular-nums transition-colors duration-150"
-    style={isCurrent ? 'color: var(--color-amber-400); font-weight: 500;' : 'color: var(--text-muted);'}
+    style={isCurrent
+      ? 'color: var(--color-amber-400); font-weight: 500;'
+      : 'color: var(--text-muted);'}
   >
     {#if isCurrent && player.isPlaying}
       <div class="now-playing-indicator mx-auto" style="--accent: var(--color-amber-400);">
@@ -84,9 +131,9 @@
     {formatDuration(track.duration)}
   </span>
 
-  <!-- Star + Add to queue -->
+  <!-- Star + Add to queue + Add to playlist -->
   <div
-    class="flex items-center gap-1"
+    class="relative flex items-center gap-1"
     role="none"
     onclick={(e) => e.stopPropagation()}
     onkeydown={(e) => e.stopPropagation()}
@@ -99,6 +146,43 @@
     >
       <ListPlus size={14} />
     </button>
+    <button
+      onclick={() => void openPlaylistMenu()}
+      class="p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity"
+      style="color: var(--text-tertiary);"
+      aria-label="Add {track.title} to playlist"
+      aria-expanded={showPlaylistMenu}
+      aria-haspopup="menu"
+    >
+      <ListMusic size={14} />
+    </button>
+    {#if showPlaylistMenu}
+      <div
+        class="absolute right-0 top-full z-20 mt-1 min-w-44 max-h-56 overflow-y-auto rounded-lg border p-1 shadow-xl"
+        style="background: var(--color-surface-2); border-color: var(--border);"
+        role="menu"
+        aria-label="Choose playlist"
+      >
+        {#if isLoadingPlaylists}
+          <p class="px-3 py-2 text-xs" style="color: var(--text-tertiary);">Loading…</p>
+        {:else if playlists.length === 0}
+          <p class="px-3 py-2 text-xs" style="color: var(--text-tertiary);">No playlists yet</p>
+        {:else}
+          {#each playlists as pl (pl.id)}
+            <button
+              type="button"
+              role="menuitem"
+              disabled={isAdding}
+              onclick={() => void addToPlaylist(pl.id, pl.name)}
+              class="w-full text-left px-3 py-2 text-sm rounded-md transition-colors hover:bg-white/10 truncate"
+              style="color: var(--text-primary);"
+            >
+              {pl.name}
+            </button>
+          {/each}
+        {/if}
+      </div>
+    {/if}
     <StarButton id={track.id} type="track" starred={!!track.starred} />
   </div>
 </div>

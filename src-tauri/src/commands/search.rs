@@ -35,6 +35,7 @@ fn map_remote_album(a: &Album) -> AlbumRow {
 }
 
 fn map_remote_song(s: &AlbumSong) -> TrackRow {
+    let rg = s.replay_gain.as_ref();
     TrackRow {
         id: s.id.clone(),
         title: s.title.clone(),
@@ -51,6 +52,10 @@ fn map_remote_song(s: &AlbumSong) -> TrackRow {
         album_id: s.album_id.clone(),
         artist_id: s.artist_id.clone(),
         starred: s.starred.clone(),
+        track_gain: rg.and_then(|g| g.track_gain),
+        album_gain: rg.and_then(|g| g.album_gain),
+        track_peak: rg.and_then(|g| g.track_peak),
+        album_peak: rg.and_then(|g| g.album_peak),
     }
 }
 
@@ -128,6 +133,7 @@ mod tests {
             album_id: Some("al-1".into()),
             artist_id: Some("ar-1".into()),
             starred: None,
+            replay_gain: None,
         }
     }
 

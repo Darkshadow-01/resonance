@@ -8,6 +8,10 @@ export interface QueuedTrack {
   duration: number;
   cover_art: string | null;
   starred: string | null;
+  track_gain?: number | null;
+  album_gain?: number | null;
+  track_peak?: number | null;
+  album_peak?: number | null;
 }
 
 export class QueueManager {

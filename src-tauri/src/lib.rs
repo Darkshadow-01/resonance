@@ -176,6 +176,13 @@ pub fn run() {
             crate::commands::search::search_remote,
             crate::commands::cover::clear_cover_cache,
             crate::commands::cover::get_cover_cache_size,
+            crate::commands::privacy::wipe_all_data,
+            crate::commands::playlists::create_playlist,
+            crate::commands::playlists::rename_playlist,
+            crate::commands::playlists::delete_playlist,
+            crate::commands::playlists::add_track_to_playlist,
+            crate::commands::playlists::remove_track_from_playlist,
+            crate::commands::playlists::get_open_subsonic_extensions,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

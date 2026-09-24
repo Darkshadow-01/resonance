@@ -7,6 +7,7 @@
   import QueuePanel from './QueuePanel.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import { fetchLyrics, type StructuredLyrics } from '$lib/services/lyrics';
+  import { extractAmbientColor } from '$lib/utils/ambient_color';
   import { onMount, tick } from 'svelte';
   import {
     Play,
@@ -72,6 +73,23 @@
     player.currentTrack ? getCoverArtUrl(auth, player.currentTrack.cover_art, '600') : null,
   );
 
+  let ambient = $state<string | null>(null);
+
+  $effect(() => {
+    const src = coverUrl;
+    if (!src) {
+      ambient = null;
+      return;
+    }
+    let cancelled = false;
+    void extractAmbientColor(src).then((c) => {
+      if (!cancelled) ambient = c;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
   const displayTime = $derived(isDragging ? dragTime : player.currentTime);
 
   const progressPercent = $derived.by(() => {
@@ -130,20 +148,26 @@
   aria-modal="true"
   aria-label="Full player"
 >
-  <!-- Background blur -->
-  {#if coverUrl}
-    <div class="absolute inset-0 overflow-hidden pointer-events-none">
+  <!-- Background blur + ambient tint from cover color -->
+  <div class="absolute inset-0 overflow-hidden pointer-events-none">
+    {#if ambient}
+      <div
+        class="absolute inset-0 opacity-30 transition-colors duration-700"
+        style="background: radial-gradient(ellipse at 50% 30%, {ambient} 0%, transparent 70%);"
+      ></div>
+    {/if}
+    {#if coverUrl}
       <img
         src={coverUrl}
         alt=""
         class="w-full h-full object-cover scale-125 blur-[80px] opacity-25"
       />
-      <div
-        class="absolute inset-0"
-        style="background: radial-gradient(ellipse at center, transparent 0%, var(--bg) 75%);"
-      ></div>
-    </div>
-  {/if}
+    {/if}
+    <div
+      class="absolute inset-0"
+      style="background: radial-gradient(ellipse at center, transparent 0%, var(--bg) 75%);"
+    ></div>
+  </div>
 
   <!-- Header -->
   <div class="relative flex items-center justify-between px-6 py-4">

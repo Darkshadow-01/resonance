@@ -40,6 +40,14 @@ vi.mock('$lib/services/subsonic', () => ({
   pingServer: mockPingServer,
 }));
 
+const { mockGetRequireHttps } = vi.hoisted(() => ({
+  mockGetRequireHttps: vi.fn(() => false),
+}));
+
+vi.mock('$lib/services/prefs', () => ({
+  getRequireHttps: mockGetRequireHttps,
+}));
+
 vi.mock('$app/navigation', () => ({
   goto: mockGoto,
 }));
@@ -78,6 +86,7 @@ describe('Login page', () => {
     mockSaveCredentials.mockResolvedValue(undefined);
     mockUpdateAuth.mockResolvedValue(undefined);
     mockGoto.mockResolvedValue(undefined);
+    mockGetRequireHttps.mockReturnValue(false);
     // Reset auth store state
     auth.serverUrl = null;
     auth.username = null;
@@ -149,6 +158,35 @@ describe('Login page', () => {
       title: 'Login successful',
       message: 'Welcome back!',
     });
+  });
+
+  it('shows keychain warning when saveCredentials fails but still logs in', async () => {
+    mockSaveCredentials.mockRejectedValueOnce(new Error('keyring locked'));
+    const user = userEvent.setup();
+    render(LoginPage);
+
+    await user.type(screen.getByLabelText('Server URL'), 'https://music.example.com');
+    await user.type(screen.getByLabelText('Username'), 'admin');
+    await user.type(screen.getByLabelText('Password'), 'secret');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+
+    expect(await screen.findByText(/Secure keychain unavailable/i)).toBeInTheDocument();
+    expect(mockGoto).toHaveBeenCalledWith('/');
+    expect(auth.token).toBe('testtoken');
+  });
+
+  it('blocks HTTP when Require HTTPS pref is on', async () => {
+    mockGetRequireHttps.mockReturnValue(true);
+    const user = userEvent.setup();
+    render(LoginPage);
+
+    await user.type(screen.getByLabelText('Server URL'), 'http://localhost:8080');
+    await user.type(screen.getByLabelText('Username'), 'admin');
+    await user.type(screen.getByLabelText('Password'), 'secret');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+
+    expect(screen.getByText(/HTTPS is required by your security settings/i)).toBeInTheDocument();
+    expect(mockPingServer).not.toHaveBeenCalled();
   });
 
   it('shows URL validation error for invalid URL and does not call pingServer', async () => {

@@ -146,6 +146,12 @@ impl CoverCache {
 
     pub fn ensure_dir(&self) -> AppResult<()> {
         std::fs::create_dir_all(&self.covers_dir).map_err(|e| AppError::Storage(e.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ =
+                std::fs::set_permissions(&self.covers_dir, std::fs::Permissions::from_mode(0o700));
+        }
         Ok(())
     }
 
@@ -189,6 +195,11 @@ impl CoverCache {
         let tmp = path.with_extension("img.tmp");
         tokio::fs::write(&tmp, &bytes).await?;
         tokio::fs::rename(&tmp, &path).await?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
 
         let _ = evict_lru_covers(&self.covers_dir, self.max_bytes);
         Ok(bytes.to_vec())

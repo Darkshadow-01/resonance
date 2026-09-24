@@ -97,3 +97,56 @@ export function setMaxBitRate(value: MaxBitRate): void {
   const clamped = (VALID_BITRATES as readonly number[]).includes(value) ? value : 0;
   localStorage.setItem(STORAGE_PREFIX + 'max_bitrate', String(clamped));
 }
+
+/** Crossfade duration in seconds. 0 = off. */
+export const VALID_CROSSFADE_SECONDS = [0, 2, 5, 10] as const;
+export type CrossfadeSeconds = (typeof VALID_CROSSFADE_SECONDS)[number];
+
+export function getCrossfadeSeconds(): CrossfadeSeconds {
+  if (typeof localStorage === 'undefined') return 0;
+  const raw = localStorage.getItem(STORAGE_PREFIX + 'crossfade_seconds');
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 0;
+  return (VALID_CROSSFADE_SECONDS as readonly number[]).includes(n) ? (n as CrossfadeSeconds) : 0;
+}
+
+export function setCrossfadeSeconds(value: CrossfadeSeconds): void {
+  if (typeof localStorage === 'undefined') return;
+  const clamped = (VALID_CROSSFADE_SECONDS as readonly number[]).includes(value) ? value : 0;
+  localStorage.setItem(STORAGE_PREFIX + 'crossfade_seconds', String(clamped));
+}
+
+/** ReplayGain source mode. */
+export const VALID_REPLAYGAIN_MODES = ['off', 'track', 'album'] as const;
+export type ReplayGainMode = (typeof VALID_REPLAYGAIN_MODES)[number];
+
+const PREF_REQUIRE_HTTPS = STORAGE_PREFIX + 'require_https';
+
+/**
+ * Global HTTPS kill switch. When true, login refuses `http://` servers
+ * entirely (overrides per-host private-LAN confirmation). Default false
+ * so existing homelab HTTP setups keep working until the user opts in.
+ */
+export function getRequireHttps(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  return localStorage.getItem(PREF_REQUIRE_HTTPS) === 'true';
+}
+
+export function setRequireHttps(value: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(PREF_REQUIRE_HTTPS, String(value));
+}
+
+export function getReplayGainMode(): ReplayGainMode {
+  if (typeof localStorage === 'undefined') return 'track';
+  const raw = localStorage.getItem(STORAGE_PREFIX + 'replaygain_mode');
+  return (VALID_REPLAYGAIN_MODES as readonly string[]).includes(raw ?? '')
+    ? (raw as ReplayGainMode)
+    : 'track';
+}
+
+export function setReplayGainMode(mode: ReplayGainMode): void {
+  if (typeof localStorage === 'undefined') return;
+  const clamped = (VALID_REPLAYGAIN_MODES as readonly string[]).includes(mode) ? mode : 'track';
+  localStorage.setItem(STORAGE_PREFIX + 'replaygain_mode', clamped);
+}

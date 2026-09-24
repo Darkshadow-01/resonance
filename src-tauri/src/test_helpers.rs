@@ -4,6 +4,7 @@ pub mod sync_mocks {
     use crate::error::AppResult;
     use crate::subsonic_client::*;
     use std::collections::HashMap;
+    use std::sync::Mutex;
 
     pub struct SyncMockApi {
         pub artists: Vec<Artist>,
@@ -13,6 +14,7 @@ pub mod sync_mocks {
         pub playlist_entries: HashMap<String, Vec<AlbumSong>>,
         pub scanning: bool,
         pub indexes: Indexes,
+        pub starred2: Starred2,
     }
 
     impl SyncMockApi {
@@ -25,6 +27,7 @@ pub mod sync_mocks {
                 playlist_entries: HashMap::new(),
                 scanning: false,
                 indexes: Indexes::default(),
+                starred2: Starred2::default(),
             }
         }
     }
@@ -69,6 +72,91 @@ pub mod sync_mocks {
             _if_modified_since: Option<i64>,
         ) -> AppResult<Indexes> {
             Ok(self.indexes.clone())
+        }
+        async fn get_starred2(&self, _auth: &AuthConfig) -> AppResult<Starred2> {
+            Ok(self.starred2.clone())
+        }
+    }
+
+    impl PlaylistApiClient for PlaylistMockApi {
+        async fn create_playlist(&self, _auth: &AuthConfig, name: &str) -> AppResult<Playlist> {
+            self.created.lock().unwrap().push(name.to_string());
+            Ok(Playlist {
+                id: format!("pl-{}", self.created.lock().unwrap().len()),
+                name: name.to_string(),
+                comment: None,
+                owner: Some("test".into()),
+                song_count: Some(0),
+                duration: None,
+                created: None,
+                cover_art: None,
+            })
+        }
+        async fn rename_playlist(
+            &self,
+            _auth: &AuthConfig,
+            playlist_id: &str,
+            name: &str,
+        ) -> AppResult<()> {
+            self.renamed
+                .lock()
+                .unwrap()
+                .push((playlist_id.to_string(), name.to_string()));
+            Ok(())
+        }
+        async fn delete_playlist(&self, _auth: &AuthConfig, playlist_id: &str) -> AppResult<()> {
+            self.deleted.lock().unwrap().push(playlist_id.to_string());
+            Ok(())
+        }
+        async fn add_track_to_playlist(
+            &self,
+            _auth: &AuthConfig,
+            playlist_id: &str,
+            track_id: &str,
+        ) -> AppResult<()> {
+            self.added
+                .lock()
+                .unwrap()
+                .push((playlist_id.to_string(), track_id.to_string()));
+            Ok(())
+        }
+        async fn remove_track_from_playlist(
+            &self,
+            _auth: &AuthConfig,
+            playlist_id: &str,
+            index: u32,
+        ) -> AppResult<()> {
+            self.removed
+                .lock()
+                .unwrap()
+                .push((playlist_id.to_string(), index));
+            Ok(())
+        }
+    }
+
+    pub struct PlaylistMockApi {
+        pub created: Mutex<Vec<String>>,
+        pub renamed: Mutex<Vec<(String, String)>>,
+        pub deleted: Mutex<Vec<String>>,
+        pub added: Mutex<Vec<(String, String)>>,
+        pub removed: Mutex<Vec<(String, u32)>>,
+    }
+
+    impl Default for PlaylistMockApi {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl PlaylistMockApi {
+        pub fn new() -> Self {
+            Self {
+                created: Mutex::new(Vec::new()),
+                renamed: Mutex::new(Vec::new()),
+                deleted: Mutex::new(Vec::new()),
+                added: Mutex::new(Vec::new()),
+                removed: Mutex::new(Vec::new()),
+            }
         }
     }
 }

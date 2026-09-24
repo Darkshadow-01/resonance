@@ -51,7 +51,7 @@
   - Queue panel with track list and remove
   - Keyboard shortcuts (Space, Arrows, M, F, Escape)
   - Settings page with server info and sign out
-  - 68 TypeScript tests + 18 Rust tests
+  - 68 TypeScript tests + 18 Rust tests (counts at Phase 2 completion)
 
 ## Phase 3: Offline + Delta Sync (COMPLETE)
 
@@ -67,7 +67,7 @@
   - Delta sync: `getScanStatus` + `getIndexes` for incremental updates
   - Offline playback: player checks download status, plays from `file://` URL
   - LRU cache eviction with configurable 5GB max
-  - 100 TypeScript tests + 44 Rust tests
+  - 100 TypeScript tests + 44 Rust tests (counts at Phase 3 completion; current: 482 TS + 167 Rust)
   - Design polish with impeccable/taste/ui-ux-pro-max skills
 
 ## Phase 3.5: Hardening Sprint + Architecture Deepening (COMPLETE)

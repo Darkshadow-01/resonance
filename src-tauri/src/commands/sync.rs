@@ -161,6 +161,12 @@ mod tests {
         ) -> crate::error::AppResult<crate::subsonic_client::Indexes> {
             Ok(Default::default())
         }
+        async fn get_starred2(
+            &self,
+            _auth: &AuthConfig,
+        ) -> crate::error::AppResult<crate::subsonic_client::Starred2> {
+            Ok(Default::default())
+        }
     }
 
     fn test_auth() -> AuthConfig {

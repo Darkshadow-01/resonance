@@ -11,7 +11,7 @@
 
 ```bash
 # Clone the repo
-git clone https://github.com/aurora/client.git
+git clone https://github.com/resonance/client.git
 cd client
 
 # Install JS dependencies

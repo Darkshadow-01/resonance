@@ -52,7 +52,7 @@ pub(crate) fn get_starred_inner(conn: &rusqlite::Connection) -> AppResult<Entity
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut stmt = conn.prepare(
-        "SELECT id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred
+        "SELECT id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred, track_gain, album_gain, track_peak, album_peak
          FROM tracks WHERE starred IS NOT NULL ORDER BY starred DESC",
     )?;
     let tracks = stmt

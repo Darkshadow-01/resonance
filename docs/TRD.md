@@ -65,24 +65,24 @@ SvelteKit **must** be configured as a Single-Page Application (SPA) since Tauri 
 
 ### 3.1 Subsonic API Endpoint Map
 
-| Feature           | Endpoint(s)                                                                         | Notes                                                      |
-| :---------------- | :---------------------------------------------------------------------------------- | :--------------------------------------------------------- |
-| Auth / Ping       | `ping`                                                                              | Verify connection & credentials                            |
-| Fetch All Artists | `getArtists`                                                                        | Returns `ArtistID3[]` grouped by index                     |
-| Artist Detail     | `getArtist`, `getArtistInfo2`                                                       | Albums + bio/image                                         |
-| Album Lists       | `getAlbumList2`                                                                     | Types: `newest`, `random`, `frequent`, `recent`, `starred` |
-| Album Detail      | `getAlbum`                                                                          | Returns `AlbumID3` with `Child[]` (tracks)                 |
-| Track Detail      | `getSong`                                                                           | Returns single `Child`                                     |
-| Playlists         | `getPlaylists`, `getPlaylist`, `createPlaylist`, `updatePlaylist`, `deletePlaylist` | CRUD operations                                            |
-| Search            | `search3`                                                                           | Returns artists, albums, songs                             |
-| Stream Audio      | `stream`                                                                            | Params: `id`, `maxBitRate`, `format`                       |
-| Download Audio    | `download`                                                                          | Original quality file download                             |
-| Cover Art         | `getCoverArt`                                                                       | Params: `id`, `size`                                       |
-| Favorites         | `star`, `unstar`, `getStarred2`                                                     | Star/unstar any entity                                     |
-| Scrobble          | `scrobble`                                                                          | Report playback to server                                  |
-| Scan Status       | `getScanStatus`                                                                     | Check if server is scanning                                |
-| Lyrics            | `getLyricsBySongId`                                                                 | OpenSubsonic extension                                     |
-| Server Extensions | `getOpenSubsonicExtensions`                                                         | Discover supported OS extensions                           |
+| Feature           | Endpoint(s)                                                                         | Notes                                                                               |
+| :---------------- | :---------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------- |
+| Auth / Ping       | `ping`                                                                              | Verify connection & credentials                                                     |
+| Fetch All Artists | `getArtists`                                                                        | Returns `ArtistID3[]` grouped by index                                              |
+| Artist Detail     | `getArtist`, `getArtistInfo2`                                                       | Albums + bio/image — **`getArtistInfo2` not yet wired**; page uses local album data |
+| Album Lists       | `getAlbumList2`                                                                     | Types: `newest`, `random`, `frequent`, `recent`, `starred`                          |
+| Album Detail      | `getAlbum`                                                                          | Returns `AlbumID3` with `Child[]` (tracks)                                          |
+| Track Detail      | `getSong`                                                                           | Returns single `Child` — **not yet wired**; no standalone track route               |
+| Playlists         | `getPlaylists`, `getPlaylist`, `createPlaylist`, `updatePlaylist`, `deletePlaylist` | CRUD operations                                                                     |
+| Search            | `search3`                                                                           | Returns artists, albums, songs                                                      |
+| Stream Audio      | `stream`                                                                            | Params: `id`, `maxBitRate`, `format`                                                |
+| Download Audio    | `download`                                                                          | Original quality file download                                                      |
+| Cover Art         | `getCoverArt`                                                                       | Params: `id`, `size`                                                                |
+| Favorites         | `star`, `unstar`, `getStarred2`                                                     | Star/unstar any entity                                                              |
+| Scrobble          | `scrobble`                                                                          | Report playback to server                                                           |
+| Scan Status       | `getScanStatus`                                                                     | Check if server is scanning                                                         |
+| Lyrics            | `getLyricsBySongId`                                                                 | OpenSubsonic extension                                                              |
+| Server Extensions | `getOpenSubsonicExtensions`                                                         | Discover supported OS extensions                                                    |
 
 ### 3.2 Subsonic JSON Response Envelope
 
@@ -189,7 +189,6 @@ music_streaming/
 │   │   │   ├── queries.ts          # 9 IPC wrappers (library, starred, search, playlists)
 │   │   │   ├── star.ts             # Star/unstar IPC calls
 │   │   │   ├── coverart.ts         # getCoverArtUrl(auth, coverArt, size) + handleImageError
-│   │   │   ├── error.ts            # handleError() type mapper
 │   │   │   └── types.ts            # TypeScript interfaces (TrackRow, AlbumRow, etc.)
 │   │   ├── stores/
 │   │   │   ├── auth.svelte.ts      # AuthStore singleton with Svelte 5 runes
@@ -218,7 +217,7 @@ music_streaming/
 ├── src-tauri/
 │   ├── src/
 │   │   ├── main.rs                 # Tauri entry point
-│   │   ├── lib.rs                  # Module declarations + 18 IPC command registration
+│   │   ├── lib.rs                  # Module declarations + 43 IPC command registration
 │   │   ├── db.rs                   # SQLite schema (5 tables, 3 FTS5), Mutex<Connection>
 │   │   ├── error.rs                # AppError enum (Serialize, Display, From impls)
 │   │   ├── subsonic_client.rs      # SubsonicApi trait + SubsonicClient impl + typed structs

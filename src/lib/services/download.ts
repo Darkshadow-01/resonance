@@ -53,3 +53,8 @@ export function onDownloadProgress(
 export async function downloadAlbumTracks(albumId: string): Promise<string[]> {
   return await invoke<string[]>('download_album_tracks', { albumId });
 }
+
+/** Wipe all local library/queue/cache data on the Rust side. */
+export async function wipeAllData(): Promise<void> {
+  await invoke('wipe_all_data');
+}

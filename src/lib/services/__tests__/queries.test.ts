@@ -32,12 +32,24 @@ beforeEach(() => {
 });
 
 describe('getAllArtists', () => {
-  it('invokes get_all_artists', async () => {
+  it('invokes get_all_artists with null limit/offset by default', async () => {
     const artists = [{ id: 'ar-1', name: 'Radiohead' }];
     mockInvoke.mockResolvedValue(artists);
     const result = await getAllArtists();
-    expect(mockInvoke).toHaveBeenCalledWith('get_all_artists');
+    expect(mockInvoke).toHaveBeenCalledWith('get_all_artists', {
+      limit: null,
+      offset: null,
+    });
     expect(result).toEqual(artists);
+  });
+
+  it('passes limit and offset when provided', async () => {
+    mockInvoke.mockResolvedValue([]);
+    await getAllArtists(60, 60);
+    expect(mockInvoke).toHaveBeenCalledWith('get_all_artists', {
+      limit: 60,
+      offset: 60,
+    });
   });
 });
 
@@ -139,7 +151,21 @@ describe('searchLibrary', () => {
     const empty = { artists: [], albums: [], tracks: [] };
     const remote = {
       artists: [],
-      albums: [{ id: 'al', name: 'Album', artist: 'X', artist_id: 'a', song_count: 1, duration: 1, created: null, cover_art: null, year: null, genre: null, starred: null }],
+      albums: [
+        {
+          id: 'al',
+          name: 'Album',
+          artist: 'X',
+          artist_id: 'a',
+          song_count: 1,
+          duration: 1,
+          created: null,
+          cover_art: null,
+          year: null,
+          genre: null,
+          starred: null,
+        },
+      ],
       tracks: [],
     };
     mockInvoke.mockImplementation(async (cmd: string) => {
@@ -202,9 +228,8 @@ describe('saveQueueState', () => {
       shuffle: false,
       repeatMode: 'none',
     });
-    const sent = (
-      mockInvoke.mock.calls[0] as unknown as [string, { trackJson: string }]
-    )[1].trackJson;
+    const sent = (mockInvoke.mock.calls[0] as unknown as [string, { trackJson: string }])[1]
+      .trackJson;
     expect(sent).not.toContain('url');
     expect(sent).not.toContain('http');
   });

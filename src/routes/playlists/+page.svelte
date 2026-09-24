@@ -2,16 +2,21 @@
   import { onMount } from 'svelte';
   import { runSync } from '$lib/services/sync';
   import { getPlaylists } from '$lib/services/queries';
+  import { createPlaylist } from '$lib/services/playlists';
   import type { PlaylistRow } from '$lib/services/types';
   import { formatDuration } from '$lib/utils/format';
-  import { ListMusic, Music, Clock, RefreshCw } from '@lucide/svelte';
+  import { ListMusic, Music, Clock, RefreshCw, Plus } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
   import Heading from '$lib/components/Common/Heading.svelte';
+  import { toast } from '$lib/stores/toast.svelte';
 
   let playlists: PlaylistRow[] = $state([]);
   let isLoading = $state(true);
   let isSyncing = $state(false);
+  let showCreate = $state(false);
+  let newName = $state('');
+  let isCreating = $state(false);
 
   async function loadPlaylists() {
     try {
@@ -32,21 +37,67 @@
     }
   }
 
+  async function submitCreate() {
+    const name = newName.trim();
+    if (!name || isCreating) return;
+    isCreating = true;
+    try {
+      await createPlaylist(name);
+      newName = '';
+      showCreate = false;
+      await loadPlaylists();
+      toast.showToast({ type: 'success', title: 'Playlist created', message: name });
+    } catch (e: unknown) {
+      toast.showToast({
+        type: 'error',
+        title: 'Create failed',
+        message: e instanceof Error ? e.message : 'Could not create playlist',
+      });
+    } finally {
+      isCreating = false;
+    }
+  }
+
   onMount(loadPlaylists);
 </script>
 
 <div class="p-6 max-w-5xl mx-auto">
   <div class="flex items-center justify-between mb-8">
     <Heading level={1} class="text-2xl">Playlists</Heading>
-    <button
-      onclick={sync}
-      disabled={isSyncing}
-      class="btn btn-secondary btn-sm"
-    >
-      <RefreshCw size={14} class={isSyncing ? 'animate-spin' : ''} />
-      {isSyncing ? 'Syncing...' : 'Sync'}
-    </button>
+    <div class="flex items-center gap-2">
+      <button onclick={() => (showCreate = !showCreate)} class="btn btn-primary btn-sm">
+        <Plus size={14} />
+        New
+      </button>
+      <button onclick={sync} disabled={isSyncing} class="btn btn-secondary btn-sm">
+        <RefreshCw size={14} class={isSyncing ? 'animate-spin' : ''} />
+        {isSyncing ? 'Syncing...' : 'Sync'}
+      </button>
+    </div>
   </div>
+
+  {#if showCreate}
+    <form
+      class="flex gap-2 mb-6 max-w-lg"
+      onsubmit={(e) => {
+        e.preventDefault();
+        void submitCreate();
+      }}
+    >
+      <input
+        type="text"
+        bind:value={newName}
+        placeholder="Playlist name"
+        class="flex-1 rounded-lg px-3 py-2 text-sm"
+        style="background: var(--color-surface-2); border: 1px solid var(--border); color: var(--input-text);"
+        aria-label="New playlist name"
+        disabled={isCreating}
+      />
+      <button type="submit" class="btn btn-primary btn-sm" disabled={isCreating || !newName.trim()}>
+        {isCreating ? 'Creating…' : 'Create'}
+      </button>
+    </form>
+  {/if}
 
   {#if isLoading}
     <div class="flex flex-col gap-3" role="status" aria-busy="true" aria-label="Loading playlists">
@@ -65,7 +116,7 @@
     <EmptyState
       icon={ListMusic}
       title="No playlists found"
-      description="Create playlists in Navidrome to see them here."
+      description="Create a playlist or sync your library."
     />
   {:else}
     <div class="flex flex-col gap-1">

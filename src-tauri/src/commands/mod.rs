@@ -1,6 +1,8 @@
 pub mod cover;
 pub mod download;
 pub mod lyrics;
+pub mod playlists;
+pub mod privacy;
 pub mod queue;
 pub mod rate_limit;
 pub mod scrobble;

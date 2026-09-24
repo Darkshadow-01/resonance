@@ -16,7 +16,10 @@ import {
   setPlaybackSpeedPreference,
   VALID_SPEEDS,
   getMaxBitRate,
+  getCrossfadeSeconds,
+  getReplayGainMode,
 } from '../services/prefs';
+import { computeGainFactor } from '../services/replaygain';
 import { isScrobbleEligible, notifyNowPlaying, submitScrobble } from '../services/scrobble';
 import type { QueuedTrackDto } from '../services/types';
 import { auth } from './auth.svelte';
@@ -53,7 +56,12 @@ export interface PlayerDependencies {
 }
 
 export function createDefaultRouter(
-  authStore: { serverUrl: string | null; username: string | null; token: string | null; salt: string | null },
+  authStore: {
+    serverUrl: string | null;
+    username: string | null;
+    token: string | null;
+    salt: string | null;
+  },
   downloadStore: { getFilePath(id: string): string | null },
 ): PlaybackRouter {
   const applyBitrate = (url: URL) => {
@@ -103,6 +111,10 @@ export function createDefaultRouter(
         duration: track.duration,
         cover_art: track.cover_art,
         starred: track.starred,
+        track_gain: track.track_gain,
+        album_gain: track.album_gain,
+        track_peak: track.track_peak,
+        album_peak: track.album_peak,
       };
     },
   };
@@ -133,11 +145,16 @@ export class PlayerStore {
   private _errorRetried = false;
   private _stalledToastShown = false;
   private _mediaSessionCleanup: (() => void) | null = null;
+  /** ReplayGain linear multiplier applied on top of user volume. */
+  private _gainFactor = 1;
+  /** Secondary HTMLAudioElement for equal-power crossfade (desktop only). */
+  private _crossEl: HTMLAudioElement | null = null;
+  private _crossfading = false;
+  private _crossRaf = 0;
 
   constructor(deps: PlayerDependencies = {}) {
     this.qm = deps.queueManager ?? new QueueManager();
-    this.router =
-      deps.playbackRouter ?? createDefaultRouter(auth, downloads);
+    this.router = deps.playbackRouter ?? createDefaultRouter(auth, downloads);
 
     const doPersist = () => this.persistQueue();
     this._debouncedPersist = debounce(doPersist, 300);
@@ -151,6 +168,7 @@ export class PlayerStore {
     controller.onTimeUpdate((t) => {
       this.currentTime = t;
       this.maybeScrobble(t);
+      this.maybeStartCrossfade(t);
     });
     controller.onLoadedMetadata((d) => {
       this.duration = d;
@@ -172,15 +190,18 @@ export class PlayerStore {
     controller.onError((message) => {
       this._errorRetried = !this._errorRetried;
       if (this._errorRetried && this.currentTrack) {
-        toast.showToast({ type: 'error', title: 'Playback failed', message: `Retrying ${this.currentTrack.title}` });
-        this.audio?.setSrc(this.currentTrack.url);
-        this.audio?.play().catch(() => {
-          toast.showToast({ type: 'error', title: 'Playback failed', message: 'Skipping to next track' });
-          this._errorRetried = false;
-          this.playNext();
+        toast.showToast({
+          type: 'error',
+          title: 'Playback failed',
+          message: `Retrying ${this.currentTrack.title}`,
         });
+        void this.retryCurrentPlayback();
       } else {
-        toast.showToast({ type: 'error', title: 'Playback failed', message: message || 'Skipping to next track' });
+        toast.showToast({
+          type: 'error',
+          title: 'Playback failed',
+          message: message || 'Skipping to next track',
+        });
         this._errorRetried = false;
         this.playNext();
       }
@@ -188,7 +209,11 @@ export class PlayerStore {
     controller.onStalled(() => {
       if (this.isPlaying && !this._stalledToastShown) {
         this._stalledToastShown = true;
-        toast.showToast({ type: 'info', title: 'Buffering', message: 'Stream stalled, catching up…' });
+        toast.showToast({
+          type: 'info',
+          title: 'Buffering',
+          message: 'Stream stalled, catching up…',
+        });
         setTimeout(() => (this._stalledToastShown = false), 5000);
       }
     });
@@ -211,6 +236,8 @@ export class PlayerStore {
     this.setVolume(getVolume());
 
     this.setPlaybackRate(getPlaybackSpeed());
+
+    this.updateGainForCurrent();
 
     if (getRestoreQueueOnStartup()) {
       this.restoreQueue();
@@ -244,6 +271,7 @@ export class PlayerStore {
 
   async playTrack(track: TrackRow, queue: TrackRow[] = []) {
     if (!this.audio) return;
+    this.cancelCrossfade();
 
     const { url } = await this.router.resolveSource(track);
     const queuedTracks = (queue.length > 0 ? queue : [track]).map((t) =>
@@ -260,18 +288,79 @@ export class PlayerStore {
     this.audio.play().catch(console.error);
   }
 
-  playQueuedTrack(track: QueuedTrack, queue: QueuedTrack[] = []) {
+  /**
+   * Re-resolve stream URL at play time (never trust a stored URL after
+   * server switch / token rotation / restart). Falls back to stored URL
+   * only for local file:// sources.
+   */
+  private async resolvePlayUrl(track: QueuedTrack): Promise<string> {
+    if (track.url.startsWith('file://')) return track.url;
+    try {
+      const { url } = await this.router.resolveSource({
+        id: track.id,
+        title: track.title,
+        duration: track.duration,
+        album: null,
+        artist: track.artist,
+        track: 0,
+        year: null,
+        genre: null,
+        cover_art: track.cover_art,
+        size: null,
+        bit_rate: null,
+        path: null,
+        album_id: null,
+        artist_id: null,
+        starred: null,
+        track_gain: null,
+        album_gain: null,
+        track_peak: null,
+        album_peak: null,
+      } as TrackRow);
+      if (url) {
+        track.url = url;
+        return url;
+      }
+    } catch {
+      // fall through to stored URL
+    }
+    return track.url;
+  }
+
+  async playQueuedTrack(track: QueuedTrack, queue: QueuedTrack[] = []) {
     if (!this.audio) return;
+    this.cancelCrossfade();
     this.qm.playTrack(track, queue.length > 0 ? queue : [track]);
     this.syncState();
     this.beginScrobbleSession(track.id);
     this.updateMediaSession();
-    this.audio.setSrc(track.url);
+    const url = await this.resolvePlayUrl(track);
+    this.syncState();
+    this.audio.setSrc(url);
     this.audio.play().catch(console.error);
+  }
+
+  private async retryCurrentPlayback() {
+    const track = this.currentTrack;
+    if (!track || !this.audio) return;
+    try {
+      const url = await this.resolvePlayUrl(track);
+      this.audio.setSrc(url);
+      await this.audio.play();
+    } catch {
+      toast.showToast({
+        type: 'error',
+        title: 'Playback failed',
+        message: 'Skipping to next track',
+      });
+      this._errorRetried = false;
+      this.playNext();
+    }
   }
 
   async playLocalFile(filePath: string, title: string, artist: string) {
     if (!this.audio) return;
+    this.cancelCrossfade();
 
     const queuedTrack: QueuedTrack = {
       id: 'local',
@@ -303,7 +392,7 @@ export class PlayerStore {
   playNext() {
     const next = this.qm.next();
     if (next) {
-      this.playQueuedTrack(next);
+      void this.playQueuedTrack(next);
     }
   }
 
@@ -317,7 +406,7 @@ export class PlayerStore {
 
     const prev = this.qm.prev();
     if (prev) {
-      this.playQueuedTrack(prev);
+      void this.playQueuedTrack(prev);
     }
   }
 
@@ -327,6 +416,7 @@ export class PlayerStore {
     this.queue = this.qm.queue;
     if (this.qm.currentTrack) {
       this.currentTrack = this.qm.currentTrack;
+      this.updateGainForCurrent();
     }
   }
 
@@ -335,17 +425,153 @@ export class PlayerStore {
     this.repeat = this.qm.repeat;
   }
 
+  /** Equal-power fade on seek: dip to 0, seek, ramp back. */
   seek(time: number) {
-    this.audio?.seek(time);
+    if (!this.audio) return;
+    this.cancelCrossfade();
+    const target = Math.max(0, Math.min(1, this.volume * this._gainFactor));
+    const steps = 6;
+    let i = 0;
+    const down = () => {
+      if (i >= steps) {
+        this.audio?.seek(time);
+        let j = 0;
+        const up = () => {
+          if (j >= steps) {
+            this.applyVolume();
+            return;
+          }
+          j++;
+          this.audio?.setVolume((target * j) / steps);
+          setTimeout(up, 16);
+        };
+        up();
+        return;
+      }
+      i++;
+      this.audio?.setVolume(target * (1 - i / steps));
+      setTimeout(down, 16);
+    };
+    down();
   }
 
   setVolume(vol: number) {
     const clamped = Math.max(0, Math.min(1, vol));
-    if (this.audio) {
-      this.audio.setVolume(clamped);
-      this.volume = clamped;
-    }
+    this.volume = clamped;
+    this.applyVolume();
     setVolumePreference(clamped);
+  }
+
+  /** Recompute ReplayGain factor (call after mode change). */
+  refreshReplayGain() {
+    this.updateGainForCurrent();
+  }
+
+  private updateGainForCurrent() {
+    const t = this.currentTrack;
+    this._gainFactor = computeGainFactor(getReplayGainMode(), t);
+    this.applyVolume();
+  }
+
+  /** Push user volume × ReplayGain factor to the audio element. */
+  private applyVolume() {
+    if (!this.audio) return;
+    this.audio.setVolume(Math.max(0, Math.min(1, this.volume * this._gainFactor)));
+  }
+
+  private maybeStartCrossfade(time: number) {
+    if (this._crossfading || !this.isPlaying) return;
+    const sec = getCrossfadeSeconds();
+    if (sec <= 0) return;
+    if (!Number.isFinite(this.duration) || this.duration <= sec + 0.5) return;
+    const remaining = this.duration - time;
+    if (remaining > sec) return;
+
+    if (this.qm.repeat === 'one') return;
+    const next = this.peekNextTrack();
+    if (!next || !next.url) return;
+
+    this.beginCrossfade(next, remaining);
+  }
+
+  private peekNextTrack(): QueuedTrack | null {
+    const q = this.qm;
+    if (q.queue.length === 0) return null;
+    if (q.currentIndex !== -1 && q.currentIndex < q.queue.length - 1) {
+      return q.queue[q.currentIndex + 1]!;
+    }
+    if (q.repeat === 'all' && q.queue.length > 0) {
+      return q.queue[0]!;
+    }
+    return null;
+  }
+
+  private beginCrossfade(next: QueuedTrack, durationSec: number) {
+    if (typeof Audio === 'undefined') return;
+    this._crossfading = true;
+    if (!this._crossEl) {
+      this._crossEl = new Audio();
+      this._crossEl.preload = 'auto';
+    }
+    const outEl = this._crossEl;
+    outEl.src = next.url;
+    outEl.volume = 0;
+    void outEl.play().catch(() => {
+      this._crossfading = false;
+    });
+
+    const base = Math.max(0, Math.min(1, this.volume * this._gainFactor));
+    const start = performance.now();
+    const ms = Math.max(200, durationSec * 1000);
+
+    const tick = (now: number) => {
+      if (!this._crossfading) return;
+      const t = Math.min(1, (now - start) / ms);
+      const angle = (t * Math.PI) / 2;
+      const outVol = Math.cos(angle);
+      const inVol = Math.sin(angle);
+      this.audio?.setVolume(base * outVol);
+      outEl.volume = Math.max(0, Math.min(1, base * inVol));
+      if (t < 1) {
+        this._crossRaf = requestAnimationFrame(tick);
+      } else {
+        this.finishCrossfade(next, outEl);
+      }
+    };
+    this._crossRaf = requestAnimationFrame(tick);
+  }
+
+  private finishCrossfade(next: QueuedTrack, outEl: HTMLAudioElement) {
+    const pos = outEl.currentTime;
+    this.audio?.pause();
+    if (this.audio) {
+      this.audio.setSrc(next.url);
+      requestAnimationFrame(() => {
+        this.audio?.seek(pos);
+        this.applyVolume();
+        this.audio?.play().catch(() => {});
+      });
+    }
+    outEl.pause();
+    outEl.removeAttribute('src');
+    this._crossfading = false;
+    this._crossRaf = 0;
+
+    this.qm.next();
+    this.syncState();
+    this.beginScrobbleSession(next.id);
+    this.updateMediaSession();
+  }
+
+  private cancelCrossfade() {
+    if (this._crossRaf) cancelAnimationFrame(this._crossRaf);
+    this._crossRaf = 0;
+    if (this._crossfading) {
+      this._crossfading = false;
+      this._crossEl?.pause();
+      this._crossEl?.removeAttribute('src');
+      this.applyVolume();
+    }
   }
 
   setPlaybackRate(rate: number) {
@@ -377,6 +603,7 @@ export class PlayerStore {
   }
 
   clearQueue() {
+    this.cancelCrossfade();
     if (this.audio) {
       this.audio.pause();
     }
@@ -387,13 +614,16 @@ export class PlayerStore {
     this.updateMediaSession();
   }
 
-  playTrackInQueue(index: number) {
+  async playTrackInQueue(index: number) {
     const track = this.qm.jumpTo(index);
     if (track) {
+      this.cancelCrossfade();
       this.syncState();
       this.beginScrobbleSession(track.id);
       this.updateMediaSession();
-      this.audio?.setSrc(track.url);
+      const url = await this.resolvePlayUrl(track);
+      this.syncState();
+      this.audio?.setSrc(url);
       this.audio?.play().catch(console.error);
     }
   }
@@ -423,6 +653,7 @@ export class PlayerStore {
     this.queue = this.qm.queue;
     if (this.qm.currentTrack) {
       this.currentTrack = this.qm.currentTrack;
+      this.updateGainForCurrent();
     }
   }
 

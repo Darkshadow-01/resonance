@@ -52,6 +52,10 @@ pub const SCHEMA: &str = "
         album_id TEXT,
         artist_id TEXT,
         starred TEXT,
+        track_gain REAL,
+        album_gain REAL,
+        track_peak REAL,
+        album_peak REAL,
         FOREIGN KEY(album_id) REFERENCES albums(id) ON DELETE CASCADE,
         FOREIGN KEY(artist_id) REFERENCES artists(id) ON DELETE CASCADE
     );
@@ -183,6 +187,24 @@ pub fn init_db(app_handle: &tauri::AppHandle) -> AppResult<DbState> {
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(FTS_SCHEMA)?;
 
+    // Migration: add ReplayGain columns if missing (CREATE IF NOT EXISTS won't alter existing tables).
+    for col in ["track_gain", "album_gain", "track_peak", "album_peak"] {
+        let has = {
+            let mut stmt = conn.prepare("PRAGMA table_info(tracks)")?;
+            let mut names = Vec::new();
+            {
+                let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+                for r in rows.flatten() {
+                    names.push(r);
+                }
+            }
+            names.iter().any(|n| n == col)
+        };
+        if !has {
+            conn.execute(&format!("ALTER TABLE tracks ADD COLUMN {col} REAL"), [])?;
+        }
+    }
+
     // P0: strip legacy credential-bearing queue URLs on open (one-shot, idempotent).
     if let Err(e) = crate::commands::queue::migrate_strip_queue_urls(&conn) {
         tracing::warn!(target: "db", "queue URL migration failed: {}", e);
@@ -194,10 +216,55 @@ pub fn init_db(app_handle: &tauri::AppHandle) -> AppResult<DbState> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )?;
 
+    // Owner-only file permissions on DB + WAL sidecars (unix).
+    restrict_file_permissions(&db_path);
+
     Ok(DbState {
         conn: Mutex::new(conn),
         reader: Mutex::new(reader),
     })
+}
+
+/// Best-effort 0600 on a file path; no-op on non-unix or permission failures.
+pub fn restrict_file_permissions(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        // WAL/SHM sidecars if present.
+        for suffix in ["-wal", "-shm"] {
+            let mut p = path.as_os_str().to_owned();
+            p.push(suffix);
+            let _ = std::fs::set_permissions(
+                std::path::Path::new(&p),
+                std::fs::Permissions::from_mode(0o600),
+            );
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+#[allow(clippy::unwrap_used)]
+mod perm_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn restrict_file_permissions_sets_owner_only() {
+        let dir = std::env::temp_dir().join(format!("resonance_perm_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("test.sqlite");
+        std::fs::write(&db, b"x").unwrap();
+        restrict_file_permissions(&db);
+        let mode = std::fs::metadata(&db).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]

@@ -27,6 +27,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
         self.sync_albums(conn, on_progress).await?;
         self.sync_tracks(conn, on_progress).await?;
         self.sync_playlists(conn, on_progress).await?;
+        self.sync_starred(conn, on_progress).await?;
         tracing::info!(target: "sync", "Full library sync complete");
         on_progress("Sync Complete".to_string());
         Ok(())
@@ -246,12 +247,13 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
         let tx = conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT OR REPLACE INTO tracks (id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                "INSERT OR REPLACE INTO tracks (id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred, track_gain, album_gain, track_peak, album_peak)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             )?;
 
             for songs in &all_songs {
                 for song in songs {
+                    let rg = song.replay_gain.as_ref();
                     stmt.execute(rusqlite::params![
                         song.id,
                         song.title,
@@ -267,7 +269,11 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                         song.path,
                         song.album_id,
                         song.artist_id,
-                        song.starred
+                        song.starred,
+                        rg.and_then(|g| g.track_gain),
+                        rg.and_then(|g| g.album_gain),
+                        rg.and_then(|g| g.track_peak),
+                        rg.and_then(|g| g.album_peak)
                     ])?;
                 }
             }
@@ -316,8 +322,8 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             let mut delete_tracks_stmt =
                 tx.prepare("DELETE FROM playlist_tracks WHERE playlist_id = ?1")?;
             let mut insert_track_stmt = tx.prepare(
-                "INSERT OR IGNORE INTO tracks (id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                "INSERT OR IGNORE INTO tracks (id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred, track_gain, album_gain, track_peak, album_peak)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
             )?;
             let mut insert_pl_track_stmt = tx.prepare(
                 "INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (?1, ?2, ?3)",
@@ -341,6 +347,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                     if entry.id.is_empty() {
                         continue;
                     }
+                    let rg = entry.replay_gain.as_ref();
                     insert_track_stmt.execute(rusqlite::params![
                         entry.id,
                         entry.title,
@@ -356,11 +363,68 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                         entry.path,
                         entry.album_id,
                         entry.artist_id,
-                        entry.starred
+                        entry.starred,
+                        rg.and_then(|g| g.track_gain),
+                        rg.and_then(|g| g.album_gain),
+                        rg.and_then(|g| g.track_peak),
+                        rg.and_then(|g| g.album_peak)
                     ])?;
                     insert_pl_track_stmt.execute(rusqlite::params![pl.id, entry.id, pos as i32])?;
                 }
             }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Reconcile starred flags from getStarred2 after library sync.
+    /// Failure is non-fatal: local stars stay as last known state.
+    async fn sync_starred(
+        &self,
+        conn: &Mutex<Connection>,
+        on_progress: &(dyn Fn(String) + Send + Sync),
+    ) -> AppResult<()> {
+        on_progress("Syncing Favorites...".to_string());
+        let starred = match self.client.get_starred2(self.auth).await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(target: "sync", error = %e, "getStarred2 failed; keeping local starred flags");
+                return Ok(());
+            }
+        };
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            .to_string();
+
+        let mut conn = lock_conn(conn)?;
+        let tx = conn.transaction()?;
+        // Clear then set: getStarred2 is the source of truth for favorites.
+        tx.execute("UPDATE artists SET starred = NULL", [])?;
+        tx.execute("UPDATE albums SET starred = NULL", [])?;
+        tx.execute("UPDATE tracks SET starred = NULL", [])?;
+        for a in &starred.artist {
+            let ts = a.starred.clone().unwrap_or_else(|| now.clone());
+            tx.execute(
+                "UPDATE artists SET starred = ?1 WHERE id = ?2",
+                rusqlite::params![ts, a.id],
+            )?;
+        }
+        for a in &starred.album {
+            let ts = a.starred.clone().unwrap_or_else(|| now.clone());
+            tx.execute(
+                "UPDATE albums SET starred = ?1 WHERE id = ?2",
+                rusqlite::params![ts, a.id],
+            )?;
+        }
+        for s in &starred.song {
+            let ts = s.starred.clone().unwrap_or_else(|| now.clone());
+            tx.execute(
+                "UPDATE tracks SET starred = ?1 WHERE id = ?2",
+                rusqlite::params![ts, s.id],
+            )?;
         }
         tx.commit()?;
         Ok(())
@@ -496,6 +560,7 @@ mod tests {
                     album_id: Some("al-1".into()),
                     artist_id: Some("ar-1".into()),
                     starred: None,
+                    replay_gain: None,
                 }],
             },
         );
@@ -564,6 +629,7 @@ mod tests {
                 album_id: None,
                 artist_id: None,
                 starred: None,
+                replay_gain: None,
             }],
         );
         let mock = SyncMockApi {
@@ -617,7 +683,89 @@ mod tests {
         assert!(p.iter().any(|m| m.contains("Albums")));
         assert!(p.iter().any(|m| m.contains("Tracks")));
         assert!(p.iter().any(|m| m.contains("Playlists")));
+        assert!(p.iter().any(|m| m.contains("Favorites")));
         assert!(p.iter().any(|m| m.contains("Complete")));
+    }
+
+    #[tokio::test]
+    async fn sync_starred_reconciles_starred_flags() {
+        use crate::subsonic_client::Starred2;
+        let starred = Starred2 {
+            artist: vec![Artist {
+                id: "ar-1".into(),
+                name: "Radiohead".into(),
+                album_count: None,
+                cover_art: None,
+                artist_image_url: None,
+                starred: Some("2024-06-01T00:00:00Z".into()),
+            }],
+            album: vec![],
+            song: vec![AlbumSong {
+                id: "tr-1".into(),
+                title: "Karma Police".into(),
+                album: Some("OK Computer".into()),
+                artist: Some("Radiohead".into()),
+                track: Some(6),
+                year: None,
+                genre: None,
+                cover_art: None,
+                size: None,
+                duration: Some(200),
+                bit_rate: None,
+                path: None,
+                album_id: None,
+                artist_id: None,
+                starred: Some("2024-06-02T00:00:00Z".into()),
+                replay_gain: None,
+            }],
+        };
+        let mock = SyncMockApi {
+            starred2: starred,
+            ..SyncMockApi::empty()
+        };
+        let conn = in_memory_db();
+        {
+            let c = conn.lock().unwrap();
+            c.execute_batch(
+                "INSERT OR IGNORE INTO artists (id, name) VALUES ('ar-1', 'Radiohead');
+                 INSERT OR IGNORE INTO artists (id, name) VALUES ('ar-2', 'Björk');
+                 INSERT OR IGNORE INTO albums (id, name, artist, artist_id) VALUES ('al-1', 'OK Computer', 'Radiohead', 'ar-1');
+                 INSERT OR IGNORE INTO tracks (id, title, duration) VALUES ('tr-1', 'Karma Police', 200);
+                 INSERT OR IGNORE INTO tracks (id, title, duration) VALUES ('tr-2', 'Let Down', 200);
+                 UPDATE artists SET starred = 'stale' WHERE id = 'ar-2';
+                 UPDATE tracks SET starred = 'stale' WHERE id = 'tr-2';",
+            )
+            .unwrap();
+        }
+        let auth = test_auth();
+        let engine = SyncEngine::new(&mock, &auth);
+        engine.sync_all(&conn, &|_| {}).await.unwrap();
+
+        let c = conn.lock().unwrap();
+        let ar1: Option<String> = c
+            .query_row("SELECT starred FROM artists WHERE id = 'ar-1'", [], |r| {
+                r.get(0)
+            })
+            .ok();
+        let ar2: Option<String> = c
+            .query_row("SELECT starred FROM artists WHERE id = 'ar-2'", [], |r| {
+                r.get(0)
+            })
+            .ok();
+        let tr1: Option<String> = c
+            .query_row("SELECT starred FROM tracks WHERE id = 'tr-1'", [], |r| {
+                r.get(0)
+            })
+            .ok();
+        let tr2: Option<String> = c
+            .query_row("SELECT starred FROM tracks WHERE id = 'tr-2'", [], |r| {
+                r.get(0)
+            })
+            .ok();
+        assert_eq!(ar1.as_deref(), Some("2024-06-01T00:00:00Z"));
+        assert_eq!(ar2, None, "unstarred artist cleared");
+        assert_eq!(tr1.as_deref(), Some("2024-06-02T00:00:00Z"));
+        assert_eq!(tr2, None, "unstarred track cleared");
     }
 
     #[tokio::test]

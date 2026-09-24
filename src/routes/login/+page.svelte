@@ -2,6 +2,7 @@
   import { auth } from '$lib/stores/auth.svelte';
   import { generateSalt, generateToken, saveCredentials, updateAuth } from '$lib/services/auth';
   import { pingServer } from '$lib/services/subsonic';
+  import { getRequireHttps } from '$lib/services/prefs';
   import { goto } from '$app/navigation';
   import { toast } from '$lib/stores/toast.svelte';
 
@@ -10,6 +11,7 @@
   let password = $state('');
   let isLoading = $state(false);
   let errorMessage = $state('');
+  let storageWarning = $state('');
   let httpStep = $state(0); // 0 = idle, 1 = private-host confirm, 2 = public-host typed confirm
   let httpConfirmText = $state('');
   let allowInsecure = false;
@@ -35,7 +37,8 @@
     try {
       const host = new URL(url).hostname.toLowerCase();
       if (host === 'localhost' || host === '::1' || host === '[::1]') return true;
-      if (host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.internal')) return true;
+      if (host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.internal'))
+        return true;
       const v4 = host.split('.').map((p) => Number(p));
       if (v4.length === 4 && v4.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
         const [a, b] = v4 as [number, number, number, number];
@@ -62,6 +65,7 @@
   async function attemptLogin() {
     isLoading = true;
     errorMessage = '';
+    storageWarning = '';
 
     try {
       const salt = generateSalt();
@@ -69,11 +73,18 @@
 
       await pingServer(serverUrl, username, token, salt);
 
-      // Save credentials — non-fatal if secure storage fails on Android
+      // Save credentials — surface failure to the user; session still works in-memory.
       try {
         await saveCredentials(serverUrl, username, token, salt, allowInsecure);
       } catch (storageErr) {
         console.warn('Secure storage unavailable, using in-memory credentials:', storageErr);
+        storageWarning =
+          'Secure keychain unavailable — credentials are only kept in memory and will be lost when you quit. Check your system keyring (Secret Service / KWallet) and log in again once it works.';
+        toast.showToast({
+          type: 'error',
+          title: 'Keychain unavailable',
+          message: 'Login works this session only — credentials were not saved.',
+        });
       }
 
       auth.serverUrl = serverUrl;
@@ -95,10 +106,18 @@
             ? e.message
             : String(e);
       if (msg.includes('401')) {
-        toast.showToast({ type: 'error', title: 'Invalid credentials', message: 'Please check your username and password' });
+        toast.showToast({
+          type: 'error',
+          title: 'Invalid credentials',
+          message: 'Please check your username and password',
+        });
         errorMessage = 'Invalid credentials.';
       } else if (msg.includes('ECONNREFUSED')) {
-        toast.showToast({ type: 'error', title: 'Unable to connect', message: 'Check server address and try again' });
+        toast.showToast({
+          type: 'error',
+          title: 'Unable to connect',
+          message: 'Check server address and try again',
+        });
         errorMessage = 'Connection refused. Is the server running.';
       } else {
         toast.showToast({ type: 'error', title: 'Login failed', message: msg || 'Unknown error' });
@@ -122,6 +141,13 @@
     const urlError = validateUrl(serverUrl);
     if (urlError) {
       errorMessage = urlError;
+      return;
+    }
+
+    // Global HTTPS kill switch: refuse cleartext regardless of host class.
+    if (serverUrl.startsWith('http://') && getRequireHttps()) {
+      errorMessage =
+        'HTTPS is required by your security settings. Use https://, or turn off “Require HTTPS” in Settings → Security.';
       return;
     }
 
@@ -202,6 +228,16 @@
         role="alert"
       >
         {errorMessage}
+      </div>
+    {/if}
+
+    {#if storageWarning}
+      <div
+        class="p-3 rounded-lg mb-6 text-sm"
+        style="background: var(--warning-muted, rgba(234, 179, 8, 0.12)); border: 1px solid var(--warning, #eab308); color: var(--warning-light, #facc15);"
+        role="alert"
+      >
+        {storageWarning}
       </div>
     {/if}
 

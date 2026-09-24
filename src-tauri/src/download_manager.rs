@@ -115,6 +115,12 @@ impl DownloadManager {
 
         let tmp_path = dest_path.with_extension("download");
         let mut file = fs::File::create(&tmp_path).await?;
+        // Owner-only on partial + final download (unix).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
+        }
         let mut stream = response.bytes_stream();
         let mut downloaded: u64 = 0;
 
@@ -151,6 +157,12 @@ impl DownloadManager {
         }
 
         fs::rename(&tmp_path, &dest_path).await?;
+        // Final file after rename (unix).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dest_path, std::fs::Permissions::from_mode(0o600));
+        }
 
         {
             let mut active = self.active.lock().await;
@@ -164,6 +176,14 @@ impl DownloadManager {
     pub fn ensure_downloads_dir(&self) -> AppResult<()> {
         std::fs::create_dir_all(&self.downloads_dir)
             .map_err(|e| AppError::Storage(e.to_string()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                &self.downloads_dir,
+                std::fs::Permissions::from_mode(0o700),
+            );
+        }
         Ok(())
     }
 

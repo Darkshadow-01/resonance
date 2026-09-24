@@ -1,6 +1,11 @@
 <script lang="ts">
   import { searchLibrary } from '$lib/services/queries';
-  import { getRecentSearches, addRecentSearch, clearRecentSearches, removeRecentSearch } from '$lib/services/recent-searches';
+  import {
+    getRecentSearches,
+    addRecentSearch,
+    clearRecentSearches,
+    removeRecentSearch,
+  } from '$lib/services/recent-searches';
   import type { SearchResults } from '$lib/services/types';
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
@@ -15,6 +20,8 @@
   let errorMessage = $state('');
   let recents = $state<string[]>([]);
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  // Generation counter: only the latest search may write results (race guard).
+  let searchGen = 0;
 
   $effect(() => {
     // Refresh recents whenever query clears (effect re-runs on query change)
@@ -25,6 +32,7 @@
 
   $effect(() => {
     const q = query;
+    const gen = ++searchGen;
     if (debounceTimer) clearTimeout(debounceTimer);
 
     if (!q.trim()) {
@@ -37,22 +45,25 @@
       isSearching = true;
       errorMessage = '';
       try {
-        results = await searchLibrary(q);
-        if (
-          results.artists.length > 0 ||
-          results.albums.length > 0 ||
-          results.tracks.length > 0
-        ) {
+        const next = await searchLibrary(q);
+        if (gen !== searchGen) return; // stale response — newer search owns results
+        results = next;
+        if (next.artists.length > 0 || next.albums.length > 0 || next.tracks.length > 0) {
           recents = addRecentSearch(q);
         }
       } catch (e: unknown) {
+        if (gen !== searchGen) return;
         const msg = e instanceof Error ? e.message : String(e);
         console.error('Search failed:', msg);
         errorMessage = 'Search failed. Please try again.';
       } finally {
-        isSearching = false;
+        if (gen === searchGen) isSearching = false;
       }
     }, 150);
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+    };
   });
 
   const hasResults = $derived(
@@ -159,9 +170,12 @@
   {:else}
     <div role="status" aria-live="polite" class="sr-only">
       {#if results.artists.length > 0 || results.albums.length > 0 || results.tracks.length > 0}
-        Found {results.artists.length} {results.artists.length === 1 ? 'artist' : 'artists'},
-        {results.albums.length} {results.albums.length === 1 ? 'album' : 'albums'},
-        {results.tracks.length} {results.tracks.length === 1 ? 'track' : 'tracks'}.
+        Found {results.artists.length}
+        {results.artists.length === 1 ? 'artist' : 'artists'},
+        {results.albums.length}
+        {results.albums.length === 1 ? 'album' : 'albums'},
+        {results.tracks.length}
+        {results.tracks.length === 1 ? 'track' : 'tracks'}.
       {/if}
     </div>
     <!-- Artists -->

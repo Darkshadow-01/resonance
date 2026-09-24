@@ -82,7 +82,8 @@ pub(crate) fn search_local_inner(
 
     let mut stmt = conn.prepare(
         "SELECT t.id, t.title, t.album, t.artist, t.track, t.year, t.genre, t.cover_art,
-                t.size, t.duration, t.bit_rate, t.path, t.album_id, t.artist_id, t.starred
+                t.size, t.duration, t.bit_rate, t.path, t.album_id, t.artist_id, t.starred,
+                t.track_gain, t.album_gain, t.track_peak, t.album_peak
          FROM tracks_fts f
          JOIN tracks t ON t.id = f.id
          WHERE tracks_fts MATCH ?1

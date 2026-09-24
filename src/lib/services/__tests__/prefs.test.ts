@@ -31,6 +31,12 @@ import {
   getMaxBitRate,
   setMaxBitRate,
   migrateLegacyKeys,
+  getCrossfadeSeconds,
+  setCrossfadeSeconds,
+  getReplayGainMode,
+  setReplayGainMode,
+  getRequireHttps,
+  setRequireHttps,
 } from '../prefs';
 
 describe('prefs', () => {
@@ -202,5 +208,69 @@ describe('migrateLegacyKeys', () => {
     localStorage.setItem('resonance.volume', '1');
     migrateLegacyKeys();
     expect(localStorage.getItem('resonance.volume')).toBe('1');
+  });
+});
+
+describe('crossfade prefs', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('defaults to 0 (off)', () => {
+    expect(getCrossfadeSeconds()).toBe(0);
+  });
+
+  it('persists valid crossfade seconds', () => {
+    setCrossfadeSeconds(5);
+    expect(getCrossfadeSeconds()).toBe(5);
+    expect(localStorage.getItem('resonance.crossfade_seconds')).toBe('5');
+  });
+
+  it('falls back to 0 on invalid stored value', () => {
+    localStorage.setItem('resonance.crossfade_seconds', '7');
+    expect(getCrossfadeSeconds()).toBe(0);
+  });
+});
+
+describe('replaygain prefs', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('defaults to track', () => {
+    expect(getReplayGainMode()).toBe('track');
+  });
+
+  it('persists valid mode', () => {
+    setReplayGainMode('album');
+    expect(getReplayGainMode()).toBe('album');
+    expect(localStorage.getItem('resonance.replaygain_mode')).toBe('album');
+  });
+
+  it('falls back to track on invalid stored value', () => {
+    localStorage.setItem('resonance.replaygain_mode', 'loud');
+    expect(getReplayGainMode()).toBe('track');
+  });
+});
+
+describe('require HTTPS pref', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('defaults to false', () => {
+    expect(getRequireHttps()).toBe(false);
+  });
+
+  it('persists true', () => {
+    setRequireHttps(true);
+    expect(getRequireHttps()).toBe(true);
+    expect(localStorage.getItem('resonance.require_https')).toBe('true');
+  });
+
+  it('persists false', () => {
+    setRequireHttps(true);
+    setRequireHttps(false);
+    expect(getRequireHttps()).toBe(false);
   });
 });

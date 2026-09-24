@@ -23,22 +23,69 @@ pub(crate) fn map_artist(row: &Row) -> rusqlite::Result<ArtistRow> {
     })
 }
 
+/// Paginated artist list. `limit=None` → no LIMIT (legacy callers).
 #[tauri::command]
-pub fn get_all_artists(db_state: State<'_, DbState>) -> AppResult<Vec<ArtistRow>> {
+pub fn get_all_artists(
+    limit: Option<u64>,
+    offset: Option<u64>,
+    db_state: State<'_, DbState>,
+) -> AppResult<Vec<ArtistRow>> {
     let conn = db_state
         .reader
         .lock()
         .map_err(|e| crate::error::AppError::System(e.to_string()))?;
-    get_all_artists_inner(&conn)
+    get_all_artists_inner(&conn, limit, offset)
 }
 
-pub(crate) fn get_all_artists_inner(conn: &rusqlite::Connection) -> AppResult<Vec<ArtistRow>> {
-    let mut stmt = conn.prepare(
+pub(crate) fn get_all_artists_inner(
+    conn: &rusqlite::Connection,
+    limit: Option<u64>,
+    offset: Option<u64>,
+) -> AppResult<Vec<ArtistRow>> {
+    let mut sql = String::from(
         "SELECT id, name, album_count, cover_art, starred FROM artists ORDER BY name COLLATE NOCASE",
-    )?;
-    let rows = stmt
-        .query_map([], map_artist)?
-        .collect::<Result<Vec<_>, _>>()?;
+    );
+    let limit_i64 = limit.map(|v| v as i64).unwrap_or(-1);
+    let offset_i64 = offset.map(|v| v as i64).unwrap_or(0);
+    if limit.is_some() {
+        sql.push_str(" LIMIT ?1");
+    }
+    if offset.is_some() {
+        if limit.is_none() {
+            // OFFSET without LIMIT is invalid in SQLite; use large LIMIT
+            sql.push_str(" LIMIT -1 OFFSET ?1");
+        } else {
+            sql.push_str(" OFFSET ?2");
+        }
+    }
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = Vec::new();
+    match (limit.is_some(), offset.is_some()) {
+        (true, true) => {
+            let mut cursor = stmt.query(rusqlite::params![limit_i64, offset_i64])?;
+            while let Some(row) = cursor.next()? {
+                rows.push(map_artist(row)?);
+            }
+        }
+        (true, false) => {
+            let mut cursor = stmt.query([limit_i64])?;
+            while let Some(row) = cursor.next()? {
+                rows.push(map_artist(row)?);
+            }
+        }
+        (false, true) => {
+            let mut cursor = stmt.query([offset_i64])?;
+            while let Some(row) = cursor.next()? {
+                rows.push(map_artist(row)?);
+            }
+        }
+        (false, false) => {
+            let mut cursor = stmt.query([])?;
+            while let Some(row) = cursor.next()? {
+                rows.push(map_artist(row)?);
+            }
+        }
+    }
     Ok(rows)
 }
 
@@ -88,9 +135,41 @@ mod tests {
             "INSERT OR IGNORE INTO artists (id, name, album_count, starred) VALUES ('ar-1', 'Radiohead', 9, '2024-01-01');
              INSERT OR IGNORE INTO artists (id, name, album_count) VALUES ('ar-2', 'Björk', 5);",
         ).unwrap();
-        let rows = get_all_artists_inner(&conn).unwrap();
+        let rows = get_all_artists_inner(&conn, None, None).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].name, "Björk");
         assert_eq!(rows[1].name, "Radiohead");
+    }
+
+    #[test]
+    fn get_all_artists_respects_limit_offset() {
+        let conn = db::in_memory_db();
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO artists (id, name) VALUES ('ar-1', 'Radiohead');
+             INSERT OR IGNORE INTO artists (id, name) VALUES ('ar-2', 'Björk');
+             INSERT OR IGNORE INTO artists (id, name) VALUES ('ar-3', 'Aphex Twin');",
+        )
+        .unwrap();
+        let page1 = get_all_artists_inner(&conn, Some(2), Some(0)).unwrap();
+        assert_eq!(page1.len(), 2);
+        assert_eq!(page1[0].name, "Aphex Twin");
+        assert_eq!(page1[1].name, "Björk");
+        let page2 = get_all_artists_inner(&conn, Some(2), Some(2)).unwrap();
+        assert_eq!(page2.len(), 1);
+        assert_eq!(page2[0].name, "Radiohead");
+    }
+
+    #[test]
+    fn get_all_artists_offset_only_returns_remainder() {
+        let conn = db::in_memory_db();
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO artists (id, name) VALUES ('ar-1', 'Radiohead');
+             INSERT OR IGNORE INTO artists (id, name) VALUES ('ar-2', 'Björk');
+             INSERT OR IGNORE INTO artists (id, name) VALUES ('ar-3', 'Aphex Twin');",
+        )
+        .unwrap();
+        let rows = get_all_artists_inner(&conn, None, Some(2)).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Radiohead");
     }
 }

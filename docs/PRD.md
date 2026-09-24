@@ -60,7 +60,7 @@ A premium, local-first music client that treats your self-hosted Navidrome libra
 - **Performance:** App startup to interactive state < 2.0 seconds. Search results latency < 50ms (local FTS5). Navigation transitions < 100ms.
 - **Reliability:** Crash-free session rate > 99.5%.
 - **Playback:** Audio streams successfully from Navidrome. Play/pause/seek/next/prev all functional.
-- **Test Coverage:** 86 tests passing (68 TypeScript, 18 Rust). Zero type errors.
+- **Test Coverage:** 482 TypeScript + 167 Rust tests passing. Zero type errors.
 
 ## 8. Feature Priorities
 

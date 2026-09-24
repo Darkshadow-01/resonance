@@ -18,8 +18,11 @@ export interface YearCount {
   album_count: number;
 }
 
-export async function getAllArtists(): Promise<ArtistRow[]> {
-  return await invoke('get_all_artists');
+export async function getAllArtists(limit?: number, offset?: number): Promise<ArtistRow[]> {
+  return await invoke('get_all_artists', {
+    limit: limit ?? null,
+    offset: offset ?? null,
+  });
 }
 
 export async function getArtist(artistId: string): Promise<ArtistRow | null> {

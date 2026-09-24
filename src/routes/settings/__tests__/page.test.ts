@@ -34,6 +34,14 @@ vi.mock('$lib/stores/downloads.svelte', () => ({
   },
 }));
 
+vi.mock('$lib/services/download', () => ({
+  wipeAllData: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('$lib/services/auth', () => ({
+  clearAllServers: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('$lib/utils/format', () => ({
   formatBytes: vi.fn((n: number) => `${n} B`),
 }));
@@ -44,6 +52,8 @@ const mockGetScrobble = vi.fn();
 const mockSetScrobble = vi.fn();
 const mockGetMaxBitRate = vi.fn(() => 0);
 const mockSetMaxBitRate = vi.fn();
+const mockGetRequireHttps = vi.fn(() => false);
+const mockSetRequireHttps = vi.fn();
 
 vi.mock('$lib/services/prefs', () => ({
   get getRestoreQueueOnStartup() {
@@ -64,7 +74,27 @@ vi.mock('$lib/services/prefs', () => ({
   get setMaxBitRate() {
     return mockSetMaxBitRate;
   },
+  get getCrossfadeSeconds() {
+    return () => 0;
+  },
+  get setCrossfadeSeconds() {
+    return vi.fn();
+  },
+  get getReplayGainMode() {
+    return () => 'track' as const;
+  },
+  get setReplayGainMode() {
+    return vi.fn();
+  },
+  get getRequireHttps() {
+    return mockGetRequireHttps;
+  },
+  get setRequireHttps() {
+    return mockSetRequireHttps;
+  },
   VALID_BITRATES: [0, 128, 192, 256, 320],
+  VALID_CROSSFADE_SECONDS: [0, 2, 5, 10],
+  VALID_REPLAYGAIN_MODES: ['off', 'track', 'album'],
   migrateLegacyKeys: vi.fn(),
 }));
 

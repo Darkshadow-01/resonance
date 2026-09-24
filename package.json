@@ -1,7 +1,7 @@
 {
   "name": "resonance",
   "version": "0.1.0",
-  "description": "Premium Navidrome client for Linux, iOS, and Android",
+  "description": "Premium Navidrome client for Linux desktop (Android scaffold experimental)",
   "type": "module",
   "scripts": {
     "dev": "vite dev",

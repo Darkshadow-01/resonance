@@ -358,12 +358,12 @@ Self-hosted music enthusiasts running Navidrome (or compatible Subsonic server) 
 
 - Routes: `/`, `/login`, `/settings`, `/search`, `/playlists`, `/playlist/[id]`, `/album/[id]`, `/artist/[id]`
 - Stores: `auth.svelte.ts`, `player.svelte.ts`, `queue_manager.ts`
-- Services: `auth.ts`, `subsonic.ts`, `sync.ts`, `queries.ts`, `star.ts`, `coverart.ts`, `error.ts`
+- Services: `auth.ts`, `subsonic.ts`, `sync.ts`, `queries.ts`, `star.ts`, `playlists.ts`, `prefs.ts`, `coverart.ts` (no standalone `error.ts`; error mapping lives in Rust `subsonic_client.rs` + UI catch blocks)
 - Components: Sidebar, NowPlaying, FullPlayer, QueuePanel, AlbumCard, ArtistRow, TrackRow, StarButton
 
 ### Backend (Rust/Tauri)
 
-- 18 IPC commands registered
+- 43 IPC commands registered
 - SQLite via rusqlite (bundled)
 - Subsonic API client with typed deserialization
 - SyncEngine with progress callbacks

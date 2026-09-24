@@ -2,10 +2,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/svelte';
 
-const { mockPlayTrack, mockAddToQueue } = vi.hoisted(() => ({
-  mockPlayTrack: vi.fn(),
-  mockAddToQueue: vi.fn(),
-}));
+const { mockPlayTrack, mockAddToQueue, mockGetPlaylists, mockAddTrackToPlaylist } = vi.hoisted(
+  () => ({
+    mockPlayTrack: vi.fn(),
+    mockAddToQueue: vi.fn(),
+    mockGetPlaylists: vi.fn().mockResolvedValue([]),
+    mockAddTrackToPlaylist: vi.fn().mockResolvedValue(undefined),
+  }),
+);
 
 let currentTrackId: string | null = null;
 let isPlaying = false;
@@ -54,6 +58,18 @@ vi.mock('$lib/components/Common/StarButton.svelte', () => ({
   },
 }));
 
+vi.mock('$lib/services/queries', () => ({
+  getPlaylists: (...args: unknown[]) => mockGetPlaylists(...args),
+}));
+
+vi.mock('$lib/services/playlists', () => ({
+  addTrackToPlaylist: (...args: unknown[]) => mockAddTrackToPlaylist(...args),
+}));
+
+vi.mock('$lib/stores/toast.svelte', () => ({
+  toast: { showToast: vi.fn() },
+}));
+
 import TrackRow from '../TrackRow.svelte';
 
 function makeTrack(overrides: Record<string, unknown> = {}) {
@@ -80,6 +96,8 @@ function makeTrack(overrides: Record<string, unknown> = {}) {
 describe('TrackRow', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGetPlaylists.mockResolvedValue([]);
+    mockAddTrackToPlaylist.mockResolvedValue(undefined);
     currentTrackId = null;
     isPlaying = false;
   });
@@ -112,5 +130,20 @@ describe('TrackRow', () => {
     await fireEvent.click(addBtn);
     expect(mockAddToQueue).toHaveBeenCalledTimes(1);
     expect(mockPlayTrack).not.toHaveBeenCalled();
+  });
+
+  it('renders add-to-playlist button', () => {
+    render(TrackRow, { props: { track: makeTrack(), index: 0, queue: [] } });
+    expect(screen.getByRole('button', { name: 'Add Test Song to playlist' })).toBeInTheDocument();
+  });
+
+  it('opening playlist menu loads playlists and adds track', async () => {
+    mockGetPlaylists.mockResolvedValueOnce([{ id: 'pl-1', name: 'Road Trip' }]);
+    render(TrackRow, { props: { track: makeTrack(), index: 0, queue: [] } });
+    const menuBtn = screen.getByRole('button', { name: 'Add Test Song to playlist' });
+    await fireEvent.click(menuBtn);
+    const item = await screen.findByRole('menuitem', { name: 'Road Trip' });
+    await fireEvent.click(item);
+    expect(mockAddTrackToPlaylist).toHaveBeenCalledWith('pl-1', 't1');
   });
 });

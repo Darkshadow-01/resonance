@@ -21,6 +21,10 @@ pub struct TrackRow {
     pub album_id: Option<String>,
     pub artist_id: Option<String>,
     pub starred: Option<String>,
+    pub track_gain: Option<f64>,
+    pub album_gain: Option<f64>,
+    pub track_peak: Option<f64>,
+    pub album_peak: Option<f64>,
 }
 
 pub(crate) fn map_track(row: &Row) -> rusqlite::Result<TrackRow> {
@@ -40,6 +44,10 @@ pub(crate) fn map_track(row: &Row) -> rusqlite::Result<TrackRow> {
         album_id: row.get(12)?,
         artist_id: row.get(13)?,
         starred: row.get(14)?,
+        track_gain: row.get(15)?,
+        album_gain: row.get(16)?,
+        track_peak: row.get(17)?,
+        album_peak: row.get(18)?,
     })
 }
 
@@ -60,7 +68,7 @@ pub(crate) fn get_tracks_by_album_inner(
     album_id: &str,
 ) -> AppResult<Vec<TrackRow>> {
     let mut stmt = conn.prepare(
-        "SELECT id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred
+        "SELECT id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred, track_gain, album_gain, track_peak, album_peak
          FROM tracks WHERE album_id = ?1 ORDER BY track ASC",
     )?;
     let rows = stmt
@@ -87,7 +95,8 @@ pub(crate) fn get_playlist_tracks_inner(
 ) -> AppResult<Vec<TrackRow>> {
     let mut stmt = conn.prepare(
         "SELECT t.id, t.title, t.album, t.artist, t.track, t.year, t.genre, t.cover_art,
-                t.size, t.duration, t.bit_rate, t.path, t.album_id, t.artist_id, t.starred
+                t.size, t.duration, t.bit_rate, t.path, t.album_id, t.artist_id, t.starred,
+                t.track_gain, t.album_gain, t.track_peak, t.album_peak
          FROM playlist_tracks pt
          JOIN tracks t ON t.id = pt.track_id
          WHERE pt.playlist_id = ?1
@@ -123,7 +132,7 @@ mod tests {
         let conn = db::in_memory_db();
         seed_tracks(&conn);
         let mut stmt = conn
-            .prepare("SELECT id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred FROM tracks WHERE id = 'tr-1'")
+            .prepare("SELECT id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred, track_gain, album_gain, track_peak, album_peak FROM tracks WHERE id = 'tr-1'")
             .unwrap();
         let row = stmt.query_row([], map_track).unwrap();
         assert_eq!(row.id, "tr-1");
