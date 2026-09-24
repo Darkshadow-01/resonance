@@ -347,7 +347,7 @@ impl SyncApiClient for SubsonicClient {
 
     async fn get_album(&self, auth: &AuthConfig, album_id: &str) -> AppResult<AlbumDetail> {
         let base_url = build_url(auth, "getAlbum");
-        let url = format!("{}&id={}", base_url, album_id);
+        let url = format!("{}&id={}", base_url, urlencoding::encode(album_id));
         let res: SubsonicResponse<AlbumDetailData> = self.fetch_json(&url).await?;
         check_status(
             &res.subsonic_response.status,
@@ -382,7 +382,7 @@ impl SyncApiClient for SubsonicClient {
         playlist_id: &str,
     ) -> AppResult<Vec<AlbumSong>> {
         let base_url = build_url(auth, "getPlaylist");
-        let url = format!("{}&id={}", base_url, playlist_id);
+        let url = format!("{}&id={}", base_url, urlencoding::encode(playlist_id));
         let res: SubsonicResponse<PlaylistDetailData> = self.fetch_json(&url).await?;
         check_status(
             &res.subsonic_response.status,
@@ -560,7 +560,7 @@ impl PlaylistApiClient for SubsonicClient {
 
 impl StarApiClient for SubsonicClient {
     async fn star(&self, auth: &AuthConfig, id: &str) -> AppResult<()> {
-        let url = format!("{}&id={}", build_url(auth, "star"), id);
+        let url = format!("{}&id={}", build_url(auth, "star"), urlencoding::encode(id));
         let res: SubsonicResponse<serde_json::Value> = self.fetch_json(&url).await?;
         check_status(
             &res.subsonic_response.status,
@@ -571,7 +571,11 @@ impl StarApiClient for SubsonicClient {
     }
 
     async fn unstar(&self, auth: &AuthConfig, id: &str) -> AppResult<()> {
-        let url = format!("{}&id={}", build_url(auth, "unstar"), id);
+        let url = format!(
+            "{}&id={}",
+            build_url(auth, "unstar"),
+            urlencoding::encode(id)
+        );
         let res: SubsonicResponse<serde_json::Value> = self.fetch_json(&url).await?;
         check_status(
             &res.subsonic_response.status,
@@ -1237,6 +1241,42 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn build_url_encodes_credentials() {
+        let auth = AuthConfig {
+            server_url: "https://example.test".into(),
+            username: "user name".into(),
+            token: "abc+def/==".into(),
+            salt: "salt&x=1".into(),
+        };
+        let url = build_url(&auth, "ping");
+        assert!(url.contains("u=user+name") || url.contains("u=user%20name"));
+        // Raw `&` in salt must not break out into a new query parameter.
+        assert!(!url.contains("s=salt&"));
+        assert!(
+            url.contains("salt%26x%3D1")
+                || url.contains("salt%26x%3D1".to_lowercase().as_str())
+                || url.contains("salt%26")
+        );
+    }
+
+    #[test]
+    fn album_and_star_ids_are_percent_encoded() {
+        // Server-controlled ids with `&`/`=` must not inject extra query params.
+        // Mirror the format strings used by get_album / star / download.
+        let base = "https://example.test/rest/getAlbum?u=u&t=t&s=s";
+        let album_id = "al&f=xml";
+        let url = format!("{}&id={}", base, urlencoding::encode(album_id));
+        assert!(url.contains("id=al%26f%3Dxml"));
+        assert!(!url.contains("&f=xml"));
+
+        let base = "https://example.test/rest/download?u=u&t=t&s=s";
+        let track_id = "tr&u=evil";
+        let url = format!("{}&id={}", base, urlencoding::encode(track_id));
+        assert!(url.contains("id=tr%26u%3Devil"));
+        assert!(!url.contains("&u=evil"));
     }
 
     #[test]

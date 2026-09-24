@@ -1,8 +1,8 @@
 # Resonance RC Audit (Phase D)
 
 **Date:** 2026-09-24  
-**Commit baseline:** `c2163bc` (Wave 1–3) + prettier format pass  
-**Verdict:** **RC-ready for beta distribution** with documented known limitations.
+**Commit baseline:** `c2163bc` (Wave 1–3) + prettier format pass + **deep appsec pass** (uncommitted at time of write)  
+**Verdict:** **RC-ready for beta distribution** with documented known limitations. Deep pass closed Android cleartext gap, ID-encoding injection, error redaction, crossfade re-resolve.
 
 Labels: **Verified in code** = read source · **Verified by test** = automated test green · **Inferred** = reasoned from code · **Not yet verified** = needs manual/runtime check.
 
@@ -26,8 +26,21 @@ Labels: **Verified in code** = read source · **Verified by test** = automated t
 | No `println!`/`dbg!` in src-tauri                 | **Verified in code** | grep → 0                                                                                          |
 | npm audit high                                    | **Verified by test** | `npm audit --audit-level=high` → 0 vulnerabilities                                                |
 | cargo audit                                       | **Verified by test** | exit 0; 7 **allowed** warnings (unmaintained `unic-*`, unsound `glib` — transitive, not app code) |
+| Server-controlled IDs percent-encoded             | **Verified by test** | `subsonic_client.rs` encode tests; download/star/getAlbum/getPlaylist                             |
+| Frontend auth-param redaction                     | **Verified by test** | `src/lib/utils/__tests__/redact.test.ts`                                                          |
+| Android release cleartext disabled                | **Verified in code** | `network_security_config.xml` main `cleartextTrafficPermitted="false"`; debug override `true`     |
+| Android `allowBackup=false`                       | **Verified in code** | `AndroidManifest.xml` application tag                                                             |
+| Queue DTO never serializes `url`                  | **Verified by test** | `dto_serialize_never_contains_url_or_auth_params`                                                 |
 
-**Findings:** none P0/P1.
+**Findings fixed this deep pass:**
+
+- **P1 (was):** Android `network_security_config` permitted cleartext globally even when release `usesCleartextTraffic=false` (networkSecurityConfig wins). → fixed: main config HTTPS-only; debug source-set override for LAN.
+- **P1 (was):** Android missing `allowBackup="false"` (default backup could export app data). → fixed.
+- **P2 (was):** server-controlled `id` params unencoded in getAlbum/getPlaylist/star/unstar/download (query injection). → fixed + tests.
+- **P2 (was):** login toast/console could echo raw error strings containing `u`/`t`/`s`. → fixed via `sanitizeErrorMessage` / `redactAuthInText`.
+- **P2 (was):** crossfade used stored `next.url` without re-resolve. → fixed: resolve at fade start; finish uses element src.
+
+**Residual (accepted, documented):** media still loads credentialed stream URLs in webview memory (no streaming proxy); MD5 token replayable; HTTP allowed after explicit confirm unless Require HTTPS on; rate limiter restarts.
 
 ---
 
@@ -68,16 +81,16 @@ Labels: **Verified in code** = read source · **Verified by test** = automated t
 
 ## 4. Test coverage
 
-| Suite                      | Count              | Status                      |
-| -------------------------- | ------------------ | --------------------------- |
-| Vitest                     | **482** (37 files) | green                       |
-| Rust                       | **167**            | green                       |
-| Playwright E2E             | 7 specs            | **not in CI** (documented)  |
-| svelte-check               | 0 errors           | green                       |
-| ESLint                     | 0 errors           | green                       |
-| Prettier                   | all files          | green (**fixed this pass**) |
-| cargo fmt                  | clean              | green                       |
-| cargo clippy `-D warnings` | clean              | green                       |
+| Suite                      | Count              | Status                     |
+| -------------------------- | ------------------ | -------------------------- |
+| Vitest                     | **488** (38 files) | green                      |
+| Rust                       | **170**            | green                      |
+| Playwright E2E             | 7 specs            | **not in CI** (documented) |
+| svelte-check               | 0 errors           | green                      |
+| ESLint                     | 0 errors           | green                      |
+| Prettier                   | all files          | green                      |
+| cargo fmt                  | clean              | green                      |
+| cargo clippy `-D warnings` | clean              | green                      |
 
 **Coverage gaps (not RC-blocking):**
 
@@ -136,7 +149,17 @@ SECURITY.md, PRIVACY.md, PRD, TRD, PHASE_1_SPEC, implementation-plan, `memory/ar
 
 ## 9. Verdict
 
-**Ship beta.** No P0/P1 security or privacy findings. CI green after format fix. Known limitations documented and non-blocking for a self-hosted Navidrome client beta.
+**Ship beta** (self-hosted Navidrome, latest beta only).
+
+Plain answers to the deep-audit questions:
+
+1. **Primary credentials over HTTPS?** **Acceptable under these conditions:** keychain-only storage, no password at rest, queue credential-free, redirects same-host, CSP `script-src 'self'`, no telemetry, wipe path complete. Residual: MD5 token is protocol-mandated and replayable if captured; media element holds stream URL with `u`/`t`/`s` in memory while playing (not on disk).
+2. **Primary credentials over HTTP on LAN?** **Not acceptable for untrusted networks.** Cleartext captures the token triple. OK only on a network you trust after the explicit confirm flow. **Recommend Require HTTPS on** for anything beyond home LAN. Android release now blocks cleartext at the OS config level.
+3. **Android secure-storage path verified?** **Partially verified in code:** plugin is `tauri-plugin-secure-storage`; release cleartext off; `allowBackup=false`. **Not yet verified by runtime extraction test** (emulator/keychain dump) — list as release smoke item before Play public track.
+4. **Most likely real-world compromise?** (a) user pastes password into a fake “Navidrome” login over HTTP; (b) local malware reads keychain/OS session; (c) malicious Navidrome server (user-chosen) serves hostile content — client trusts server by design; (d) physical unlocked machine. XSS/script injection is low: no `{@html}`, CSP blocks remote scripts.
+5. **Unacceptable for public beta?** Shipping **unsigned** installers without `SHA256SUMS`; claiming “secure”; enabling Android cleartext in release (now fixed); storing passwords (never done); default Require-HTTPS off **without** the confirm UI (confirm UI exists). None of the fixed items remain open.
+
+No P0. Beta OK with the conditions above.
 
 ---
 
@@ -148,6 +171,9 @@ SECURITY.md, PRIVACY.md, PRD, TRD, PHASE_1_SPEC, implementation-plan, `memory/ar
 4. Log export (redacted) in Settings → Troubleshooting.
 5. Batch queue-restore URL resolution.
 6. Evaluate transitive `glib` RUSTSEC-2024-0429 when Tauri upgrades.
+7. Optional: IPC streaming proxy so webview never holds credentialed stream URLs (larger redesign).
+8. Optional: runtime Android keychain extraction smoke before Play distribution.
+9. Commit deep-pass changes (redact, encode, Android configs, docs) when ready.
 
 ---
 

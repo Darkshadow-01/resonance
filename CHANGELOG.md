@@ -16,15 +16,20 @@ All notable changes to Resonance are documented here.
 
 ### Changed
 
-- Playback re-resolves stream URLs at play time (`resolvePlayUrl`); skips `file://` and falls back on empty/throw — queue state stays credential-free.
+- Playback re-resolves stream URLs at play time (`resolvePlayUrl`) and at crossfade start; skips `file://` and falls back on empty/throw — queue state stays credential-free.
 - Search page uses a generation counter so stale FTS responses cannot overwrite fresh results.
 - Login shows a clear error when storage save fails (credentials may not persist).
 - Home labels adjusted to match actual data sources (no "for you" claim over random picks).
+- Server-controlled entity IDs are percent-encoded in Subsonic query strings (download, getAlbum, getPlaylist, star/unstar).
+- Frontend error text is scrubbed of Subsonic auth params (`u`/`t`/`s`) before toast/console (`redactAuthInText` / `sanitizeErrorMessage`).
+- Android release network security config sets `cleartextTrafficPermitted="false"`; debug builds keep cleartext for LAN testing. `android:allowBackup="false"`.
+- `RELEASE.md` documents SHA-256 checksum publishing for release artifacts.
 
 ### Fixed
 
 - Identity/docs cleanup: LICENSE, CONTRIBUTING, Android `strings.xml`, `.env.example`, `package.json` name consistency.
 - SECURITY.md, PRIVACY.md, PRD, PHASE_1_SPEC, and `memory/architecture.md` now match the codebase (Require HTTPS, command count, test counts, no phantom `error.ts`).
+- SECURITY.md / PRIVACY.md rewritten from verified source (Android cleartext, backup flag, ID encoding, error redaction, wipe scope).
 
 ### Known limitations (still open)
 

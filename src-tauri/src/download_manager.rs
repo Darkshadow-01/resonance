@@ -108,7 +108,11 @@ impl DownloadManager {
             .await
             .map_err(|e| AppError::System(e.to_string()))?;
 
-        let url = format!("{}&id={}", build_url(auth, "download"), track_id);
+        let url = format!(
+            "{}&id={}",
+            build_url(auth, "download"),
+            urlencoding::encode(track_id)
+        );
 
         let response = self.client.get(&url).send().await?;
         let total_size = response.content_length().unwrap_or(0);

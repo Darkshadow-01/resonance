@@ -57,7 +57,23 @@ Then on GitHub:
 2. Mark it as a **prerelease**.
 3. Paste the release notes from `CHANGELOG.md` or the drafted GitHub release notes.
 4. Attach verified build artifacts if the release workflow produces them.
-5. Never attach artifacts containing credentials, development databases, or local configuration.
+5. Publish SHA-256 checksums next to every attached artifact (see below).
+6. Never attach artifacts containing credentials, development databases, or local configuration.
+
+## Checksums
+
+After building, generate and publish checksums so users can verify downloads:
+
+```bash
+# From the directory that holds the release artifacts:
+sha256sum * > SHA256SUMS
+# Or on macOS:
+shasum -a 256 * > SHA256SUMS
+```
+
+- Attach `SHA256SUMS` to the GitHub release alongside the binaries.
+- Publish the same digest string in the release notes body (optional but recommended).
+- Users verify with `sha256sum -c SHA256SUMS` (Linux) or `shasum -a 256 -c SHA256SUMS` (macOS).
 
 ## Code signing (env-based, no secrets in repo)
 
@@ -105,6 +121,7 @@ Generate with `pnpm tauri signer generate -w ~/.tauri/resonance.key`. Public key
 
 ### CI notes
 
-- No GitHub Actions workflow exists yet; when added, inject the above via repository secrets.
+- `.github/workflows/ci.yml` runs frontend checks, Rust checks, and dependency audits on every PR/push to `main`. It does **not** publish signed installers yet — signing env vars above belong in repository secrets when a release workflow is added.
+- No GitHub Actions **release** workflow exists yet; when added, inject the signing env vars via repository secrets and emit `SHA256SUMS` as part of the job.
 - Verify unsigned builds locally before wiring CI: `npm run tauri build` with no signing env should still succeed (ad-hoc).
 - Release artifacts must never contain credentials, keystores, or local config (see pre-release checklist above).

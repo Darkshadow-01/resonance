@@ -3,6 +3,7 @@
   import { generateSalt, generateToken, saveCredentials, updateAuth } from '$lib/services/auth';
   import { pingServer } from '$lib/services/subsonic';
   import { getRequireHttps } from '$lib/services/prefs';
+  import { sanitizeErrorMessage } from '$lib/utils/redact';
   import { goto } from '$app/navigation';
   import { toast } from '$lib/stores/toast.svelte';
 
@@ -99,12 +100,7 @@
       await goto('/');
       toast.showToast({ type: 'success', title: 'Login successful', message: 'Welcome back!' });
     } catch (e: unknown) {
-      const msg =
-        e && typeof e === 'object' && 'message' in e
-          ? String((e as { message: unknown }).message)
-          : e instanceof Error
-            ? e.message
-            : String(e);
+      const msg = sanitizeErrorMessage(e);
       if (msg.includes('401')) {
         toast.showToast({
           type: 'error',
@@ -112,7 +108,7 @@
           message: 'Please check your username and password',
         });
         errorMessage = 'Invalid credentials.';
-      } else if (msg.includes('ECONNREFUSED')) {
+      } else if (msg.includes('ECONNREFUSED') || msg.includes('Connection failed')) {
         toast.showToast({
           type: 'error',
           title: 'Unable to connect',

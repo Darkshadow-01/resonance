@@ -26,6 +26,7 @@ import { auth } from './auth.svelte';
 import { downloads } from './downloads.svelte';
 import { toast } from './toast.svelte';
 import { getCoverArtUrl } from '../services/coverart';
+import { redactAuthInText } from '../utils/redact';
 import {
   installMediaSession,
   setMediaSessionMetadata,
@@ -514,38 +515,47 @@ export class PlayerStore {
       this._crossEl.preload = 'auto';
     }
     const outEl = this._crossEl;
-    outEl.src = next.url;
-    outEl.volume = 0;
-    void outEl.play().catch(() => {
-      this._crossfading = false;
-    });
-
-    const base = Math.max(0, Math.min(1, this.volume * this._gainFactor));
-    const start = performance.now();
-    const ms = Math.max(200, durationSec * 1000);
-
-    const tick = (now: number) => {
-      if (!this._crossfading) return;
-      const t = Math.min(1, (now - start) / ms);
-      const angle = (t * Math.PI) / 2;
-      const outVol = Math.cos(angle);
-      const inVol = Math.sin(angle);
-      this.audio?.setVolume(base * outVol);
-      outEl.volume = Math.max(0, Math.min(1, base * inVol));
-      if (t < 1) {
-        this._crossRaf = requestAnimationFrame(tick);
-      } else {
-        this.finishCrossfade(next, outEl);
+    // Re-resolve at fade start so a rotated token/server switch never plays a stale URL.
+    // Start the volume ramp only after src is set (avoids ramping a silent element).
+    void this.resolvePlayUrl(next).then((url) => {
+      if (!this._crossfading || !url) {
+        this._crossfading = false;
+        return;
       }
-    };
-    this._crossRaf = requestAnimationFrame(tick);
+      outEl.src = url;
+      outEl.volume = 0;
+      void outEl.play().catch(() => {
+        this._crossfading = false;
+      });
+
+      const base = Math.max(0, Math.min(1, this.volume * this._gainFactor));
+      const start = performance.now();
+      const ms = Math.max(200, durationSec * 1000);
+
+      const tick = (now: number) => {
+        if (!this._crossfading) return;
+        const t = Math.min(1, (now - start) / ms);
+        const angle = (t * Math.PI) / 2;
+        const outVol = Math.cos(angle);
+        const inVol = Math.sin(angle);
+        this.audio?.setVolume(base * outVol);
+        outEl.volume = Math.max(0, Math.min(1, base * inVol));
+        if (t < 1) {
+          this._crossRaf = requestAnimationFrame(tick);
+        } else {
+          this.finishCrossfade(next, outEl);
+        }
+      };
+      this._crossRaf = requestAnimationFrame(tick);
+    });
   }
 
   private finishCrossfade(next: QueuedTrack, outEl: HTMLAudioElement) {
     const pos = outEl.currentTime;
+    const resumeUrl = outEl.currentSrc || outEl.src || next.url;
     this.audio?.pause();
     if (this.audio) {
-      this.audio.setSrc(next.url);
+      this.audio.setSrc(resumeUrl);
       requestAnimationFrame(() => {
         this.audio?.seek(pos);
         this.applyVolume();
@@ -670,7 +680,10 @@ export class PlayerStore {
       }));
       await saveQueueState(tracks, this.qm.currentIndex, this.qm.shuffle, this.qm.repeat);
     } catch (e) {
-      console.error('Failed to persist queue:', e);
+      console.error(
+        'Failed to persist queue:',
+        e instanceof Error ? redactAuthInText(e.message) : redactAuthInText(String(e)),
+      );
     }
   }
 
@@ -727,7 +740,10 @@ export class PlayerStore {
       this.syncState();
       this.updateMediaSession();
     } catch (e) {
-      console.error('Failed to restore queue:', e);
+      console.error(
+        'Failed to restore queue:',
+        e instanceof Error ? redactAuthInText(e.message) : redactAuthInText(String(e)),
+      );
     }
   }
 

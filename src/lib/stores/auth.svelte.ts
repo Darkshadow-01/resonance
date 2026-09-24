@@ -7,6 +7,7 @@ import {
   removeServer as removeServerFromKeychain,
   type ServerSummary,
 } from '../services/auth';
+import { redactAuthInText } from '../utils/redact';
 
 export interface AuthDependencies {
   loadCredentials(): Promise<{
@@ -61,7 +62,10 @@ export class AuthStore {
       }
       await this.refreshServers();
     } catch (e: unknown) {
-      console.error('Failed to load credentials', e instanceof Error ? e.message : e);
+      console.error(
+        'Failed to load credentials',
+        e instanceof Error ? redactAuthInText(e.message) : redactAuthInText(String(e)),
+      );
     } finally {
       this.isInitialized = true;
       this.initPromise = null;

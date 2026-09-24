@@ -447,4 +447,22 @@ mod tests {
         let conn = test_conn();
         migrate_strip_queue_urls(&conn).unwrap();
     }
+
+    #[test]
+    fn dto_serialize_never_contains_url_or_auth_params() {
+        let dto = QueuedTrackDto {
+            id: "t1".into(),
+            title: "Song".into(),
+            artist: "Artist".into(),
+            duration: 1.0,
+            cover_art: None,
+            starred: None,
+        };
+        let json = serde_json::to_string(&dto).unwrap();
+        assert!(!json.contains("url"), "{json}");
+        assert!(!json.contains("\"u\""), "{json}");
+        assert!(!json.contains("\"t\""), "{json}");
+        assert!(!json.contains("\"s\""), "{json}");
+        assert!(!json.contains("http"), "{json}");
+    }
 }
