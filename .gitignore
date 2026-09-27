@@ -17,3 +17,6 @@ __pycache__/
 .vitest/json/output.json
 graphify-out/
 *.apk
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
