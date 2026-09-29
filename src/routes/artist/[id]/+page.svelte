@@ -1,14 +1,16 @@
 <script lang="ts">
   import { page } from '$app/stores';
   import { onMount } from 'svelte';
-  import { getArtist, getAlbumsByArtist } from '$lib/services/queries';
+  import { getArtist, getAlbumsByArtist, getArtistInfo } from '$lib/services/queries';
   import type { ArtistRow, AlbumRow } from '$lib/services/types';
+  import type { ArtistInfo as ArtistInfoData } from '$lib/services/queries';
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
+  import SectionHeader from '$lib/components/Common/SectionHeader.svelte';
   import { ArrowLeft, Users } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import { Disc3 } from '@lucide/svelte';
@@ -16,6 +18,7 @@
   let artistId = $page.params.id;
   let artist: ArtistRow | null = $state(null);
   let albums: AlbumRow[] = $state([]);
+  let info: ArtistInfoData | null = $state(null);
   let isLoading = $state(true);
 
   onMount(async () => {
@@ -28,9 +31,29 @@
     } finally {
       isLoading = false;
     }
+    // Non-fatal enrichment: bio/image when server supports getArtistInfo2.
+    if (artistId) {
+      try {
+        info = await getArtistInfo(artistId);
+      } catch {
+        info = null;
+      }
+    }
   });
 
+  /**
+   * `info.image_url` comes from the remote server (`get_artist_info`) and is
+   * rendered straight into `<img src>` — allowlist schemes at the sink so a
+   * hostile/on-path server can't hand us `javascript:`/`data:`/`file:`.
+   * `http:` kept (plain-HTTP Navidrome is supported), `cover:` is our local
+   * protocol, leading `/` is same-origin. Everything else → default artwork.
+   */
+  const safeRemoteImage = (u: string | null | undefined): string | null =>
+    u && /^(https?:|cover:|\/)/i.test(u.trim()) ? u : null;
+
   const coverUrl = $derived.by(() => {
+    const remote = safeRemoteImage(info?.image_url);
+    if (remote) return remote;
     const a = artist;
     return a ? getCoverArtUrl(auth, a.cover_art, '600') : null;
   });
@@ -81,7 +104,7 @@
         <!-- Back button -->
         <a
           href="/"
-          class="inline-flex items-center gap-1.5 text-sm font-medium mb-6 transition-colors no-underline"
+          class="inline-flex items-center gap-1.5 text-sm font-medium mb-6 transition-colors no-underline touch-44"
           style="color: var(--text-secondary);"
         >
           <ArrowLeft size={16} />
@@ -103,23 +126,13 @@
 
           <!-- Info -->
           <div class="flex flex-col justify-end text-center md:text-left pb-2 animate-fade-in">
-            <p
-              class="text-xs font-semibold uppercase tracking-widest mb-2"
-              style="color: var(--text-tertiary);"
-            >
-              Artist
-            </p>
+            <p class="eyebrow mb-3">Artist</p>
             <div class="flex items-center gap-3 justify-center md:justify-start">
-              <h1
-                class="text-4xl md:text-5xl font-black tracking-tight"
-                style="color: var(--text-primary); font-family: var(--font-heading);"
-              >
-                {artist.name}
-              </h1>
+              <h1 class="heading heading-1 heading-serif">{artist.name}</h1>
               <StarButton id={artist.id} type="artist" starred={!!artist.starred} />
             </div>
             {#if artist.album_count}
-              <p class="text-sm mt-2" style="color: var(--text-secondary);">
+              <p class="meta mt-3" style="color: var(--text-secondary);">
                 {artist.album_count}
                 {artist.album_count === 1 ? 'album' : 'albums'}
               </p>
@@ -129,11 +142,18 @@
       </div>
     </div>
 
+    <!-- Bio (getArtistInfo2 — plain text, never {@html}) -->
+    {#if info?.bio}
+      <div class="px-8 pb-8 max-w-3xl">
+        <p class="text-sm leading-relaxed" style="color: var(--text-secondary);">
+          {info.bio}
+        </p>
+      </div>
+    {/if}
+
     <!-- Albums Grid -->
     <div class="px-8 pb-12">
-      <h2 class="text-lg font-bold tracking-tight mb-4" style="color: var(--text-primary);">
-        Albums
-      </h2>
+      <SectionHeader title="Albums" count={albums.length} />
       {#if albums.length === 0}
         <EmptyState
           icon={Disc3}

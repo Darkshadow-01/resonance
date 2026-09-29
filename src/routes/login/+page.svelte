@@ -205,10 +205,10 @@
     style="background: var(--bg-surface); border: 1px solid var(--border);"
   >
     <div class="text-center mb-8">
-      <h1 class="text-3xl font-bold tracking-tight mb-2" style="font-family: var(--font-display);">
+      <h1 class="heading heading-1 heading-serif mb-2">
         Resonance
         <span
-          class="ml-2 px-2 py-0.5 text-xs rounded-full"
+          class="ml-2 px-2 py-0.5 meta rounded-full"
           style="background: var(--accent-muted); color: var(--accent-light); border: 1px solid var(--accent-muted);"
         >
           Beta
@@ -250,21 +250,21 @@
           You are about to connect over unencrypted HTTP to a local/private host. Your credentials
           (MD5 token) will be transmitted in plaintext on this network.
         </p>
-        <p class="text-xs mb-3" style="opacity: 0.7;">
+        <p class="text-sm mb-3" style="opacity: 0.7;">
           We strongly recommend using HTTPS whenever your server supports it.
         </p>
         <div class="flex gap-2">
           <button
             onclick={confirmPrivateHttp}
             disabled={isLoading}
-            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm"
+            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm touch-44"
             style="background: var(--color-yellow-600); color: var(--color-white);"
           >
             Connect Anyway
           </button>
           <button
             onclick={cancelHttp}
-            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm"
+            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm touch-44"
             style="background: var(--bg-elevated); color: var(--text-secondary);"
           >
             Go Back
@@ -287,7 +287,7 @@
           plaintext over the public internet. Type the hostname below to confirm you understand the
           risk.
         </p>
-        <label for="httpConfirm" class="block text-xs font-medium uppercase tracking-wider mb-1">
+        <label for="httpConfirm" class="block eyebrow mb-1" style="color: var(--text-secondary);">
           Hostname
         </label>
         <input
@@ -295,7 +295,7 @@
           type="text"
           bind:value={httpConfirmText}
           placeholder={hostOf(serverUrl)}
-          class="w-full rounded-lg px-3 py-2 mb-3"
+          class="w-full rounded-lg px-3 py-3 mb-3"
           style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
           autocomplete="off"
           spellcheck="false"
@@ -304,14 +304,14 @@
           <button
             onclick={handleLogin}
             disabled={isLoading}
-            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm"
+            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm touch-44"
             style="background: var(--color-red-600); color: var(--color-white);"
           >
             Connect Over HTTP
           </button>
           <button
             onclick={cancelHttp}
-            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm"
+            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm touch-44"
             style="background: var(--bg-elevated); color: var(--text-secondary);"
           >
             Go Back
@@ -323,11 +323,7 @@
     {#if httpStep !== 1 && httpStep !== 2}
       <form onsubmit={handleLogin} class="space-y-4">
         <div>
-          <label
-            for="serverUrl"
-            class="block text-xs font-medium uppercase tracking-wider mb-1"
-            style="color: var(--text-secondary);"
-          >
+          <label for="serverUrl" class="block eyebrow mb-1" style="color: var(--text-secondary);">
             Server URL
           </label>
           <input
@@ -335,43 +331,35 @@
             type="url"
             bind:value={serverUrl}
             placeholder="https://music.yourdomain.com"
-            class="w-full rounded-lg px-4 py-2.5 transition-all"
+            class="w-full rounded-lg px-4 py-3 transition-all"
             style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
             required
           />
         </div>
 
         <div>
-          <label
-            for="username"
-            class="block text-xs font-medium uppercase tracking-wider mb-1"
-            style="color: var(--text-secondary);"
-          >
+          <label for="username" class="block eyebrow mb-1" style="color: var(--text-secondary);">
             Username
           </label>
           <input
             id="username"
             type="text"
             bind:value={username}
-            class="w-full rounded-lg px-4 py-2.5 transition-all"
+            class="w-full rounded-lg px-4 py-3 transition-all"
             style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
             required
           />
         </div>
 
         <div>
-          <label
-            for="password"
-            class="block text-xs font-medium uppercase tracking-wider mb-1"
-            style="color: var(--text-secondary);"
-          >
+          <label for="password" class="block eyebrow mb-1" style="color: var(--text-secondary);">
             Password
           </label>
           <input
             id="password"
             type="password"
             bind:value={password}
-            class="w-full rounded-lg px-4 py-2.5 transition-all"
+            class="w-full rounded-lg px-4 py-3 transition-all"
             style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
             required
           />
@@ -380,8 +368,7 @@
         <button
           type="submit"
           disabled={isLoading}
-          class="w-full font-medium py-2.5 rounded-lg transition-colors mt-6 disabled:opacity-50 disabled:cursor-not-allowed flex justify-center"
-          style="background: var(--accent); color: var(--color-white);"
+          class="w-full font-medium py-2.5 rounded-full transition-colors mt-6 disabled:opacity-50 disabled:cursor-not-allowed flex justify-center btn-primary touch-44"
           aria-label={isLoading ? 'Connecting...' : undefined}
         >
           {#if isLoading}

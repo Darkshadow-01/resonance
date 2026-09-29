@@ -63,7 +63,7 @@
 
 <div class="p-6 max-w-5xl mx-auto">
   <div class="flex items-center justify-between mb-8">
-    <Heading level={1} class="text-2xl">Playlists</Heading>
+    <Heading level={1}>Playlists</Heading>
     <div class="flex items-center gap-2">
       <button onclick={() => (showCreate = !showCreate)} class="btn btn-primary btn-sm">
         <Plus size={14} />
@@ -88,7 +88,7 @@
         type="text"
         bind:value={newName}
         placeholder="Playlist name"
-        class="flex-1 rounded-lg px-3 py-2 text-sm"
+        class="flex-1 rounded-lg px-3 py-3 text-sm"
         style="background: var(--color-surface-2); border: 1px solid var(--border); color: var(--input-text);"
         aria-label="New playlist name"
         disabled={isCreating}
@@ -140,7 +140,7 @@
             <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
               {playlist.name}
             </p>
-            <div class="flex items-center gap-2 text-xs" style="color: var(--text-tertiary);">
+            <div class="flex items-center gap-2 meta" style="color: var(--text-tertiary);">
               {#if playlist.song_count}
                 <span>{playlist.song_count} tracks</span>
               {/if}

@@ -139,6 +139,16 @@ export class QueueManager {
     this.notifyChange();
   }
 
+  /** Load a persisted queue. Seeds originalQueue so shuffle-off cannot wipe it. */
+  restore(tracks: QueuedTrack[], index: number, shuffle: boolean, repeat: RepeatMode): void {
+    this.queue = [...tracks];
+    this.originalQueue = [...tracks];
+    this.currentIndex = tracks.length === 0 ? -1 : Math.min(Math.max(index, 0), tracks.length - 1);
+    this.shuffle = shuffle;
+    this.repeat = repeat;
+    this.notifyChange();
+  }
+
   moveTrack(fromIndex: number, toIndex: number): void {
     if (fromIndex === toIndex) return;
     if (fromIndex < 0 || fromIndex >= this.queue.length) return;

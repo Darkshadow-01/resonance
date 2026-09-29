@@ -292,6 +292,36 @@ describe('PlayerStore', () => {
     store.init(audio);
   });
 
+  const tracks: QueuedTrack[] = [
+    {
+      id: 't1',
+      url: 'url1',
+      title: 'A',
+      artist: 'X',
+      duration: 100,
+      cover_art: null,
+      starred: null,
+    },
+    {
+      id: 't2',
+      url: 'url2',
+      title: 'B',
+      artist: 'Y',
+      duration: 200,
+      cover_art: null,
+      starred: null,
+    },
+    {
+      id: 't3',
+      url: 'url3',
+      title: 'C',
+      artist: 'Z',
+      duration: 300,
+      cover_art: null,
+      starred: null,
+    },
+  ];
+
   it('starts paused', () => {
     expect(store.isPlaying).toBe(false);
   });
@@ -817,35 +847,6 @@ describe('PlayerStore', () => {
 
   describe('playTrackInQueue', () => {
     it('jumps to the track at the given index and plays it', async () => {
-      const tracks: QueuedTrack[] = [
-        {
-          id: 't1',
-          url: 'url1',
-          title: 'A',
-          artist: 'X',
-          duration: 100,
-          cover_art: null,
-          starred: null,
-        },
-        {
-          id: 't2',
-          url: 'url2',
-          title: 'B',
-          artist: 'Y',
-          duration: 200,
-          cover_art: null,
-          starred: null,
-        },
-        {
-          id: 't3',
-          url: 'url3',
-          title: 'C',
-          artist: 'Z',
-          duration: 300,
-          cover_art: null,
-          starred: null,
-        },
-      ];
       await store.playQueuedTrack(tracks[0]!, tracks);
       await store.playTrackInQueue(2);
 
@@ -867,6 +868,58 @@ describe('PlayerStore', () => {
       await store.playTrackInQueue(5);
 
       expect(store.currentTrack?.id).toBe('t1');
+    });
+  });
+
+  describe('queue advance does not collapse queue (regression)', () => {
+    it('playNext keeps full queue', async () => {
+      await store.playQueuedTrack(tracks[0]!, tracks);
+      store.playNext();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.currentTrack?.id).toBe('t2');
+      expect(store.queue).toHaveLength(3);
+    });
+
+    it('repeated playNext walks queue without shrinking it', async () => {
+      await store.playQueuedTrack(tracks[0]!, tracks);
+      store.playNext();
+      await Promise.resolve();
+      await Promise.resolve();
+      store.playNext();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.currentTrack?.id).toBe('t3');
+      expect(store.queue).toHaveLength(3);
+    });
+  });
+
+  describe('removeFromQueue', () => {
+    it('removing current track plays the next track', async () => {
+      await store.playQueuedTrack(tracks[0]!, tracks);
+      store.removeFromQueue(0);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(store.currentTrack?.id).toBe('t2');
+      expect(audio.src).toBe('url2');
+      expect(store.queue).toHaveLength(2);
+    });
+
+    it('removing last remaining track stops playback', async () => {
+      await store.playQueuedTrack(tracks[0]!, [tracks[0]!]);
+      store.removeFromQueue(0);
+      expect(store.currentTrack).toBeNull();
+      expect(store.isPlaying).toBe(false);
+      expect(store.queue).toHaveLength(0);
+    });
+
+    it('removing a non-current track keeps playing current', async () => {
+      await store.playQueuedTrack(tracks[0]!, tracks);
+      const srcBefore = audio.src;
+      store.removeFromQueue(2);
+      expect(store.currentTrack?.id).toBe('t1');
+      expect(audio.src).toBe(srcBefore);
+      expect(store.queue).toHaveLength(2);
     });
   });
 

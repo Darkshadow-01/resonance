@@ -6,6 +6,7 @@
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
   import Heading from '$lib/components/Common/Heading.svelte';
+  import FilterPills from '$lib/components/Common/FilterPills.svelte';
   import { Tag, Calendar } from '@lucide/svelte';
 
   interface GenreCount {
@@ -22,6 +23,17 @@
   let yearAlbums: AlbumRow[] | null = $state(null);
   let selectedYear: number | null = $state(null);
   let isLoading = $state(true);
+  /** Decision 6 — pill scope row above the chip lists (both often >12 rows). */
+  type Scope = 'all' | 'genres' | 'years';
+  let scope: Scope = $state('all');
+  /** Generation counter so a slow year-A response can't overwrite year-B. */
+  let yearRequest = 0;
+
+  const scopeOptions: Array<{ id: Scope; label: string; count?: number }> = $derived([
+    { id: 'all', label: 'All', count: genres.length + years.length },
+    { id: 'genres', label: 'Genres', count: genres.length },
+    { id: 'years', label: 'Years', count: years.length },
+  ]);
 
   onMount(async () => {
     try {
@@ -34,18 +46,23 @@
   });
 
   async function selectYear(year: number) {
+    const gen = ++yearRequest;
     if (selectedYear === year) {
       selectedYear = null;
       yearAlbums = null;
       return;
     }
     selectedYear = year;
-    yearAlbums = await getAlbumsByYear(year);
+    // clear the previous year's grid immediately — otherwise the old albums
+    // linger under the new selection until the response lands
+    yearAlbums = null;
+    const albums = await getAlbumsByYear(year);
+    if (gen === yearRequest) yearAlbums = albums;
   }
 </script>
 
 <div class="px-8 py-6 max-w-5xl mx-auto">
-  <Heading level={1} class="text-2xl mb-8">Browse</Heading>
+  <Heading level={1} class="mb-8">Browse</Heading>
 
   {#if isLoading}
     <div class="flex flex-col gap-8" role="status" aria-busy="true" aria-label="Loading genres">
@@ -74,51 +91,57 @@
       description="Sync your library to browse by genre and year."
     />
   {:else}
-    {#if genres.length > 0}
+    {#if genres.length > 0 && years.length > 0}
+      <FilterPills
+        label="Browse scope"
+        class="mb-6"
+        value={scope}
+        onchange={(id) => (scope = id)}
+        options={scopeOptions}
+      />
+    {/if}
+
+    {#if genres.length > 0 && scope !== 'years'}
       <section class="mb-10">
-        <h2
-          class="flex items-center gap-2 text-sm font-semibold uppercase tracking-widest mb-4"
-          style="color: var(--text-tertiary);"
-        >
+        <h2 class="flex items-center gap-2 eyebrow mb-4">
           <Tag size={14} />
           Genres
         </h2>
-        <div class="flex flex-wrap gap-2">
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Genre chips">
           {#each genres as g (g.genre)}
             <a
               href="/genres/{encodeURIComponent(g.genre)}"
-              class="px-4 py-2 rounded-full text-sm font-medium transition-all btn-tactile no-underline hover:scale-[1.02]"
-              style="background: var(--color-surface-2); color: var(--text-primary); border: 1px solid var(--border);"
+              class="px-4 py-2 rounded-full text-sm font-medium transition-all btn-tactile touch-44 no-underline hover:scale-[1.02]"
+              style="background: var(--color-surface-1); color: var(--text-secondary); border: 1px solid transparent;"
             >
               {g.genre}
-              <span class="text-xs ml-1.5" style="color: var(--text-muted);">{g.album_count}</span>
+              <span class="meta ml-1.5" style="color: var(--text-muted);">{g.album_count}</span>
             </a>
           {/each}
         </div>
       </section>
     {/if}
 
-    {#if years.length > 0}
+    {#if years.length > 0 && scope !== 'genres'}
       <section class="mb-10">
-        <h2
-          class="flex items-center gap-2 text-sm font-semibold uppercase tracking-widest mb-4"
-          style="color: var(--text-tertiary);"
-        >
+        <h2 class="flex items-center gap-2 eyebrow mb-4">
           <Calendar size={14} />
           Years
         </h2>
-        <div class="flex flex-wrap gap-2">
+        <!-- Same grouping contract as FilterPills: role=group + a name, so the
+             pill row is announced as one control rather than N loose toggles. -->
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Years">
           {#each years as y (y.year)}
             <button
               onclick={() => selectYear(y.year)}
-              class="px-4 py-2 rounded-full text-sm font-medium transition-all btn-tactile hover:scale-[1.02]"
+              class="px-4 py-2 rounded-full text-sm font-medium transition-all btn-tactile touch-44 hover:scale-[1.02]"
               style={selectedYear === y.year
-                ? 'background: rgba(232,164,58,0.15); color: var(--color-amber-400); border: 1px solid rgba(232,164,58,0.3);'
-                : 'background: var(--color-surface-2); color: var(--text-primary); border: 1px solid var(--border);'}
+                ? 'background: var(--color-surface-3); color: var(--text-primary); border: 1px solid var(--border);'
+                : 'background: var(--color-surface-1); color: var(--text-secondary); border: 1px solid transparent;'}
               aria-pressed={selectedYear === y.year}
             >
               {y.year}
-              <span class="text-xs ml-1.5" style="color: var(--text-muted);">{y.album_count}</span>
+              <span class="meta ml-1.5" style="color: var(--text-muted);">{y.album_count}</span>
             </button>
           {/each}
         </div>

@@ -34,7 +34,7 @@
       </svg>
     </div>
 
-    <h2 class="text-xl font-bold mb-2" style="color: var(--text-primary);">Something went wrong</h2>
+    <h2 class="heading heading-2 heading-serif mb-2">Something went wrong</h2>
 
     {#if error?.message}
       <p class="text-sm mb-6" style="color: var(--text-secondary);">{error.message}</p>
@@ -47,14 +47,13 @@
     <div class="flex gap-3 justify-center">
       <button
         onclick={retry}
-        class="px-5 py-2.5 text-sm font-medium rounded-lg transition-colors"
-        style="background: var(--accent); color: var(--color-white);"
+        class="px-5 py-2.5 text-sm font-medium rounded-full transition-colors btn-primary touch-44"
       >
         Try Again
       </button>
       <a
         href="/"
-        class="px-5 py-2.5 text-sm font-medium rounded-lg transition-colors"
+        class="px-5 py-2.5 text-sm font-medium rounded-lg transition-colors touch-44"
         style="background: var(--bg-elevated); color: var(--text-secondary);"
       >
         Go Home

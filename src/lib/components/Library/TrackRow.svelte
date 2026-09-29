@@ -50,8 +50,10 @@
     if (isAdding) return;
     isAdding = true;
     try {
-      await addTrackToPlaylist(playlistId, track.id);
-      toast.showToast({ type: 'success', title: 'Added to playlist', message: name });
+      const applied = await addTrackToPlaylist(playlistId, track.id);
+      if (applied) {
+        toast.showToast({ type: 'success', title: 'Added to playlist', message: name });
+      }
       showPlaylistMenu = false;
     } catch (e: unknown) {
       toast.showToast({
@@ -65,6 +67,8 @@
   }
 </script>
 
+<!-- Grid columns are FIXED (2rem / 1fr / 3.5rem / 4.5rem) so header rows
+     (album detail) stay aligned with data rows -->
 <div
   role="button"
   tabindex="0"
@@ -75,13 +79,14 @@
       player.playTrack(track, queue.length > 0 ? queue : [track]);
     }
   }}
-  class="group grid grid-cols-[auto_1fr_auto_auto] gap-4 px-4 py-2.5 rounded-lg transition-all duration-150 text-left items-center w-full cursor-pointer hover:bg-white/[0.04] focus-visible:bg-white/[0.04]"
-  style={isCurrent ? 'background: rgba(232, 164, 58, 0.08);' : 'background: transparent;'}
+  class="group track-row-grid px-4 py-2.5 rounded-lg transition-all duration-150 text-left w-full cursor-pointer hover:bg-[var(--track-row-bg-hover)] focus-visible:bg-[var(--track-row-bg-hover)]{isCurrent
+    ? ' track-current'
+    : ''}"
   aria-label="Play {track.title}"
 >
   <!-- Track number / playing indicator -->
   <div
-    class="w-8 text-center text-sm tabular-nums transition-colors duration-150"
+    class="w-8 text-center meta transition-colors duration-150"
     style={isCurrent
       ? 'color: var(--color-amber-400); font-weight: 500;'
       : 'color: var(--text-muted);'}
@@ -127,13 +132,20 @@
   </div>
 
   <!-- Duration -->
-  <span class="text-sm font-mono-num" style="color: var(--text-muted);">
+  <span class="meta text-right" style="color: var(--text-muted);">
     {formatDuration(track.duration)}
   </span>
 
-  <!-- Star + Add to queue + Add to playlist -->
+  <!-- Star + Add to queue + Add to playlist.
+       gap-3 (was gap-1): StarButton carries a 44px touch halo that reaches
+       13px past its 18px box, so 4px of gap would have sat it on top of the
+       playlist button (8px only halves that). The extra 8px comes out of the
+       16px grid gap between the duration and action columns (the cluster is
+       `justify-end` and overflows to the left), not out of the text: the
+       1.2px it used to overflow becomes 9.2px, still 6.8px clear of the
+       column edge. -->
   <div
-    class="relative flex items-center gap-1"
+    class="relative flex items-center gap-3 w-full justify-end"
     role="none"
     onclick={(e) => e.stopPropagation()}
     onkeydown={(e) => e.stopPropagation()}
@@ -164,9 +176,9 @@
         aria-label="Choose playlist"
       >
         {#if isLoadingPlaylists}
-          <p class="px-3 py-2 text-xs" style="color: var(--text-tertiary);">Loading…</p>
+          <p class="px-3 py-2 text-sm" style="color: var(--text-tertiary);">Loading…</p>
         {:else if playlists.length === 0}
-          <p class="px-3 py-2 text-xs" style="color: var(--text-tertiary);">No playlists yet</p>
+          <p class="px-3 py-2 text-sm" style="color: var(--text-tertiary);">No playlists yet</p>
         {:else}
           {#each playlists as pl (pl.id)}
             <button
@@ -174,7 +186,7 @@
               role="menuitem"
               disabled={isAdding}
               onclick={() => void addToPlaylist(pl.id, pl.name)}
-              class="w-full text-left px-3 py-2 text-sm rounded-md transition-colors hover:bg-white/10 truncate"
+              class="w-full text-left px-3 py-3 text-sm rounded-md transition-colors hover:bg-white/10 truncate"
               style="color: var(--text-primary);"
             >
               {pl.name}

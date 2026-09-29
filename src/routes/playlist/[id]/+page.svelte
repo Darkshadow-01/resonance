@@ -3,12 +3,18 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { getPlaylists, getPlaylistTracks } from '$lib/services/queries';
-  import { renamePlaylist, deletePlaylist, removeTrackFromPlaylist } from '$lib/services/playlists';
+  import {
+    renamePlaylist,
+    deletePlaylist,
+    removeTrackFromPlaylist,
+    reorderPlaylist,
+  } from '$lib/services/playlists';
   import type { PlaylistRow, TrackRow } from '$lib/services/types';
   import { formatDuration } from '$lib/utils/format';
   import { player } from '$lib/stores/player.svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { toast } from '$lib/stores/toast.svelte';
+  import { auth } from '$lib/stores/auth.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
   import {
     ArrowLeft,
@@ -19,6 +25,8 @@
     Pencil,
     Trash2,
     X,
+    ChevronUp,
+    ChevronDown,
   } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
@@ -31,6 +39,14 @@
   let isRenaming = $state(false);
   let renameValue = $state('');
   let showDelete = $state(false);
+  let isReordering = $state(false);
+
+  /** Owner-only mutations; unknown owner (None) treated as editable until server rejects. */
+  const canEdit = $derived.by(() => {
+    if (!playlist) return false;
+    if (!playlist.owner || !auth.username) return true;
+    return playlist.owner === auth.username;
+  });
 
   async function reload() {
     if (!playlistId) return;
@@ -62,12 +78,14 @@
   }
 
   async function submitRename() {
-    if (!playlistId || !renameValue.trim() || !playlist) return;
+    if (!playlistId || !renameValue.trim() || !playlist || !canEdit) return;
     try {
-      await renamePlaylist(playlistId, renameValue.trim());
+      const applied = await renamePlaylist(playlistId, renameValue.trim());
       playlist = { ...playlist, name: renameValue.trim() };
       isRenaming = false;
-      toast.showToast({ type: 'success', title: 'Playlist renamed', message: '' });
+      if (applied) {
+        toast.showToast({ type: 'success', title: 'Playlist renamed', message: '' });
+      }
     } catch (e: unknown) {
       toast.showToast({
         type: 'error',
@@ -78,10 +96,13 @@
   }
 
   async function confirmDelete() {
-    if (!playlistId) return;
+    if (!playlistId || !canEdit) return;
     try {
-      await deletePlaylist(playlistId);
-      toast.showToast({ type: 'success', title: 'Playlist deleted', message: '' });
+      const applied = await deletePlaylist(playlistId);
+      if (applied) {
+        toast.showToast({ type: 'success', title: 'Playlist deleted', message: '' });
+      }
+      // Queued delete: leave anyway — the queue removes it on reconnect.
       await goto('/playlists');
     } catch (e: unknown) {
       toast.showToast({
@@ -94,9 +115,9 @@
   }
 
   async function removeAt(index: number) {
-    if (!playlistId) return;
+    if (!playlistId || !canEdit) return;
     try {
-      await removeTrackFromPlaylist(playlistId, index);
+      const applied = await removeTrackFromPlaylist(playlistId, index);
       tracks = tracks.filter((_, i) => i !== index);
       if (playlist) {
         playlist = {
@@ -104,7 +125,9 @@
           song_count: Math.max(0, (playlist.song_count ?? tracks.length + 1) - 1),
         };
       }
-      toast.showToast({ type: 'success', title: 'Removed from playlist', message: '' });
+      if (applied) {
+        toast.showToast({ type: 'success', title: 'Removed from playlist', message: '' });
+      }
     } catch (e: unknown) {
       toast.showToast({
         type: 'error',
@@ -113,21 +136,46 @@
       });
     }
   }
+
+  async function moveTrack(from: number, to: number) {
+    if (!playlistId || !canEdit || isReordering) return;
+    if (to < 0 || to >= tracks.length || from === to) return;
+    const next = [...tracks];
+    const [item] = next.splice(from, 1);
+    if (!item) return;
+    next.splice(to, 0, item);
+    isReordering = true;
+    try {
+      const applied = await reorderPlaylist(
+        playlistId,
+        next.map((t) => t.id),
+      );
+      tracks = next;
+      if (applied) {
+        toast.showToast({ type: 'success', title: 'Playlist reordered', message: '' });
+      }
+    } catch (e: unknown) {
+      toast.showToast({
+        type: 'error',
+        title: 'Reorder failed',
+        message: e instanceof Error ? e.message : 'Could not reorder playlist',
+      });
+    } finally {
+      isReordering = false;
+    }
+  }
 </script>
 
 <div class="p-6 max-w-5xl mx-auto">
   <header class="flex items-center gap-4 mb-6">
     <a
       href="/playlists"
-      class="transition-colors"
+      class="transition-colors touch-44"
       style="color: var(--text-secondary);"
       aria-label="Go back to playlists"
     >
       <ArrowLeft size={20} />
     </a>
-    <h1 class="text-lg font-bold tracking-tight truncate" style="color: var(--text-primary);">
-      {playlist ? playlist.name : 'Loading...'}
-    </h1>
   </header>
 
   {#if isLoading}
@@ -142,15 +190,10 @@
       <Artwork
         fallbackIcon={ListMusic}
         fadeIn={false}
-        className="w-40 h-40 rounded-xl shrink-0 shadow-xl"
+        className="w-40 h-40 rounded-[var(--artwork-radius-hero)] shrink-0 shadow-2xl"
       />
       <div>
-        <p
-          class="text-xs font-semibold uppercase tracking-wider mb-2"
-          style="color: var(--text-secondary);"
-        >
-          Playlist
-        </p>
+        <p class="eyebrow mb-2" style="color: var(--text-secondary);">Playlist</p>
         {#if isRenaming}
           <form
             class="flex gap-2 mb-2"
@@ -162,7 +205,7 @@
             <input
               type="text"
               bind:value={renameValue}
-              class="rounded-lg px-3 py-2 text-sm"
+              class="rounded-lg px-3 py-3 text-sm"
               style="background: var(--color-surface-2); border: 1px solid var(--border); color: var(--input-text);"
               aria-label="Playlist name"
             />
@@ -178,12 +221,12 @@
             </button>
           </form>
         {:else}
-          <h2
-            class="text-4xl font-bold tracking-tight mb-2"
-            style="color: var(--text-primary); font-family: var(--font-heading);"
-          >
+          <!-- Single title for the page (mirrors album/artist: hero is the h1) —
+               the header back-bar used to repeat the same name at h1 AND h2,
+               with the h2 (36px, synthetic bold) outranking it. -->
+          <h1 class="heading heading-1 heading-serif mb-2 break-words">
             {playlist.name}
-          </h2>
+          </h1>
         {/if}
         <p class="text-sm" style="color: var(--text-tertiary);">
           {playlist.song_count || tracks.length} tracks{playlist.duration
@@ -199,8 +242,7 @@
               const first = tracks[0];
               if (first) player.playTrack(first, tracks);
             }}
-            class="rounded-full p-3 transition-transform hover:scale-105 shadow-lg flex items-center justify-center"
-            style="background: var(--color-white); color: var(--color-zinc-950);"
+            class="rounded-full p-3 transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98] flex items-center justify-center btn-primary"
             aria-label="Play playlist"
           >
             <Play size={20} fill="currentColor" />
@@ -208,8 +250,8 @@
           <button
             onclick={downloadPlaylist}
             disabled={isDownloading}
-            class="rounded-full p-3 transition-colors shadow-lg flex items-center justify-center disabled:opacity-50"
-            style="background: var(--bg-elevated); color: var(--text-secondary);"
+            class="rounded-full p-3 transition-colors flex items-center justify-center disabled:opacity-50 touch-44"
+            style="background: rgba(255,255,255,0.08); color: var(--text-primary);"
             aria-label="Download playlist"
           >
             {#if isDownloading}
@@ -218,25 +260,27 @@
               <CloudDownload size={18} />
             {/if}
           </button>
-          <button
-            onclick={() => {
-              renameValue = playlist?.name ?? '';
-              isRenaming = true;
-            }}
-            class="rounded-full p-3 transition-colors shadow-lg flex items-center justify-center"
-            style="background: var(--bg-elevated); color: var(--text-secondary);"
-            aria-label="Rename playlist"
-          >
-            <Pencil size={18} />
-          </button>
-          <button
-            onclick={() => (showDelete = true)}
-            class="rounded-full p-3 transition-colors shadow-lg flex items-center justify-center"
-            style="background: var(--bg-elevated); color: var(--error-light, #f87171);"
-            aria-label="Delete playlist"
-          >
-            <Trash2 size={18} />
-          </button>
+          {#if canEdit}
+            <button
+              onclick={() => {
+                renameValue = playlist?.name ?? '';
+                isRenaming = true;
+              }}
+              class="rounded-full p-3 transition-colors shadow-lg flex items-center justify-center touch-44"
+              style="background: var(--bg-elevated); color: var(--text-secondary);"
+              aria-label="Rename playlist"
+            >
+              <Pencil size={18} />
+            </button>
+            <button
+              onclick={() => (showDelete = true)}
+              class="rounded-full p-3 transition-colors shadow-lg flex items-center justify-center touch-44"
+              style="background: var(--bg-elevated); color: var(--error-light, #f87171);"
+              aria-label="Delete playlist"
+            >
+              <Trash2 size={18} />
+            </button>
+          {/if}
         </div>
         {#if showDelete}
           <div
@@ -254,7 +298,7 @@
               </button>
               <button
                 class="btn btn-primary btn-sm"
-                style="background: #dc2626;"
+                style="background: var(--error-hover);"
                 onclick={confirmDelete}
               >
                 Delete
@@ -272,14 +316,34 @@
             <div class="flex-1 min-w-0">
               <TrackRowComponent {track} index={i} queue={tracks} />
             </div>
-            <button
-              onclick={() => removeAt(i)}
-              class="self-center p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0"
-              style="color: var(--text-tertiary);"
-              aria-label="Remove {track.title} from playlist"
-            >
-              <X size={16} />
-            </button>
+            {#if canEdit}
+              <button
+                onclick={() => moveTrack(i, i - 1)}
+                disabled={i === 0 || isReordering}
+                class="self-center p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
+                style="color: var(--text-tertiary);"
+                aria-label="Move {track.title} up"
+              >
+                <ChevronUp size={16} />
+              </button>
+              <button
+                onclick={() => moveTrack(i, i + 1)}
+                disabled={i === tracks.length - 1 || isReordering}
+                class="self-center p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
+                style="color: var(--text-tertiary);"
+                aria-label="Move {track.title} down"
+              >
+                <ChevronDown size={16} />
+              </button>
+              <button
+                onclick={() => removeAt(i)}
+                class="self-center p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 touch-44"
+                style="color: var(--text-tertiary);"
+                aria-label="Remove {track.title} from playlist"
+              >
+                <X size={16} />
+              </button>
+            {/if}
           </div>
         {/each}
       </div>

@@ -12,9 +12,13 @@ describe('EmptyState', () => {
     cleanup();
   });
 
-  it('renders title text', () => {
+  it('renders title text as a serif heading-3 (review finding 4)', () => {
     render(EmptyState, { props: { title: 'No results found' } });
     expect(screen.getByRole('status')).toHaveTextContent('No results found');
+    const title = screen.getByText('No results found');
+    expect(title.tagName).toBe('H2');
+    expect(title.className).toContain('heading-3');
+    expect(title.className).toContain('heading-serif');
   });
 
   it('renders description when provided', () => {

@@ -1,22 +1,28 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test';
 
+// /settings is behind the auth gate, so each suite seeds (or deliberately does
+// not seed) the demo server for itself.
 test.describe('Settings Page', () => {
+  test.use({ tauriMock: { authenticated: true } });
+
   test.beforeEach(async ({ page }) => {
     await page.goto('/settings');
   });
 
   test('renders Settings heading', async ({ page }) => {
-    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   });
 
   test('shows Storage section', async ({ page }) => {
     await expect(page.getByText('Storage')).toBeVisible();
   });
 
+  // `0.1.0` needs `exact`: the sidebar's "Resonance v0.1.0 · Audiophile"
+  // also contains it (strict-mode violation otherwise).
   test('shows About section', async ({ page }) => {
     await expect(page.getByText('About')).toBeVisible();
     await expect(page.getByText('Version')).toBeVisible();
-    await expect(page.getByText('0.1.0')).toBeVisible();
+    await expect(page.getByText('0.1.0', { exact: true })).toBeVisible();
     await expect(page.getByText('Build')).toBeVisible();
     await expect(page.getByText('Desktop (Linux)')).toBeVisible();
   });
@@ -25,27 +31,34 @@ test.describe('Settings Page', () => {
     await expect(page.getByText('Clear Cache')).toBeVisible();
   });
 
+  // Both strings live in the same `<p>` (src/routes/settings/+page.svelte:503),
+  // so substring matching finds them; the buttons need `exact` because the
+  // confirm button "Clear" is a prefix of the "Clear Cache" button.
   test('Clear Cache shows confirmation dialog', async ({ page }) => {
     await page.getByText('Clear Cache').click();
     await expect(page.getByText('Delete all downloaded music?')).toBeVisible();
     await expect(page.getByText('This cannot be undone.')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Clear' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Clear', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
   });
 
   test('Clear Cache confirmation can be cancelled', async ({ page }) => {
     await page.getByText('Clear Cache').click();
     await expect(page.getByText('Delete all downloaded music?')).toBeVisible();
-    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(page.getByText('Delete all downloaded music?')).not.toBeVisible();
   });
 
-  test('shows loading state for storage info', async ({ page }) => {
-    // When storage info is loading, it should show loading text
-    page.getByText('Loading storage info...');
-    // This may or may not be visible depending on how fast the store loads
-    // Just verify the storage section exists
-    await expect(page.getByText('Downloaded Music')).toBeVisible({ timeout: 5000 });
+  // STALE (repaired): the old body was a dead statement — `page.getByText(…)`
+  // with no `await`/assertion — plus a comment conceding "This may or may not
+  // be visible depending on how fast the store loads", so the test only ever
+  // checked that *something* rendered. With fixture-owned data the storage
+  // gauge is deterministic: assert the real totals it must show.
+  test('shows the seeded storage totals', async ({ page }) => {
+    await expect(page.getByText('Downloaded Music')).toBeVisible();
+    // 5 MiB + 7 MiB of seeded downloads → formatBytes → "12 MB".
+    await expect(page.getByText('12 MB', { exact: true })).toBeVisible();
+    await expect(page.getByText('2 tracks')).toBeVisible();
   });
 
   test('storage usage shows 5 GB max label', async ({ page }) => {
@@ -53,27 +66,37 @@ test.describe('Settings Page', () => {
   });
 });
 
+// STALE (repaired): this used to expect /settings to render partially while
+// signed out. The layout gate (src/routes/+layout.svelte:52-53) now sends every
+// protected route that isn't `/`, `/login` or another public page to /login —
+// verified for /downloads, /search, /settings and /playlists alike. The premise
+// ("the page is reachable unauthenticated") is gone, so the test now pins the
+// contract that replaced it: signed-out visitors never see the settings screen
+// at all.
 test.describe('Settings - Unauthenticated', () => {
-  test('hides Server and Actions sections when not authenticated', async ({ page }) => {
+  test.use({ tauriMock: { authenticated: false } });
+
+  test('bounces signed-out visitors to login instead of rendering', async ({ page }) => {
     await page.goto('/settings');
-    // Without auth, the Server and Actions sections should be hidden
-    // But Storage and About should still be visible
-    await expect(page.getByText('Storage')).toBeVisible();
-    await expect(page.getByText('About')).toBeVisible();
+    await expect(page).toHaveURL(/\/login/);
+    await expect(page.getByText('Storage')).not.toBeVisible();
+    await expect(page.getByText('About')).not.toBeVisible();
   });
 });
 
 test.describe('Settings Responsive', () => {
+  test.use({ tauriMock: { authenticated: true } });
+
   test('settings page works on mobile', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.goto('/settings');
-    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
     await expect(page.getByText('Clear Cache')).toBeVisible();
   });
 
   test('settings page works on desktop', async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto('/settings');
-    await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   });
 });

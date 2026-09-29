@@ -27,14 +27,19 @@
         class="w-8 h-8 rounded-lg flex items-center justify-center transition-all duration-150"
         style="background: linear-gradient(135deg, var(--color-amber-400), var(--color-coral-500)); box-shadow: 0 2px 10px rgba(232, 164, 58, 0.25);"
       >
-        <Music size={16} style="color: #141210;" strokeWidth={2.5} />
+        <!-- Icon on the amber brand mark: reads --color-surface-0 (the amber-ink
+             token, 8.8:1 contrast) instead of a literal hex value. -->
+        <Music size={16} style="color: var(--color-surface-0);" strokeWidth={2.5} />
       </div>
-      <h1
-        class="text-xl font-bold tracking-tight"
+      <!-- Brand mark, not a heading: it used to be a second <h1> sitting above
+           every page's own <h1> (and font-bold on Instrument Serif, which ships
+           400 only, was synthesizing a weight DESIGN.md §3 bans for display type). -->
+      <span
+        class="text-xl tracking-tight"
         style="font-family: var(--font-display); color: var(--text-primary);"
       >
         Resonance
-      </h1>
+      </span>
     </a>
   </div>
 
@@ -73,7 +78,7 @@
       <Settings size={18} strokeWidth={$page.url.pathname.startsWith('/settings') ? 2.2 : 1.8} />
       Settings
     </a>
-    <p class="px-3 pt-2 text-2xs" style="color: var(--text-muted);">
+    <p class="px-3 pt-2 meta truncate" style="color: var(--text-muted);">
       Resonance v0.1.0 · Audiophile
     </p>
   </div>

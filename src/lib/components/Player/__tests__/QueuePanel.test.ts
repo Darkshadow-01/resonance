@@ -106,7 +106,11 @@ describe('QueuePanel', () => {
 
   it('renders the queue heading and track count', () => {
     render(QueuePanel);
-    expect(screen.getByText('Up Next')).toBeInTheDocument();
+    const heading = screen.getByText('Up Next');
+    expect(heading).toBeInTheDocument();
+    // review finding 4 — queue titles sit on the shared serif heading tier
+    expect(heading.tagName).toBe('H3');
+    expect(heading.className).toContain('heading-serif');
     expect(screen.getByText('3 tracks')).toBeInTheDocument();
   });
 

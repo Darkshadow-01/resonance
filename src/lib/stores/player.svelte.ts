@@ -20,7 +20,12 @@ import {
   getReplayGainMode,
 } from '../services/prefs';
 import { computeGainFactor } from '../services/replaygain';
-import { isScrobbleEligible, notifyNowPlaying, submitScrobble } from '../services/scrobble';
+import {
+  isScrobbleEligible,
+  notifyNowPlaying,
+  submitScrobble,
+  flushScrobbles,
+} from '../services/scrobble';
 import type { QueuedTrackDto } from '../services/types';
 import { auth } from './auth.svelte';
 import { downloads } from './downloads.svelte';
@@ -222,10 +227,14 @@ export class PlayerStore {
     this.qm.onChange(() => this._debouncedPersist());
 
     this._onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') this._flushPersist();
+      if (document.visibilityState === 'hidden') {
+        this._flushPersist();
+        void flushScrobbles();
+      }
     };
     this._onBeforeUnload = () => {
       this._flushPersist();
+      void flushScrobbles();
     };
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this._onVisibilityChange);
@@ -330,15 +339,8 @@ export class PlayerStore {
 
   async playQueuedTrack(track: QueuedTrack, queue: QueuedTrack[] = []) {
     if (!this.audio) return;
-    this.cancelCrossfade();
     this.qm.playTrack(track, queue.length > 0 ? queue : [track]);
-    this.syncState();
-    this.beginScrobbleSession(track.id);
-    this.updateMediaSession();
-    const url = await this.resolvePlayUrl(track);
-    this.syncState();
-    this.audio.setSrc(url);
-    this.audio.play().catch(console.error);
+    await this.playAtCurrent(track);
   }
 
   private async retryCurrentPlayback() {
@@ -393,7 +395,7 @@ export class PlayerStore {
   playNext() {
     const next = this.qm.next();
     if (next) {
-      void this.playQueuedTrack(next);
+      void this.playAtCurrent(next);
     }
   }
 
@@ -407,8 +409,24 @@ export class PlayerStore {
 
     const prev = this.qm.prev();
     if (prev) {
-      void this.playQueuedTrack(prev);
+      void this.playAtCurrent(prev);
     }
+  }
+
+  /**
+   * Play an already-queued track without rebuilding the queue.
+   * next/prev/jump paths use this; playQueuedTrack is only for starting a new queue.
+   */
+  private async playAtCurrent(track: QueuedTrack) {
+    if (!this.audio) return;
+    this.cancelCrossfade();
+    this.syncState();
+    this.beginScrobbleSession(track.id);
+    this.updateMediaSession();
+    const url = await this.resolvePlayUrl(track);
+    this.syncState();
+    this.audio.setSrc(url);
+    this.audio.play().catch(console.error);
   }
 
   toggleShuffle() {
@@ -594,7 +612,20 @@ export class PlayerStore {
   }
 
   removeFromQueue(index: number) {
+    if (index < 0 || index >= this.qm.queue.length) return;
+    const removingCurrent = index === this.qm.currentIndex;
     this.qm.removeFromQueue(index);
+    if (removingCurrent && this.qm.currentTrack) {
+      // Removed the playing track: jump audio to the track now under the cursor.
+      void this.playAtCurrent(this.qm.currentTrack);
+    } else if (removingCurrent) {
+      // Queue now empty: stop playback.
+      this.cancelCrossfade();
+      this.audio?.pause();
+      this.currentTrack = null;
+      this.isPlaying = false;
+      this.updateMediaSession();
+    }
     this.syncState();
   }
 
@@ -627,14 +658,7 @@ export class PlayerStore {
   async playTrackInQueue(index: number) {
     const track = this.qm.jumpTo(index);
     if (track) {
-      this.cancelCrossfade();
-      this.syncState();
-      this.beginScrobbleSession(track.id);
-      this.updateMediaSession();
-      const url = await this.resolvePlayUrl(track);
-      this.syncState();
-      this.audio?.setSrc(url);
-      this.audio?.play().catch(console.error);
+      await this.playAtCurrent(track);
     }
   }
 
@@ -730,10 +754,7 @@ export class PlayerStore {
 
       const targetIndex = Math.min(Math.max(state.index, 0), validTracks.length - 1);
 
-      this.qm.queue = validTracks;
-      this.qm.currentIndex = targetIndex;
-      this.qm.shuffle = state.shuffle;
-      this.qm.repeat = state.repeat_mode as RepeatMode;
+      this.qm.restore(validTracks, targetIndex, state.shuffle, state.repeat_mode as RepeatMode);
 
       this.shuffle = this.qm.shuffle;
       this.repeat = this.qm.repeat;

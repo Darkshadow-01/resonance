@@ -1,24 +1,36 @@
 import { invoke } from '@tauri-apps/api/core';
+import { runPlaylistMutation } from './playlist-op-queue';
 
-export async function createPlaylist(name: string): Promise<string> {
-  return await invoke<string>('create_playlist', { name });
+/**
+ * Playlist writes go through the offline mutation queue: they return
+ * `true` when the server confirmed the change, `false` when it was queued
+ * for retry (offline). Callers must not show a success message on `false`.
+ */
+
+export async function createPlaylist(name: string): Promise<boolean> {
+  return runPlaylistMutation({ kind: 'create', playlistId: '', name });
 }
 
-export async function renamePlaylist(playlistId: string, name: string): Promise<void> {
-  await invoke('rename_playlist', { playlistId, name });
+export async function renamePlaylist(playlistId: string, name: string): Promise<boolean> {
+  return runPlaylistMutation({ kind: 'rename', playlistId, name });
 }
 
-export async function deletePlaylist(playlistId: string): Promise<void> {
-  await invoke('delete_playlist', { playlistId });
+export async function deletePlaylist(playlistId: string): Promise<boolean> {
+  return runPlaylistMutation({ kind: 'delete', playlistId });
 }
 
-export async function addTrackToPlaylist(playlistId: string, trackId: string): Promise<void> {
-  await invoke('add_track_to_playlist', { playlistId, trackId });
+export async function addTrackToPlaylist(playlistId: string, trackId: string): Promise<boolean> {
+  return runPlaylistMutation({ kind: 'add-track', playlistId, trackId });
 }
 
 /** Remove by 0-based playlist position (Subsonic songIndexToRemove). */
-export async function removeTrackFromPlaylist(playlistId: string, index: number): Promise<void> {
-  await invoke('remove_track_from_playlist', { playlistId, index });
+export async function removeTrackFromPlaylist(playlistId: string, index: number): Promise<boolean> {
+  return runPlaylistMutation({ kind: 'remove-track', playlistId, index });
+}
+
+/** Reorder playlist tracks (server clear+append; local positions rewritten). */
+export async function reorderPlaylist(playlistId: string, trackIds: string[]): Promise<boolean> {
+  return runPlaylistMutation({ kind: 'reorder', playlistId, trackIds });
 }
 
 /** Best-effort; empty array if server lacks OpenSubsonic. */

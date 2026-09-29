@@ -9,12 +9,15 @@
 
 <div class="w-full max-w-md mx-auto h-full flex flex-col">
   <div class="flex items-center justify-between mb-4">
-    <h3 class="text-lg font-bold" style="color: var(--text-primary);">Up Next</h3>
+    <h3 class="heading heading-3 heading-serif">Up Next</h3>
     <div class="flex items-center gap-3">
       {#if player.queue.length > 0}
+        <!-- Real 44px box rather than a touch halo: the header is the first
+             row of a scroll container, so a halo would be clipped at the top
+             and the effective target would never reach 44px. -->
         <button
           onclick={() => player.clearQueue()}
-          class="text-xs transition-colors"
+          class="text-sm transition-colors min-h-11 min-w-11 inline-flex items-center justify-center"
           style="color: var(--text-tertiary);"
           aria-label="Clear queue"
         >
@@ -58,7 +61,7 @@
                 ></div>
               </div>
             {:else}
-              <span class="text-xs" style="color: var(--text-muted);">{i + 1}</span>
+              <span class="meta" style="color: var(--text-muted);">{i + 1}</span>
             {/if}
           </div>
 
@@ -72,7 +75,7 @@
 
           <button
             onclick={() => player.playQueuedTrack(track, player.queue)}
-            class="flex-1 min-w-0 text-left"
+            class="flex-1 min-w-0 text-left touch-44"
           >
             <p
               class="text-sm truncate"
@@ -87,7 +90,7 @@
             </p>
           </button>
 
-          <span class="text-xs tabular-nums shrink-0" style="color: var(--text-muted);">
+          <span class="meta shrink-0" style="color: var(--text-muted);">
             {formatDuration(track.duration)}
           </span>
 

@@ -29,6 +29,30 @@ export async function getArtist(artistId: string): Promise<ArtistRow | null> {
   return await invoke('get_artist', { artistId });
 }
 
+export interface ArtistInfo {
+  bio: string | null;
+  image_url: string | null;
+}
+
+/** Server `getArtistInfo2` bio/image; empty fields when unsupported/offline. */
+export async function getArtistInfo(artistId: string): Promise<ArtistInfo> {
+  return await invoke('get_artist_info', { artistId });
+}
+
+export async function getAlbumById(albumId: string): Promise<AlbumRow | null> {
+  return await invoke('get_album_by_id', { albumId });
+}
+
+export interface AlbumFallback {
+  album: AlbumRow;
+  tracks: TrackRow[];
+}
+
+/** Server `getAlbum` when album is not in local DB (pre-sync search results). */
+export async function getAlbumFallback(albumId: string): Promise<AlbumFallback> {
+  return await invoke('get_album_fallback', { albumId });
+}
+
 export async function getAllAlbums(limit?: number, offset?: number): Promise<AlbumRow[]> {
   return await invoke('get_all_albums', {
     limit: limit ?? null,

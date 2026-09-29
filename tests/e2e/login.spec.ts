@@ -1,4 +1,9 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures/test';
+
+// The login screen is only reachable signed out (the layout gate bounces
+// authenticated visitors elsewhere), and this spec is entirely about the
+// pre-auth form, so seed no credentials at all.
+test.use({ tauriMock: { authenticated: false } });
 
 test.describe('Login Page', () => {
   test.beforeEach(async ({ page }) => {
@@ -19,21 +24,57 @@ test.describe('Login Page', () => {
     await expect(page.getByText('Beta')).toBeVisible();
   });
 
+  // STALE (repaired): the old expectation asserted the app's own banner
+  // "Please fill in all fields." (src/routes/login/+page.svelte:133). All three
+  // inputs carry `required`, so the browser's native constraint validation
+  // blocks the submit event before the form handler ever runs — the banner is
+  // unreachable through the UI. (The app string is only exercised by
+  // src/routes/login/__tests__/page.test.ts:113, whose comment says
+  // "fireEvent.submit bypasses native required attribute constraint validation".)
+  // The repair keeps the test's intent — "an empty submit is rejected and the
+  // user is told what's missing" — but asserts what a user actually sees.
   test('shows validation error when submitting empty form', async ({ page }) => {
     await page.getByRole('button', { name: 'Connect' }).click();
-    await expect(page.getByText('Please fill in all fields.')).toBeVisible();
+
+    const messages = await page
+      .locator('input')
+      .evaluateAll((elements) =>
+        elements.map((element) => (element as HTMLInputElement).validationMessage),
+      );
+    expect(messages, 'native constraint messages on serverUrl/username/password').toEqual([
+      'Please fill out this field.',
+      'Please fill out this field.',
+      'Please fill out this field.',
+    ]);
+    // Nothing was submitted: still on the login screen.
+    await expect(page).toHaveURL(/\/login/);
   });
 
+  // STALE (repaired): same cause — `type="url"` makes the browser reject
+  // "not-a-url" natively ("Please enter a URL.") before `validateUrl()` runs,
+  // so the app's "Invalid URL format. Example: …" banner never appears. The
+  // app-level message was unreachable with every candidate tried (`http://`,
+  // `:99999`, `foo://bar`, a host containing a space, bare `https://`).
   test('shows validation error for invalid URL', async ({ page }) => {
     await page.getByLabel('Server URL').fill('not-a-url');
     await page.getByLabel('Username').fill('user');
     await page.getByLabel('Password').fill('pass');
     await page.getByRole('button', { name: 'Connect' }).click();
-    await expect(page.getByText('Invalid URL format')).toBeVisible();
+
+    const message = await page
+      .getByLabel('Server URL')
+      .evaluate((element) => (element as HTMLInputElement).validationMessage);
+    expect(message, 'native URL validation message').toBe('Please enter a URL.');
+    await expect(page).toHaveURL(/\/login/);
   });
 
-  test('shows validation error for URL without protocol', async ({ page }) => {
-    await page.getByLabel('Server URL').fill('music.example.com');
+  // STALE (repaired, original assertion preserved): "music.example.com" is
+  // caught natively (no scheme → "Please enter a URL."), so the app's protocol
+  // check never saw it. `ftp://…` passes native validation and lands in
+  // `validateUrl()` (src/routes/login/+page.svelte:25), which is the code path
+  // this test was written for — the asserted string is unchanged.
+  test('shows validation error for URL with unsupported protocol', async ({ page }) => {
+    await page.getByLabel('Server URL').fill('ftp://music.example.com');
     await page.getByLabel('Username').fill('user');
     await page.getByLabel('Password').fill('pass');
     await page.getByRole('button', { name: 'Connect' }).click();

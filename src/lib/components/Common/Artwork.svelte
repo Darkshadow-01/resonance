@@ -81,14 +81,14 @@
     >
       <div
         class="rounded-full p-3"
-        style="background: rgba(255, 255, 255, 0.2); backdrop-filter: blur(8px);"
+        style="background: var(--accent); box-shadow: var(--shadow-md);"
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"
           width="24"
           height="24"
           viewBox="0 0 24 24"
-          fill="white"
+          style="fill: var(--color-surface-0);"
           stroke="none"
         >
           <polygon points="6 3 20 12 6 21 6 3" />

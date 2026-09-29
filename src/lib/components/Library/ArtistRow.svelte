@@ -20,7 +20,7 @@
       {artist.name}
     </p>
     {#if artist.album_count}
-      <p class="text-xs truncate mt-0.5" style="color: var(--text-tertiary);">
+      <p class="meta truncate mt-0.5" style="color: var(--text-tertiary);">
         {artist.album_count} album{artist.album_count !== 1 ? 's' : ''}
       </p>
     {/if}

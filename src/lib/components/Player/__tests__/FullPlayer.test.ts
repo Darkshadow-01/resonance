@@ -2,6 +2,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+// The amber CTA's declarations live in the stylesheet now (`.btn-primary`
+// instead of an inline triple per call site), so the decision-13 contract is
+// asserted against the source that actually ships. Resolved from the project
+// root: `import.meta.url` is not a `file:` URL under Vitest's transform, so
+// `new URL(..., import.meta.url)` throws "The URL must be of scheme file".
+const appCss = readFileSync(resolve(process.cwd(), 'src/app.css'), 'utf8');
+const tokensCss = readFileSync(resolve(process.cwd(), 'src/design-tokens.css'), 'utf8');
 
 let currentTime = 60;
 let duration = 300;
@@ -122,6 +132,51 @@ describe('FullPlayer', () => {
   it('renders seek bar with slider role', () => {
     render(FullPlayer, { props: { onClose: vi.fn() } });
     expect(screen.getByRole('slider', { name: 'Seek' })).toBeInTheDocument();
+  });
+
+  it('fills the seek bar amber, not white — amber = seek progress (DESIGN.md §2)', () => {
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+    // Scope to the slider: the thumb is amber too, so an unscoped first-match
+    // query could pass on the thumb even if the fill had regressed to white.
+    const slider = screen.getByRole('slider', { name: 'Seek' });
+
+    const fill = slider.querySelector('div[class*="left-0"]');
+    expect(fill).not.toBeNull();
+    expect(fill!.className).toContain('top-0'); // the fill, not the buffered range
+    expect(fill!.getAttribute('style')).toContain('background: var(--accent)');
+    expect(fill!.getAttribute('style')).not.toContain('var(--color-white)');
+
+    const thumb = slider.querySelector('div[class*="top-1/2"]');
+    expect(thumb).not.toBeNull();
+    expect(thumb!.getAttribute('style')).toContain('background: var(--accent)');
+  });
+
+  it('keeps Play as the single amber action and the title in the serif display face', () => {
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const play = screen.getByRole('button', { name: 'Play' });
+    // One source of truth for the CTA treatment (architect F2) — the amber
+    // triple used to be copy-pasted inline into 11 call sites.
+    expect(play.className).toContain('btn-primary');
+
+    // Decision 13 (AA contrast: dark foreground on amber, never white) now
+    // lives in `.btn-primary` + its tokens, so assert those declarations.
+    const btnPrimary = appCss.match(/\.btn-primary\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(btnPrimary).toContain('background: var(--button-primary-bg)');
+    expect(btnPrimary).toContain('color: var(--button-primary-text)');
+    expect(btnPrimary).not.toMatch(/color:\s*var\(--color-white\)/);
+    expect(tokensCss).toContain('--button-primary-bg: var(--accent)');
+    expect(tokensCss).toContain('--button-primary-text: var(--color-surface-0)');
+
+    // Decision 7 — no other control in the view wears an amber *fill*
+    // (toggle-state tints on shuffle/repeat are icons, not fills).
+    const amberFilled = [...document.querySelectorAll('button')].filter((b) =>
+      b.classList.contains('btn-primary'),
+    );
+    expect(amberFilled).toHaveLength(1);
+
+    const title = screen.getByRole('heading', { name: 'Test Song' });
+    expect(title.className).toContain('heading-serif');
   });
 
   it('commits seek on pointerup, not pointerdown', async () => {

@@ -3,7 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <link rel="icon" href="%sveltekit.assets%/favicon.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- viewport-fit=cover: lets the page extend under the Android/iOS system
+         bars so the env(safe-area-inset-*) values the CSS reads are non-zero;
+         without it the WebView letterboxes inside the insets instead. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Resonance</title>
     %sveltekit.head%
   </head>

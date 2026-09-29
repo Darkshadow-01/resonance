@@ -9,7 +9,17 @@
   import Heading from '$lib/components/Common/Heading.svelte';
   import { ArrowLeft, Tag } from '@lucide/svelte';
 
-  const genre = $derived(decodeURIComponent($page.params.name ?? ''));
+  // SvelteKit route params arrive already decoded, so this second decode is a
+  // nicety — but a genre containing a literal `%` (`100%`) would throw URIError
+  // and drop the whole page to the error boundary. Decode defensively.
+  const genre = $derived.by(() => {
+    const raw = $page.params.name ?? '';
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  });
   let albums: AlbumRow[] = $state([]);
   let isLoading = $state(true);
 
@@ -28,14 +38,14 @@
 <div class="px-8 py-6 max-w-5xl mx-auto">
   <a
     href="/genres"
-    class="inline-flex items-center gap-1.5 text-sm mb-6 no-underline transition-colors btn-tactile"
+    class="inline-flex items-center gap-1.5 text-sm mb-6 no-underline transition-colors btn-tactile touch-44"
     style="color: var(--text-tertiary);"
   >
     <ArrowLeft size={16} />
     Browse
   </a>
 
-  <Heading level={1} class="text-2xl mb-8">{genre}</Heading>
+  <Heading level={1} class="mb-8">{genre}</Heading>
 
   {#if isLoading}
     <div

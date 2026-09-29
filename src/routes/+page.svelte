@@ -1,15 +1,22 @@
 <script lang="ts">
   import { auth } from '$lib/stores/auth.svelte';
   import { runSync } from '$lib/services/sync';
-  import { getAllAlbums, getAllArtists, getStarred, getDiscoverPicks } from '$lib/services/queries';
+  import {
+    getAllAlbums,
+    getAllArtists,
+    getStarred,
+    getDiscoverPicks,
+  } from '$lib/services/queries';
   import type { AlbumRow, ArtistRow as ArtistRowData, TrackRow } from '$lib/services/types';
   import { listen } from '@tauri-apps/api/event';
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
-  import { RefreshCw, Heart, Sparkles, Disc3, Users, ArrowRight } from '@lucide/svelte';
+  import { RefreshCw, Heart, Sparkles, Disc3, Users } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
+  import Landing from '$lib/views/Landing.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
+  import SectionHeader from '$lib/components/Common/SectionHeader.svelte';
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { page } from '$app/stores';
   import { goto } from '$app/navigation';
@@ -72,8 +79,8 @@
       try {
         randomAlbums = await getDiscoverPicks();
       } catch {
-        // Fallback: first 12 if discover command unavailable
-        randomAlbums = albums.slice(0, 12);
+        // Discover unavailable — hide shelf rather than mislabel non-random picks.
+        randomAlbums = [];
       }
 
       if (albums.length === 0 && artists.length === 0) {
@@ -144,7 +151,7 @@
           try {
             randomAlbums = await getDiscoverPicks();
           } catch {
-            randomAlbums = albums.slice(0, 12);
+            randomAlbums = [];
           }
         },
         onError: (msg) => {
@@ -174,18 +181,30 @@
 {:else if auth.isAuthenticated}
   <div class="min-h-full">
     <!-- Header -->
-    <header class="sticky top-0 z-30" style="background: var(--color-surface-0);">
+    <!-- `top` (inline) = same env() as `#main-content`'s padding-top: a sticky
+         child sticks to the scrollport edge, above the scroller's padding, so
+         it would otherwise slide under the status bar on an edge-to-edge
+         WebView (0px — i.e. `top-0` — everywhere else). -->
+    <header
+      class="sticky top-0 z-30"
+      style="background: var(--color-surface-0); top: env(safe-area-inset-top, 0px);"
+    >
       <div class="flex items-center justify-between px-4 sm:px-8 py-4">
         <div class="flex items-center gap-3">
-          <h1
-            class="text-lg sm:text-2xl font-bold tracking-tight"
-            style="color: var(--text-primary); font-family: var(--font-heading); font-style: italic;"
-          >
+          <h1 class="heading heading-1 heading-serif">
             {getGreeting()}
           </h1>
         </div>
         <div class="flex items-center gap-2">
-          <button onclick={sync} disabled={isSyncing} class="btn btn-secondary btn-sm">
+          <!-- aria-label: below `sm` the visible text is `hidden`, leaving an
+               icon-only button with no accessible name (and the `.btn-sm`
+               halo gives it a full-size tap target). -->
+          <button
+            onclick={sync}
+            disabled={isSyncing}
+            class="btn btn-secondary btn-sm"
+            aria-label="Sync library"
+          >
             <RefreshCw size={13} class={isSyncing ? 'animate-spin' : ''} />
             <span class="hidden sm:inline"
               >{isSyncing ? syncProgressText || 'Syncing' : 'Sync'}</span
@@ -194,22 +213,25 @@
         </div>
       </div>
 
-      <!-- Tabs -->
+      <!-- Tabs — `min-h-11` (real 44px) rather than a `.touch-44` halo: the
+           strip is `overflow-x-auto`, which makes the block a scroll container
+           on both axes, so an overlay taller than the box would be clipped and
+           the target would never reach 44px. -->
       <div
         class="flex items-center gap-1 px-4 sm:px-8 pb-3 overflow-x-auto scrollbar-hide"
         role="tablist"
         aria-label="Browse library"
       >
-        {#each [{ id: 'discover', label: 'Listen Now', icon: Sparkles }, { id: 'albums', label: 'Albums', icon: Disc3 }, { id: 'artists', label: 'Artists', icon: Users }, { id: 'starred', label: 'Favorites', icon: Heart }] as tab (tab.id)}
+        {#each [{ id: 'discover', label: 'Home', icon: Sparkles }, { id: 'albums', label: 'Albums', icon: Disc3 }, { id: 'artists', label: 'Artists', icon: Users }, { id: 'starred', label: 'Favorites', icon: Heart }] as tab (tab.id)}
           <button
             role="tab"
             aria-selected={activeTab === tab.id}
             aria-controls="tab-panel-{tab.id}"
             id="tab-{tab.id}"
             onclick={() => switchTab(tab.id as typeof activeTab)}
-            class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-full transition-all duration-150 whitespace-nowrap btn-tactile"
+            class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 min-h-11 rounded-full transition-all duration-150 whitespace-nowrap btn-tactile"
             style={activeTab === tab.id
-              ? 'background: rgba(232,164,58,0.12); color: var(--color-amber-400); border: 1px solid rgba(232,164,58,0.25);'
+              ? 'background: var(--accent-tint); color: var(--color-amber-400); border: 1px solid var(--accent-tint-border);'
               : 'color: var(--text-tertiary); border: 1px solid transparent;'}
           >
             <tab.icon size={14} />
@@ -242,7 +264,7 @@
                 <Skeleton
                   width="100%"
                   height="auto"
-                  radius="var(--radius-lg)"
+                  radius="var(--album-card-radius)"
                   class="aspect-square"
                 />
                 <Skeleton width="70%" height="0.85rem" />
@@ -261,27 +283,18 @@
               description="Sync your Navidrome library to start listening."
             />
           {:else}
-            <!-- Quick Play Row — first 6 albums -->
+            <!-- Recently Added — local `created` order, date on cards -->
             <section class="mb-10 animate-fade-in">
-              <div class="flex items-center justify-between mb-4">
-                <h2
-                  class="text-lg font-bold tracking-tight"
-                  style="color: var(--text-primary); font-family: var(--font-heading); font-style: italic;"
-                >
-                  Recently Added
-                </h2>
-                <button
-                  onclick={() => switchTab('albums')}
-                  class="flex items-center gap-1 text-xs font-medium transition-colors btn-tactile"
-                  style="color: var(--color-amber-400);"
-                >
-                  See All <ArrowRight size={12} />
-                </button>
-              </div>
+              <SectionHeader
+                title="Recently Added"
+                count={albums.length}
+                action="See All"
+                onaction={() => switchTab('albums')}
+              />
               <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
                 {#each albums.slice(0, 6) as album, i (album.id)}
                   <div class="animate-fade-in-up stagger-{i + 1}">
-                    <AlbumCard {album} />
+                    <AlbumCard {album} showDate />
                   </div>
                 {/each}
               </div>
@@ -290,14 +303,7 @@
             <!-- Random albums from your library (not personalized) -->
             {#if randomAlbums.length > 0}
               <section class="mb-10 animate-fade-in">
-                <div class="flex items-center justify-between mb-4">
-                  <h2
-                    class="text-lg font-bold tracking-tight"
-                    style="color: var(--text-primary); font-family: var(--font-heading); font-style: italic;"
-                  >
-                    Random From Your Library
-                  </h2>
-                </div>
+                <SectionHeader title="Random From Your Library" count={randomAlbums.length} />
                 <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
                   {#each randomAlbums as album, i (album.id)}
                     <div class="animate-fade-in-up stagger-{Math.min(i + 1, 8)}">
@@ -311,28 +317,19 @@
             <!-- Artists from your library (alphabetical/local order, not ranked) -->
             {#if artists.length > 0}
               <section class="mb-10 animate-fade-in">
-                <div class="flex items-center justify-between mb-4">
-                  <h2
-                    class="text-lg font-bold tracking-tight"
-                    style="color: var(--text-primary); font-family: var(--font-heading); font-style: italic;"
-                  >
-                    Your Artists
-                  </h2>
-                  <button
-                    onclick={() => switchTab('artists')}
-                    class="flex items-center gap-1 text-xs font-medium transition-colors btn-tactile"
-                    style="color: var(--color-amber-400);"
-                  >
-                    See All <ArrowRight size={12} />
-                  </button>
-                </div>
+                <SectionHeader
+                  title="Artists"
+                  count={artists.length}
+                  action="See All"
+                  onaction={() => switchTab('artists')}
+                />
                 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-5">
                   {#each artists.slice(0, 6) as artist (artist.id)}
                     {@const coverUrl = getCoverArtUrl(auth, artist.cover_art, '300')}
                     <a
                       href="/artist/{artist.id}"
-                      class="group relative block rounded-2xl overflow-hidden transition-all duration-200 no-underline hover:-translate-y-0.5 hover:shadow-md"
-                      style="background: var(--color-surface-2); border: 1px solid rgba(255,255,255,0.06); will-change: transform;"
+                      class="group relative block rounded-[var(--album-card-radius)] overflow-hidden transition-colors duration-200 no-underline border border-[color:var(--album-card-border)] group-hover:border-[color:var(--album-card-border-hover)]"
+                      style="background: var(--color-surface-2);"
                     >
                       <div class="aspect-square relative overflow-hidden">
                         <Artwork
@@ -351,7 +348,7 @@
                           {artist.name}
                         </p>
                         {#if artist.album_count}
-                          <p class="text-xs mt-0.5" style="color: var(--text-tertiary);">
+                          <p class="meta mt-0.5" style="color: var(--text-tertiary);">
                             {artist.album_count}
                             {artist.album_count === 1 ? 'album' : 'albums'}
                           </p>
@@ -366,21 +363,12 @@
             <!-- Starred Favorites -->
             {#if starredAlbums.length > 0}
               <section class="mb-10 animate-fade-in">
-                <div class="flex items-center justify-between mb-4">
-                  <h2
-                    class="text-lg font-bold tracking-tight"
-                    style="color: var(--text-primary); font-family: var(--font-heading); font-style: italic;"
-                  >
-                    Favorites
-                  </h2>
-                  <button
-                    onclick={() => switchTab('starred')}
-                    class="flex items-center gap-1 text-xs font-medium transition-colors btn-tactile"
-                    style="color: var(--color-amber-400);"
-                  >
-                    See All <ArrowRight size={12} />
-                  </button>
-                </div>
+                <SectionHeader
+                  title="Favorites"
+                  count={starredAlbums.length}
+                  action="See All"
+                  onaction={() => switchTab('starred')}
+                />
                 <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
                   {#each starredAlbums.slice(0, 6) as album (album.id)}
                     <AlbumCard {album} />
@@ -392,12 +380,12 @@
             <!-- Starred Tracks -->
             {#if starredTracks.length > 0}
               <section class="mb-10 animate-fade-in">
-                <h2
-                  class="text-lg font-bold tracking-tight mb-4"
-                  style="color: var(--text-primary);"
-                >
-                  Favorite Songs
-                </h2>
+                <SectionHeader
+                  title="Favorite Songs"
+                  count={starredTracks.length}
+                  action="See All"
+                  onaction={() => switchTab('starred')}
+                />
                 <div class="rounded-xl overflow-hidden" style="background: var(--color-surface-2);">
                   {#each starredTracks.slice(0, 5) as track, i (track.id)}
                     <TrackRowComponent {track} index={i} queue={starredTracks} />
@@ -456,7 +444,7 @@
                 {@const coverUrl = getCoverArtUrl(auth, artist.cover_art, '300')}
                 <a
                   href="/artist/{artist.id}"
-                  class="group relative block rounded-2xl overflow-hidden transition-all duration-200 no-underline"
+                  class="group relative block rounded-[var(--album-card-radius)] overflow-hidden transition-colors duration-200 no-underline border border-[color:var(--album-card-border)] group-hover:border-[color:var(--album-card-border-hover)]"
                   style="background: var(--color-surface-2);"
                 >
                   <div class="aspect-square relative">
@@ -473,7 +461,7 @@
                       {artist.name}
                     </p>
                     {#if artist.album_count}
-                      <p class="text-xs mt-0.5" style="color: var(--text-tertiary);">
+                      <p class="meta mt-0.5" style="color: var(--text-tertiary);">
                         {artist.album_count}
                         {artist.album_count === 1 ? 'album' : 'albums'}
                       </p>
@@ -495,12 +483,7 @@
           {:else}
             {#if starredAlbums.length > 0}
               <section class="mb-10">
-                <h2
-                  class="text-lg font-bold tracking-tight mb-4"
-                  style="color: var(--text-primary);"
-                >
-                  Starred Albums
-                </h2>
+                <SectionHeader title="Starred Albums" count={starredAlbums.length} />
                 <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
                   {#each starredAlbums as album (album.id)}
                     <AlbumCard {album} />
@@ -511,18 +494,13 @@
 
             {#if starredArtists.length > 0}
               <section class="mb-10">
-                <h2
-                  class="text-lg font-bold tracking-tight mb-4"
-                  style="color: var(--text-primary);"
-                >
-                  Starred Artists
-                </h2>
+                <SectionHeader title="Starred Artists" count={starredArtists.length} />
                 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
                   {#each starredArtists as artist (artist.id)}
                     {@const coverUrl = getCoverArtUrl(auth, artist.cover_art, '300')}
                     <a
                       href="/artist/{artist.id}"
-                      class="group relative block rounded-2xl overflow-hidden transition-all duration-200 no-underline"
+                      class="group relative block rounded-[var(--album-card-radius)] overflow-hidden transition-colors duration-200 no-underline border border-[color:var(--album-card-border)] group-hover:border-[color:var(--album-card-border-hover)]"
                       style="background: var(--color-surface-2);"
                     >
                       <div class="aspect-square relative">
@@ -550,12 +528,7 @@
 
             {#if starredTracks.length > 0}
               <section class="mb-10">
-                <h2
-                  class="text-lg font-bold tracking-tight mb-4"
-                  style="color: var(--text-primary);"
-                >
-                  Starred Tracks
-                </h2>
+                <SectionHeader title="Starred Tracks" count={starredTracks.length} />
                 <div class="rounded-xl overflow-hidden" style="background: var(--color-surface-2);">
                   {#each starredTracks as track, i (track.id)}
                     <TrackRowComponent {track} index={i} queue={starredTracks} />
@@ -568,4 +541,7 @@
       {/if}
     </div>
   </div>
+{:else}
+  <!-- Signed out: marketing landing lives at `/`, auth lives at `/login`. -->
+  <Landing />
 {/if}

@@ -11,6 +11,8 @@
   import { auth } from '$lib/stores/auth.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
+  import SectionHeader from '$lib/components/Common/SectionHeader.svelte';
+  import FilterPills from '$lib/components/Common/FilterPills.svelte';
   import { Search, Music, SearchX, History, X } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
 
@@ -22,6 +24,8 @@
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   // Generation counter: only the latest search may write results (race guard).
   let searchGen = 0;
+  // Bumped by Retry to re-run the effect without changing query text.
+  let retryTick = $state(0);
 
   $effect(() => {
     // Refresh recents whenever query clears (effect re-runs on query change)
@@ -32,6 +36,8 @@
 
   $effect(() => {
     const q = query;
+    // Depend on retryTick so Retry re-triggers a failed search.
+    void retryTick;
     const gen = ++searchGen;
     if (debounceTimer) clearTimeout(debounceTimer);
 
@@ -69,10 +75,35 @@
   const hasResults = $derived(
     results.artists.length > 0 || results.albums.length > 0 || results.tracks.length > 0,
   );
+
+  // Result-scope filter — decision 6: pill row with counts above any list,
+  // shown only once there is something to filter.
+  // The options array is annotated so `id` stays a literal union — without it
+  // the array widens to `string` and FilterPills' generic T infers `string`.
+  type Filter = 'all' | 'artists' | 'albums' | 'tracks';
+  let filter = $state<Filter>('all');
+
+  const filterOptions: Array<{ id: Filter; label: string; count?: number }> = $derived([
+    {
+      id: 'all',
+      label: 'All',
+      count: results.artists.length + results.albums.length + results.tracks.length,
+    },
+    { id: 'artists', label: 'Artists', count: results.artists.length },
+    { id: 'albums', label: 'Albums', count: results.albums.length },
+    { id: 'tracks', label: 'Tracks', count: results.tracks.length },
+  ]);
+
+  const visibleArtists = $derived(filter === 'all' || filter === 'artists' ? results.artists : []);
+  const visibleAlbums = $derived(filter === 'all' || filter === 'albums' ? results.albums : []);
+  const visibleTracks = $derived(filter === 'all' || filter === 'tracks' ? results.tracks : []);
+  const nothingVisible = $derived(
+    visibleArtists.length === 0 && visibleAlbums.length === 0 && visibleTracks.length === 0,
+  );
 </script>
 
 <div class="px-8 py-6 max-w-4xl mx-auto">
-  <h1 class="text-2xl font-bold tracking-tight mb-6" style="color: var(--text-primary);">Search</h1>
+  <h1 class="heading heading-1 heading-serif mb-6">Search</h1>
 
   <div class="relative mb-8 max-w-lg">
     <Search
@@ -100,20 +131,21 @@
     {#if recents.length > 0}
       <section class="mb-8" aria-label="Recent searches">
         <div class="flex items-center justify-between mb-3">
-          <h2
-            class="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider"
-            style="color: var(--text-secondary);"
-          >
-            <History size={14} />
-            Recent searches
-          </h2>
+          <div class="flex items-baseline gap-2.5 min-w-0">
+            <h2 class="heading heading-3 heading-serif flex items-center gap-2">
+              <History size={14} aria-hidden="true" />
+              Recent searches
+            </h2>
+            <span class="meta" style="color: var(--text-tertiary);" aria-hidden="true">
+              {recents.length}
+            </span>
+          </div>
           <button
             onclick={() => {
               clearRecentSearches();
               recents = [];
             }}
-            class="text-xs underline transition-opacity hover:opacity-80"
-            style="color: var(--text-tertiary);"
+            class="text-sm font-medium transition-colors touch-44 text-[var(--text-secondary)] hover:text-[var(--accent)] focus-visible:text-[var(--accent)]"
           >
             Clear
           </button>
@@ -123,7 +155,7 @@
             <div class="relative">
               <button
                 onclick={() => (query = term)}
-                class="px-4 py-2 pr-9 rounded-full text-sm font-medium transition-all btn-tactile hover:scale-[1.02]"
+                class="px-4 py-2 pr-9 rounded-full text-sm font-medium transition-all btn-tactile touch-44 hover:scale-[1.02]"
                 style="background: var(--color-surface-2); color: var(--text-primary); border: 1px solid var(--border);"
               >
                 {term}
@@ -132,7 +164,7 @@
                 onclick={() => {
                   recents = removeRecentSearch(term);
                 }}
-                class="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-full transition-colors hover:bg-white/10"
+                class="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 rounded-full transition-colors touch-44 hover:bg-white/10"
                 aria-label={`Remove ${term} from recent searches`}
               >
                 <X size={12} style="color: var(--text-tertiary);" />
@@ -155,18 +187,23 @@
     >
       <span>{errorMessage}</span>
       <button
-        onclick={() => (query = query)}
-        class="text-xs font-semibold underline hover:opacity-80 transition-opacity cursor-pointer"
+        onclick={() => {
+          errorMessage = '';
+          retryTick += 1;
+        }}
+        class="text-sm font-semibold underline hover:opacity-80 transition-opacity cursor-pointer touch-44"
       >
         Retry
       </button>
     </div>
   {:else if !hasResults && !isSearching}
-    <EmptyState
-      icon={SearchX}
-      title="No results for &ldquo;{query}&rdquo;"
-      description="Try checking spelling or syncing your library."
-    />
+    <div role="status" class="mb-4">
+      <EmptyState
+        icon={SearchX}
+        title="No results for &ldquo;{query}&rdquo;"
+        description="Try checking spelling or syncing your library."
+      />
+    </div>
   {:else}
     <div role="status" aria-live="polite" class="sr-only">
       {#if results.artists.length > 0 || results.albums.length > 0 || results.tracks.length > 0}
@@ -178,17 +215,24 @@
         {results.tracks.length === 1 ? 'track' : 'tracks'}.
       {/if}
     </div>
+
+    <!-- Pill filter row (decision 6) — active pill is a surface step + hairline,
+         counts are mono; amber stays reserved for the single primary action -->
+    {#if hasResults}
+      <FilterPills
+        options={filterOptions}
+        value={filter}
+        onchange={(id) => (filter = id)}
+        label="Filter results"
+        class="mb-6"
+      />
+    {/if}
     <!-- Artists -->
-    {#if results.artists.length > 0}
+    {#if visibleArtists.length > 0}
       <section class="mb-8">
-        <h2
-          class="text-sm font-semibold uppercase tracking-wider mb-3"
-          style="color: var(--text-secondary);"
-        >
-          Artists
-        </h2>
+        <SectionHeader title="Artists" count={visibleArtists.length} />
         <div class="flex flex-col gap-0.5">
-          {#each results.artists as artist (artist.id)}
+          {#each visibleArtists as artist (artist.id)}
             <a
               href="/artist/{artist.id}"
               class="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors no-underline hover:bg-white/[0.04]"
@@ -204,7 +248,7 @@
                   {artist.name}
                 </p>
                 {#if artist.album_count}
-                  <p class="text-xs" style="color: var(--text-tertiary);">
+                  <p class="meta" style="color: var(--text-tertiary);">
                     {artist.album_count} albums
                   </p>
                 {/if}
@@ -216,16 +260,11 @@
     {/if}
 
     <!-- Albums -->
-    {#if results.albums.length > 0}
+    {#if visibleAlbums.length > 0}
       <section class="mb-8">
-        <h2
-          class="text-sm font-semibold uppercase tracking-wider mb-3"
-          style="color: var(--text-secondary);"
-        >
-          Albums
-        </h2>
+        <SectionHeader title="Albums" count={visibleAlbums.length} />
         <div class="flex flex-col gap-0.5">
-          {#each results.albums as album (album.id)}
+          {#each visibleAlbums as album (album.id)}
             {@const albumCover = getCoverArtUrl(auth, album.cover_art, '100')}
             <a
               href="/album/{album.id}"
@@ -243,7 +282,7 @@
                 <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
                   {album.name}
                 </p>
-                <p class="text-xs truncate" style="color: var(--text-tertiary);">
+                <p class="meta truncate" style="color: var(--text-tertiary);">
                   {album.artist}{album.year ? ` · ${album.year}` : ''}
                 </p>
               </div>
@@ -254,20 +293,26 @@
     {/if}
 
     <!-- Tracks -->
-    {#if results.tracks.length > 0}
+    {#if visibleTracks.length > 0}
       <section>
-        <h2
-          class="text-sm font-semibold uppercase tracking-wider mb-3"
-          style="color: var(--text-secondary);"
-        >
-          Tracks
-        </h2>
+        <SectionHeader title="Tracks" count={visibleTracks.length} />
         <div class="flex flex-col gap-0.5">
-          {#each results.tracks as track (track.id)}
-            <TrackRowComponent {track} queue={results.tracks} />
+          {#each visibleTracks as track (track.id)}
+            <TrackRowComponent {track} queue={visibleTracks} />
           {/each}
         </div>
       </section>
+    {/if}
+
+    <!-- Filtered to a type with no matches in this result set -->
+    {#if hasResults && nothingVisible}
+      <div class="pt-2">
+        <EmptyState
+          icon={SearchX}
+          title="No {filter} in these results"
+          description="Try the All filter to see every match."
+        />
+      </div>
     {/if}
   {/if}
 </div>

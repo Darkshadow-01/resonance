@@ -7,6 +7,7 @@
   import QueuePanel from './QueuePanel.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import { fetchLyrics, type StructuredLyrics } from '$lib/services/lyrics';
+  import { capabilities } from '$lib/stores/capabilities.svelte';
   import { extractAmbientColor } from '$lib/utils/ambient_color';
   import { onMount, tick } from 'svelte';
   import {
@@ -143,7 +144,7 @@
 <div
   bind:this={overlayRef}
   class="fixed inset-0 z-50 flex flex-col animate-slide-up"
-  style="background: var(--bg); padding-top: env(safe-area-inset-top);"
+  style="background: var(--bg); padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);"
   role="dialog"
   aria-modal="true"
   aria-label="Full player"
@@ -181,7 +182,7 @@
     {:else}
       <button
         onclick={onClose}
-        class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06]"
+        class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06] touch-44"
         style="color: var(--text-secondary);"
         aria-label="Close player"
       >
@@ -189,23 +190,26 @@
       </button>
     {/if}
 
-    <p class="text-xs font-semibold uppercase tracking-widest" style="color: var(--text-tertiary);">
-      Now Playing
-    </p>
+    <p class="eyebrow">Now Playing</p>
 
-    <div class="flex items-center gap-1">
-      <button
-        onclick={toggleLyrics}
-        class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06]"
-        style={showLyrics ? 'color: var(--accent);' : 'color: var(--text-secondary);'}
-        aria-label={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
-        aria-expanded={showLyrics}
-      >
-        <Mic2 size={20} />
-      </button>
+    <!-- gap-2 (was gap-1): the two buttons each carry a 44px touch overlay
+         that grows 4px past their 36px box, so 4px of gap would have let the
+         overlays collide and steal each other's taps. -->
+    <div class="flex items-center gap-2">
+      {#if capabilities.supportsLyrics}
+        <button
+          onclick={toggleLyrics}
+          class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06] touch-44"
+          style={showLyrics ? 'color: var(--accent);' : 'color: var(--text-secondary);'}
+          aria-label={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
+          aria-expanded={showLyrics}
+        >
+          <Mic2 size={20} />
+        </button>
+      {/if}
       <button
         onclick={() => (showQueue = !showQueue)}
-        class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06]"
+        class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06] touch-44"
         style={showQueue ? 'color: var(--accent);' : 'color: var(--text-secondary);'}
         aria-label={showQueue ? 'Hide queue' : 'Show queue'}
         aria-expanded={showQueue}
@@ -216,8 +220,11 @@
   </div>
 
   <!-- Main content -->
+  <!-- Main content — `safe center` so a tall stack (long title + 320px art) can
+       still scroll to its top instead of clipping the play controls at the
+       configured 600px window minimum; art height is also vh-capped. -->
   <div
-    class="relative flex-1 flex flex-col items-center justify-center min-h-0"
+    class="relative flex-1 flex flex-col items-center min-h-0 overflow-y-auto scrollbar-hide safe-center"
     style={isMobile ? 'padding: 0 1.5rem;' : 'padding: 0 2rem;'}
   >
     {#if player.currentTrack}
@@ -283,33 +290,21 @@
         <div
           class="mb-6 shrink-0 animate-scale-in"
           style={isMobile
-            ? 'width: min(75vw, 280px); height: min(75vw, 280px);'
-            : 'width: 20rem; height: 20rem;'}
+            ? 'width: min(75vw, 280px, 45vh); height: min(75vw, 280px, 45vh);'
+            : 'width: min(20rem, 45vh); height: min(20rem, 45vh);'}
         >
           <Artwork
             src={coverUrl}
             alt={player.currentTrack.title}
             fallbackIcon={Music}
-            className="w-full h-full rounded-2xl shadow-2xl"
+            className="w-full h-full rounded-[var(--artwork-radius-hero)] shadow-2xl"
           />
         </div>
 
         <!-- Track Info -->
         <div class="w-full text-center mb-5 animate-fade-in" style="max-width: 28rem;">
-          <h2
-            class="font-bold tracking-tight truncate"
-            style="color: var(--text-primary); {isMobile
-              ? 'font-size: 1.375rem;'
-              : 'font-size: 1.5rem;'}"
-          >
-            {player.currentTrack.title}
-          </h2>
-          <p
-            class="truncate mt-1"
-            style="color: var(--text-secondary); {isMobile
-              ? 'font-size: 0.9375rem;'
-              : 'font-size: 1rem;'}"
-          >
+          <h2 class="heading heading-2 heading-serif truncate">{player.currentTrack.title}</h2>
+          <p class="truncate mt-1.5 text-base font-medium" style="color: var(--text-secondary);">
             {player.currentTrack.artist}
           </p>
         </div>
@@ -365,31 +360,33 @@
               {/each}
               <div
                 class="absolute left-0 top-0 h-full rounded-full transition-none"
-                style="background: var(--color-white); width: {progressPercent}%;"
+                style="background: var(--accent); width: {progressPercent}%;"
               ></div>
               {#if !isMobile}
                 <div
                   class="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-100"
-                  style="background: var(--color-white); left: calc({progressPercent}% - 7px); box-shadow: 0 0 8px rgba(255,255,255,0.3);"
+                  style="background: var(--accent); left: calc({progressPercent}% - 7px); box-shadow: 0 0 8px rgba(232,164,58,0.4);"
                 ></div>
               {/if}
             </div>
           </div>
           <div class="flex justify-between mt-2">
-            <span class="text-xs tabular-nums" style="color: var(--text-muted);">
+            <span class="meta" style="color: var(--text-muted);">
               {formatDuration(displayTime)}
             </span>
-            <span class="text-xs tabular-nums" style="color: var(--text-muted);">
+            <span class="meta" style="color: var(--text-muted);">
               -{formatDuration(player.duration - displayTime)}
             </span>
           </div>
         </div>
 
-        <!-- Controls -->
+        <!-- Controls — each control carries a 44px touch overlay; the 2rem/1.5rem
+             gaps leave 32/24px between boxes, comfortably more than the two
+             halos (11px + 7px) that can meet in the middle. -->
         <div class="flex items-center" style="gap: {isMobile ? '2rem;' : '1.5rem;'}">
           <button
             onclick={() => player.toggleShuffle()}
-            class="transition-colors duration-100"
+            class="transition-colors duration-100 touch-44"
             style="color: {player.shuffle ? 'var(--accent)' : 'var(--text-secondary)'};"
             aria-label={player.shuffle ? 'Shuffle on' : 'Shuffle off'}
           >
@@ -398,7 +395,7 @@
 
           <button
             onclick={() => player.playPrevious()}
-            class="transition-colors duration-100"
+            class="transition-colors duration-100 touch-44"
             style="color: var(--text-secondary);"
             aria-label="Previous"
           >
@@ -407,10 +404,8 @@
 
           <button
             onclick={() => player.togglePlay()}
-            class="rounded-full flex items-center justify-center transition-all duration-150 active:scale-95 shadow-lg"
-            style="{isMobile
-              ? 'width: 4.25rem; height: 4.25rem;'
-              : 'width: 4rem; height: 4rem;'} background: var(--color-white); color: var(--color-surface-0);"
+            class="rounded-full flex items-center justify-center transition-all duration-150 active:scale-95 btn-primary"
+            style={isMobile ? 'width: 4.25rem; height: 4.25rem;' : 'width: 4rem; height: 4rem;'}
             aria-label={player.isPlaying ? 'Pause' : 'Play'}
           >
             {#if player.isPlaying}
@@ -422,7 +417,7 @@
 
           <button
             onclick={() => player.playNext()}
-            class="transition-colors duration-100"
+            class="transition-colors duration-100 touch-44"
             style="color: var(--text-secondary);"
             aria-label="Next"
           >
@@ -431,7 +426,7 @@
 
           <button
             onclick={() => player.toggleRepeat()}
-            class="transition-colors duration-100"
+            class="transition-colors duration-100 touch-44"
             style="color: {player.repeat !== 'off' ? 'var(--accent)' : 'var(--text-secondary)'};"
             aria-label={player.repeat === 'one'
               ? 'Repeat one'
@@ -457,7 +452,7 @@
           {#if player.playbackRate !== 1}
             <button
               onclick={cycleSpeed}
-              class="text-xs font-semibold px-2 py-0.5 rounded"
+              class="meta font-medium px-2 py-0.5 rounded touch-44"
               style="color: var(--accent); background: var(--accent-muted);"
               aria-label="Playback speed"
             >
@@ -466,7 +461,7 @@
           {:else}
             <button
               onclick={cycleSpeed}
-              class="text-xs font-medium transition-colors"
+              class="meta font-medium transition-colors touch-44"
               style="color: var(--text-muted);"
               aria-label="Playback speed"
             >

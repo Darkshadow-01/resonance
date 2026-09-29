@@ -1,13 +1,22 @@
 <script lang="ts">
   import { auth } from '$lib/stores/auth.svelte';
   import { starEntity, unstarEntity } from '$lib/services/star';
+  import { enqueueStar } from '$lib/services/star-queue';
   import { Heart } from '@lucide/svelte';
 
   let {
     id,
     type,
     starred = false,
-  }: { id: string; type: 'track' | 'album' | 'artist'; starred?: boolean } = $props();
+    class: className = 'touch-44',
+  }: {
+    id: string;
+    type: 'track' | 'album' | 'artist';
+    starred?: boolean;
+    /** 44px touch floor by default; opt out (pass `''`) where the star sits on
+        top of another tap target — see AlbumCard's hover overlay. */
+    class?: string;
+  } = $props();
 
   let localOverride: boolean | null = $state(null);
   let isUpdating = $state(false);
@@ -29,7 +38,10 @@
         await starEntity(id, type);
       }
     } catch {
-      localOverride = previous;
+      // Offline / server unreachable: keep the optimistic state and persist
+      // the toggle to the durable outbox (survives restart, replayed on
+      // flush). If persisting fails, refreshStarred() reconciles the flag.
+      await enqueueStar({ id, type, star: !previous });
     } finally {
       isUpdating = false;
       setTimeout(() => (justToggled = false), 300);
@@ -45,7 +57,7 @@
 <button
   onclick={toggle}
   disabled={isUpdating}
-  class="transition-transform"
+  class="transition-transform {className}"
   class:animate-star={justToggled}
   style="color: {isStarred ? 'var(--color-coral-500)' : 'var(--text-tertiary)'};"
   aria-label={isStarred ? 'Remove from favorites' : 'Add to favorites'}

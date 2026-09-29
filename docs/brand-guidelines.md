@@ -1,163 +1,145 @@
-# Resonance Brand Guidelines v1.0
+# Resonance Brand Guidelines v2.0
 
-> Last updated: 2026-09-15
+> Last updated: 2026-09-27
 > Status: Active
+> **Source of truth:** `DESIGN.md` (design system) + `src/design-tokens.css` (token values).
+> This document is the human-readable brand summary of those two files. If they ever
+> disagree with each other, `src/design-tokens.css` wins for values and `DESIGN.md` wins
+> for intent.
+>
+> v2.0 rewrites v1.0 (2026-09-15), which had drifted: it specified Playfair Display /
+> Inter / gold `#c9982e` / a glassmorphic surface system — none of which exist in the
+> codebase. Values below were verified against `src/design-tokens.css` and the 10-site
+> evidence review in `docs/design-references/`.
 
 ## Quick Reference
 
-| Element         | Value                                         |
-| --------------- | --------------------------------------------- |
-| Primary Color   | Gold `#c9982e`                                |
-| Secondary Color | Amber `#d4a853`                               |
-| Display Font    | Playfair Display                              |
-| Body Font       | Inter                                         |
-| Voice           | Warm, Curated, Intimate                       |
-| Aesthetic       | Dark editorial, glassmorphic, vinyl collector |
+| Element         | Value                                                    |
+| --------------- | -------------------------------------------------------- |
+| Primary Color   | Tube Amber `#e8a43a`                                     |
+| Secondary Color | Soft Coral `#e07a5f`                                     |
+| Utility Color   | Studio Teal `#5b9a8b`                                    |
+| Display Font    | Instrument Serif (italic, normal weight)                 |
+| Body Font       | DM Sans                                                  |
+| Mono Font       | JetBrains Mono (metadata, durations, readouts)           |
+| Canvas          | Warm charcoal `#141210` (zero pure black)                |
+| Card Definition | 1px hairline + surface step (no shadow, no lift)         |
+| Voice           | Warm, Curated, Intimate, Knowledgeable                   |
+| Aesthetic       | Dark, warm, analog hi-fi — quiet luxury, editorial serif |
 
 ---
 
 ## 1. Color Palette
 
-### Primary Colors
+### Surface Ladder (warm charcoals)
 
-| Name       | Hex     | RGB             | Usage                                  |
-| ---------- | ------- | --------------- | -------------------------------------- |
-| Gold       | #c9982e | rgb(201,152,46) | CTAs, active states, accent highlights |
-| Gold Dark  | #b8891f | rgb(184,137,31) | Hover states, emphasis                 |
-| Gold Light | #d4a853 | rgb(212,168,83) | Light accent, progress fills           |
+| Token     | Hex       | Usage                                   |
+| --------- | --------- | --------------------------------------- |
+| Surface 0 | `#141210` | Canvas / viewport background            |
+| Surface 1 | `#1c1a17` | Sidebar, bottom nav, player panels      |
+| Surface 2 | `#252220` | Cards, inputs, inset containers         |
+| Surface 3 | `#2e2a26` | Floating overlays, toasts, active menus |
+| Surface 4 | `#373229` | Hover states                            |
+| Surface 5 | `#403a30` | Pressed / active states                 |
+| Surface 6 | `#494238` | Strong borders, dividers                |
 
-### Secondary Colors
+Rules: no pure black (`#000000`), no cold slate/blue, no neon glow. Elevation is expressed
+as a **step up the surface ladder plus a hairline**, never as a heavy shadow.
 
-| Name   | Hex     | RGB             | Usage                              |
-| ------ | ------- | --------------- | ---------------------------------- |
-| Amber  | #e8b84a | rgb(232,184,74) | Warm highlights, secondary actions |
-| Copper | #c27840 | rgb(194,120,64) | Tertiary accent, warmth            |
+### Accents
 
-### Surface Palette (Warm Blacks)
+| Name        | Hex       | Semantic role                                                    |
+| ----------- | --------- | ---------------------------------------------------------------- |
+| Tube Amber  | `#e8a43a` | Primary: play CTA, active nav, seek progress, focus rings        |
+| Soft Coral  | `#e07a5f` | Secondary: star/favorite, notification dots, live badge pings    |
+| Studio Teal | `#5b9a8b` | Utility: Hi-Res badges (`FLAC 24-bit`), download-complete states |
 
-| Name      | Hex     | Usage                     |
-| --------- | ------- | ------------------------- |
-| Surface 0 | #0a0806 | Page background           |
-| Surface 1 | #12100e | Sidebar, primary surfaces |
-| Surface 2 | #1a1714 | Cards, elevated surfaces  |
-| Surface 3 | #221f1b | Modals, dropdowns         |
-| Surface 4 | #2b2722 | Hover states              |
-| Surface 5 | #342f29 | Active states             |
-| Surface 6 | #3d3730 | Borders, dividers         |
+**One amber action per screen.** Amber is a state colour, not decoration — this matches
+the single-primary pattern observed on 100/100 sampled pages at 21st.dev and the
+solid-pill/text-link pairing on aicss.dev (16/16).
 
-### Text Colors
+### Text
 
-| Name           | Value                  | Usage            |
-| -------------- | ---------------------- | ---------------- |
-| Text Primary   | rgba(255,255,255,0.92) | Headings, body   |
-| Text Secondary | rgba(255,255,255,0.55) | Captions, labels |
-| Text Tertiary  | rgba(255,255,255,0.35) | Placeholders     |
-| Text Muted     | rgba(255,255,255,0.25) | Disabled         |
+| Token          | Value     | Usage                           |
+| -------------- | --------- | ------------------------------- |
+| Text Primary   | `#f0ede8` | Headings, body, track titles    |
+| Text Secondary | `#9a9490` | Artist names, tab labels        |
+| Text Tertiary  | `#807a74` | Album titles in rows, subtitles |
+| Text Muted     | `#6b6560` | Quiet meta (paired with mono)   |
+| Text Disabled  | `#5a5550` | Disabled controls only          |
 
-### Semantic Colors
+### Borders & Focus
 
-| State   | Hex     | Usage                  |
-| ------- | ------- | ---------------------- |
-| Success | #22c55e | Play, positive actions |
-| Warning | #eab308 | Cautions, pending      |
-| Error   | #ef4444 | Destructive, errors    |
-| Info    | #3b82f6 | Informational          |
+| Token                      | Value                    | Usage                         |
+| -------------------------- | ------------------------ | ----------------------------- |
+| `--border`                 | `rgba(255,255,255,0.08)` | Default hairlines             |
+| `--border-subtle`          | `rgba(255,255,255,0.05)` | Row dividers                  |
+| `--album-card-border`      | `rgba(255,255,255,0.06)` | Card rest state (hover: 0.12) |
+| `:focus-visible` (outline) | 2px amber, 2px offset    | Focus ring on everything      |
+
+Focus is never removed. Three of the ten reference sites ship `outline: none` or a
+transparent ring (21st.dev, godly.design, undraw.co); Resonance does not.
+
+### Semantic (supporting)
+
+Success `#22c55e` · Warning `#eab308` · Error `#ef4444` · Info `#3b82f6` — used only in
+toast/status context, never as brand accents.
 
 ### Accessibility
 
-- Text on Surface 0: 15.8:1 contrast ratio (AAA)
-- Gold on Surface 0: 6.2:1 contrast ratio (AA)
-- All interactive elements meet WCAG 2.2 AA standards
+- Body text on Surface 0 must clear **4.5:1**; large display type ≥ 3:1.
+- Interactive states clear **3:1** against adjacent colours.
+- All controls are keyboard reachable with a visible ring; skip-to-content link present;
+  `prefers-reduced-motion` honoured globally.
 
 ---
 
 ## 2. Typography
 
-### Font Stack
+### Font Stack (from `src/design-tokens.css`)
 
 ```css
---font-display: 'Playfair Display', Georgia, 'Times New Roman', serif;
---font-heading: 'Playfair Display', Georgia, serif;
---font-sans: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
---font-mono: 'SF Mono', 'Fira Code', monospace;
+--font-display: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+--font-heading: 'Instrument Serif', Georgia, serif;
+--font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+--font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;
 ```
 
-### Type Scale
+Fonts load once in `src/app.css` (Google Fonts `@import` — DM Sans, Instrument Serif,
+JetBrains Mono at `400;500`; there is no `<link rel=preconnect>` and no self-hosting yet,
+and the Tauri CSP likely blocks the import — see DESIGN.md §3 "Font loading").
 
-| Element    | Size (Desktop) | Size (Mobile) | Weight | Line Height |
-| ---------- | -------------- | ------------- | ------ | ----------- |
-| Display    | 60px           | 36px          | 700    | 1.1         |
-| H1         | 48px           | 32px          | 700    | 1.2         |
-| H2         | 36px           | 28px          | 600    | 1.25        |
-| H3         | 28px           | 24px          | 600    | 1.3         |
-| H4         | 24px           | 20px          | 600    | 1.35        |
-| Body Large | 18px           | 18px          | 400    | 1.6         |
-| Body       | 15px           | 15px          | 400    | 1.5         |
-| Small      | 13px           | 13px          | 400    | 1.5         |
-| Caption    | 12px           | 12px          | 400    | 1.4         |
+### Roles & Scale
 
-### Font Loading
+| Role          | Font             | Size                                   | Weight       | Notes                            |
+| ------------- | ---------------- | -------------------------------------- | ------------ | -------------------------------- |
+| Page title    | Instrument Serif | `clamp(1.75rem, 3.5vw, 2.75rem)`       | 400 (italic) | Tracking `-0.02em`, leading 1.15 |
+| Section head  | Instrument Serif | `.heading-2` (~22–30px)                | 400 (italic) | Via `Heading` / `SectionHeader`  |
+| Body / UI     | DM Sans          | 15px (`.text-base`), rows/actions 14px | 400 / 500    | Body copy floor **14px**         |
+| Meta / labels | JetBrains Mono   | 12px (`.meta`), tracking `0.06em`      | 400          | Durations, indices, bitrates     |
 
-```html
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link
-  href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700;800;900&family=Inter:wght@300;400;500;600;700&display=swap"
-  rel="stylesheet"
-/>
-```
+Rules:
 
-### Pairing Rationale
-
-- **Playfair Display**: High-contrast serif with editorial character. Evokes vinyl sleeves, music journalism, curated collections.
-- **Inter**: Clean, legible sans-serif for body text. Neutral enough to let the serif headlines dominate.
+- **Normal weights carry the hierarchy.** No 700+ headings; 600 only for interactive
+  labels. Evidence: curated.design ships its h1 as serif 36px/w100 (100/100 sampled
+  pages); bold display type appeared on exactly one of ten reference sites.
+- Uppercase micro-labels get **positive** tracking (`0.06–0.09em`) — mono metadata and
+  eyebrow labels.
+- `font-variant-numeric: tabular-nums` on every numeric readout (`.meta`, `.font-mono-num`).
+- Do not substitute Inter (DESIGN.md §7 bans it) or any display weight ≥700.
 
 ---
 
 ## 3. Logo Usage
 
-### Variants
+> ⚠️ **No logo assets currently exist in the repository** (`logo-*.svg` not found).
+> The rules below apply once assets are added; do not invent a wordmark in the meantime —
+> use the Instrument Serif logotype in `text-primary` instead.
 
-| Variant         | File                     | Use Case               |
-| --------------- | ------------------------ | ---------------------- |
-| Full Horizontal | logo-full-horizontal.svg | Headers, documents     |
-| Stacked         | logo-stacked.svg         | Square spaces, social  |
-| Icon Only       | logo-icon.svg            | Favicons, app icons    |
-| Monochrome      | logo-mono.svg            | Limited color contexts |
-
-### Clear Space
-
-Minimum clear space = height of the logo mark.
-
-```
-    ┌─────────────────────────────┐
-    │           [x]               │
-    │   ┌───────────────────┐     │
-    │   │                   │     │
-[x] │   │    [LOGO]         │ [x] │
-    │   │                   │     │
-    │   └───────────────────┘     │
-    │           [x]               │
-    └─────────────────────────────┘
-```
-
-### Minimum Size
-
-| Context             | Minimum Width |
-| ------------------- | ------------- |
-| Digital - Full Logo | 120px         |
-| Digital - Icon      | 24px          |
-| Print - Full Logo   | 35mm          |
-| Print - Icon        | 10mm          |
-
-### Don'ts
-
-- Don't rotate or skew the logo
-- Don't change colors outside approved palette
-- Don't add shadows, gradients, or effects
-- Don't crop or modify proportions
-- Don't place on busy backgrounds without sufficient contrast
-- Don't use the gold accent on dark backgrounds without a light border
+- Minimum clear space = height of the logo mark.
+- Minimum digital width: full logo 120px, icon 24px.
+- Don't rotate, skew, recolour outside the palette, add shadows/gradients, or crop.
+- On dark surfaces the mark uses Linen Cream `#f0ede8`; amber only for the accent glyph.
 
 ---
 
@@ -231,12 +213,12 @@ Resonance is the music client for listeners who want full ownership of their lib
 
 ### Key Messages
 
-| Message                 | Audience Need | Proof Point                      |
-| ----------------------- | ------------- | -------------------------------- |
-| Your music, your server | Privacy       | Self-hosted, no telemetry        |
-| Beautiful by default    | Aesthetics    | Glassmorphic UI, album art focus |
-| Fast and light          | Performance   | Tauri 2 + Rust, <50MB            |
-| Works offline           | Reliability   | SQLite cache, offline playback   |
+| Message                 | Audience Need | Proof Point                                  |
+| ----------------------- | ------------- | -------------------------------------------- |
+| Your music, your server | Privacy       | Self-hosted, no telemetry                    |
+| Beautiful by default    | Aesthetics    | Warm charcoal + hairline UI, album-art focus |
+| Fast and light          | Performance   | Tauri 2 + Rust, <50MB                        |
+| Works offline           | Reliability   | SQLite cache, offline playback               |
 
 ---
 
@@ -246,81 +228,51 @@ Resonance is the music client for listeners who want full ownership of their lib
 
 - **Lighting:** Warm, low-key, moody — think vinyl shops, late-night listening
 - **Subjects:** Album art, record players, headphones, listening environments
-- **Color treatment:** Warm tones, desaturated shadows, gold highlights
+- **Color treatment:** Warm tones, desaturated shadows, amber highlights
 - **Composition:** Intimate close-ups, negative space, editorial framing
 
 ### Album Art Treatment
 
-- Display at native resolution when possible
-- Rounded corners: 8px (cards), 12px (now playing)
-- Subtle shadow on hover
-- No filters or overlays on album art
+- Display at native resolution; no filters or colour overlays
+- Rounded corners: **12px** in grids (`--artwork-radius`), **16px** hero/now-playing
+  (`--artwork-radius-hero`)
+- Hover: inner artwork scales `1.04` inside an `overflow-hidden` frame; the card's
+  **hairline brightens** (0.06 → 0.12) — no lift, no drop shadow
+- Hover play affordance: solid amber circle with charcoal glyph (no frosted glass)
 
 ### Illustrations
 
-- Style: Minimal, warm, editorial
-- Colors: Gold/amber accent on dark surfaces
-- Line weight: 1.5px consistent stroke
-- Corners: 4px rounded
+- Style: Minimal, warm, editorial; amber/coral silhouette on charcoal
+- Line weight: 1.5px consistent stroke; corners: 4px rounded
 
 ### Icons
 
-- Style: Outlined, 24px base grid
-- Stroke: 1.5px consistent
-- Corner radius: 2px
-- Fill: None (outline only)
-- Color: Text secondary, gold for active states
+- Library: Lucide, outline only, 1.5–2px stroke (DESIGN.md allows 1.8–2.2)
+- Colour: text-secondary at rest, amber when active — never emoji as UI icons
 
 ---
 
-## 7. Glassmorphic System
+## 7. Surface & Elevation System
 
-### Surface Layers
+_(Replaces v1.0's "Glassmorphic System" — glassmorphism is banned by DESIGN.md §7 and no
+`backdrop-filter` survives in the app.)_
 
-| Layer       | Background          | Blur                      | Usage                    |
-| ----------- | ------------------- | ------------------------- | ------------------------ |
-| Base        | Surface 0           | None                      | Page background          |
-| Glass Light | rgba(18,16,14,0.6)  | blur(20px) saturate(150%) | Sidebar, cards           |
-| Glass Heavy | rgba(18,16,14,0.8)  | blur(40px) saturate(180%) | Player, modals           |
-| Glass Solid | rgba(18,16,14,0.92) | blur(40px) saturate(180%) | Bottom nav, fixed panels |
+| Layer   | Treatment                                            | Usage                   |
+| ------- | ---------------------------------------------------- | ----------------------- |
+| Layer 0 | Surface 0, flat                                      | Page background         |
+| Layer 1 | Surface 1 + hairline `--border`                      | Sidebar, nav, player    |
+| Layer 2 | Transparent/Surface 2 + `--album-card-border` (0.06) | Cards, tiles            |
+| Layer 3 | Surface 3 + `--shadow-md`                            | Menus, popovers, sheets |
+| Layer 4 | Surface 3 + `--shadow-lg`/`xl`                       | Toasts, modals          |
 
-### Border Treatment
-
-| Layer   | Border                | Usage                         |
-| ------- | --------------------- | ----------------------------- |
-| Subtle  | rgba(201,152,46,0.05) | Cards at rest                 |
-| Default | rgba(201,152,46,0.08) | Cards hover, inputs           |
-| Strong  | rgba(201,152,46,0.15) | Focused inputs, active states |
-| Focus   | Gold (#c9982e)        | Focus rings                   |
-
-### Depth Hierarchy
-
-```
-Layer 0: Page background (Surface 0)
-Layer 1: Sidebar, main content (Glass Light)
-Layer 2: Cards, dropdowns (Glass Light + border)
-Layer 3: Modals, player (Glass Heavy)
-Layer 4: Tooltips, popovers (Glass Solid)
-Layer 5: Toasts, notifications (Glass Solid + gold accent border)
-```
-
-### CSS Classes
-
-```css
-.glass {
-  backdrop-filter: blur(40px) saturate(180%);
-  -webkit-backdrop-filter: blur(40px) saturate(180%);
-  background: var(--glass-bg-heavy);
-  border: 1px solid var(--glass-border);
-}
-
-.glass-subtle {
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
-}
-```
+- **Shadow scale is soft and overlay-only:** two layers at 4–8% alpha
+  (`--shadow-sm` 6%/4%, `md` 7%/6%, `lg` 8%/7%, `xl` 8%/8%). Cards never carry shadows.
+- Cards gain presence from **surface step + hairline + type**, per the reference census
+  (amicro 78/78, godly 100/100, threeui hairline hits, transitions.dev shadows at 4%/6%).
+- Focus ring: the `:focus-visible` rule in `src/app.css` — 2px amber `outline` with a 2px
+  offset (the canvas gap reads the same as a shadow ring). An earlier `--focus-ring`
+  box-shadow token was deleted as unused: inline `box-shadow`s on amber buttons would
+  have overridden a shadow-based ring, an outline never collides with them.
 
 ---
 
@@ -328,32 +280,39 @@ Layer 5: Toasts, notifications (Glass Solid + gold accent border)
 
 ### Buttons
 
-| Type      | Background    | Text           | Border Radius    |
-| --------- | ------------- | -------------- | ---------------- |
-| Primary   | Gold #c9982e  | White          | 8px              |
-| Secondary | Transparent   | Gold #c9982e   | 8px, gold border |
-| Ghost     | Transparent   | Text Secondary | 8px              |
-| Danger    | Error #ef4444 | White          | 8px              |
+| Type      | Background             | Text                | Radius    |
+| --------- | ---------------------- | ------------------- | --------- |
+| Primary   | Amber `#e8a43a`        | Surface 0 `#141210` | Full pill |
+| Secondary | Transparent + hairline | `text-primary`      | Full pill |
+| Ghost     | Transparent            | text-secondary      | 8px       |
+| Danger    | Error `#ef4444`        | white               | 8px       |
 
-### Cards
+- Tactile press: `translateY(1px) scale(0.98)` over 120ms; no hover-lift on cards.
+- Primary actions include a subtle top inner highlight
+  (`inset 0 1px 0 rgba(255,255,255,0.25)`).
 
-| Property      | Value                         |
-| ------------- | ----------------------------- |
-| Background    | Glass Light                   |
-| Border        | 1px solid var(--glass-border) |
-| Border Radius | 12px                          |
-| Padding       | 16px                          |
-| Hover         | Border brightens, subtle lift |
+### Cards (album, artist, tile)
 
-### Inputs
+| Property      | Value                                                              |
+| ------------- | ------------------------------------------------------------------ |
+| Background    | Transparent (canvas) or Surface 2                                  |
+| Border        | 1px `--album-card-border` (`rgba(255,255,255,0.06)`)               |
+| Border Radius | 12px (`--album-card-radius`)                                       |
+| Shadow        | **none**                                                           |
+| Hover         | Border → 0.12, fill → `--album-card-bg-hover`, artwork scales 1.04 |
+| Focus         | 2px amber ring, 2px offset (`:focus-visible`)                      |
 
-| Property      | Value                          |
-| ------------- | ------------------------------ |
-| Background    | Surface 2                      |
-| Border        | 1px solid var(--border)        |
-| Border Radius | 8px                            |
-| Focus Border  | Gold                           |
-| Focus Ring    | 0 0 0 2px rgba(201,152,46,0.2) |
+### Track Rows
+
+- Grid: index / title + artist / album / duration / heart
+- Hover: `rgba(255,255,255,0.04)` fill, index swaps to play arrow
+- Playing: amber 3-bar VU indicator, title in amber
+- Index + duration set in `.meta` (JetBrains Mono 12px, `+0.06em`, tabular)
+
+### Inputs & Search
+
+- Pill container, Surface 2 fill, 1px `--border`
+- Focus: amber hairline + warm ring (`rgba(232,164,58,0.2)`), no floating labels
 
 ### Spacing Scale
 
@@ -368,15 +327,20 @@ Layer 5: Toasts, notifications (Glass Solid + gold accent border)
 
 ### Border Radius
 
-| Element                 | Radius |
-| ----------------------- | ------ |
-| Buttons                 | 8px    |
-| Cards                   | 12px   |
-| Inputs                  | 8px    |
-| Modals                  | 16px   |
-| Album Art (card)        | 8px    |
-| Album Art (now playing) | 12px   |
-| Pills/Tags              | 9999px |
+| Element          | Radius | Token                   |
+| ---------------- | ------ | ----------------------- |
+| Buttons (pill)   | 9999px | `--radius-full`         |
+| Inputs           | 8px    | `--radius-lg`           |
+| Cards / tiles    | 12px   | `--album-card-radius`   |
+| Album art (grid) | 12px   | `--artwork-radius`      |
+| Album art (hero) | 16px   | `--artwork-radius-hero` |
+| Modals / sheets  | 16px   | `--radius-2xl`          |
+| Pills / tags     | 9999px | `--radius-full`         |
+
+### Section Headers
+
+Label + quiet mono count + optional trailing action (`SectionHeader.svelte`) — pattern
+observed on aicss.dev ("N components", 16/16) and 21st.dev/skiper-ui section rows.
 
 ---
 
@@ -384,29 +348,27 @@ Layer 5: Toasts, notifications (Glass Solid + gold accent border)
 
 ### Visual
 
-- [ ] Only palette colors used
-- [ ] Gold accent for CTAs and active states
-- [ ] Warm surface blacks for backgrounds
-- [ ] Playfair Display for headings/display
-- [ ] Inter for body text
-- [ ] Glass effects applied consistently
-- [ ] Album art unmodified
-- [ ] Border radius matches component spec
+- [ ] Only palette colours used; amber reserved for state/primary action
+- [ ] Warm surface charcoals for backgrounds (no `#000000`, no cold grey)
+- [ ] Instrument Serif for display/headings, DM Sans for UI, JetBrains Mono for meta
+- [ ] No 700+ heading weights; no Inter; no glassmorphism / `backdrop-filter`
+- [ ] Cards: hairline + surface step, 12px radius, **no shadow, no hover-lift**
+- [ ] Body text ≥ 14px; meta 12px mono with `+0.06em` tracking
+- [ ] Album art unmodified (12px grid / 16px hero radius only)
+
+### Accessibility
+
+- [ ] Visible `:focus-visible` amber ring on every control
+- [ ] Skip-to-content link present
+- [ ] Text contrast ≥ 4.5:1 on Surface 0
+- [ ] `prefers-reduced-motion` respected (no autoplaying decorative motion)
+- [ ] Icon-only controls have accessible names
 
 ### Voice
 
-- [ ] Warm, not saccharine
-- [ ] Curated, not elitist
-- [ ] Music terminology (not "content" or "stream")
-- [ ] "Listener" not "user"
+- [ ] Warm, not saccharine · Curated, not elitist
+- [ ] Music terminology (not "content" or "stream"); "listener" not "user"
 - [ ] No prohibited terms
-
-### Channel
-
-- [ ] Error messages calm and helpful
-- [ ] Success messages brief and warm
-- [ ] Onboarding welcoming and simple
-- [ ] Settings clear and direct
 
 ---
 
@@ -415,16 +377,18 @@ Layer 5: Toasts, notifications (Glass Solid + gold accent border)
 ### Directory Structure
 
 ```
-docs/
-├── brand-guidelines.md          # This file
-├── adr/                         # Architecture decision records
-└── agents/                      # Agent documentation
-
+DESIGN.md                         # Design system — intent & rules
 src/
-├── design-tokens.css            # Token definitions (source of truth)
-├── app.css                      # Global styles, font imports
+├── design-tokens.css             # Token definitions (source of truth for values)
+├── app.css                       # Global styles, font imports, utilities (.meta, .heading)
 └── lib/
-    └── components/              # UI components consume tokens
+    └── components/               # UI components consume tokens
+
+docs/
+├── brand-guidelines.md           # This file (human summary)
+├── design-references/            # 10-site evidence package + decisions
+├── adr/                          # Architecture decision records
+└── agents/                       # Agent documentation
 ```
 
 ### Naming Conventions
@@ -438,6 +402,7 @@ src/
 
 ## Changelog
 
-| Version | Date       | Changes                                                                      |
-| ------- | ---------- | ---------------------------------------------------------------------------- |
-| 1.0     | 2026-09-15 | Initial brand guidelines — dark editorial, glassmorphic, gold/amber identity |
+| Version | Date       | Changes                                                                                                                                                                                                                               |
+| ------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1.0     | 2026-09-15 | Initial brand guidelines — dark editorial, glassmorphic, gold/amber identity (superseded)                                                                                                                                             |
+| 2.0     | 2026-09-27 | Realigned to `DESIGN.md` + `src/design-tokens.css`: Instrument Serif/DM Sans/JetBrains Mono, amber `#e8a43a`, hairline elevation (glass removed), 12/16px art radii, evidence-backed card & type rules from `docs/design-references/` |

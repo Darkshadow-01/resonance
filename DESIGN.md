@@ -46,11 +46,57 @@ Strict single-palette warm charcoal foundation. Zero pure black (`#000000`), zer
   - Tracking: `-0.02em` tracking-tight.
   - Style: Italic accents for warm editorial presence. Minimum `leading-[1.15]` with `pb-1` descender clearance.
 - **Body & Interface:** `DM Sans`
-  - Scale: `text-sm` (13px/14px) for navigation and track rows, `text-base` (15px) for general copy.
+  - Scale: `text-sm` (**14px**) for navigation, track rows, labels, help text and actions,
+    `text-base` (15px) for general copy. There is no 13px body tier — `--text-sm` was raised
+    13px → 14px so nothing in the UI sits at the density recent.design's 13px body hit
+    (decision 10, Medium-High). The review round cleared the last two stragglers
+    (`.btn-sm` was still `0.8125rem`, and `Landing.svelte` still carried eight
+    `text-[13px]` values); both are 14px now, so the claim is literally true across `src/`.
+  - **12px floor rule**: `--text-xs` (12px) is metadata only — row subtitles (artist under
+    title), counts, sizes, durations — never prose. Numeric metadata uses `.meta`
+    (JetBrains Mono 12px, `letter-spacing: 0.06em`, `tabular-nums`).
+  - **Uppercase micro-labels** (form labels, sub-section labels) use `.eyebrow`
+    (JetBrains Mono 11px, `+0.1em`, uppercase) — the label size observed on threeui (11px
+    labels, 100/100).
   - Humanist geometric sans with open apertures for maximum legibility on high-DPI Android and Linux desktop displays.
 - **Technical Readouts & Tabular Data:** `JetBrains Mono`
   - Enabled with `font-variant-numeric: tabular-nums`.
   - Used for elapsed/remaining track duration (`03:42`), bitrates (`942 kbps`), track indices (`01`), and keyboard shortcut keys (`⌘K`).
+- **Heading hierarchy (review round)**: one `h1` per page at `.heading-1`
+  (`clamp(1.75rem, 3.5vw, 2.75rem)`) + `.heading-serif` — Home, Search, album, artist,
+  playlist detail, Playlists, Browse, genre, settings, downloads, login all follow it.
+  Sections are `.heading-2` (`SectionHeader`, `+error`), sub-sections and empty-state /
+  queue-panel titles `.heading-3`. Playlist detail used to render its name twice (back-bar
+  `h1` at `.heading-2` **and** a 36px faux-bold `h2`) — the hero `h1` is now the single title.
+  - **The classes are the API.** `.heading-*` (plus `.heading-serif`) is the contract;
+    `<Heading level={…}>` in `src/lib/components/Common/Heading.svelte` is optional sugar
+    that assembles exactly those classes — three routes use it, nine set the classes
+    directly. Both are correct; new pages should pick one and not mix the two within a
+    page.
+  - **The brand mark is not a heading.** `Sidebar` renders "Resonance" as a `<span>` —
+    it used to be an `<h1>`, so every desktop page carried two `h1`s, and it was
+    `font-bold` on Instrument Serif (400 only), i.e. a synthetic weight §3 bans for
+    display type.
+  - **`.eyebrow` is a legitimate third `h2` tier.** Settings, Browse and downloads head
+    several sections with an 11px mono `h2` (`.eyebrow`) instead of `.heading-2` — an
+    editorial label tier under the page title, not an oversight.
+  - **Landing is the documented exception.** The signed-out page has no in-app chrome to
+    compete with, so its hero `h1` is `.display` (sans 600) and its section intros run one
+    tier larger than the rule above (`.heading-1` + `.heading-serif`). In-app pages follow
+    the rule as written.
+  - **`.display` ≠ `--font-display`.** `.display` / `.display-sm` are the _sans_ display
+    tier (DM Sans 600: hero at `clamp(2.5rem, 6vw, 4.5rem)`, statement scale at
+    `clamp(2rem, 4.5vw, 3.25rem)`); `--font-display` is Instrument Serif, reached through
+    `.heading-serif`. `.display-sm` exists so a caller never has to half-override `.display`
+    with an inline `font-size` (which inherited the hero's `line-height: 0.95` and
+    `-0.045em` tracking at the smaller size).
+- **Font loading**: `src/app.css` line 1 pulls the three families from Google Fonts
+  (`@import url('https://fonts.googleapis.com/css2?…')`), and JetBrains Mono is requested
+  at `wght@400;500` so `.eyebrow` (500) is a real weight rather than synthetic bold.
+  _Known pre-existing gap:_ the Tauri CSP (`style-src 'self' 'unsafe-inline'`) does not
+  whitelist `fonts.googleapis.com`, so the desktop webview most likely blocks this import
+  and falls back to Georgia/system faces — self-hosting the three WOFF2 files is the fix
+  and would also make `PRIVACY.md`'s "only your own server" claim literally true.
 
 ---
 
@@ -59,13 +105,60 @@ Strict single-palette warm charcoal foundation. Zero pure black (`#000000`), zer
 ### Buttons
 
 - **Play/Pause Hero Button**: Full pill, solid `--color-amber-400` background, `#141210` dark icon, subtle top inner highlight (`box-shadow: inset 0 1px 0 rgba(255,255,255,0.25)`).
+- **Amber foreground rule (all primary CTAs)**: any button filled with `--accent` /
+  `--color-amber-400` uses the `#141210` (`--color-surface-0`) foreground and the same
+  inset highlight — never white. White on `#e8a43a` measures **2.1:1** (fails AA);
+  `#141210` on the same amber measures **8.8:1** (passes). Matches `.btn-primary`.
+  _Evidence: decision 13 (AA 4.5:1, non-negotiable); `DESIGN.md` hero-button spec._
+  The one white-on-amber-family pairing left is `::selection` (`background:
+rgba(232,164,58,0.3)` + white) — at 30% alpha over the `#141210` canvas it composites
+  to ≈ `#543E1D`, i.e. **≈10:1** (≈7.7:1 over Surface 3), so white is correct there;
+  dark ink on that composite would measure ≈1.8:1. `--button-primary-text` was also
+  still `var(--color-white)` (unused by any emitted rule) and now reads
+  `var(--color-surface-0)`.
+- **One implementation of that treatment.** `.btn-primary` (in `src/app.css`) is the only
+  place the amber triple is written — it reads `--button-primary-bg` / `--button-primary-text`,
+  not raw hex. Every CTA attaches the class and keeps its own geometry (`px-*`,
+  `rounded-full`, icon sizes). The inline copies this rule used to depend on (album &
+  playlist Play, settings Switch, FullPlayer/NowPlaying transport, login submit, `+error`
+  retry, skip link, `EmptyState` actions) were how sibling pages drifted apart; `login`
+  and `+error` were also `rounded-lg` while §4/brand-guidelines say full pill, and are
+  pill now. Do not re-introduce the triple inline.
 - **Tactile Feedback**: On `:active`, applies `transform: translateY(1px) scale(0.98)` with mechanical spring easing (`120ms`).
 - **Secondary Buttons**: Transparent background with 1px `var(--border-base)` border, transitioning to `var(--color-surface-3)` on hover.
+- **Filter pills / chips**: active state is a surface step + hairline (`--color-surface-3` fill,
+  `--border`, `--text-primary`) — never an amber fill. Amber stays for the one primary CTA and
+  for navigation accents (Home tabs, active pill-nav item, currently-playing row).
+  _Evidence: transitions.dev All/Essential/Pro pills; threeui chip filters; decision 6._
+  - **The one-line discriminator**: amber tint = _view/route selection and the current
+    item_ (which of several screens am I on, where is playback); surface step = _subset
+    selection within a list_ (which of these filters is on). The alphas are tokenized so
+    the rule is enforceable rather than descriptive — `--accent-tint` (0.12, Home tabs),
+    `--accent-muted` (0.15, bottom-nav), `--sidebar-item-bg-active` (0.10, rail),
+    `--accent-tint-quiet` (0.08, current track row), `--accent-tint-border` (0.25) for
+    the hairlines that go with them.
+  - **Inactive state is one step down** — `--color-surface-1` fill with a transparent
+    1px border (kept in the box so active/inactive don't shift). The Browse genre/year
+    chips used to sit at `--color-surface-2` + visible hairline one row below the scope
+    pills; the review round aligned them to the `FilterPills` pair so a single screen
+    reads as one system.
+  - **Semantics**: `role="group"` + `aria-label` on the row, `type="button"` +
+    `aria-pressed` on each pill. A radio-group pattern would be marginally more accurate
+    (single-select can't toggle off) but needs roving tabindex + arrow keys; for the 3–4
+    pills we ship, `aria-pressed` + `role="group"` is the recorded choice.
 
 ### Cards (Album & Artist)
 
-- **Geometry**: Aspect-square artwork with 12px corner radius (`--radius-lg`), surrounded by a subtle 1px border.
-- **Hover Elevation**: Translates `translateY(-2px)` with warm ambient shadow (`0 8px 24px rgba(0,0,0,0.45)`). Inner artwork scales smoothly (`scale-[1.02]`) inside an `overflow-hidden` frame.
+- **Geometry**: Aspect-square artwork with 12px corner radius (`--album-card-radius` → `--radius-xl`),
+  the card itself a 1px hairline (`--album-card-border`, `rgba(255,255,255,0.06)`) over transparent or
+  Surface 2 fill — definition by border + surface step, never by shadow.
+- **Hover State**: Border brightens to `--album-card-border-hover` (`rgba(255,255,255,0.12)`) and the
+  card fill steps to `--album-card-bg-hover`. Inner artwork scales (`scale-[1.04]`) inside an
+  `overflow-hidden` frame. **No vertical lift, no drop shadow on cards** — elevation is reserved for
+  overlays (menus, sheets, toasts) which use the softened `--shadow-*` scale (4–8% alpha, two layers).
+  _Evidence: amicro (78/78), godly (100/100) and threeui all define cards by hairline + fill;
+  no sampled gallery lifts its cards on hover; transitions.dev/recent.design shadows measure 4–8% alpha._
+- **Hero / now-playing artwork**: 16px radius (`--artwork-radius-hero`).
 - **Content Alignment**: Title in `DM Sans` font-semibold, subtitle in `var(--text-tertiary)`. Never truncated without clean ellipsis.
 
 ### Track Rows
@@ -97,9 +190,69 @@ Strict single-palette warm charcoal foundation. Zero pure black (`#000000`), zer
 
 ### Mobile Viewports (`< 768px`)
 
-- **Bottom Navigation Dock**: 4 focused destinations (`Home`, `Search`, `Playlists`, `Downloads`) with `env(safe-area-inset-bottom)` reserve.
-- **Floating Mini-Player**: Pinned directly above bottom nav (`bottom: 3.75rem`), with tap-to-expand into the full-screen modal player sheet.
-- **Touch Targets**: Guaranteed `>= 44px × 44px` physical tap targets with `touch-action: manipulation` to prevent 300ms double-tap zoom lag.
+- **Viewport contract**: `src/app.html` ships `width=device-width, initial-scale=1,
+viewport-fit=cover`, so the WebView draws _under_ the notch / gesture bar and the
+  `env(safe-area-inset-*)` values the CSS reads are non-zero (without `cover` the page is
+  letterboxed inside the insets and `env()` reports `0`).
+- **Safe-area rule**: every inset is `calc(<base> + env(safe-area-inset-<edge>, 0px))` **and**
+  keeps its class-level fallback (`bottom-3`, `left-3`, `right-3`, …). The `0px` fallback
+  makes an ignored/unsupported `env()` a no-op; the class-level fallback survives an invalid
+  `calc()` (which drops the whole declaration), so the offset degrades to the base value
+  rather than to nothing. Offsets are propagated to everything stacked above them:
+  `main { padding-bottom: calc(11rem + env(…)) }` when a track plays (`5.5rem` when idle),
+  the mini-player `bottom: calc(5.5rem + env(…))`, the sheet header
+  `padding: env(top) env(right) 0 env(left)`, and the nav dock carries the side insets too.
+  **The top edge is mirrored**: `#main-content { padding-top: env(safe-area-inset-top, 0px) }`
+  (in `src/app.css`, `0px` on any window without an inset) reserves the status-bar band for
+  every route; a `sticky top-0` child sticks to the _scrollport_ edge — above the scroller's
+  padding box — so Home's shelf header and Landing's nav offset themselves with the same
+  `env()`; `ToastContainer` uses `calc(1rem + env(top|right, 0px))` and `SyncProgressBar`
+  `env(top|left|right, 0px)`. Symmetric rule: **fixed or sticky chrome gets an explicit
+  `env()`; in-flow content inherits it from the scroller.**
+- **Floating Pill Navigation Dock**: pill-shaped bar inset `12px` from the side/bottom edges
+  (`left/right: calc(0.75rem + env(safe-area-inset-<side>, 0px))`,
+  `bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px))`), five focused destinations
+  (`Home`, `Search`, `Browse`, `Playlists`, `Downloads`) with an amber chip for the active
+  item. Surface-1 fill + 1px hairline + soft `--shadow-lg` — no glassmorphism. _Evidence:
+  floating pill navs on four of the ten reference sites (decision 11, confirmed 2026-09-27);
+  reserve content space with `main { padding-bottom: 5.5rem + env(…) }` and park the
+  mini-player at `bottom: 5.5rem + env(…)`._
+- **Floating Mini-Player**: Pinned directly above the pill nav (`bottom: calc(5.5rem +
+env(…))`), with tap-to-expand into the full-screen modal player sheet.
+- **Touch Targets**: `>= 44px × 44px` physical tap targets. Implemented with a transparent
+  `::after` halo — `.touch-44::after` / `.btn::after` in `src/app.css` (components layer),
+  `width/height: max(100%, 2.75rem)`, centred with `left/top: 50% + translate(-50%,-50%)` —
+  so a sub-44px control grows its _hit area_ without any pixel of layout moving. Rules:
+  - every `.btn` (`base`/`sm`/`lg`/`ghost`) gets it automatically (`position: relative` is
+    pinned on `.btn`/`.touch-44` so the halo anchors to the control);
+  - opt in elsewhere with `class="touch-44"` on inline `a`/`button`s;
+  - **use a real box instead** (`min-h-11 min-w-11`, icon-only controls also
+    `inline-flex items-center justify-center`) where the halo would be clipped by an
+    `overflow-*` parent, would reach a neighbour closer than two halos, or would hijack a
+    larger tap area (home tab strip, `QueuePanel` Clear, settings `Switch`/`×`);
+  - **opt out** with `class=""` where the control already sits on a bigger tap target —
+    `AlbumCard`'s hover-gated star lives _inside_ the card link, so a 44px halo would
+    steal the card's own corner taps;
+  - **inputs never take a halo** (pseudo-elements don't render on them) — grow the padding
+    (`py-2.5`/`py-3`) instead);
+  - **sum the reaches before spacing anything**: each side grows `(44 − box) ÷ 2`, and the
+    two sums have to fit inside the gap (meeting at equality is fine; overlapping steals the
+    taps from whichever element paints later). Every cluster was re-added this way — brief
+    rows 47 and 49 record the arithmetic and the two pairs left deliberately contested.
+- **Touch gesture policy**: `touch-action: manipulation` in `@layer base` on every
+  interactive element (kills the 300ms double-tap zoom lag); the custom seek sliders opt back
+  out with an inline `touch-action: none`. `overscroll-behavior: none` on `html` and
+  `overscroll-none` on `<main>` stop chained-gesture / pull-to-refresh scrolling of the app
+  shell; `-webkit-tap-highlight-color: var(--accent-tint)` replaces Android's grey flash and
+  `-webkit-text-size-adjust: 100%` disables WebView font-boosting.
+- **Measured, not fixed (pre-existing)**: the mobile full-player sheet has no dismiss
+  control (decorative handle, `onClose` fires on Escape only); playlist detail's track list is broken
+  at 390px — its three 32px reorder buttons and their `gap-2`s leave the row **222px** while
+  `.track-row-grid` needs **248.8px**, so the `minmax(0,1fr)` title column resolves to 0 and
+  the fixed tracks overflow under the buttons (fix = a mobile grid variant, which would
+  rewrite the contract-pinned literal); `opacity-0` hover-gated buttons stay tappable on touch; the native
+  `input[type=search]` clear button is hidden with no custom replacement. Audit tables live in
+  `docs/design-references/design-brief.md` §11 (rows 41–51).
 
 ---
 
@@ -108,7 +261,8 @@ Strict single-palette warm charcoal foundation. Zero pure black (`#000000`), zer
 - **Spring Default**: `stiffness: 140, damping: 20` for physical, weighted response.
 - **VU Equalizer Animation**: 3-bar staggered vertical bounce keyframes on the playing track.
 - **Star Toggle Pop**: Scale bounce `1.0 → 1.35 → 0.95 → 1.0` on toggle.
-- **Prefers-Reduced-Motion**: Mandatory suppression of all transform/height/scale animations for users requesting reduced motion.
+- **Prefers-Reduced-Motion**: Mandatory suppression of all transform/height/scale animations for users requesting reduced motion — the global rule in `src/app.css` zeroes `animation-duration`, `animation-delay`, `transition-duration`, `transition-delay` and `animation-iteration-count`, so staggered reveals (`.stagger-1…8`) cannot hold their start frame before snapping.
+- **No autoplaying ambient motion**: there is no visualiser/`AudioContext` in the codebase; the only loops are the 3-bar VU indicator (runs while a track plays) and the ambient colour transition (runs on track change) — both are user-action gated (decision 12). View transitions and skeleton shimmer have their own reduced-motion overrides.
 
 ---
 

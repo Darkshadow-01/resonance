@@ -27,6 +27,7 @@
     setRequireHttps,
   } from '$lib/services/prefs';
   import { player } from '$lib/stores/player.svelte';
+  import { capabilities } from '$lib/stores/capabilities.svelte';
   import {
     Settings,
     Server,
@@ -127,17 +128,12 @@
 </script>
 
 <div class="px-8 py-6 max-w-3xl mx-auto">
-  <h1 class="text-2xl font-bold tracking-tight mb-8" style="color: var(--text-primary);">
-    Settings
-  </h1>
+  <h1 class="heading heading-1 heading-serif mb-8">Settings</h1>
 
   {#if auth.isAuthenticated}
     <!-- Server -->
     <section class="mb-8">
-      <h2
-        class="flex items-center gap-2 text-sm font-semibold uppercase tracking-widest mb-4"
-        style="color: var(--text-tertiary);"
-      >
+      <h2 class="flex items-center gap-2 eyebrow mb-4">
         <Server size={14} />
         Server
       </h2>
@@ -154,12 +150,7 @@
       </div>
       {#if auth.servers.length > 1}
         <div class="mt-4 space-y-2">
-          <p
-            class="text-xs font-semibold uppercase tracking-widest mb-2"
-            style="color: var(--text-tertiary);"
-          >
-            Saved servers
-          </p>
+          <p class="eyebrow mb-2" style="color: var(--text-tertiary);">Saved servers</p>
           {#each auth.servers as server (server.id)}
             <div
               class="flex items-center justify-between gap-3 rounded-xl px-4 py-3"
@@ -176,7 +167,7 @@
               <div class="flex items-center gap-2 shrink-0">
                 {#if isActiveServer(server.id)}
                   <span
-                    class="inline-flex items-center gap-1 text-xs"
+                    class="inline-flex items-center gap-1 text-sm"
                     style="color: var(--success-light);"
                   >
                     <Check size={12} aria-hidden="true" />
@@ -186,8 +177,7 @@
                   <button
                     type="button"
                     onclick={() => switchToServer(server.id)}
-                    class="px-3 py-1.5 text-xs font-medium rounded-full transition-all hover:scale-[1.02]"
-                    style="background: var(--accent); color: var(--color-white);"
+                    class="px-3 py-1.5 text-sm font-medium rounded-full transition-all hover:scale-[1.02] btn-primary min-h-11"
                     aria-label={`Switch to ${server.serverUrl}`}
                   >
                     Switch
@@ -196,7 +186,7 @@
                 <button
                   type="button"
                   onclick={() => removeServer(server.id)}
-                  class="p-1.5 rounded-full transition-colors hover:bg-white/[0.06]"
+                  class="p-1.5 rounded-full transition-colors hover:bg-white/[0.06] min-h-11 min-w-11 inline-flex items-center justify-center"
                   style="color: var(--text-tertiary);"
                   aria-label={`Remove ${server.serverUrl}`}
                 >
@@ -206,7 +196,7 @@
             </div>
           {/each}
           {#if switchError}
-            <p class="text-xs" style="color: var(--error-light);" role="alert">{switchError}</p>
+            <p class="text-sm" style="color: var(--error-light);" role="alert">{switchError}</p>
           {/if}
         </div>
       {/if}
@@ -214,10 +204,7 @@
 
     <!-- Actions -->
     <section class="mb-8">
-      <h2
-        class="flex items-center gap-2 text-sm font-semibold uppercase tracking-widest mb-4"
-        style="color: var(--text-tertiary);"
-      >
+      <h2 class="flex items-center gap-2 eyebrow mb-4">
         <Settings size={14} />
         Actions
       </h2>
@@ -261,14 +248,14 @@
           <div class="flex gap-2">
             <button
               onclick={() => auth.logout().then(() => goto('/login'))}
-              class="px-4 py-2 text-sm font-medium rounded-full transition-all hover:scale-[1.02] active:scale-[0.98]"
+              class="px-4 py-2 text-sm font-medium rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] touch-44"
               style="background: var(--error); color: var(--color-white);"
             >
               Sign Out
             </button>
             <button
               onclick={() => (showSignOutConfirm = false)}
-              class="px-4 py-2 text-sm rounded-full transition-all hover:scale-[1.02] active:scale-[0.98]"
+              class="px-4 py-2 text-sm rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] touch-44"
               style="background: rgba(255,255,255,0.06); color: var(--text-secondary);"
             >
               Cancel
@@ -292,10 +279,7 @@
 
   <!-- Playback -->
   <section class="mb-8">
-    <h2
-      class="flex items-center gap-2 text-sm font-semibold uppercase tracking-widest mb-4"
-      style="color: var(--text-tertiary);"
-    >
+    <h2 class="flex items-center gap-2 eyebrow mb-4">
       <ListMusic size={14} />
       Playback
     </h2>
@@ -316,7 +300,7 @@
           <span class="text-sm font-medium" style="color: var(--text-primary);">
             Restore queue on startup
           </span>
-          <p class="text-xs mt-1" style="color: var(--text-tertiary);">
+          <p class="text-sm mt-1" style="color: var(--text-tertiary);">
             When enabled, your last queue is restored when you open the app.
           </p>
         </div>
@@ -337,7 +321,7 @@
           <span class="text-sm font-medium" style="color: var(--text-primary);">
             Scrobble plays
           </span>
-          <p class="text-xs mt-1" style="color: var(--text-tertiary);">
+          <p class="text-sm mt-1" style="color: var(--text-tertiary);">
             Report listens to your server (Last.fm / play counts) after half the track or 4 minutes.
           </p>
         </div>
@@ -345,13 +329,13 @@
       <label class="flex items-start gap-3 cursor-pointer mt-4">
         <div class="w-full">
           <span class="text-sm font-medium" style="color: var(--text-primary);"> Max bitrate </span>
-          <p class="text-xs mt-1 mb-2" style="color: var(--text-tertiary);">
+          <p class="text-sm mt-1 mb-2" style="color: var(--text-tertiary);">
             Transcode streams above this rate. Original keeps full quality.
           </p>
           <select
             bind:value={maxBitRate}
             onchange={() => setMaxBitRate(maxBitRate)}
-            class="w-full rounded-lg px-3 py-2 text-sm"
+            class="w-full rounded-lg px-3 py-3 text-sm"
             style="background: var(--color-surface-3); color: var(--text-primary); border: 1px solid var(--border);"
             aria-label="Max bitrate"
           >
@@ -364,13 +348,13 @@
       <div class="flex items-start gap-3 mt-4">
         <div class="w-full">
           <span class="text-sm font-medium" style="color: var(--text-primary);"> Crossfade </span>
-          <p class="text-xs mt-1 mb-2" style="color: var(--text-tertiary);">
+          <p class="text-sm mt-1 mb-2" style="color: var(--text-tertiary);">
             Fade between tracks. Off skips the blend.
           </p>
           <select
             bind:value={crossfade}
             onchange={() => setCrossfadeSeconds(crossfade)}
-            class="w-full rounded-lg px-3 py-2 text-sm"
+            class="w-full rounded-lg px-3 py-3 text-sm"
             style="background: var(--color-surface-3); color: var(--text-primary); border: 1px solid var(--border);"
             aria-label="Crossfade duration"
           >
@@ -383,23 +367,29 @@
       <div class="flex items-start gap-3 mt-4">
         <div class="w-full">
           <span class="text-sm font-medium" style="color: var(--text-primary);"> ReplayGain </span>
-          <p class="text-xs mt-1 mb-2" style="color: var(--text-tertiary);">
-            Normalize loudness using tags stored on your server.
-          </p>
-          <select
-            bind:value={replayGain}
-            onchange={() => {
-              setReplayGainMode(replayGain);
-              player.refreshReplayGain();
-            }}
-            class="w-full rounded-lg px-3 py-2 text-sm"
-            style="background: var(--color-surface-3); color: var(--text-primary); border: 1px solid var(--border);"
-            aria-label="ReplayGain mode"
-          >
-            {#each VALID_REPLAYGAIN_MODES as mode (mode)}
-              <option value={mode}>{mode.charAt(0).toUpperCase() + mode.slice(1)}</option>
-            {/each}
-          </select>
+          {#if capabilities.supportsReplayGain}
+            <p class="text-sm mt-1 mb-2" style="color: var(--text-tertiary);">
+              Normalize loudness using tags stored on your server.
+            </p>
+            <select
+              bind:value={replayGain}
+              onchange={() => {
+                setReplayGainMode(replayGain);
+                player.refreshReplayGain();
+              }}
+              class="w-full rounded-lg px-3 py-3 text-sm"
+              style="background: var(--color-surface-3); color: var(--text-primary); border: 1px solid var(--border);"
+              aria-label="ReplayGain mode"
+            >
+              {#each VALID_REPLAYGAIN_MODES as mode (mode)}
+                <option value={mode}>{mode.charAt(0).toUpperCase() + mode.slice(1)}</option>
+              {/each}
+            </select>
+          {:else}
+            <p class="text-sm mt-1" style="color: var(--text-tertiary);">
+              Not supported by this server (OpenSubsonic replayGain extension missing).
+            </p>
+          {/if}
         </div>
       </div>
     </div>
@@ -407,10 +397,7 @@
 
   <!-- Storage -->
   <section class="mb-8">
-    <h2
-      class="flex items-center gap-2 text-sm font-semibold uppercase tracking-widest mb-4"
-      style="color: var(--text-tertiary);"
-    >
+    <h2 class="flex items-center gap-2 eyebrow mb-4">
       <HardDrive size={14} />
       Storage
     </h2>
@@ -448,10 +435,10 @@
             ></div>
           </div>
           <div class="flex justify-between items-center mt-2">
-            <p class="text-xs" style="color: var(--text-tertiary);">
+            <p class="text-sm" style="color: var(--text-tertiary);">
               {downloads.storageUsage.track_count} tracks
             </p>
-            <p class="text-xs" style="color: var(--text-muted);">5 GB max</p>
+            <p class="meta" style="color: var(--text-muted);">5 GB max</p>
           </div>
         </div>
       {:else}
@@ -480,14 +467,14 @@
           <div class="flex gap-2">
             <button
               onclick={clearCache}
-              class="px-4 py-2 text-sm font-medium rounded-full transition-all hover:scale-[1.02] active:scale-[0.98]"
+              class="px-4 py-2 text-sm font-medium rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] touch-44"
               style="background: var(--error); color: var(--color-white);"
             >
               Clear
             </button>
             <button
               onclick={() => (showClearConfirm = false)}
-              class="px-4 py-2 text-sm rounded-full transition-all hover:scale-[1.02] active:scale-[0.98]"
+              class="px-4 py-2 text-sm rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] touch-44"
               style="background: rgba(255,255,255,0.06); color: var(--text-secondary);"
             >
               Cancel
@@ -525,7 +512,7 @@
               type="button"
               onclick={wipeEverything}
               disabled={isWiping}
-              class="px-4 py-2 text-sm font-medium rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+              class="px-4 py-2 text-sm font-medium rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 touch-44"
               style="background: var(--error); color: var(--color-white);"
             >
               Delete Everything
@@ -533,14 +520,14 @@
             <button
               type="button"
               onclick={() => (showWipeConfirm = false)}
-              class="px-4 py-2 text-sm rounded-full transition-all hover:scale-[1.02] active:scale-[0.98]"
+              class="px-4 py-2 text-sm rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] touch-44"
               style="background: rgba(255,255,255,0.06); color: var(--text-secondary);"
             >
               Cancel
             </button>
           </div>
           {#if wipeError}
-            <p class="text-xs mt-3" style="color: var(--error-light);" role="alert">{wipeError}</p>
+            <p class="text-sm mt-3" style="color: var(--error-light);" role="alert">{wipeError}</p>
           {/if}
         </div>
       {/if}
@@ -549,10 +536,7 @@
 
   <!-- Security -->
   <section class="mb-8">
-    <h2
-      class="flex items-center gap-2 text-sm font-semibold uppercase tracking-widest mb-4"
-      style="color: var(--text-tertiary);"
-    >
+    <h2 class="flex items-center gap-2 eyebrow mb-4">
       <Shield size={14} />
       Security
     </h2>
@@ -573,7 +557,7 @@
           <span class="text-sm font-medium" style="color: var(--text-primary);">
             Require HTTPS
           </span>
-          <p class="text-xs mt-1" style="color: var(--text-tertiary);">
+          <p class="text-sm mt-1" style="color: var(--text-tertiary);">
             Block cleartext HTTP logins entirely. Recommended for public networks.
           </p>
         </div>
@@ -583,12 +567,7 @@
 
   <!-- About -->
   <section>
-    <h2
-      class="text-sm font-semibold uppercase tracking-widest mb-4"
-      style="color: var(--text-tertiary);"
-    >
-      About
-    </h2>
+    <h2 class="eyebrow mb-4">About</h2>
     <div class="rounded-xl p-5 space-y-4" style="background: var(--color-surface-2);">
       <div class="flex justify-between items-center">
         <span class="text-sm" style="color: var(--text-tertiary);">Version</span>

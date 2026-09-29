@@ -79,7 +79,10 @@
   /* Font sizes — refined scale */
   --text-2xs: 0.6875rem;
   --text-xs: 0.75rem;
-  --text-sm: 0.8125rem;
+  /* Decision 10: body floor 14px — no 13px tier (references: recent.design's 13px
+     body was the densest and hardest to read; threeui/aicss/curated/godly all ≥14px).
+     12px (--text-xs / .meta) is reserved for metadata. */
+  --text-sm: 0.875rem;
   --text-base: 0.9375rem;
   --text-lg: 1.0625rem;
   --text-xl: 1.25rem;
@@ -142,17 +145,24 @@
   --radius-3xl: 1.25rem;
   --radius-full: 9999px;
 
-  /* Shadows — subtle, premium */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
-  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
-  --shadow-xl: 0 16px 48px rgba(0, 0, 0, 0.6);
+  /* Shadows — reference-backed soft elevation (transitions.dev uses 4%/6%
+     two-layer, recent.design 6%/7%): overlays only. Cards are defined by a
+     hairline + surface step instead (see --album-card-border). */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 2px 5px rgba(0, 0, 0, 0.07), 0 10px 24px rgba(0, 0, 0, 0.06);
+  --shadow-lg: 0 4px 8px rgba(0, 0, 0, 0.08), 0 12px 32px rgba(0, 0, 0, 0.07);
+  --shadow-xl: 0 8px 16px rgba(0, 0, 0, 0.08), 0 24px 48px rgba(0, 0, 0, 0.08);
+  --shadow-2xl: 0 12px 24px rgba(0, 0, 0, 0.08), 0 32px 64px rgba(0, 0, 0, 0.1);
   --shadow-glow: 0 0 24px rgba(232, 164, 58, 0.25);
 
-  /* Transitions */
-  --transition-fast: 120ms cubic-bezier(0.25, 0.1, 0.25, 1);
-  --transition-base: 180ms cubic-bezier(0.25, 0.1, 0.25, 1);
-  --transition-slow: 280ms cubic-bezier(0.25, 0.1, 0.25, 1);
+  /* Motion — learned from references (curated.design / aicss.dev / transitions.dev /
+     threeui.com): expo-out is the shared curve. Colour + transform 140–180ms,
+     reveals 240–280ms, press feedback 80ms micro. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-fast: 140ms var(--ease-out);
+  --transition-base: 180ms var(--ease-out);
+  --transition-slow: 260ms var(--ease-out);
   --transition-spring: 350ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -173,6 +183,18 @@
   --border-subtle: rgba(255, 255, 255, 0.05);
   --border-strong: rgba(255, 255, 255, 0.12);
   --border-focus: var(--color-amber-400);
+  /* Focus ring is implemented as an *outline* on `:focus-visible`
+     (src/app.css — 2px solid amber, 2px offset ≈ canvas gap), not as a
+     box-shadow token: inline `box-shadow`s on buttons would override a
+     shadow-based ring, and outline never collides with them. An earlier
+     unused `--focus-ring` shadow token was deleted rather than left as a
+     dead API (audit finding). */
+
+  /* Metadata type — mono labels with positive tracking
+     (threeui 11px/+0.66–0.88px 100/100, skiper mono h3 97/100) */
+  --meta-font: var(--font-mono);
+  --meta-size: 0.75rem;
+  --meta-tracking: 0.06em;
 
   /* Text — soft, warm whites */
   --text-primary: #f0ede8;
@@ -184,6 +206,16 @@
 
   /* Accent (primary brand — amber) */
   --accent: var(--color-amber-400);
+  /* Amber tint ramp for active/navigation states — one token per alpha so
+     DESIGN.md §4's "amber tint = view/route selection, surface step = subset
+     selection" is enforceable instead of descriptive. The ramp:
+       0.15 = --accent-muted        (bottom-nav active pill)
+       0.12 = --accent-tint         (Home view tabs)
+       0.10 = --sidebar-item-bg-active (rail nav active row)
+       0.08 = --accent-tint-quiet   (current track row, full width) */
+  --accent-tint: rgba(232, 164, 58, 0.12);
+  --accent-tint-border: rgba(232, 164, 58, 0.25);
+  --accent-tint-quiet: rgba(232, 164, 58, 0.08);
   --accent-hover: var(--color-amber-500);
   --accent-light: var(--color-amber-300);
   --accent-muted: rgba(232, 164, 58, 0.15);
@@ -231,7 +263,11 @@
 :root {
   --button-primary-bg: var(--accent);
   --button-primary-bg-hover: var(--accent-hover);
-  --button-primary-text: var(--color-white);
+  /* Decision 13 / phase 3d: dark ink on the amber fill, never white —
+     white on #e8a43a is 2.1:1 (fails AA), #141210 on it is 8.8:1. This token
+     was still `var(--color-white)`; nothing emitted used it yet, but it was a
+     white-on-amber pair waiting to be picked up. */
+  --button-primary-text: var(--color-surface-0);
   --button-primary-border: transparent;
 
   --button-secondary-bg: transparent;
@@ -312,14 +348,20 @@
   --track-row-border: var(--border-subtle);
 }
 
-/* Album card */
+/* Album card — radius/border standardised against reference evidence:
+   aicss 12px (16/16), skiper + godly media 16px (100+100), card definition
+   by hairline + bg step rather than shadow (amicro 78/78, godly 100/100). */
 :root {
   --album-card-bg: transparent;
   --album-card-bg-hover: rgba(255, 255, 255, 0.04);
   --album-card-text: var(--text-primary);
   --album-card-text-secondary: var(--text-secondary);
-  --album-card-radius: var(--radius-lg);
+  --album-card-radius: var(--radius-xl);
+  --album-card-border: rgba(255, 255, 255, 0.06);
+  --album-card-border-hover: rgba(255, 255, 255, 0.12);
   --album-card-shadow: none;
+  --artwork-radius: var(--radius-xl);
+  --artwork-radius-hero: var(--radius-2xl);
 }
 
 /* Badge / Tag */
@@ -329,16 +371,10 @@
   --badge-border: var(--border);
 }
 
-/* Glass — only for full player album art blur */
-:root {
-  --glass-bg: rgba(18, 16, 14, 0.6);
-  --glass-bg-heavy: rgba(18, 16, 14, 0.8);
-  --glass-bg-solid: rgba(18, 16, 14, 0.92);
-  --glass-border: rgba(232, 164, 58, 0.08);
-  --glass-border-strong: rgba(232, 164, 58, 0.15);
-  --glass-blur: blur(40px) saturate(180%);
-  --glass-blur-subtle: blur(20px) saturate(150%);
-}
+/* Glass tokens removed — DESIGN.md §7 bans fake glassmorphism, and no
+   `--glass-*` value was referenced anywhere in src/ (only the stale
+   docs/brand-guidelines.md). Overlays use the surface ladder + softened
+   --shadow-* scale instead. */
 
 /* Scrollbar (global) */
 ::-webkit-scrollbar {

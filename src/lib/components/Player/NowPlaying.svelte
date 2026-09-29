@@ -35,7 +35,7 @@
   <div
     class="fixed left-0 right-0 z-50"
     style="background: var(--player-bg); border-top: 1px solid var(--player-border); {isMobile
-      ? 'bottom: 3.5rem;'
+      ? 'bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));'
       : 'bottom: 0;'}"
   >
     <!-- Progress bar at top of player -->
@@ -95,7 +95,7 @@
         {#if !isMobile}
           <div
             class="absolute top-1/2 -translate-y-1/2 w-3 h-3 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-100"
-            style="background: var(--accent); left: calc({progressPercent}% - 6px); box-shadow: 0 0 6px rgba(201, 152, 46, 0.4);"
+            style="background: var(--accent); left: calc({progressPercent}% - 6px); box-shadow: 0 0 6px rgba(232,164,58,0.4);"
           ></div>
         {/if}
       </div>
@@ -126,11 +126,12 @@
           </div>
         </div>
 
-        <!-- Controls -->
+        <!-- Controls — 44px touch overlays; halos (5px + 2px) fit inside the
+             8px gap, so prev/play/next can't steal each other's taps. -->
         <div class="flex items-center gap-2" style="color: var(--text-secondary);">
           <button
             onclick={() => player.playPrevious()}
-            class="p-2 transition-colors duration-100"
+            class="p-2 transition-colors duration-100 touch-44"
             style="color: inherit;"
             aria-label="Previous track"
           >
@@ -139,8 +140,7 @@
 
           <button
             onclick={() => player.togglePlay()}
-            class="w-10 h-10 rounded-full flex items-center justify-center transition-all duration-100 active:scale-90"
-            style="background: var(--color-white); color: var(--color-surface-0);"
+            class="w-10 h-10 rounded-full flex items-center justify-center transition-all duration-100 active:scale-90 btn-primary touch-44"
             aria-label={player.isPlaying ? 'Pause' : 'Play'}
           >
             {#if player.isPlaying}
@@ -152,7 +152,7 @@
 
           <button
             onclick={() => player.playNext()}
-            class="p-2 transition-colors duration-100"
+            class="p-2 transition-colors duration-100 touch-44"
             style="color: inherit;"
             aria-label="Next track"
           >
@@ -199,8 +199,7 @@
 
             <button
               onclick={() => player.togglePlay()}
-              class="w-9 h-9 rounded-full flex items-center justify-center transition-all duration-100 hover:scale-105 active:scale-95"
-              style="background: var(--color-white); color: var(--color-surface-0);"
+              class="w-9 h-9 rounded-full flex items-center justify-center transition-all duration-100 hover:scale-105 active:scale-95 btn-primary"
               aria-label={player.isPlaying ? 'Pause' : 'Play'}
             >
               {#if player.isPlaying}
@@ -221,9 +220,11 @@
           </div>
         </div>
 
-        <!-- Volume + Time -->
-        <div class="flex items-center justify-end gap-3 w-1/4">
-          <span class="text-2xs tabular-nums" style="color: var(--text-muted);">
+        <!-- Volume + Time — content-sized (`shrink-0`): a fixed `w-1/4` was
+             ~136px at 768px while the two .meta times + w-24 slider need ~182px,
+             so the group squeezed the controls column. -->
+        <div class="flex shrink-0 items-center justify-end gap-3">
+          <span class="meta" style="color: var(--text-muted);">
             {formatDuration(displayTime)}
           </span>
 
@@ -254,7 +255,7 @@
             />
           </div>
 
-          <span class="text-2xs tabular-nums" style="color: var(--text-muted);">
+          <span class="meta" style="color: var(--text-muted);">
             {formatDuration(player.duration)}
           </span>
         </div>

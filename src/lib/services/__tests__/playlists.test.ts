@@ -5,6 +5,7 @@ import {
   deletePlaylist,
   addTrackToPlaylist,
   removeTrackFromPlaylist,
+  reorderPlaylist,
   getOpenSubsonicExtensions,
 } from '../playlists';
 
@@ -20,9 +21,9 @@ beforeEach(() => {
 describe('playlists service', () => {
   it('createPlaylist invokes create_playlist', async () => {
     mockInvoke.mockResolvedValue('pl-1');
-    const id = await createPlaylist('Road Trip');
+    const applied = await createPlaylist('Road Trip');
     expect(mockInvoke).toHaveBeenCalledWith('create_playlist', { name: 'Road Trip' });
-    expect(id).toBe('pl-1');
+    expect(applied).toBe(true);
   });
 
   it('renamePlaylist invokes rename_playlist', async () => {
@@ -55,6 +56,15 @@ describe('playlists service', () => {
     expect(mockInvoke).toHaveBeenCalledWith('remove_track_from_playlist', {
       playlistId: 'pl-1',
       index: 3,
+    });
+  });
+
+  it('reorderPlaylist invokes reorder_playlist with trackIds', async () => {
+    mockInvoke.mockResolvedValue(undefined);
+    await reorderPlaylist('pl-1', ['b', 'a']);
+    expect(mockInvoke).toHaveBeenCalledWith('reorder_playlist', {
+      playlistId: 'pl-1',
+      trackIds: ['b', 'a'],
     });
   });
 

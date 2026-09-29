@@ -31,7 +31,7 @@
     </div>
   {/if}
 
-  <h2 class="text-lg font-semibold mb-2" style="color: var(--text-primary);">
+  <h2 class="heading heading-3 heading-serif mb-2">
     {title}
   </h2>
 
@@ -49,9 +49,11 @@
           {#if btn.href}
             <a
               href={btn.href}
-              class="px-5 py-2.5 rounded-full text-sm font-medium transition-all hover:scale-[1.02] active:scale-[0.98]"
+              class="px-5 py-2.5 rounded-full text-sm font-medium transition-all hover:scale-[1.02] active:scale-[0.98] touch-44{primary
+                ? ' btn-primary'
+                : ''}"
               style={primary
-                ? 'background: var(--accent); color: var(--color-white);'
+                ? undefined
                 : 'background: rgba(255,255,255,0.06); color: var(--text-secondary);'}
             >
               {btn.label}
@@ -59,9 +61,11 @@
           {:else}
             <button
               onclick={btn.onclick}
-              class="px-5 py-2.5 rounded-full text-sm font-medium transition-all hover:scale-[1.02] active:scale-[0.98]"
+              class="px-5 py-2.5 rounded-full text-sm font-medium transition-all hover:scale-[1.02] active:scale-[0.98] touch-44{primary
+                ? ' btn-primary'
+                : ''}"
               style={primary
-                ? 'background: var(--accent); color: var(--color-white);'
+                ? undefined
                 : 'background: rgba(255,255,255,0.06); color: var(--text-secondary);'}
             >
               {btn.label}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
+  import { goto, onNavigate } from '$app/navigation';
   import { page } from '$app/stores';
   import { player } from '$lib/stores/player.svelte';
   import { auth } from '$lib/stores/auth.svelte';
@@ -25,9 +25,28 @@
   let isMobile = $state(false);
 
   const isLoginPage = $derived($page.url.pathname === '/login');
+  // `/` is public: signed-out visitors get the landing page, not a redirect.
+  const isPublicPage = $derived($page.url.pathname === '/');
+
+  // Page transition: native view transition, fade + 6px slide (see app.css).
+  onNavigate((navigation) => {
+    if (
+      typeof document === 'undefined' ||
+      !('startViewTransition' in document) ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    return new Promise<void>((resolve) => {
+      void document.startViewTransition(async () => {
+        resolve();
+        await navigation.complete;
+      });
+    });
+  });
 
   $effect(() => {
-    if (auth.isInitialized && !auth.isAuthenticated && !isLoginPage) {
+    if (auth.isInitialized && !auth.isAuthenticated && !isLoginPage && !isPublicPage) {
       goto('/login');
     }
   });
@@ -81,8 +100,7 @@
 
 <a
   href="#main-content"
-  class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[999] focus:px-4 focus:py-2 focus:rounded-lg focus:font-medium focus:text-sm"
-  style="background: var(--accent); color: var(--color-white);"
+  class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[999] focus:px-4 focus:py-2 focus:rounded-lg focus:font-medium focus:text-sm btn-primary"
 >
   Skip to content
 </a>
@@ -97,13 +115,13 @@
 
   <main
     id="main-content"
-    class="flex-1 min-h-0 overflow-y-auto scroll-smooth"
+    class="flex-1 min-h-0 overflow-y-auto scroll-smooth overscroll-none"
     style={player.currentTrack
       ? isMobile
-        ? 'padding-bottom: 11rem;'
+        ? 'padding-bottom: calc(11rem + env(safe-area-inset-bottom, 0px));'
         : 'padding-bottom: 5rem;'
-      : isMobile
-        ? 'padding-bottom: 4rem;'
+      : isMobile && auth.isAuthenticated && !isLoginPage
+        ? 'padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));'
         : ''}
   >
     {@render children()}

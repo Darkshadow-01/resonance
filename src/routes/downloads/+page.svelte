@@ -22,9 +22,7 @@
 <div class="p-6 max-w-5xl mx-auto">
   <header class="flex items-center justify-between mb-8">
     <div>
-      <h1 class="text-2xl font-bold tracking-tight" style="color: var(--text-primary);">
-        Downloads
-      </h1>
+      <h1 class="heading heading-1 heading-serif">Downloads</h1>
       <p class="text-sm mt-1" style="color: var(--text-tertiary);">Offline music library</p>
     </div>
     {#if downloads.storageUsage && downloads.storageUsage.track_count > 0}
@@ -39,23 +37,18 @@
   <!-- Active Downloads -->
   {#if downloads.activeDownloads.length > 0}
     <section class="mb-10">
-      <h2
-        class="text-xs font-semibold uppercase tracking-wider mb-3"
-        style="color: var(--text-secondary);"
-      >
-        Active
-      </h2>
+      <h2 class="eyebrow mb-3" style="color: var(--text-secondary);">Active</h2>
       <div class="space-y-2">
         {#each downloads.activeDownloads as download (download.trackId)}
           <div
-            class="rounded-xl p-4 backdrop-blur-sm"
+            class="rounded-xl p-4"
             style="background: var(--bg-surface); border: 1px solid var(--border);"
           >
             <div class="flex items-center justify-between mb-3">
               <span class="text-sm font-medium" style="color: var(--text-primary);">
                 {download.trackId}
               </span>
-              <span class="text-xs tabular-nums" style="color: var(--text-tertiary);">
+              <span class="meta" style="color: var(--text-tertiary);">
                 {formatBytes(download.bytesDownloaded)} / {formatBytes(download.totalBytes)}
               </span>
             </div>
@@ -86,12 +79,7 @@
 
   <!-- Downloaded Tracks -->
   <section>
-    <h2
-      class="text-xs font-semibold uppercase tracking-wider mb-3"
-      style="color: var(--text-secondary);"
-    >
-      Downloaded
-    </h2>
+    <h2 class="eyebrow mb-3" style="color: var(--text-secondary);">Downloaded</h2>
     {#if downloads.downloadedTracks.length === 0}
       <EmptyState
         icon={CloudDownload}

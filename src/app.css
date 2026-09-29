@@ -1,4 +1,6 @@
-@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400&display=swap');
+/* `.eyebrow` (500) and inline `font-medium` on `.meta` need a real medium
+   weight — JetBrains Mono was loaded 400-only, so those rendered as fake bold. */
+@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap');
 @import 'tailwindcss';
 @import './design-tokens.css';
 
@@ -14,6 +16,16 @@
   --color-coral-brand: #e07a5f;
   --color-teal-brand: #5b9a8b;
   --color-zinc-850: #1e1e22;
+
+  /* Shadow scale — must mirror design-tokens.css: Tailwind inlines @theme
+     values into `shadow-*` utilities at build time, so the reference-backed
+     4–8% two-layer scale has to live here too (design-tokens.css `:root`
+     only wins for direct `var(--shadow-*)` reads). */
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.04);
+  --shadow-md: 0 2px 5px rgb(0 0 0 / 0.07), 0 10px 24px rgb(0 0 0 / 0.06);
+  --shadow-lg: 0 4px 8px rgb(0 0 0 / 0.08), 0 12px 32px rgb(0 0 0 / 0.07);
+  --shadow-xl: 0 8px 16px rgb(0 0 0 / 0.08), 0 24px 48px rgb(0 0 0 / 0.08);
+  --shadow-2xl: 0 12px 24px rgb(0 0 0 / 0.08), 0 32px 64px rgb(0 0 0 / 0.1);
 }
 
 * {
@@ -22,6 +34,34 @@
 
 html {
   scroll-behavior: smooth;
+
+  /* Android/iOS WebView hygiene (DESIGN.md §5) — three declarations, all of
+     which only matter on a touch device:
+     - `overscroll-behavior: none` stops the document rubber-band and the
+       pull-to-refresh yank when the `main` scroller hits either end (the
+       `main` element carries `overscroll-none` for the same reason, so an
+       inner list can't chain its overscroll back out to the WebView).
+     - `tap-highlight` paints the brand tint instead of Android's grey flash
+       on every tap target.
+     - `text-size-adjust: 100%` disables Android font-boosting / iOS text
+       inflation, which reflow the fixed type scale against this design. */
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: var(--accent-tint);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Safe-area TOP (DESIGN.md §5) — the mirror of the bottom offsets. With
+   `viewport-fit=cover` (app.html) an edge-to-edge WebView draws under the
+   status bar / display cutout, so the app's only scroller reserves that band
+   before any route's own padding. `0px` on every window without an inset
+   (desktop Tauri window, Android ≤14 without edge-to-edge), so the desktop
+   layout does not move. Sticky headers cannot inherit this — a `sticky top-0`
+   child sticks to the *scrollport* edge, above the padding box — so the two
+   of them (Home's shelf header, Landing's nav) offset themselves with the
+   same `env()`. */
+#main-content {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -33,7 +73,12 @@ html {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    /* Decision 12: zero the delays too — staggered reveals (.stagger-1…8,
+       animation-delay up to 320ms) would otherwise hold their start state
+       before snapping to the end frame. */
+    animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
 }
@@ -54,6 +99,28 @@ body {
 ::selection {
   background: rgba(232, 164, 58, 0.3);
   color: var(--color-white);
+}
+
+/* Touch pointer hygiene (DESIGN.md §5): `manipulation` keeps panning and
+   pinch-zoom alive while dropping the 300ms double-tap-zoom delay that made
+   every tap feel sticky in a WebView. The custom seek sliders opt back out
+   with an inline `touch-action: none` (an inline style beats this layer), so
+   drag-to-seek still owns the gesture. */
+@layer base {
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  summary,
+  label,
+  [role='button'],
+  [role='tab'],
+  [role='slider'],
+  [role='switch'],
+  [role='menuitem'] {
+    touch-action: manipulation;
+  }
 }
 
 /* Range input — Apple Music style */
@@ -203,29 +270,69 @@ input[type='search']::-webkit-search-cancel-button {
     animation: slide-up 300ms cubic-bezier(0.32, 0.72, 0, 1) both;
   }
 
+  /* 40ms rhythm — the stagger unit used across the reference sets */
   .stagger-1 {
-    animation-delay: 30ms;
+    animation-delay: 40ms;
   }
   .stagger-2 {
-    animation-delay: 60ms;
+    animation-delay: 80ms;
   }
   .stagger-3 {
-    animation-delay: 90ms;
-  }
-  .stagger-4 {
     animation-delay: 120ms;
   }
+  .stagger-4 {
+    animation-delay: 160ms;
+  }
   .stagger-5 {
-    animation-delay: 150ms;
+    animation-delay: 200ms;
   }
   .stagger-6 {
-    animation-delay: 180ms;
+    animation-delay: 240ms;
   }
   .stagger-7 {
-    animation-delay: 210ms;
+    animation-delay: 280ms;
   }
   .stagger-8 {
-    animation-delay: 240ms;
+    animation-delay: 320ms;
+  }
+
+  /* Display headline — large, tight leading, negative tracking (curated.design,
+     skiper-ui, aicss.dev hero type). Note: this is the *sans* display tier
+     (DM Sans 600) — `--font-display` (Instrument Serif) is a different voice,
+     used by `.heading-serif`. */
+  .display {
+    font-family: var(--font-sans);
+    font-weight: 600;
+    font-size: clamp(2.5rem, 6vw, 4.5rem);
+    line-height: 0.95;
+    letter-spacing: -0.045em;
+    color: var(--text-primary);
+    margin: 0;
+  }
+
+  /* Second display tier — same voice at statement scale (Landing's closing CTA).
+     Exists so callers stop half-overriding `.display` with an inline
+     `font-size`, which left the hero's line-height/tracking on a smaller size. */
+  .display-sm {
+    font-family: var(--font-sans);
+    font-weight: 600;
+    font-size: clamp(2rem, 4.5vw, 3.25rem);
+    line-height: 1;
+    letter-spacing: -0.04em;
+    color: var(--text-primary);
+    margin: 0;
+  }
+
+  /* Micro label — uppercase mono, wide tracking (threeui.com, godly.design,
+     curated.design card captions) */
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
   }
 
   .now-playing-indicator {
@@ -234,7 +341,6 @@ input[type='search']::-webkit-search-cancel-button {
     gap: 2px;
     height: 14px;
   }
-
   .now-playing-indicator span {
     display: block;
     width: 2px;
@@ -264,21 +370,9 @@ input[type='search']::-webkit-search-cancel-button {
     background-clip: text;
   }
 
-  /* Hover lift — replaces JS hover handlers */
-  .hover-lift {
-    transition:
-      transform var(--transition-fast),
-      box-shadow var(--transition-fast);
-    will-change: transform;
-  }
-  .hover-lift:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--shadow-md);
-  }
-  .hover-lift:active {
-    transform: translateY(0);
-    box-shadow: var(--shadow-sm);
-  }
+  /* Card hover = hairline + surface step (brand-guidelines "no hover-lift");
+     the old `.hover-lift` utility had zero call sites after the Landing lead
+     block moved to the card tokens, so it was deleted rather than left dead. */
 
   /* Tactile button push */
   .btn-tactile {
@@ -297,6 +391,64 @@ input[type='search']::-webkit-search-cancel-button {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+
+  /* Metadata mono labels — reference pattern: threeui.com runs 11px mono with
+     +0.66–0.88px tracking (100/100), skiper-ui mono captions (97/100).
+     12px floor for readability (recent.design's 13px body was the sample's
+     worst offender — meta stays small, body never goes below 14px). */
+  .meta {
+    font-family: var(--meta-font);
+    font-size: var(--meta-size);
+    letter-spacing: var(--meta-tracking);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 11px utility — registered here because --text-2xs lives in :root
+     (design-tokens.css), outside Tailwind's @theme, so `text-2xs` would
+     otherwise generate no font-size at all. */
+  .text-2xs {
+    font-size: var(--text-2xs);
+    line-height: 1.35;
+  }
+
+  /* Centered, but never so centered that a stack taller than the box loses its
+     top (full-player content at the 600px window minimum). `safe`/`unsafe`
+     alignment keywords only parse on Chrome/Edge 115+, Firefox 63+,
+     Safari 17.6+ — an unparseable value drops the *whole* declaration, which
+     would silently turn this into top-alignment. So declare plain `center`
+     first, then upgrade it where `safe center` is understood. */
+  .safe-center {
+    justify-content: center;
+  }
+
+  @supports (justify-content: safe center) {
+    .safe-center {
+      justify-content: safe center;
+    }
+  }
+
+  /* Track row grid — ONE literal for TrackRow (the data rows) and the album
+     header row, so columns line up across two separate grids. The columns are
+     fixed rather than `auto` for exactly that reason: the header and the rows
+     compute their templates independently, so only fixed tracks can agree.
+     3.75rem clears the widest .meta duration (`1:03:45` ≈55px at 12px mono) and
+     4.75rem clears the three action icons (≈70px), both with headroom — the
+     pre-existing 3.5rem/4.5rem sat 1–2px off those ceilings. */
+  .track-row-grid {
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr) 3.75rem 4.75rem;
+    gap: 1rem;
+    align-items: center;
+  }
+
+  /* Current track row — amber tint (never a fill, §4). Lives here rather than
+     in an inline style attribute because an inline `background` silently beat
+     the row's own hover/focus tint, so non-current rows never highlighted. */
+  .track-current,
+  .track-current:hover,
+  .track-current:focus-visible {
+    background: var(--accent-tint-quiet);
+  }
 }
 
 /* ——— Button system (DoD §4) ——— */
@@ -313,6 +465,9 @@ input[type='search']::-webkit-search-cancel-button {
     padding: 0.625rem 1.25rem;
     cursor: pointer;
     border: 1px solid transparent;
+    /* Containing block for the 44px touch overlay below (and for any
+       caller-placed absolute child). */
+    position: relative;
     touch-action: manipulation;
     transition:
       transform var(--transition-fast),
@@ -333,9 +488,15 @@ input[type='search']::-webkit-search-cancel-button {
     cursor: not-allowed;
   }
 
+  /*
+   * The one amber CTA treatment (decision 7: exactly one per view; decision 13:
+   * dark foreground, never white). Geometry lives on `.btn*` / the caller, so
+   * routes attach this class instead of copy-pasting the triple inline — the
+   * inline copies were how album/playlist/settings/FullPlayer drifted apart.
+   */
   .btn-primary {
-    background: var(--accent);
-    color: #141210;
+    background: var(--button-primary-bg);
+    color: var(--button-primary-text);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
   }
 
@@ -376,14 +537,50 @@ input[type='search']::-webkit-search-cancel-button {
     background: rgba(239, 68, 68, 0.25);
   }
 
+  /* Small = tighter padding, not a smaller type size — decision 10 keeps a hard
+     14px floor for actions (the old 0.8125rem was the last 13px tier left). */
   .btn-sm {
     padding: 0.375rem 0.875rem;
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
   }
 
   .btn-lg {
     padding: 0.75rem 1.75rem;
     font-size: 0.9375rem;
+  }
+
+  /* ——— 44px touch floor (DESIGN.md §5: "≥ 44px × 44px physical tap targets") ———
+     A transparent `::after` overlay grows the *hit area* to `2.75rem` on each
+     axis while leaving every pixel of layout exactly where decision 7/10/11
+     put it: the 34px `.btn-sm`, the 18px heart, the 20px section-header action
+     and the 36px icon buttons all become full-size taps without their visual
+     box moving. Applied as `.touch-44` (any control) or implicitly to every
+     `.btn` (the 42px base + `.btn-sm` both sat under the floor).
+
+     Notes for callers:
+     - It lives in the *components* layer, so Tailwind's utilities layer still
+       wins when an element needs `absolute`/`fixed` positioning of its own;
+       `.btn`/`.touch-44` pin `position: relative` so the overlay anchors to
+       the control rather than the page.
+     - Use it only where the ~12px halo can reach: inside padding, or over
+       non-interactive content. Where a row is `overflow`-clipped (Home's
+       tab strip) or neighbours sit closer than two halos, give the control a
+       real `min-h-11 min-w-11` box instead — an overlay would be cut off or
+       would let one control steal the other's taps. */
+  .touch-44 {
+    position: relative;
+  }
+
+  .btn::after,
+  .touch-44::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: max(100%, 2.75rem);
+    height: max(100%, 2.75rem);
+    border-radius: inherit;
   }
 
   /* ——— Heading system (DoD §4) ——— */
@@ -458,4 +655,34 @@ input[type='search']::-webkit-search-cancel-button {
 }
 .scrollbar-hide::-webkit-scrollbar {
   display: none;
+}
+
+/* Page transition — fade + 6px slide, 180/140ms. Driven by
+   document.startViewTransition in +layout.svelte; composites on the GPU. */
+::view-transition-old(root) {
+  animation: vt-out 140ms var(--ease-soft) both;
+}
+::view-transition-new(root) {
+  animation: vt-in 180ms var(--ease-out) both;
+}
+
+@keyframes vt-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes vt-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
 }

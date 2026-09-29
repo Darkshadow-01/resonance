@@ -27,12 +27,37 @@ npm run tauri dev
 # Frontend unit tests (Vitest)
 npm run test
 
+# End-to-end (Playwright)
+npm run test:e2e
+
 # Rust unit tests
 cd src-tauri && cargo test
 
 # Type checking
 npm run check
 ```
+
+### End-to-end harness
+
+`npm run test:e2e` starts `vite dev` on :1420 and drives Chromium against it. The app's
+data layer talks to a Tauri IPC bridge that does not exist in a browser, so the suite
+installs a shim on `window.__TAURI_INTERNALS__` (`tests/e2e/fixtures/shim.ts`) **before any
+app script runs** — the real `@tauri-apps/api` client code executes against it, so specs
+exercise the app's actual call paths rather than a stubbed parallel one. Two consequences
+worth knowing before you add a spec:
+
+- **Auth is fixture data.** `plugin:secure-storage|get_item` is answered from a seeded map
+  (`servers` / `active_server_id` keys), so `AuthStore` sees a session and protected routes
+  render. Opt out per-`describe` with `test.use({ tauriMock: { authenticated: false } })`.
+- **A new IPC command needs a fixture.** Unmatched commands return `[]` and are logged; a
+  global `afterEach` fails the test if the list is non-empty — that is what stops a missing
+  fixture from silently rendering an empty page.
+
+All 13 routes are covered at two viewports (1280×720 and 390×844) with screenshots written
+to `test-results/screenshots/` (30 files, wiped at the start of each run). Network is
+allowlisted to the dev server and Google Fonts only; everything else — including the
+`cover://` artwork the Tauri path produces — is fulfilled locally, so no test reaches the
+internet.
 
 ## Code Quality
 
@@ -152,7 +177,9 @@ Mobile builds are experimental. Mobile CI is not currently configured in this re
 ### Prerequisites
 
 - **iOS:** macOS with Xcode 15+, `rustup target add aarch64-apple-ios`
-- **Android:** Android SDK (API 34+), NDK, JDK 17, `rustup target add aarch64-linux-android`
+- **Android:** Android SDK (API 34+; 36 verified), NDK (27.0.12077973 verified), JDK 17+
+  (21 verified), `rustup target add aarch64-linux-android` (all four Android triples are
+  installed on the reference machine)
 
 ### Building locally
 
@@ -160,9 +187,23 @@ Mobile builds are experimental. Mobile CI is not currently configured in this re
 # iOS (macOS only)
 npm run tauri ios build
 
-# Android
-npm run tauri android build
+# Android — the env exports below are required: neither `java` nor ANDROID_HOME
+# is on PATH by default, and there is no `local.properties` in gen/android.
+export JAVA_HOME="$HOME/.sdkman/candidates/java/current"   # any JDK 17+ works
+export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+
+# debug APK for one phone ABI (~222 MB; omit --target for all four ABIs, ~1.2 GB)
+npm run tauri -- android build --debug --target aarch64
+# → src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 ```
+
+`--target` accepts `aarch64 | armv7 | i686 | x86_64`; omitting it builds all four. The
+output file is named `app-universal-debug.apk` regardless — Tauri maps the target onto the
+`universalDebug` Gradle flavour via `-PabiList=…`, so check `lib/` inside the APK rather
+than trusting the filename. A debug APK is signed with the Android debug keystore and is
+sideloadable; a `--debug` build also permits cleartext HTTP (see below).
 
 ### Known limitations
 

@@ -4,8 +4,8 @@
 
 {#if syncProgress.isSyncing || syncProgress.error}
   <div
-    class="fixed top-0 left-0 right-0 z-40 glass"
-    style="background: rgba(10, 10, 10, 0.9); border-bottom: 1px solid var(--border);"
+    class="fixed top-0 left-0 right-0 z-40"
+    style="background: var(--color-surface-1); border-bottom: 1px solid var(--border); top: env(safe-area-inset-top, 0px); left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px);"
   >
     <div class="max-w-7xl mx-auto px-4 py-2">
       {#if syncProgress.isSyncing}
@@ -43,7 +43,7 @@
           <span class="flex-1">Sync failed: {syncProgress.error}</span>
           <button
             onclick={() => syncProgress.failSync('')}
-            class="text-sm"
+            class="text-sm touch-44"
             style="color: var(--error-light);"
           >
             Dismiss
