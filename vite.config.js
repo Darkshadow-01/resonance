@@ -24,10 +24,20 @@ export default defineConfig(async () => ({
     // tripped by tests that were still making progress. 15s still fails a
     // genuinely hung test, it just stops punishing legitimate async work.
     testTimeout: 15000,
-    // Measured, NOT adopted (slice 7): `isolate: false` cut wall time ~7m30s
-    // → ~1m50s but failed 99 tests across 12 files — this suite depends on
-    // per-file module isolation (shared store/svelte/mocks state leaks).
-    // Do not re-enable without fixing those 12 files first.
+    // Slice 8: shared worker environment — no per-file jsdom boot, modules
+    // evaluated once per worker. Measured ~7m30s → 2m44s per full run.
+    // Two cross-file leak classes made this green instead of opting out;
+    // both are fixed centrally in vitest-setup.js, NOT per test file:
+    //   1. module cache: a SUT first evaluated under file A keeps A's mock
+    //      bindings, so file B configured spies the code never called →
+    //      afterEach vi.resetModules() rebinds each file to its own factories;
+    //   2. shared document: Object.defineProperty(document,'activeElement')
+    //      shadows the prototype getter focus() is read through → afterEach
+    //      deletes the own property (typeof-guarded: node-env files).
+    // The deterministic harness for regressions: `vitest run
+    // --no-file-parallelism` forces every pair into one worker (0 failures
+    // is the gate); parallel scheduling only samples a subset of pairings.
+    isolate: false,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html', 'lcov'],

@@ -328,6 +328,17 @@ export default [
       },
     },
   },
+  {
+    // The setup file runs under jsdom for component tests (it restores the
+    // shadowed `document.activeElement` there) and under node for pure unit
+    // tests, hence its own `typeof document` guard.
+    files: ['vitest-setup.js'],
+    languageOptions: {
+      globals: {
+        document: 'readonly',
+      },
+    },
+  },
   // CS-5: block new raw error text at console/toast sinks (rule above).
   { plugins: { redact: redactPlugin } },
   {
