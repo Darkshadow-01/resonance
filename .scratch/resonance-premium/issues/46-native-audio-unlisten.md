@@ -1,7 +1,7 @@
 # 46 — NativeAudioController drops the state listener on every track change
 
 Type: bug
-Status: open
+Status: resolved
 Priority: P1
 Owner: engineering-senior-developer
 Blocked by: -
@@ -79,3 +79,43 @@ crossing.
 A vitest case in `audio_controller.test.ts`: register a listener object with
 a spy `unregister`, call `setSrc` twice, assert no `error` emission and that
 `unregister` was called once.
+
+## Resolution
+
+Fixed in `audio_controller.ts` + `player.svelte.ts`, tests made incapable of
+green-on-fiction.
+
+- **Normalization at the assignment site** (`setSrc`): the awaited handle is
+  `unknown`; a function is kept as-is, anything else is wrapped as
+  `() => handle.unregister?.()`. Both the .d.ts-declared shape and the
+  runtime `PluginListener` shape now work — a second `setSrc` unregisters the
+  old listener instead of throwing `TypeError`.
+- **`dispose()` added** to `NativeAudioController` (optional on the
+  `AudioController` interface; the HTML controller owns nothing). The player
+  calls it in `setController` right after pausing the outgoing backend, so a
+  768px crossing can no longer accumulate plugin-side handlers feeding a
+  discarded controller.
+- **Mocks now return the runtime shape**: `audio_controller.test.ts`,
+  `player.test.ts` (both the wholesale plugin mock and the state-listener
+  override) return `{ unregister }`, not a bare function — the suite cannot
+  pass on the fiction the .d.ts declares.
+
+New tests (4):
+
+1. `second setSrc unregisters the first listener instead of throwing` — no
+   `error` emission, `unregister` called exactly once on the first handle,
+   never on the second, and order proves release happens **before** the next
+   registration (`register-1 → unregister-1 → register-2`).
+2. `still accepts the function shape the plugin .d.ts declares` — forward
+   compatibility if the plugin ever fixes its return type.
+3. `dispose releases the registered listener and is idempotent`.
+4. `player.test.ts`: `setController disposes the outgoing controller before
+   rebinding`.
+
+**Mutation-verified**: reverting the normalization to the old
+`handle as () => void` makes tests 1–3 fail (3 failed | 16 passed); restoring
+it returns 19/19 green. Queued `mockImplementationOnce` is used deliberately —
+a permanent `mockImplementation` would leak past `vi.clearAllMocks()`.
+
+Gates: format 0 · lint 0 · check 0/0 · vitest 102 files / 1486 tests ·
+playwright 147 passed.

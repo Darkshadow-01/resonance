@@ -34,6 +34,13 @@ export interface AudioController {
   onError(cb: (message: string) => void): () => void;
   onStalled(cb: () => void): () => void;
 
+  /**
+   * Release native listeners held by this controller. Called when the player
+   * swaps backends (768px crossing) so a discarded controller cannot keep a
+   * plugin-side handler alive. Optional: the HTML controller owns nothing.
+   */
+  dispose?(): void;
+
   readonly currentTime: number;
   readonly duration: number;
   readonly paused: boolean;
@@ -243,7 +250,7 @@ export class NativeAudioController implements AudioController {
 
       await setSource({ src: url, title: '', artist: '' });
 
-      this._unlisten = await addStateListener(
+      const handle: unknown = await addStateListener(
         (state: { isPlaying: boolean; progress?: number; duration?: number; ended?: boolean }) => {
           if (state.progress !== undefined) {
             this._currentTime = state.progress;
@@ -265,6 +272,15 @@ export class NativeAudioController implements AudioController {
           }
         },
       );
+      // Ticket 46 — the plugin's .d.ts declares `Promise<() => void>`, but the
+      // installed implementation resolves the `PluginListener` object from
+      // `addPluginListener` (`.unregister()`, not callable). Normalize both
+      // shapes here so a second `setSrc` unregisters the old listener instead
+      // of throwing `TypeError: this._unlisten is not a function`.
+      this._unlisten =
+        typeof handle === 'function'
+          ? (handle as () => void)
+          : () => void (handle as { unregister?: () => Promise<unknown> }).unregister?.();
     } catch (e) {
       // A failed setSrc would otherwise dead-end silently (nothing ever plays
       // and no native error event arrives). Route it through `onError` so the
@@ -273,6 +289,16 @@ export class NativeAudioController implements AudioController {
       console.error('setSrc failed:', message);
       this.emit('error', message);
     }
+  }
+
+  /**
+   * Ticket 46 — drop the plugin state listener. The player calls this when it
+   * swaps backends (768px crossing); without it the discarded controller keeps
+   * its handler registered and native state events keep feeding a dead store.
+   */
+  dispose() {
+    this._unlisten?.();
+    this._unlisten = null;
   }
 
   /**

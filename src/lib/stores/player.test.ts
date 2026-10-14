@@ -5,11 +5,12 @@ vi.mock('@tauri-apps/api/core', () => ({
 }));
 
 // The native player pulls the plugin in dynamically; replace it wholesale so
-// NativeAudioController can be constructed and observed in Node.
+// NativeAudioController can be constructed and observed in Node. The listener
+// handle mirrors the RUNTIME shape — a PluginListener object (ticket 46).
 vi.mock('tauri-plugin-native-audio-api', () => ({
   initialize: vi.fn(async () => {}),
   setSource: vi.fn(async () => {}),
-  addStateListener: vi.fn(async () => () => {}),
+  addStateListener: vi.fn(async () => ({ unregister: vi.fn(async () => {}) })),
   play: vi.fn(async () => {}),
   pause: vi.fn(async () => {}),
   seekTo: vi.fn(async () => {}),
@@ -109,6 +110,8 @@ class MockAudioController implements AudioController {
   seekCalls: number[] = [];
   volumeCalls: number[] = [];
   playbackRateCalls: number[] = [];
+  /** Ticket 46 — counts releases requested by a backend swap. */
+  disposeCalls = 0;
   private _failNextPlay = false;
   private _failAllPlay = false;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -145,6 +148,10 @@ class MockAudioController implements AudioController {
   }
 
   pause() {}
+
+  dispose() {
+    this.disposeCalls++;
+  }
 
   seek(time: number) {
     this.seekCalls.push(time);
@@ -509,6 +516,20 @@ describe('PlayerStore', () => {
 
   it('starts paused', () => {
     expect(store.isPlaying).toBe(false);
+  });
+
+  /**
+   * Ticket 46 — a backend swap (768px crossing) must release the outgoing
+   * controller's native listener, or every crossing accumulates one more
+   * plugin-side handler feeding a discarded controller.
+   */
+  it('setController disposes the outgoing controller before rebinding', () => {
+    const next = new MockAudioController();
+
+    store.setController(next);
+
+    expect(audio.disposeCalls).toBe(1);
+    expect(next.disposeCalls).toBe(0);
   });
 
   it('sets src when playQueuedTrack is called', async () => {

@@ -423,8 +423,11 @@ export class PlayerStore {
     const track = this.currentTrack;
 
     // Old controller out: pause first (its listeners are still bound, so the
-    // state settles), kill any crossfade ramp, then rebind listeners.
+    // state settles), release its native handler (ticket 46 — otherwise the
+    // swapped-out controller keeps receiving plugin state events), kill any
+    // crossfade ramp, then rebind listeners.
     this.audio?.pause();
+    this.audio?.dispose?.();
     this.isPlaying = false;
     this.cancelCrossfade();
     this.bindController(controller);

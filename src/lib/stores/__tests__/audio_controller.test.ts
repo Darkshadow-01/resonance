@@ -9,7 +9,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const plugin = vi.hoisted(() => ({
   initialize: vi.fn(async () => {}),
   setSource: vi.fn(async (_args: { src: string }) => {}),
-  addStateListener: vi.fn(async (_cb: unknown) => () => {}),
+  // Runtime shape (ticket 46): addPluginListener resolves a PluginListener
+  // object with .unregister(), NOT the () => void the plugin's .d.ts declares.
+  addStateListener: vi.fn(async (_cb: unknown) => ({ unregister: vi.fn(async () => {}) })),
   play: vi.fn(async () => {}),
   pause: vi.fn(async () => {}),
   seekTo: vi.fn(async (_t: number) => {}),
@@ -183,7 +185,7 @@ describe('NativeAudioController', () => {
     let stateCb: ((s: unknown) => void) | null = null;
     plugin.addStateListener.mockImplementationOnce(async (cb: (s: unknown) => void) => {
       stateCb = cb;
-      return () => {};
+      return { unregister: vi.fn(async () => {}) };
     });
     const times: number[] = [];
     const durations: number[] = [];
@@ -208,5 +210,63 @@ describe('NativeAudioController', () => {
     const unsub = ctrl.onProgress(() => {});
     expect(typeof unsub).toBe('function');
     expect(() => unsub()).not.toThrow();
+  });
+
+  /**
+   * Ticket 46 — the runtime returns a PluginListener OBJECT (.unregister()),
+   * not the () => void the plugin's .d.ts declares. Calling the object made
+   * the second setSrc throw TypeError, which setSrc's catch turned into an
+   * error event: every track change on the phone layout failed.
+   */
+  describe('listener handle normalization (ticket 46)', () => {
+    it('second setSrc unregisters the first listener instead of throwing', async () => {
+      const order: string[] = [];
+      const handles = [
+        { unregister: vi.fn(async () => void order.push('unregister-1')) },
+        { unregister: vi.fn(async () => void order.push('unregister-2')) },
+      ];
+      // Queued Once implementations: consumed per call, never leak into the
+      // next test (clearAllMocks does not reset a permanent mockImplementation).
+      plugin.addStateListener
+        .mockImplementationOnce(async () => {
+          order.push('register-1');
+          return handles[0];
+        })
+        .mockImplementationOnce(async () => {
+          order.push('register-2');
+          return handles[1];
+        });
+
+      await ctrl.setSrc('https://example.com/one');
+      await ctrl.setSrc('https://example.com/two');
+
+      expect(errors).toEqual([]); // no 'error' emission — the old TypeError
+      expect(handles[0].unregister).toHaveBeenCalledTimes(1);
+      expect(handles[1].unregister).not.toHaveBeenCalled();
+      // Old listener released BEFORE the new one is registered.
+      expect(order).toEqual(['register-1', 'unregister-1', 'register-2']);
+    });
+
+    it('still accepts the function shape the plugin .d.ts declares', async () => {
+      const unlisten = vi.fn();
+      plugin.addStateListener.mockImplementationOnce(async () => unlisten);
+
+      await ctrl.setSrc('https://example.com/declared-shape');
+      await ctrl.setSrc('https://example.com/declared-shape-again');
+
+      expect(errors).toEqual([]);
+      expect(unlisten).toHaveBeenCalledTimes(1);
+    });
+
+    it('dispose releases the registered listener and is idempotent', async () => {
+      const handle = { unregister: vi.fn(async () => {}) };
+      plugin.addStateListener.mockImplementationOnce(async () => handle);
+
+      await ctrl.setSrc('https://example.com/stream');
+      ctrl.dispose();
+      ctrl.dispose();
+
+      expect(handle.unregister).toHaveBeenCalledTimes(1);
+    });
   });
 });
