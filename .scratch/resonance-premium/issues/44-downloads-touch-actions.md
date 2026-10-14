@@ -1,10 +1,21 @@
 # 44 — Touch-visible row actions on Downloads
 
 Type: task
-Status: open
+Status: resolved
 Priority: P1
 Owner: engineering-frontend-developer
 Blocked by: -
+
+## Resolution (2026-10-14, verified against code)
+
+Landed in the working tree; committed in `4cbee55`:
+
+- Both buttons carry `focus-within:opacity-100 [@media(hover:none)]:opacity-100`
+  (`downloads/+page.svelte:205,213`) — the exact AlbumCard guard.
+- Accessible names include the title: `Play {row.title}`,
+  `Delete download of {row.title}`.
+- Tests present: `downloads/__tests__/page.test.ts:189-214` asserts the guard
+  classes by source match and both accessible names.
 
 ## Problem
 

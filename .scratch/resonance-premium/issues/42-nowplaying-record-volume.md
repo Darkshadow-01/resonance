@@ -1,10 +1,25 @@
 # 42 — Now Playing: the record, volume, playback state
 
 Type: task
-Status: open
+Status: resolved
 Priority: P1
 Owner: engineering-frontend-developer
 Blocked by: -
+
+## Resolution (2026-10-14, verified against code)
+
+All four items landed in the working tree and were committed in `4cbee55`:
+
+1. Volume on the destination: `FullPlayer.svelte:608` renders
+   `VolumeControl idPrefix="full"`; disabled path renders
+   `full-volume-unavailable-note` (`FullPlayer.test.ts:642-653`).
+2. Crossfade/preload readout: `FullPlayer.svelte:611-629` — mono meta row
+   states configured crossfade, preload state, and a blocked crossfade
+   (`FullPlayer.test.ts:655-707`).
+3. Vinyl default ON: `prefs.ts:123` `DEFAULT_VINYL_MODE = 'full'`; Full /
+   Simplified / Off all persisted (`FullPlayer.test.ts:478-570`).
+4. Grooves: `app.css:299` `repeating-radial-gradient` on `.vinyl-disc`;
+   reduced-motion static rule `app.css:343`.
 
 ## Problem
 

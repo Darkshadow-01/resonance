@@ -4,7 +4,7 @@ Type: task
 Status: open
 Priority: P0
 Owner: testing-reality-checker, product-manager, technical-writer
-Blocked by: 42, 43, 44
+Blocked by: 43 (42 and 44 resolved 2026-10-14 — see their Resolution notes)
 
 ## Problem
 
