@@ -57,6 +57,8 @@ All notable changes to Resonance are documented here.
 
 ### Changed
 
+- **Coverage ratchet**: `npm run test:coverage` now enforces thresholds (85% statements, 78% branches, 82% functions, 87% lines — floors ~1–2 pts under the 2026-10-14 baseline of 85.92/80.34/83.91/88.84), so coverage cannot silently regress. `isolate: false` was measured as a DX speedup (7m30s → 1m50s) but rejected: 99 tests in 12 files fail from cross-file module-state leakage; the finding is recorded in `vite.config.js`.
+
 - **Privacy defaults (P0)**: scrobbling is now **off by default** — a fresh install never sends now-playing pings or scrobbles until *Scrobble plays* is enabled — and **Require HTTPS is on by default**, so a public host over plain `http://` is refused at login. Loopback/LAN hosts are unaffected by Require HTTPS: they take a one-time cleartext warning whose acknowledgement is stored per server in the keychain (so it survives restarts, is scoped to that server, and can be withdrawn in Settings → Security). Turning Require HTTPS off never silently downgrades a public HTTP login — the typed-hostname confirmation is required on every attempt.
 - Playlist conflict detection now probes the playlist **on the server** (`getPlaylist`); the previous in-memory queue compared the snapshot against the local DB, which cannot see other clients' changes.
 - Server switch / Sign Out / Delete All Data discard the durable offline outbox for the affected server (rows would otherwise replay against the wrong or a dead server).

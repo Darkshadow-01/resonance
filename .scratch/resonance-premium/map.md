@@ -130,3 +130,10 @@ crash reporting of any kind").
 - `format=raw` vs `maxBitRate` needs a live Navidrome to verify transcode behavior — mark procedure-verified vs env-not-verified.
 - MPRIS/manual media keys need a Linux desktop session — unit-test the D-Bus payload construction only.
 - Whether Navidrome `getAlbumList2` covers all detail needs of sync batching — inspect client first.
+
+## Later slices (2026-10-13/14, post-backlog hardening)
+
+- **2026-10-13** — **45 resolved.** `docs/evidence-matrix.md` maps every reachable §13 row to its asserting test or an exact blocker; Reality Checker **SIGNED** it. New evidence (sync-in-flight via `syncNeverCompletes` shim flag, phone collapsed player via a modelled native-audio state Channel, 768/1024 landing breakpoints) → 48 PNGs, uploaded as CI artifact `evidence-screenshots`. Product bug found en route: SvelteKit `reset_focus` undoes mount-time search focus — fixed in page (defer one macrotask + body guard), test kept strict.
+- **2026-10-14** — **46 resolved.** `addStateListener`'s runtime returns a `PluginListener` (`.unregister()`), not the `.d.ts`-declared function; second `setSrc` threw on every phone track change. Handle normalized at assignment; `dispose()` added and called from `setController` so 768px crossings stop accumulating handlers; mocks return the runtime shape. Mutation-verified (reverting the fix fails 3 new tests).
+- **2026-10-14** — **isolate:false measured, NOT adopted.** Full vitest 7m30s → 1m50s, but 99 tests in 12 files fail from shared module state. The speed is real; the failures are real. Do not re-enable without fixing those 12 files (candidate for a future slice, not this one).
+- **2026-10-14** — All 46 tickets resolved. Remaining verifications are environment-blocked (see Fog + evidence matrix "Not verified" rows): navidrome binary, Android toolchain, signing credentials, desktop webview chrome.
