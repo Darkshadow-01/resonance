@@ -37,6 +37,25 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
       expectNoBlockedRequests(blockedRequests);
     });
 
+    test('landing renders every narrative section (ticket 43)', async ({ page, consoleErrors }) => {
+      await page.setViewportSize(size);
+      await page.goto('/');
+
+      // §12 order: hero → ritual → promises → surfaces → trust → connection → CTA.
+      for (const name of [
+        /Three beats, every time you sit down/,
+        /A client that behaves like it owns the library/,
+        /Six surfaces\. Nothing hidden/,
+        /Nothing leaves this machine/,
+        /Three steps, then it stays out of the way/,
+        /Open your own library/,
+      ]) {
+        await expect(page.getByRole('heading', { name })).toBeVisible();
+      }
+
+      expectNoAppConsoleErrors(consoleErrors);
+    });
+
     test('landing CTA leads to the login form', async ({ page, consoleErrors }) => {
       await page.setViewportSize(size);
       await page.goto('/');

@@ -83,6 +83,7 @@ All notable changes to Resonance are documented here.
 - **Downloads UI**: Settings → Storage exposes the size cap (GB) and retention TTL (1–3650 days, default 30) with manual sweep and Full Resync; the downloads route shows resume/partial state.
 - Docs reconciled with shipped behavior (README, SECURITY, PRIVACY, DESIGN, CONTEXT, CHANGELOG, PRD/TRD/RC_AUDIT accuracy notes) — see ticket 41.
 - **Crossfade defaults to 2s** on installs that never wrote the preference (previously 0, i.e. a hard cut — there is no gapless engine, so "off" was a click, not silence). An explicitly stored `Off` (0) is still honoured; the default only applies when the setting was never configured or holds junk. Settings copy now states the default.
+- **Landing page rebuilt** to the design-contract narrative (ticket 43): Hero → Listening ritual → Promises → Surfaces → Trust & privacy → Connection → CTA. The decorative waveform is replaced by the crate + record motif (sleeve, peeking grooved disc, mono catalog strip, amber now-playing state — static; it only spins on `/now-playing`). Protocol terms moved out of the first viewport into the Trust section where they are explained, the "not transcodes" over-claim became "Originals by default … cap the bitrate and only that changes", and the hardcoded hero track number became real positions with the now-playing indicator on the current row. New unit tests (10) guard section order, claim copy, and the no-jargon hero; Playwright asserts every section renders at 390 and 1280.
 
 ### Fixed
 
