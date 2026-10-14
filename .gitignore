@@ -30,6 +30,10 @@ target/
 # Local tooling output.
 .playwright-mcp/
 
+# Durable evidence capture (ticket 45) — written by the e2e suite, uploaded
+# as a CI artifact, never committed.
+evidence/
+
 # IDE / editor state — machine-local, never project source.
 .idea/
 .claude/

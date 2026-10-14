@@ -27,6 +27,13 @@ const AMBIENT_COLOR_NOISE = [
  *   - a global "offline" banner (offline is the mutation outbox, covered by
  *     `src/lib/services/__tests__/offline-outbox.test.ts`),
  *   - an empty library (the shim always seeds one library fixture).
+ *
+ * Two harness behaviours this file depends on (both added for ticket 45):
+ *   - `tauriMock.syncNeverCompletes` makes `start_sync` report progress and
+ *     then hang, so a sync in flight can be photographed;
+ *   - the shim models the native-audio plugin's state Channel, because below
+ *     768px the layout swaps `<audio>` for that plugin — without it every
+ *     phone playback shot shows a paused player.
  */
 
 test.describe('authenticated evidence', () => {
@@ -110,6 +117,27 @@ test.describe('authenticated evidence', () => {
         expectNoBlockedRequests(blockedRequests);
       });
 
+      test('the player stays collapsed in the mini bar until asked to expand', async ({
+        page,
+        captureScreenshot,
+        consoleErrors,
+        blockedRequests,
+      }) => {
+        await page.setViewportSize(size);
+        await page.goto('/album/al-tidal');
+        await page.getByRole('button', { name: 'Play Slow Tide' }).click();
+
+        // The mini bar owns transport; the full player must not be open yet.
+        const expandControl = page.locator('[aria-label="Open full player"]').first();
+        await expect(expandControl).toBeVisible();
+        await expect(page.getByRole('dialog', { name: 'Full player' })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Pause' }).first()).toBeVisible();
+
+        await captureScreenshot('player-collapsed', viewportName);
+        expectNoAppConsoleErrors(consoleErrors);
+        expectNoBlockedRequests(blockedRequests);
+      });
+
       test('keyboard focus draws a visible ring on the first interactive control', async ({
         page,
         captureScreenshot,
@@ -120,7 +148,12 @@ test.describe('authenticated evidence', () => {
         await page.goto('/');
         // No SSR: the DOM only exists once the client bundle boots, and a Tab
         // pressed into an empty body is a no-op (it used to assert BODY here).
-        await expect(page.getByRole('link', { name: 'Search' })).toBeVisible();
+        // Anchor on the greeting (not a nav link): the home page also renders
+        // the orientation card, whose "Try search." link makes a substring
+        // `name: 'Search'` resolve to two elements.
+        await expect(
+          page.getByRole('heading', { level: 1, name: /Good (morning|afternoon|evening)/ }),
+        ).toBeVisible();
 
         // Tab off the document start; the first stop must be a real control
         // (not <body>), and it must carry the focus-visible styling.
@@ -137,6 +170,46 @@ test.describe('authenticated evidence', () => {
         expect(focused.focusVisible).toBe(true);
 
         await captureScreenshot('focus-visible', viewportName);
+        expectNoAppConsoleErrors(consoleErrors);
+        expectNoBlockedRequests(blockedRequests);
+      });
+    });
+  }
+});
+
+test.describe('sync in flight (evidence)', () => {
+  // The shim's `start_sync` emits two albums-phase events and then never
+  // resolves — the run stays open long enough to photograph (ticket 45).
+  test.use({ tauriMock: { authenticated: true, syncNeverCompletes: true } });
+
+  for (const [viewportName, size] of VIEWPORT_LIST) {
+    test.describe(`${viewportName} ${size.width}x${size.height}`, () => {
+      test('a full resync shows live phase copy while it is still running', async ({
+        page,
+        captureScreenshot,
+        consoleErrors,
+        blockedRequests,
+      }) => {
+        await page.setViewportSize(size);
+        await page.goto('/');
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+        // The only user path that calls `start_sync`: Ctrl+K → "Full resync".
+        await page.keyboard.press('Control+K');
+        const palette = page.getByRole('dialog', { name: 'Command palette' });
+        await expect(palette).toBeVisible();
+        await palette.getByLabel('Type a command').fill('Full resync');
+        await palette.getByRole('option', { name: 'Full resync' }).click();
+
+        const bar = page.getByRole('progressbar', { name: 'Sync progress' });
+        await expect(bar).toBeVisible();
+        await expect(page.getByText('Syncing albums...')).toBeVisible();
+        // The second shim event (240/500) — the bar is still *in progress*.
+        await expect(page.getByText('240 of 500 albums')).toBeVisible();
+        await expect(bar).toHaveAttribute('aria-valuenow', '48');
+        await expect(page.getByRole('button', { name: 'Cancel sync' })).toBeVisible();
+
+        await captureScreenshot('sync-progress', viewportName);
         expectNoAppConsoleErrors(consoleErrors);
         expectNoBlockedRequests(blockedRequests);
       });
@@ -169,6 +242,33 @@ test.describe('public evidence', () => {
         expectNoAppConsoleErrors(consoleErrors);
         expectNoBlockedRequests(blockedRequests);
       });
+    });
+  }
+
+  // §13 asks for the landing at 390 / 768 / 1024 / desktop. The two gallery
+  // specs cover 390 and 1280; the intermediate breakpoints are shot here,
+  // where the hero layout actually changes (two-column → stacked nav).
+  const BREAKPOINTS: Array<{ name: string; width: number; height: number }> = [
+    { name: 'landing-768x1024', width: 768, height: 1024 },
+    { name: 'landing-1024x768', width: 1024, height: 768 },
+  ];
+
+  for (const bp of BREAKPOINTS) {
+    test(`landing renders at the ${bp.name} breakpoint`, async ({
+      page,
+      captureEvidence,
+      consoleErrors,
+      blockedRequests,
+    }) => {
+      await page.setViewportSize({ width: bp.width, height: bp.height });
+      await page.goto('/');
+
+      await expect(page.getByRole('heading', { level: 1, name: /Your library/ })).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Connect your server' }).first()).toBeVisible();
+
+      await captureEvidence(bp.name);
+      expectNoAppConsoleErrors(consoleErrors);
+      expectNoBlockedRequests(blockedRequests);
     });
   }
 });

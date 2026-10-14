@@ -314,11 +314,11 @@ describe('Settings page — restore queue on startup', () => {
 
     const select = screen.getByRole('combobox', { name: /Vinyl mode/i });
     // A user must be able to disable *or simplify* the record — brief §7.
-    expect(within(select).getAllByRole('option').map((o) => o.textContent?.trim())).toEqual([
-      'Full',
-      'Simplified',
-      'Off',
-    ]);
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent?.trim()),
+    ).toEqual(['Full', 'Simplified', 'Off']);
     expect(select).toHaveValue('full');
   });
 

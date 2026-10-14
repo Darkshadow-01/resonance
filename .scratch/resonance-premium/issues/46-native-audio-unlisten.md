@@ -1,0 +1,81 @@
+# 46 — NativeAudioController drops the state listener on every track change
+
+Type: bug
+Status: open
+Priority: P1
+Owner: engineering-senior-developer
+Blocked by: -
+
+## Problem
+
+`NativeAudioController.setSrc` stores the value returned by `addStateListener`
+and unregisters the previous listener with an optional **call**:
+
+- `src/lib/stores/audio_controller.ts:246` — `this._unlisten = await addStateListener(…)`
+- `src/lib/stores/audio_controller.ts:241` — `this._unlisten?.();`
+
+The field is typed `(() => void) | null`, and the plugin's own
+`dist-js/index.d.ts:38` declares `addStateListener(…): Promise<() => void>` —
+but the installed implementation
+(`tauri-plugin-native-audio-api/dist-js/index.mjs` →
+`addPluginListener`) returns a **`PluginListener` object** with an
+`.unregister()` method (`@tauri-apps/api/core.js:161`, jsdoc: "The listener
+object to stop listening to the events"). It is not callable.
+
+So the first `setSrc` succeeds, and the second one — the very next track the
+user plays on the phone layout (below 768px the layout swaps `<audio>` for
+this plugin: `src/routes/+layout.svelte:109-118`) — throws
+`TypeError: this._unlisten is not a function`, which `setSrc`'s own
+`catch` (`audio_controller.ts:268-275`) converts into an `error` event:
+console error + "Could not load audio source" toast, no playback.
+
+Unit tests do not catch it because `audio_controller.test.ts` mocks
+`addStateListener` to return a function — the shape the types promise, not
+the shape the runtime delivers.
+
+## Evidence
+
+- `grep addPluginListener node_modules/@tauri-apps/api/core.js` → returns
+  `new PluginListener(plugin, event, handler.id)`.
+- `grep addStateListener node_modules/tauri-plugin-native-audio-api/dist-js/index.mjs`
+  → `addPluginListener(PLUGIN_NAME, STATE_EVENT, handler)`.
+- Order proof from the e2e shim's native-audio timeline (the same registration
+  path): `set_source → play → register_listener`, i.e. the player does not
+  await `setSrc` (the `AudioController` interface declares it `void`).
+
+## Files to change
+
+`src/lib/stores/audio_controller.ts`,
+`src/lib/stores/__tests__/audio_controller.test.ts`
+
+## Implementation approach
+
+Normalize whatever the plugin returns at the assignment site — accept a
+function, or wrap `.unregister()` — instead of trusting the plugin's
+declaration:
+
+```ts
+const unlisten = (await addStateListener(handler)) as unknown;
+this._unlisten =
+  typeof unlisten === 'function'
+    ? (unlisten as () => void)
+    : () => void (unlisten as { unregister?: () => Promise<unknown> }).unregister?.();
+```
+
+Also call it defensively in `dispose`/on controller swap if one exists
+(`player.setController`) so listeners do not accumulate across the 768px
+crossing.
+
+## Acceptance criteria
+
+- A second `setSrc` on the same controller neither throws nor emits `error`.
+- The first listener is unregistered (`.unregister()` called) before the new
+  one is registered.
+- The test mocks return the **runtime** shape (a `PluginListener`-like
+  object), so the suite can no longer be green on a fiction.
+
+## Tests required
+
+A vitest case in `audio_controller.test.ts`: register a listener object with
+a spy `unregister`, call `setSrc` twice, assert no `error` emission and that
+`unregister` was called once.

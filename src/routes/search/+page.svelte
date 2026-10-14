@@ -41,8 +41,20 @@
   // The search screen is a destination, so the caret lands in the box on
   // arrival. Written as code rather than the `autofocus` attribute because a
   // formatting pass stripped the attribute once and no test caught it.
+  //
+  // Deferred by one macrotask on purpose: SvelteKit finishes every navigation
+  // by refocusing `<body>` (`reset_focus` in the client router), which runs
+  // after mount effects and — on the initial load — after `afterNavigate`
+  // too. A synchronous focus from an effect is therefore always undone; a
+  // timer callback runs once that reset has already happened. The body guard
+  // keeps it from stealing the caret from whatever the user focused first.
   $effect(() => {
-    if (searchField && document.activeElement !== searchField) searchField.focus();
+    const field = searchField;
+    if (!field) return;
+    const timer = setTimeout(() => {
+      if (document.activeElement === document.body) field.focus();
+    }, 0);
+    return () => clearTimeout(timer);
   });
 
   /**

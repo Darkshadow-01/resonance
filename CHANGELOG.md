@@ -53,6 +53,7 @@ All notable changes to Resonance are documented here.
 - **Track detail route and music folders**: `/track/[id]` deep link backed by `getSong`, plus a per-server music-folder selector (`getMusicFolders`/`setMusicFolder`) applied to sync and browsing.
 - **Diagnostics**: hidden `/diagnostics` page (reachable only via the command palette) with process-local performance metrics, the sanitized webview error log, and a JSON export — no network, no telemetry.
 - **CI gates**: CI now runs 12 jobs + a `ci-success` aggregate required check — format, clippy, ts-check, lint, vitest, cargo test, migration test, **Playwright e2e**, cargo audit, npm audit, build, and gitleaks secret scan, with branch-protection guidance documented in the workflow header.
+- **Evidence matrix (§13, ticket 45)**: `docs/evidence-matrix.md` maps every required screenshot to the Playwright test that asserts it and marks every row this environment cannot reach as *Not verified in this environment* with the exact blocker (live Navidrome, a GNOME/KDE session, an Android device, signing credentials). Screenshots land in a durable, gitignored `evidence/screenshots/` (plus `test-results/` for the HTML report) and are uploaded by CI as the `evidence-screenshots` artifact. New evidence rows: player collapsed, sync progress in flight (`syncNeverCompletes` shim mode), landing at the 768/1024 breakpoints.
 
 ### Changed
 
@@ -103,6 +104,9 @@ All notable changes to Resonance are documented here.
 - **Search input focuses on open**: the search page restores focus after the `autofocus` attribute is stripped on hydrate (regression test added; the previous test asserted the broken behavior as expected-fail).
 - **Downloads never show a raw track ID**: missing/blank titles render as *Untitled track* in the active-row list and in exported filenames.
 - **Custom ESLint rules are now tested**: `design/no-raw-hex`, `design/no-transition-all`, and `redact/no-raw-error-text` run through ESLint's own `Linter` with positive and exemption cases, so a rule that matches nothing can no longer look green.
+- **Search field keeps the caret on arrival**: focus is now requested one macrotask after mount, because SvelteKit finishes every navigation by refocusing `<body>` (`reset_focus`), which ran *after* the page's mount effect and always undid it — the e2e assertion for "search input is focused on page load" was red at baseline for that reason.
+- **E2E phone playback is modelled, not stubbed silent**: the shim registers the native-audio plugin's state Channel and pushes `{index, message}` frames for `set_source`/`play`/`pause`/`seek_to` (flushing at registration, because the player does not await `setSrc`), so phone-width vinyl/player screenshots show a playing player instead of a permanently paused one. The focus-visible evidence test also anchors on the greeting rather than a nav link the home orientation card makes ambiguous.
+- **Prettier baseline repaired**: `src/routes/settings/__tests__/page.test.ts` was committed unformatted, so `npm run format:check` was red before this slice; reformatted (5 lines).
 
 ### Known limitations (still open)
 

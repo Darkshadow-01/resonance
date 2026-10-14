@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * Doc-claim guards for the documentation reconciliation (ticket 41).
+ * Doc-claim guards for the documentation reconciliation (ticket 41) and the
+ * evidence/claim sweep (ticket 45).
  *
  * Every string below was a claim documentation made about the shipped app that
  * was FALSE or STALE at reconciliation time. The docs were corrected; this
@@ -30,6 +31,11 @@ const FORBIDDEN: Record<string, string[]> = {
     'follow-up is pending',
     // stream:// is the shipped playback path, not "designed to go through"
     'Media streams go through the webview',
+    // ticket 45 — no signing credentials exist; RELEASE.md marks it DEFERRED
+    'code signing is enabled',
+    'releases are code-signed',
+    // ticket 45 — the library database is plaintext on disk by design
+    'library database is encrypted',
   ],
   'PRIVACY.md': [
     '(resets on app restart)',
@@ -37,10 +43,24 @@ const FORBIDDEN: Record<string, string[]> = {
     'media and image loads are permitted over http/https',
     // Settings exposes cap + retention TTL (ticket 15)
     'no control to change it yet',
+    // ticket 45 — no encryption layer over the local SQLite file
+    'encrypted at rest',
+    'The library database is encrypted',
   ],
   'README.md': [
     // repo lints with `npm run lint`; rtk is not the documented entry point
     'rtk lint',
+    // ticket 45 — the Tauri updater is NOT READY / NOT ENABLED (RELEASE.md)
+    'Auto-update is supported',
+    'Release artifacts are **signed**',
+    // ticket 45 — mobile.yml is advisory; no device has ever run the build
+    'verified on a physical device',
+  ],
+  'RELEASE.md': [
+    // ticket 45 — both the signing and the updater rows read "not enabled"
+    'Status: enabled',
+    'Auto-update is supported',
+    'artifacts are signed',
   ],
   'DESIGN.md': [
     // fonts are self-hosted via src/fonts.css + static/fonts (ticket 41)
@@ -95,24 +115,41 @@ const FORBIDDEN: Record<string, string[]> = {
     'glassmorphism blur', // design lint bans it; nav is token surfaces
     'Instantly filters the local DB', // no global "Show Downloaded Only"
     'Re-sync metadata button', // the button is "Full Resync"
+    'Opt-in/out of crash reporting', // no crash reporter exists at all
   ],
 };
 
 /** file → phrases that must appear (positive proof of the fix). */
 const REQUIRED: Record<string, string[]> = {
-  'SECURITY.md': ['survives application restarts', 'rate_limit_state'],
-  'README.md': ['npm run lint'],
+  'SECURITY.md': [
+    'survives application restarts',
+    'rate_limit_state',
+    // ticket 45 — the honest signing/updater sentence stays
+    'no code signing or updater yet',
+  ],
+  'README.md': [
+    'npm run lint',
+    'Release artifacts are **unsigned**',
+    'no physical-device verification',
+  ],
   'CHANGELOG.md': ['Credential-free playback protocol', 'ci-success'],
   'CONTEXT.md': ['stream://localhost'],
+  'RELEASE.md': ['**Status: not enabled.**', 'NOT YET ENABLED'],
+  'PRIVACY.md': [
+    // ticket 45 — plaintext-on-disk disclosure is the truth about the DB
+    'plaintext on disk',
+  ],
   'docs/RC_AUDIT.md': ['Accuracy note (2026-10-05'],
   'docs/TRD.md': ['Accuracy note (2026-10-05'],
   'docs/PRD.md': ['Accuracy note (2026-10-05'],
   'docs/operations/CI_AND_RELEASE.md': ['Accuracy note (2026-10-05'],
   'docs/app-flow.html': ['Accuracy note (2026-10-05'],
   'docs/memory.md': ['derive_subsonic_token'],
+  // ticket 45 — the signed verified/unverified matrix exists
+  'docs/evidence-matrix.md': ['Not verified in this environment'],
 };
 
-describe('docs do not repeat claims reconciled in ticket 41', () => {
+describe('docs do not repeat claims reconciled in tickets 41 and 45', () => {
   it.each(Object.entries(FORBIDDEN))(
     '%s contains none of the retracted claims',
     (file, phrases) => {

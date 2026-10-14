@@ -27,6 +27,13 @@ export interface ShimConfig {
   library: Library;
   /** Initial secure-storage contents, keyed by the plugin's prefixed key. */
   storage: Record<string, string>;
+  /**
+   * Ticket 45 — evidence of a sync in flight. When set, `start_sync` emits
+   * two `sync-progress` events and then never resolves, so the home route
+   * keeps its SyncProgressBar up long enough to photograph. Off by default:
+   * a hanging sync in any other test would be a slow, confusing failure.
+   */
+  syncNeverCompletes?: boolean;
 }
 
 export function tauriShimMain(cfg: ShimConfig): void {
@@ -323,7 +330,20 @@ export function tauriShimMain(cfg: ShimConfig): void {
     // while playing (the desktop Position tick). Nothing to model — it only
     // has to be a known command so the fixture does not report a hole.
     report_playback_state: () => null,
-    start_sync: () => null,
+    start_sync: cfg.syncNeverCompletes
+      ? () => {
+          // Two progress events on real timers (the listener registers during
+          // app init; emitting synchronously would race it), then silence —
+          // the run genuinely never finishes, which is the state under test.
+          setTimeout(() => {
+            emitEvent('sync-progress', { phase: 'albums', completed: 120, total: 500 });
+          }, 300);
+          setTimeout(() => {
+            emitEvent('sync-progress', { phase: 'albums', completed: 240, total: 500 });
+          }, 900);
+          return new Promise<never>(() => {});
+        }
+      : () => null,
     refresh_starred: () => null,
     star_entity_cmd: () => null,
     enqueue_mutation: () => null,
@@ -407,15 +427,98 @@ export function tauriShimMain(cfg: ShimConfig): void {
     }
   }
 
+  // ------------------------------------------------ native audio (phone layout)
+  // Below 768px the layout swaps the <audio> element for the native-audio
+  // plugin, whose state arrives over a Tauri Channel registered by
+  // `plugin:native-audio|register_listener`. Acknowledging those commands
+  // without ever pushing state back leaves `isPlaying` false forever — every
+  // phone playback screenshot then shows a paused player (the vinyl test
+  // caught exactly this). Model the loop: register → set_source → play/pause/
+  // seek_to push `{index, message}` frames, which is the shape Channel's own
+  // transformCallback expects (index must start at 0 and count up).
+  let nativeChannelId: number | null = null;
+  let nativeFrame = 0;
+  /** Whether a source has been set — gates the registration flush below. */
+  let nativeHasSource = false;
+  /** Test-only command timeline — exposed through the `native` getter. */
+  const nativeLog: string[] = [];
+  const nativeState = { isPlaying: false, progress: 0, duration: 0 };
+
+  function pushNativeState(patch: Partial<typeof nativeState>): void {
+    Object.assign(nativeState, patch);
+    const channelId = nativeChannelId;
+    if (channelId === null) {
+      nativeLog.push(`drop(no channel): ${JSON.stringify(patch)}`);
+      return;
+    }
+    const message = { ...nativeState };
+    const index = nativeFrame++;
+    // Deferred: on a real device the state event lands after `play()` resolves,
+    // and the controller only listens once `setSource` has settled.
+    setTimeout(() => runCallback(channelId, { index, message }), 0);
+  }
+
+  function nativeAudioCommand(command: string, args: Args): unknown {
+    nativeLog.push(command);
+    switch (command) {
+      case 'register_listener': {
+        // `handler` is the Channel instance — no IPC serialisation happens in
+        // the shim, so its id is the transformCallback to push frames into.
+        const handler = args?.handler as { id?: number } | undefined;
+        if (typeof handler?.id !== 'number') return null;
+        nativeChannelId = handler.id;
+        // The controller registers the listener *after* set_source — and the
+        // player does not await setSrc (the interface declares it `void`), so
+        // `play` can beat registration too. Flush the state the listener
+        // missed instead of dropping it: frame 0 is what Channel expects from
+        // a freshly registered channel.
+        nativeFrame = 0;
+        if (nativeHasSource) pushNativeState({});
+        return null;
+      }
+      case 'set_source': {
+        // `src` is the minted http URL (`…/stream?id=<track id>`); the track
+        // supplies the duration the seek bar reports. No match → duration 0,
+        // which the UI renders as the honest "unknown" state.
+        let duration = 0;
+        try {
+          const id = new URL(str(args?.src)).searchParams.get('id') ?? '';
+          duration = lib.tracks.find((t) => t.id === id)?.duration ?? 0;
+        } catch {
+          // Not a parseable URL (e.g. file://) — keep duration 0.
+        }
+        nativeHasSource = true;
+        // Indexes keep climbing for the lifetime of a channel — a track change
+        // must not restart the sequence (registration resets it; see above).
+        pushNativeState({ isPlaying: false, progress: 0, duration });
+        return null;
+      }
+      case 'play':
+        pushNativeState({ isPlaying: true });
+        return null;
+      case 'pause':
+        pushNativeState({ isPlaying: false });
+        return null;
+      case 'seek_to':
+        pushNativeState({ progress: num(args?.position) });
+        return null;
+      default:
+        // initialize / set_rate / get_state / dispose / remove_listener …
+        // all ignore their return value in NativeAudioController.
+        return null;
+    }
+  }
+
   async function invoke(cmd: string, args?: Args): Promise<unknown> {
     if (cmd.startsWith('plugin:')) {
       const [plugin, command] = cmd.slice('plugin:'.length).split('|');
       if (plugin === 'secure-storage') return secureStorageCommand(command ?? '', args);
       if (plugin === 'event') return eventCommand(command ?? '', args);
+      if (plugin === 'native-audio') return nativeAudioCommand(command ?? '', args);
       // Plugins with no Rust side in a browser: acknowledged as no-ops. Only
-      // the native audio engine (selected by the phone-width layout) and the
-      // os plugin reach these; both ignore the return value.
-      if (plugin === 'native-audio' || plugin === 'os') return null;
+      // the os plugin reaches this (the native audio engine has its own
+      // model above); it ignores the return value.
+      if (plugin === 'os') return null;
       state.unmatchedCommands.push(cmd);
       console.warn(`[tauri-shim] unmatched command: ${cmd}`, args ?? {});
       return [];
@@ -449,6 +552,16 @@ export function tauriShimMain(cfg: ShimConfig): void {
   };
   win.__TAURI_SHIM__ = {
     unmatchedCommands: state.unmatchedCommands,
+    // Test-only introspection: whether the phone layout's playback engine is
+    // wired up (channel registered, command timeline, last pushed state).
+    get native() {
+      return {
+        channelId: nativeChannelId,
+        frame: nativeFrame,
+        state: { ...nativeState },
+        log: [...nativeLog],
+      };
+    },
   };
 }
 
@@ -467,11 +580,15 @@ export function seededStorage(authenticated: boolean): Record<string, string> {
  * emitted that is not valid as a standalone expression (e.g. a `const`
  * import leaking into the body) — before it ever reaches a browser.
  */
-export function buildShimInitScript(options: { authenticated: boolean }): string {
+export function buildShimInitScript(options: {
+  authenticated: boolean;
+  syncNeverCompletes?: boolean;
+}): string {
   const cfg: ShimConfig = {
     authenticated: options.authenticated,
     library,
     storage: seededStorage(options.authenticated),
+    ...(options.syncNeverCompletes ? { syncNeverCompletes: true } : {}),
   };
   const src = `(${tauriShimMain.toString()})(${JSON.stringify(cfg)});`;
   new Function(src);

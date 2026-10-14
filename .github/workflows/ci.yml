@@ -253,6 +253,19 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # Ticket 45 — the durable evidence set behind docs/evidence-matrix.md.
+      # `always()`, not `success()`: the screenshots taken before the failing
+      # test are exactly what you need to see, and they are the deliverable,
+      # not just debug output.
+      - name: Upload evidence screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-screenshots
+          path: evidence/screenshots/
+          retention-days: 30
+          if-no-files-found: warn
+
   cargo-audit:
     # rustsec/cargo-audit (the official RustSec tool), installed from its
     # prebuilt GitHub release instead of `cargo install` (~2-3 min compile).

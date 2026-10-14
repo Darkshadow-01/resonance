@@ -61,6 +61,11 @@ npm run format:check  # Prettier
 npm run test:e2e      # Playwright (starts vite dev on :1420)
 ```
 
+The Playwright run also writes the §13 evidence screenshots to
+`evidence/screenshots/` (gitignored; CI uploads them as the
+`evidence-screenshots` artifact) — [docs/evidence-matrix.md](docs/evidence-matrix.md)
+says which test asserts each row and which rows stay unverified here.
+
 ## Platforms
 
 - **Linux** is the primary target (`deb`/`appimage` bundle targets; this is where development and CI run).
@@ -75,6 +80,7 @@ npm run test:e2e      # Playwright (starts vite dev on :1420)
 - [SECURITY.md](SECURITY.md) — Security policy
 - [docs/adr/](docs/adr/) — Architecture Decision Records
 - [docs/implementation-plan.md](docs/implementation-plan.md) — Feature roadmap
+- [docs/evidence-matrix.md](docs/evidence-matrix.md) — Verified / not-verified evidence matrix (§13)
 
 ## License
 

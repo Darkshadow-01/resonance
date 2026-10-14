@@ -21,6 +21,11 @@ export const VIEWPORT_LIST: Array<[ViewportName, { width: number; height: number
 export interface TauriMockOptions {
   /** Seed the shim's secure storage with the demo server (i.e. signed in). */
   authenticated: boolean;
+  /**
+   * Ticket 45 — make `start_sync` emit progress and then hang, so a sync in
+   * flight can be photographed. Off by default; see `ShimConfig`.
+   */
+  syncNeverCompletes?: boolean;
 }
 
 type TestFixtures = {
@@ -31,9 +36,15 @@ type TestFixtures = {
   /** Console `error` entries (and uncaught page errors) seen during the test. */
   consoleErrors: string[];
   /**
-   * Capture `test-results/screenshots/<name>-<viewport>.png` with all artwork
-   * loaded. Named `captureScreenshot` (not `screenshot`) because Playwright
-   * already ships a worker-scoped option fixture called `screenshot`.
+   * Write `evidence/screenshots/<name>.png` (durable, gitignored, uploaded as
+   * a CI artifact) *and* `test-results/screenshots/<name>.png` (inlined in the
+   * HTML report). `name` is the caller's — no suffix is added.
+   */
+  captureEvidence: (name: string) => Promise<void>;
+  /**
+   * `captureEvidence` under `<name>-<viewport>`. Named `captureScreenshot`
+   * (not `screenshot`) because Playwright already ships a worker-scoped
+   * option fixture called `screenshot`.
    */
   captureScreenshot: (name: string, viewport: ViewportName) => Promise<void>;
 };
@@ -131,18 +142,32 @@ export const test = base.extend<TestFixtures>({
     await use(page);
   },
 
-  captureScreenshot: async ({ page }, use) => {
-    await use(async (name: string, viewport: ViewportName) => {
+  captureEvidence: async ({ page }, use) => {
+    await use(async (name: string) => {
       await settleImages(page);
       // `animations: 'disabled'` fast-forwards finite CSS animations/transitions
       // to their end state, so a `.stagger-*` reveal is never captured mid-fade;
       // `caret: 'hide'` keeps a focused input from flashing a caret into evidence.
+      //
+      // Ticket 45 — the path is durable: `evidence/` (repo-relative, gitignored)
+      // survives across runs and is uploaded as a CI artifact by the e2e job.
+      // `test-results/` is wiped by every Playwright run, so it cannot hold
+      // evidence. Both are written: the HTML report keeps its inline shots.
       await page.screenshot({
-        path: `test-results/screenshots/${name}-${viewport}.png`,
+        path: `evidence/screenshots/${name}.png`,
+        animations: 'disabled',
+        caret: 'hide',
+      });
+      await page.screenshot({
+        path: `test-results/screenshots/${name}.png`,
         animations: 'disabled',
         caret: 'hide',
       });
     });
+  },
+
+  captureScreenshot: async ({ captureEvidence }, use) => {
+    await use((name: string, viewport: ViewportName) => captureEvidence(`${name}-${viewport}`));
   },
 });
 
