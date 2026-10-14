@@ -1,6 +1,9 @@
 pub mod cover;
+pub mod discovery;
 pub mod download;
 pub mod lyrics;
+pub mod offline_outbox;
+pub mod play_stats;
 pub mod playlists;
 pub mod privacy;
 pub mod queue;
@@ -8,3 +11,4 @@ pub mod rate_limit;
 pub mod scrobble;
 pub mod search;
 pub mod sync;
+pub mod token;

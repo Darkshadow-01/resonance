@@ -1,6 +1,17 @@
 <script lang="ts">
   import type { Component } from 'svelte';
 
+  /**
+   * A call to action must be functional: `href` renders a real `<a>`,
+   * `onclick` renders a real `<button>`. The intersection requires at least
+   * one of them, so a label-only action (which could only render a dead
+   * control) is a compile error; the template guard below backs that up at
+   * runtime for anything cast past the types.
+   */
+  type EmptyStateAction = { label: string; href?: string; onclick?: () => void } & (
+    { href: string } | { onclick: () => void }
+  );
+
   let {
     title,
     description,
@@ -11,8 +22,8 @@
     title: string;
     description?: string;
     icon?: Component;
-    action?: { label: string; href?: string; onclick?: () => void };
-    secondaryAction?: { label: string; href?: string; onclick?: () => void };
+    action?: EmptyStateAction;
+    secondaryAction?: EmptyStateAction;
   } = $props();
 </script>
 
@@ -49,24 +60,22 @@
           {#if btn.href}
             <a
               href={btn.href}
-              class="px-5 py-2.5 rounded-full text-sm font-medium transition-all hover:scale-[1.02] active:scale-[0.98] touch-44{primary
-                ? ' btn-primary'
-                : ''}"
-              style={primary
-                ? undefined
-                : 'background: rgba(255,255,255,0.06); color: var(--text-secondary);'}
+              class="px-5 py-2.5 rounded-full text-sm font-medium hover:scale-[1.02] active:scale-[0.98] touch-44{primary
+                ? ' btn btn-primary'
+                : ' btn btn-secondary'}"
             >
               {btn.label}
             </a>
-          {:else}
+          {:else if btn.onclick}
+            <!-- `type="button"`: never a stray form submit if this ever renders
+                 inside a form. The `:else if` skips a non-functional action
+                 instead of rendering a button that does nothing. -->
             <button
+              type="button"
               onclick={btn.onclick}
-              class="px-5 py-2.5 rounded-full text-sm font-medium transition-all hover:scale-[1.02] active:scale-[0.98] touch-44{primary
-                ? ' btn-primary'
-                : ''}"
-              style={primary
-                ? undefined
-                : 'background: rgba(255,255,255,0.06); color: var(--text-secondary);'}
+              class="px-5 py-2.5 rounded-full text-sm font-medium hover:scale-[1.02] active:scale-[0.98] touch-44{primary
+                ? ' btn btn-primary'
+                : ' btn btn-secondary'}"
             >
               {btn.label}
             </button>

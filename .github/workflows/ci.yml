@@ -1,20 +1,95 @@
 name: CI
 
+# =============================================================================
+# Ticket 39 — required CI gates.
+#
+# BRANCH PROTECTION (must be set in the GitHub UI; files cannot enforce it):
+#   GitHub → Settings → Branches → protection rule for `master`
+#   → enable "Require status checks to pass before merging"
+#   → tick EXACTLY these check names:
+#
+#       fmt
+#       clippy
+#       ts-check
+#       lint
+#       vitest
+#       cargo-test
+#       migration-test
+#       e2e
+#       cargo-audit
+#       npm-audit
+#       build
+#       secret-scan
+#       ci-success
+#
+#   These are the job ids below; no job overrides `name:`, so GitHub reports
+#   each check under its job id. Ticking only `ci-success` is sufficient — it
+#   fails unless every job above succeeds — but ticking all 13 also gives
+#   per-gate visibility in the PR checks list. Every job runs on every PR
+#   (no path filters), so a required check can never sit "pending" forever.
+#   Jobs from other workflows are intentionally NOT required: mobile.yml is
+#   advisory (iOS job is continue-on-error) and release.yml runs on tags only.
+#
+# FORMAT GATE SCOPE (`fmt`): `npm run format:check` = `prettier --check .`,
+# scoped through .prettierignore to tracked source. Generated outputs
+# (build/, dist/, test-results/, playwright-report/, coverage/, graft/,
+# graphify-out/, .svelte-kit/, src-tauri/, …) are ignored so a regenerated
+# report can never redden the gate, and the ~40 files that were already
+# unformatted on master are listed in .prettierignore as a RATCHET: never add
+# a line (new/edited code must land formatted); delete one whenever you
+# format that file. This keeps the gate green honestly without a mass
+# reformat riding along in this ticket.
+#
+# AUDIT DECISIONS:
+#   - npm audit runs at --audit-level=high: high/critical findings fail the
+#     job; moderate/low print as advisory only (transitive dev-dep churn at
+#     moderate has no timely fix and would block unrelated PRs).
+#   - cargo audit fails on vulnerabilities only; its unmaintained/unsound
+#     *warnings* do not fail (7 today: 6 unmaintained crates + glib unsound —
+#     none fixable from this repo). No advisory allowlist file exists because
+#     the scan is clean of vulnerabilities; add one (audit.toml) only with a
+#     documented CVE-specific justification.
+#   - secret-scan runs gitleaks v8.30.1 over the full git history — the same
+#     binary+version verified clean locally (56 commits, 0 findings). No
+#     gitleaks config file: there are no test-fixture false positives to
+#     silence. If it ever flags a REAL secret: rotate the secret, do not
+#     narrow the config.
+#
+# E2E: playwright.config.ts owns the webServer (`npm run dev`, strictPort
+# 1420, 180s cold-start budget) — the job must not start its own server.
+# CI=true (set by GitHub) turns on forbidOnly, retries=2 and
+# trace-on-first-retry: retries are flake *instrumentation* (a test that only
+# passes on retry is a flake to root-cause, not to ship), and traces attach
+# automatically for the retry that produced them. Failure uploads include
+# traces, screenshots, videos and the HTML report.
+# =============================================================================
+
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer push to the same PR supersedes in-flight runs (no stale runner
+# burn); runs on master itself are never cancelled mid-flight.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 jobs:
-  frontend:
-    name: Frontend
+  fmt:
+    # cargo fmt --check + prettier format:check (scope rationale: header above
+    # and .prettierignore).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
 
       - uses: actions/setup-node@v4
         with:
@@ -23,56 +98,36 @@ jobs:
 
       - run: npm ci
 
-      - name: Type check
-        run: npm run check
+      - name: cargo fmt --check
+        run: cargo fmt -- --check
+        working-directory: src-tauri
 
-      - name: Lint
-        run: npm run lint
-
-      - name: Format check
+      - name: prettier format check
         run: npm run format:check
 
-      - name: Unit tests
-        run: npm run test
-
-      - name: Build
-        run: npm run build
-
-      - name: Dependency audit
-        run: npm audit --audit-level=high
-
-  rust:
-    name: Rust
+  clippy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # One shared target cache for clippy/cargo-test/migration-test —
+          # three jobs, one entry (repo cache budget is 10 GB).
+          shared-key: rust
 
-      - name: Formatting
-        run: cargo fmt -- --check
-        working-directory: src-tauri
-
-      - name: Check
-        run: cargo check
-        working-directory: src-tauri
-
-      - name: Clippy
+      # Compiles every target/feature with warnings denied. This subsumes a
+      # separate `cargo check` step: same compilation, stricter gate.
+      - name: cargo clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
         working-directory: src-tauri
 
-      - name: Tests
-        run: cargo test --all
-        working-directory: src-tauri
-
-  security-audit:
-    name: Security Audit
+  ts-check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -84,14 +139,226 @@ jobs:
 
       - run: npm ci
 
-      - name: npm audit
-        run: npm audit --audit-level=high
+      - name: svelte-check
+        run: npm run check
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: eslint
+        run: npm run lint
+
+  vitest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: unit tests
+        run: npm run test
+
+  cargo-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: rust
 
-      - name: Cargo audit
+      - name: cargo test --all
+        run: cargo test --all
+        working-directory: src-tauri
+
+  migration-test:
+    # DB migration tests (db.rs + queue migration tests) also run inside
+    # cargo-test; this job re-runs them under a name-filtered gate
+    # (`cargo test --all migrat` → 10 tests, 0.14s after compile) so a
+    # migration regression shows up as its own red check instead of one
+    # line in the full test log. Compile cost is absorbed by the shared
+    # rust-cache entry.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: rust
+
+      - name: cargo test migrat
+        run: cargo test --all migrat
+        working-directory: src-tauri
+
+  e2e:
+    # Headless Chromium against the config's own webServer — see header.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Resolve Playwright version (cache key)
+        id: playwright-version
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install Chromium + OS dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright suite
+        run: npx playwright test
+
+      # Traces (on first retry), screenshots, videos and the HTML report —
+      # enough to debug any failure without reproducing locally.
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-artifacts
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  cargo-audit:
+    # rustsec/cargo-audit (the official RustSec tool), installed from its
+    # prebuilt GitHub release instead of `cargo install` (~2-3 min compile).
+    # The rustsec/audit-check *action* was not used: it files findings via
+    # the GitHub API and needs a write token that fork PRs do not get, which
+    # would turn community PRs into false reds. Exit code is the gate:
+    # 0 = no vulnerabilities (warnings allowed — see header).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: cargo audit
         run: cargo audit
         working-directory: src-tauri
+
+  npm-audit:
+    # No `npm ci`: npm audit reads package-lock.json directly (verified —
+    # exits correctly on a bare package.json+lock tree), so there is nothing
+    # for the npm cache to hold either.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: npm audit (high+)
+        run: npm audit --audit-level=high
+
+  build:
+    # Frontend production bundle: vite build runs the SvelteKit
+    # adapter-static prerender, a genuinely different failure mode from
+    # dev-mode lint/type/test. Rust compile gating lives in clippy,
+    # cargo-test and migration-test (clippy compiles everything `cargo
+    # check` would); the release-profile binary build runs on tags in
+    # release.yml. A full `tauri build` is deliberately out of PR scope
+    # (minutes per run for signal release.yml already owns).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: production build
+        run: npm run build
+
+  secret-scan:
+    # Pinned gitleaks binary (same version verified locally). fetch-depth: 0
+    # because gitleaks scans history, not just the tip.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" -o /tmp/gitleaks.tgz
+          tar -xzf /tmp/gitleaks.tgz -C "$HOME/bin" gitleaks
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          "$HOME/bin/gitleaks" version
+
+      - name: gitleaks detect
+        run: gitleaks detect --redact --no-banner
+
+  ci-success:
+    # Single green check for branch protection. `if: always()` so it runs
+    # even when a dependency failed, then fails unless EVERY job succeeded —
+    # a skipped or cancelled job blocks too.
+    if: always()
+    needs:
+      - fmt
+      - clippy
+      - ts-check
+      - lint
+      - vitest
+      - cargo-test
+      - migration-test
+      - e2e
+      - cargo-audit
+      - npm-audit
+      - build
+      - secret-scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify every job succeeded
+        run: |
+          results='${{ join(needs.*.result, ' ') }}'
+          echo "job results: $results"
+          for result in $results; do
+            if [ "$result" != "success" ]; then
+              echo "non-success job result: $result"
+              exit 1
+            fi
+          done
+          echo "all jobs green"

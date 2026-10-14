@@ -42,7 +42,7 @@
     <img
       {src}
       {alt}
-      class="w-full h-full object-cover {fadeIn ? 'transition-opacity duration-300 ease-in' : ''}"
+      class="w-full h-full object-cover {fadeIn ? 'transition-opacity duration-slow ease-in' : ''}"
       style="opacity: {isImageLoaded ? 1 : 0};"
       onload={() => (isImageLoaded = true)}
       loading="lazy"
@@ -68,7 +68,7 @@
 
   {#if showGradient}
     <div
-      class="absolute inset-x-0 bottom-0 h-16 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10"
+      class="absolute inset-x-0 bottom-0 h-16 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-base z-10"
       style="background: linear-gradient(to top, rgba(0, 0, 0, 0.6), transparent);"
       aria-hidden="true"
     ></div>
@@ -76,7 +76,7 @@
 
   {#if showPlayAffordance}
     <div
-      class="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-10"
+      class="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-base z-10"
       aria-hidden="true"
     >
       <div

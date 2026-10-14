@@ -1,19 +1,22 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/svelte';
+import { render, screen, cleanup, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
-const { mockGetGenres, mockGetYears, mockGetAlbumsByYear } = vi.hoisted(() => ({
+const { mockGetGenres, mockGetYears, mockGetAlbumsByYear, mockRunSync } = vi.hoisted(() => ({
   mockGetGenres: vi.fn(),
   mockGetYears: vi.fn(),
-  mockGetAlbumsByYear: vi.fn().mockResolvedValue([]),
+  mockGetAlbumsByYear: vi.fn().mockResolvedValue({ albums: [], has_more: false }),
+  mockRunSync: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('$lib/services/queries', () => ({
+vi.mock('$lib/services/queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/services/queries')>()),
   getGenres: mockGetGenres,
   getYears: mockGetYears,
   getAlbumsByYear: mockGetAlbumsByYear,
 }));
+vi.mock('$lib/services/sync', () => ({ runSync: mockRunSync }));
 
 import GenresPage from '../+page.svelte';
 
@@ -28,7 +31,7 @@ describe('Browse page (genres)', () => {
       { year: 2024, album_count: 3 },
       { year: 2023, album_count: 9 },
     ]);
-    mockGetAlbumsByYear.mockResolvedValue([]);
+    mockGetAlbumsByYear.mockResolvedValue({ albums: [], has_more: false });
   });
 
   afterEach(() => {
@@ -40,6 +43,30 @@ describe('Browse page (genres)', () => {
     const h1 = await screen.findByRole('heading', { name: 'Browse' });
     expect(h1).toBeInTheDocument();
     expect(h1.className).toContain('heading-serif');
+  });
+
+  it('empty Browse page offers a Sync library CTA that runs the sync (sub-item A)', async () => {
+    const user = userEvent.setup();
+    mockGetGenres.mockResolvedValue([]);
+    mockGetYears.mockResolvedValue([]);
+    // Honor runSync's real contract: success invokes onSuccess (sync.ts).
+    mockRunSync.mockImplementation(async (opts: { onSuccess?: () => void | Promise<void> }) => {
+      await opts.onSuccess?.();
+    });
+
+    render(GenresPage);
+    const empty = await screen.findByText('No genres yet');
+    const status = empty.closest('[role="status"]')!;
+    expect(status).not.toBeNull();
+
+    // No link actions here: sync is the only forward path from this state.
+    expect(within(status).queryByRole('link')).not.toBeInTheDocument();
+
+    await user.click(within(status).getByRole('button', { name: 'Sync library' }));
+
+    expect(mockRunSync).toHaveBeenCalledTimes(1);
+    // The success path re-reads genres so a fresh sync can populate the page.
+    await vi.waitFor(() => expect(mockGetGenres).toHaveBeenCalledTimes(2));
   });
 
   it('shows the decision-6 scope pill row with mono counts', async () => {
@@ -112,20 +139,21 @@ describe('Browse page (genres)', () => {
     await user.click(chip);
 
     expect(chip).toHaveAttribute('aria-pressed', 'true');
-    expect(mockGetAlbumsByYear).toHaveBeenCalledWith(2024);
+    // First page only: the request is bounded by PAGE_SIZE, never "all rows".
+    expect(mockGetAlbumsByYear).toHaveBeenCalledWith(2024, 60, 0);
   });
 
   it('discards a stale year response when a newer year was selected', async () => {
     const user = userEvent.setup();
     // 2024 hangs until we release it; 2023 answers immediately
-    let release2024!: (albums: unknown[]) => void;
+    let release2024!: (page: { albums: unknown[]; has_more: boolean }) => void;
     mockGetAlbumsByYear.mockImplementation((year: number) => {
       if (year === 2024) {
         return new Promise((resolve) => {
           release2024 = resolve;
         });
       }
-      return Promise.resolve([]);
+      return Promise.resolve({ albums: [], has_more: false });
     });
 
     render(GenresPage);
@@ -137,12 +165,59 @@ describe('Browse page (genres)', () => {
     await screen.findByText(/No albums from 2023/);
 
     // stale 2024 response lands late and must be dropped
-    release2024([{ id: 'a-2024', name: 'From 2024' }]);
+    release2024({ albums: [{ id: 'a-2024', name: 'From 2024' }], has_more: false });
     await new Promise((r) => setTimeout(r, 0));
 
     expect(screen.getByText(/No albums from 2023/)).toBeInTheDocument();
     expect(screen.queryByText(/No albums from 2024/)).not.toBeInTheDocument();
     expect(y2024).toHaveAttribute('aria-pressed', 'false');
     expect(y2023).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('appends the next page when Load more albums is pressed', async () => {
+    const user = userEvent.setup();
+    mockGetAlbumsByYear.mockResolvedValueOnce({
+      albums: [{ id: 'a1', name: 'Album One' }],
+      has_more: true,
+    });
+    render(GenresPage);
+    const chip = await screen.findByRole('button', { name: /2024/ });
+    await user.click(chip);
+    expect(await screen.findByText('Album One')).toBeInTheDocument();
+    expect(mockGetAlbumsByYear).toHaveBeenCalledWith(2024, 60, 0);
+
+    mockGetAlbumsByYear.mockResolvedValueOnce({
+      albums: [{ id: 'a2', name: 'Album Two' }],
+      has_more: false,
+    });
+    await user.click(screen.getByRole('button', { name: 'Load more albums' }));
+
+    expect(mockGetAlbumsByYear).toHaveBeenLastCalledWith(2024, 60, 1);
+    expect(await screen.findByText('Album Two')).toBeInTheDocument();
+    // both pages remain visible and the exhausted pager hides itself
+    expect(screen.getByText('Album One')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more albums' })).not.toBeInTheDocument();
+  });
+
+  it('requests only the next page for the newly selected year', async () => {
+    const user = userEvent.setup();
+    mockGetAlbumsByYear.mockResolvedValueOnce({
+      albums: [{ id: 'a1', name: 'Album One' }],
+      has_more: true,
+    });
+    render(GenresPage);
+    await user.click(await screen.findByRole('button', { name: /2024/ }));
+    expect(await screen.findByText('Album One')).toBeInTheDocument();
+
+    // switching years resets paging: 2023 starts back at offset 0
+    mockGetAlbumsByYear.mockResolvedValueOnce({
+      albums: [{ id: 'b1', name: 'Old Album' }],
+      has_more: true,
+    });
+    await user.click(screen.getByRole('button', { name: /2023/ }));
+
+    expect(await screen.findByText('Old Album')).toBeInTheDocument();
+    expect(mockGetAlbumsByYear).toHaveBeenLastCalledWith(2023, 60, 0);
+    expect(screen.getByText('Load more albums')).toBeInTheDocument();
   });
 });

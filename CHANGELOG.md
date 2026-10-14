@@ -6,37 +6,109 @@ All notable changes to Resonance are documented here.
 
 ### Added
 
+- **Multi-server data isolation (P0)**: every local DB row carries a `server_id` (derived as `serverUrl::username`, lowercased); all reads/writes, FTS search, scrobble flush, downloads, queue restore, and star updates are scoped to the active server. Legacy single-server databases are migrated in place (table rebuild + composite PKs/FKs) and un-scoped rows are adopted by the first server activated after upgrade.
+- **Durable offline outbox**: star toggles and playlist edits that fail (offline) are persisted to the `offline_mutations` SQLite table together with the local library change in one transaction, so they survive app restart. Rows are scoped per server; flush runs on app start/login, server switch, network regain, and tab visibility, replaying FIFO with attempt backoff (30 s for the first attempts, 5 min later, dropped after 5 attempts). Server rejections (deleted playlist, refused request) drop immediately; rows are cleared for the outgoing server on switch/logout/remove-active and by Delete All Data.
+- **Offline playlist mutation queue**: playlist create/rename/delete/add/remove/reorder calls that fail (offline) are queued in the outbox and replayed in order on reconnect. Flush probes the playlist on the server first; if it diverged from the snapshot taken at load (another client changed it while offline), queued changes for that playlist are discarded with a toast instead of clobbering the server. Success toasts only fire for server-confirmed changes.
 - Settings → Storage → **Delete All Data**: wipes local library DB, queue, pending scrobbles, downloads, cover cache, saved servers (keychain), and preferences, then signs out.
-- Opt-in **Require HTTPS** preference (Settings → Security, default off): blocks HTTP login when enabled.
+- **Require HTTPS** preference (Settings → Security): blocks HTTP login to public hosts when enabled (now the default — see Changed).
 - **Playlist CRUD** against the server: create, rename, delete playlists; add/remove tracks (UI on playlists list, playlist detail, and TrackRow context menu).
-- **`getStarred2` sync**: server-side favorites reconcile into local `starred` flags during full sync (non-fatal on failure).
+- **Playlist reorder**: up/down controls on playlist detail; server `updatePlaylist` clear+append; local positions rewritten.
+- **`getStarred2` sync**: server-side favorites reconcile into local `starred` flags during full sync, delta sync, and light home load (`refresh_starred` command) — non-fatal on failure.
 - **Artist pagination**: `get_all_artists` with `limit`/`offset` (matches album pagination).
 - OpenSubsonic **`getOpenSubsonicExtensions`** discovery (IPC command + frontend wrapper).
+- **OpenSubsonic capability detection**: extensions probed once per active server; lyrics button hidden without `songLyrics`; ReplayGain setting gated on `replayGain` extension (message shown when unsupported).
+- **Home play-history shelves**: server `getAlbumList2` `type=recent` (**Recently Played**) and `type=frequent` (**Most Played**); non-fatal when offline (shelves hidden).
+- **`getAlbumList2` type allowlist**: client accepts `recent`/`frequent`/`random`/`starred`/… with fallback to `newest` on unknown values.
+- **Artist bio** via `getArtistInfo2` on artist page (HTML stripped to plain text; non-fatal when server unsupported); prefers server artist image when present.
+- **Album by id**: local `get_album_by_id` (no full-library scan); server `getAlbum` fallback when album missing from local DB or tracks empty.
 - Filesystem permissions tightened to `0600`/`0700` for DB, downloads, and cover cache.
+- **Credential-free playback protocol (P0)**: audio plays through the `stream://` custom protocol and covers through `cover://` — Rust mints the authenticated Subsonic URL at play time, so `u`/`t`/`s` never appear in a media URL, the DOM, or the persisted queue — the salt/token pair itself lives in JS memory only for the session and in the OS keychain at rest. CSP `media-src`/`img-src` are narrowed to `self`, `data:`, `stream:`, `cover:` (no remote `http(s)` media loads at all). The native mobile player alone asks Rust to mint a signed URL via `mint_stream_url`.
+- **Server-provided artist images**: external (e.g. last.fm) image URLs are fetched through the SSRF-hardened `cover://localhost/remote?url=…` proxy (http/https only, configured-server host or public IP, redirects off, image sniffing, brief in-memory cache) with cover-art/letter fallbacks on failure.
+- **Rust-side Subsonic token derivation**: `derive_subsonic_token` computes the MD5 token in Rust; the frontend keeps only the password and a rejection-sampled **16-character salt** in memory, and the `spark-md5` dependency is removed.
+- **Full Subsonic error-code mapping**: every spec error code maps to a stable user-facing message (code 40 → "Wrong username or password."); raw `server_msg` and backend strings never reach toasts, the sync bar, or the console (auth params are redacted first).
+- **Persisted login rate limiting**: failure/lockout state lives in SQLite `rate_limit_state` with exponential backoff (30 s doubling to a 15-minute cap) — it survives application restarts (in-memory fallback only if the table can't be opened).
+- **Sync batching with resume and cancellation**: albums commit in bounded transactions with resume checkpoints written inside each batch, cooperative cancellation (`Sync cancelled`), a floor between batch commits, and progress that doesn't restart from zero.
+- **Server-scoped composite indexes and pagination**: per-server covering indexes plus `LIMIT`/`OFFSET` (keyset where applicable) query paths; album/track/search listings no longer scan whole tables.
+- **Async IPC**: blocking Tauri commands moved to `async fn` so queue restore, library queries, and sync progress can't freeze the UI thread.
+- **Cover-cache LRU**: on-disk cover cache capped at **100 MB** with LRU eviction (refetch-on-evict, no directory rescans; victim deletion stays authoritative).
+- **Download manager upgrades**: HTTP resume for partials, ≥2-way parallel album downloads, throttled progress events, a retention TTL sweep (default **30 days**, configurable, runs at startup and every 6 h), and a configurable global size cap (default 5 GB) that evicts immediately when lowered.
+- **Local play counts**: `play_count`/`last_played_at` tracked in SQLite (offline-safe) and used by history shelves and sort orders.
+- **Prefetch and crossfade**: the next track is prefetched during playback; desktop gets equal-power crossfade via a secondary `<audio>` element, honoring `prefers-reduced-motion` and blocking retry spam after a failed fade (crossfade is desktop-only).
+- **Format/bitrate exclusivity**: original quality sends `format=raw` alone, capped quality sends `maxBitRate=N` alone — never both (a server receiving `format=raw` ignores `maxBitRate`).
+- **MPRIS desktop integration**: `org.mpris.MediaPlayer2.Resonance` service (play/pause/next/previous, seek, position, metadata, track list) via the `mpris-server` crate — unit-tested; **manual GNOME/KDE session verification pending**.
+- **Audio controllers**: `AudioController` interface with `HtmlAudioController` (webview `<audio>`) and `NativeAudioController` (native-audio plugin) implementations; `setVolume`/`setPlaybackRate` are real on both, not no-ops.
+- **Full-screen Now Playing and Queue routes**: `/now-playing` and `/queue` with Back affordances, deep links, and focus management.
+- **Vinyl mode**: opt-in full-player spinning-sleeve treatment (reduced-motion aware, hidden without album art).
+- **Design enforcement**: ESLint rules `design/no-raw-hex`, `design/no-transition-all`, `redact/no-raw-error-text`, plus contrast/token/inline-style ratchet tests that fail CI on regressions.
+- **Accessibility pass**: per-component a11y tests for TrackRow, AlbumCard, sliders, tablist, error surface, and playlist controls (labels, roles, keyboard paths).
+- **Responsive mobile layout**: reactive `isMobile` (re-evaluated on resize, not once at mount), bottom navigation dock, mobile FullPlayer controls, and 390 px layout tests.
+- **Virtualized lists**: `VirtualList` used at 12 render sites across 6 surfaces (home x5, search x3, album, artist, playlist, downloads) with scroll-position restore.
+- **SQL-side sorting**: sort keys pushed into `ORDER BY` via an allowlist (with per-section sort preferences persisted) instead of sorting whole result sets in JS.
+- **Command palette and shortcut overlay**: verified `Ctrl/⌘K` palette plus a `?` keyboard-shortcut overlay; README sequence shortcuts (`g→l`, `g→q`) match the implementation.
+- **Onboarding copy**: once-only orientation card on the home discover tab, jargon sweep (no MD5/keyring/OpenSubsonic jargon in first-run copy), single term **Favorites** across headers/empty states/sort labels, new `BrandMark` logo + favicon, and `app.html` description/theme-color/OG tags.
+- **Discovery surfaces**: **Top Songs**, **Recently Played**, **Most Played**, **Random From Your Library** shelves, and a "Shuffle something" action (server-backed, hidden when unavailable).
+- **Star ratings**: 0–5 stars from the track-row menu, persisted locally, queued offline in the outbox, and synced to the server.
+- **Smart playlists**: server-owned playlists badged in the list, with graceful degradation (no badge) on servers that don't report them.
+- **Lyrics**: OpenSubsonic `getLyricsBySongId` with a legacy `getLyrics` (artist/title) fallback, surfaced in the full player and hidden when the server supports neither.
+- **Track detail route and music folders**: `/track/[id]` deep link backed by `getSong`, plus a per-server music-folder selector (`getMusicFolders`/`setMusicFolder`) applied to sync and browsing.
+- **Diagnostics**: hidden `/diagnostics` page (reachable only via the command palette) with process-local performance metrics, the sanitized webview error log, and a JSON export — no network, no telemetry.
+- **CI gates**: CI now runs 12 jobs + a `ci-success` aggregate required check — format, clippy, ts-check, lint, vitest, cargo test, migration test, **Playwright e2e**, cargo audit, npm audit, build, and gitleaks secret scan, with branch-protection guidance documented in the workflow header.
 
 ### Changed
 
+- **Privacy defaults (P0)**: scrobbling is now **off by default** — a fresh install never sends now-playing pings or scrobbles until *Scrobble plays* is enabled — and **Require HTTPS is on by default**, so a public host over plain `http://` is refused at login. Loopback/LAN hosts are unaffected by Require HTTPS: they take a one-time cleartext warning whose acknowledgement is stored per server in the keychain (so it survives restarts, is scoped to that server, and can be withdrawn in Settings → Security). Turning Require HTTPS off never silently downgrades a public HTTP login — the typed-hostname confirmation is required on every attempt.
+- Playlist conflict detection now probes the playlist **on the server** (`getPlaylist`); the previous in-memory queue compared the snapshot against the local DB, which cannot see other clients' changes.
+- Server switch / Sign Out / Delete All Data discard the durable offline outbox for the affected server (rows would otherwise replay against the wrong or a dead server).
+- Player init (and therefore queue restore) waits for auth initialization so the restored queue is read for the correct active server — fixes a startup race where the previous server's queue (or none) could load.
 - Playback re-resolves stream URLs at play time (`resolvePlayUrl`) and at crossfade start; skips `file://` and falls back on empty/throw — queue state stays credential-free.
 - Search page uses a generation counter so stale FTS responses cannot overwrite fresh results.
+- Search multi-term FTS queries use **AND** (all terms must match) with prefix; previously OR returned too-broad results.
+- Search results show provenance (**From local library** / **From server**); offline remote fallback shows a clear banner.
+- Search Retry button re-runs the query (was a no-op assignment).
 - Login shows a clear error when storage save fails (credentials may not persist).
 - Home labels adjusted to match actual data sources (no "for you" claim over random picks).
+- Home tab **Listen Now** → **Home**; shelf **Your Artists** → **Artists**.
+- **Recently Added** cards show library date (`created`).
+- Random home shelf hides when discover picks fail (no longer relabels first-page albums as random).
+- `getAlbumList2` responses are status-checked (`check_status`) — failed album pages no longer look like empty library.
 - Server-controlled entity IDs are percent-encoded in Subsonic query strings (download, getAlbum, getPlaylist, star/unstar).
 - Frontend error text is scrubbed of Subsonic auth params (`u`/`t`/`s`) before toast/console (`redactAuthInText` / `sanitizeErrorMessage`).
 - Android release network security config sets `cleartextTrafficPermitted="false"`; debug builds keep cleartext for LAN testing. `android:allowBackup="false"`.
 - `RELEASE.md` documents SHA-256 checksum publishing for release artifacts.
+- **Playback architecture**: the Rust `audio_engine.rs`/`rodio` path is **removed** — playback (play/pause/seek/volume/rate) is driven from TypeScript through `AudioController`; Rust only supplies the credential-free `stream://` protocol.
+- **Global error hooks**: `window.onerror`/`unhandledrejection` handlers, a Rust panic hook, and a SvelteKit `+error.svelte` route — failures are logged through the sanitized funnel and surfaced once instead of silently or raw.
+- **CTA/token contrast**: primary call-to-action colors retuned to meet WCAG AA (guarded by contrast tests).
+- **Search pagination**: per-section **Load more** paging on local + remote search with a generation counter, merged results, and track year display (`COALESCE` track→album year).
+- **Capability detection semantics**: a *failed* OpenSubsonic probe is optimistic (features shown — probe errors aren't proof of absence); a *completed* probe without the extension gates the feature off (lyrics button hidden, ReplayGain setting locked with an explanation).
+- **Downloads UI**: Settings → Storage exposes the size cap (GB) and retention TTL (1–3650 days, default 30) with manual sweep and Full Resync; the downloads route shows resume/partial state.
+- Docs reconciled with shipped behavior (README, SECURITY, PRIVACY, DESIGN, CONTEXT, CHANGELOG, PRD/TRD/RC_AUDIT accuracy notes) — see ticket 41.
+- **Crossfade defaults to 2s** on installs that never wrote the preference (previously 0, i.e. a hard cut — there is no gapless engine, so "off" was a click, not silence). An explicitly stored `Off` (0) is still honoured; the default only applies when the setting was never configured or holds junk. Settings copy now states the default.
 
 ### Fixed
 
 - Identity/docs cleanup: LICENSE, CONTRIBUTING, Android `strings.xml`, `.env.example`, `package.json` name consistency.
 - SECURITY.md, PRIVACY.md, PRD, PHASE_1_SPEC, and `memory/architecture.md` now match the codebase (Require HTTPS, command count, test counts, no phantom `error.ts`).
 - SECURITY.md / PRIVACY.md rewritten from verified source (Android cleartext, backup flag, ID encoding, error redaction, wipe scope).
+- Delta sync no longer clobbers local album `starred` flags from `getIndexes` payloads that omit starred.
+- Playlist add/remove now write local `playlist_tracks` immediately (detail view stays accurate without full sync).
+- **Queue no longer collapses to one track** on next/prev/auto-advance (advance paths no longer rebuild the queue via `playQueuedTrack`).
+- **Restored queue survives shuffle toggles**: restore now seeds the original-order snapshot (`QueueManager.restore`); previously shuffle-off after restart emptied the queue.
+- **Removing the playing track** now starts the track under the cursor (or stops playback when the queue empties); previously audio kept playing the removed track.
+- **Server switch / Sign Out / Delete All Data** clear the playback queue (track IDs belong to the previous server).
+- Scrobbles queued while offline are flushed on tab hide, app close, and startup (`flushScrobbles` was never called).
+- **Playback failures classified per cause** (ticket 19): network vs. decode vs. auth vs. unsupported stream each get their own recovery path (retry, skip, re-mint) and a single metrics funnel (`recordPlaybackError`); no more blanket "Playback error".
+- **Raw-error audit**: grep-backed test proving backend strings (`syncProgress.error`, `syncError`, `e.message` from Rust) never render verbatim in toasts or the sync bar.
+- **onerror/unhandledrejection coverage**: unhandled promise rejections and script errors are captured, redacted, and counted instead of vanishing in the console.
+- **Search input focuses on open**: the search page restores focus after the `autofocus` attribute is stripped on hydrate (regression test added; the previous test asserted the broken behavior as expected-fail).
+- **Downloads never show a raw track ID**: missing/blank titles render as *Untitled track* in the active-row list and in exported filenames.
+- **Custom ESLint rules are now tested**: `design/no-raw-hex`, `design/no-transition-all`, and `redact/no-raw-error-text` run through ESLint's own `Linter` with positive and exemption cases, so a rule that matches nothing can no longer look green.
 
 ### Known limitations (still open)
 
-- `getArtistInfo2` (artist bio) and `getSong` (standalone track detail) are documented in TRD but not wired; artist page uses local album data only.
-- No unified frontend `error.ts`; UI catch blocks use `e instanceof Error` + Rust-side `user_facing_*` maps.
-- MPRIS / OS media keys not wired (`media_session.ts` note).
-- Log export UI not implemented.
+- `getArtistInfo2` bio is plain text (HTML stripped — no `{@html}` rendering by design).
+- Crossfade is desktop-only (the secondary `<audio>` fade path doesn't run on the native mobile player); gapless playback is not implemented.
+- The mini-player (Now Playing bar) has no favorite/heart control — starring lives on the full player and the track-row menu; queue reordering is Move up/down buttons, not drag-and-drop.
+- MPRIS is unit-tested but has not been verified in a live GNOME/KDE desktop session (manual procedure documented in ticket 21); Android/iOS builds have not been verified on physical devices.
 
 ## [0.1.0-beta.1] — 2026-09-11
 

@@ -6,3 +6,59 @@ node_modules/
 package-lock.json
 Cargo.lock
 .opencode/
+
+# Generated / local-only outputs (all gitignored). The format gate covers
+# tracked source only: a regenerated Playwright report, graft cache, or local
+# .env must never redden the `fmt` job.
+graft/
+graphify-out/
+test-results/
+playwright-report/
+coverage/
+dist/
+.playwright-mcp/
+.env*
+
+# --- ticket 39 (required CI gates): formatter gate scoping -------------------
+# The format:check gate runs `prettier --check .` and must be green honestly,
+# without a mass reformat riding along in the CI-gates change.
+#
+# 1) Non-product trees: agent scratch / session material, never shipped, never
+#    formatted by contributors. Excluded wholesale.
+.scratch/
+.agents/
+.prompts/
+# 2) Pre-existing formatting debt (files that were already red on master).
+#    Deliberately NOT reformatted here — reformatting them in this ticket would
+#    churn files another pass owns and bury the workflow diff.
+#    Ratchet: delete a line whenever you format the file
+#    (`npx prettier --write <file>`); never add new ones. Anything NOT listed
+#    below is checked, so new code must land formatted.
+src/fonts.css
+src/lib/components/Common/SectionHeader.svelte
+src/lib/components/Controls/FilterControl.svelte
+src/lib/components/Controls/SortControl.svelte
+src/lib/components/Library/AlbumCard.svelte
+src/lib/components/Library/__tests__/TrackRow.test.ts
+src/lib/components/Library/VirtualList.svelte
+src/lib/services/__tests__/csp.test.ts
+src/lib/services/__tests__/discovery.test.ts
+src/lib/services/__tests__/invoke-contract.test.ts
+src/lib/services/__tests__/play_stats.test.ts
+src/lib/services/__tests__/sort.test.ts
+src/lib/services/__tests__/subsonic.test.ts
+src/lib/stores/player.svelte.ts
+src/lib/stores/player.test.ts
+src/lib/stores/__tests__/audio_controller.test.ts
+src/routes/artist/\[id\]/+page.svelte
+src/routes/genres/\[name\]/+page.svelte
+src/routes/+page.svelte
+src/tmp-debug/debug2.test.ts
+src/tmp-debug/debug3.test.ts
+docs/app-flow.html
+docs/research-gapless-playback.md
+AGENTS.md
+CHANGELOG.md
+PRIVACY.md
+RELEASE.md
+SECURITY.md

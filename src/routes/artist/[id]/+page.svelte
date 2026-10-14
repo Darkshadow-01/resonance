@@ -4,9 +4,10 @@
   import { getArtist, getAlbumsByArtist, getArtistInfo } from '$lib/services/queries';
   import type { ArtistRow, AlbumRow } from '$lib/services/types';
   import type { ArtistInfo as ArtistInfoData } from '$lib/services/queries';
-  import { getCoverArtUrl } from '$lib/services/coverart';
+  import { getCoverArtUrl, getRemoteImageUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
+  import VirtualList from '$lib/components/Library/VirtualList.svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
@@ -14,6 +15,16 @@
   import { ArrowLeft, Users } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import { Disc3 } from '@lucide/svelte';
+  import { handleBackClick } from '$lib/utils/navigation';
+  import { sanitizeErrorMessage } from '$lib/utils/redact';
+  import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
+  import SortControl from '$lib/components/Controls/SortControl.svelte';
+  import {
+    ALBUM_SORT_OPTIONS,
+    ARTIST_ALBUMS_SORT_DEFAULT,
+  } from '$lib/services/sort';
+  import type { SortChoice, SortDirection } from '$lib/services/sort';
+  import { getSortChoice, setSortChoice } from '$lib/services/sortPrefs';
 
   let artistId = $page.params.id;
   let artist: ArtistRow | null = $state(null);
@@ -21,13 +32,38 @@
   let info: ArtistInfoData | null = $state(null);
   let isLoading = $state(true);
 
+  // --- Sort (ticket 31): SQL-backed via get_albums_by_artist sort args,
+  // persisted per surface. Default = the server's own order (year DESC).
+  let albumSort = $state<SortChoice>(
+    getSortChoice(
+      'artist-albums',
+      ARTIST_ALBUMS_SORT_DEFAULT,
+      ALBUM_SORT_OPTIONS.map((o) => o.value),
+    ),
+  );
+
+  function onAlbumSort(key: string, dir: SortDirection) {
+    albumSort = { key, dir };
+    setSortChoice('artist-albums', albumSort);
+    void loadAlbums();
+  }
+
+  async function loadAlbums() {
+    if (!artistId) return;
+    try {
+      albums = await getAlbumsByArtist(artistId, albumSort);
+    } catch (e: unknown) {
+      console.error('Failed to load artist albums:', sanitizeErrorMessage(e));
+    }
+  }
+
   onMount(async () => {
     if (!artistId) return;
     try {
       artist = await getArtist(artistId);
-      albums = await getAlbumsByArtist(artistId);
+      await loadAlbums();
     } catch (e: unknown) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error('Failed to load artist:', sanitizeErrorMessage(e));
     } finally {
       isLoading = false;
     }
@@ -45,11 +81,17 @@
    * `info.image_url` comes from the remote server (`get_artist_info`) and is
    * rendered straight into `<img src>` — allowlist schemes at the sink so a
    * hostile/on-path server can't hand us `javascript:`/`data:`/`file:`.
-   * `http:` kept (plain-HTTP Navidrome is supported), `cover:` is our local
-   * protocol, leading `/` is same-origin. Everything else → default artwork.
+   * `http(s):` then goes through our credential-free `cover://…/remote` proxy
+   * (the Tauri CSP only allows `cover:` for remote images, and Rust re-checks
+   * it for SSRF); `cover:` is already ours and `leading /` is same-origin, so
+   * those two render directly. Anything else → default artwork.
    */
-  const safeRemoteImage = (u: string | null | undefined): string | null =>
-    u && /^(https?:|cover:|\/)/i.test(u.trim()) ? u : null;
+  const safeRemoteImage = (u: string | null | undefined): string | null => {
+    const v = u?.trim();
+    if (!v) return null;
+    if (/^https?:/i.test(v)) return getRemoteImageUrl(v);
+    return /^(cover:|\/)/i.test(v) ? v : null;
+  };
 
   const coverUrl = $derived.by(() => {
     const remote = safeRemoteImage(info?.image_url);
@@ -57,6 +99,13 @@
     const a = artist;
     return a ? getCoverArtUrl(auth, a.cover_art, '600') : null;
   });
+
+  /** Back returns to the view the user came from (search, library, …) when the
+      history stack has an entry to return to; otherwise the anchor's stable
+      `/` href takes over. */
+  function goBack(event: MouseEvent) {
+    handleBackClick(event, window.history);
+  }
 </script>
 
 <div class="min-h-full">
@@ -87,7 +136,7 @@
     <div class="relative">
       <!-- Blurred background -->
       {#if coverUrl}
-        <div class="absolute inset-0 overflow-hidden" style="height: 340px;">
+        <div class="absolute inset-0 overflow-hidden" style="height: var(--hero-h);">
           <img
             src={coverUrl}
             alt=""
@@ -101,9 +150,11 @@
       {/if}
 
       <div class="relative px-8 pt-6 pb-8">
-        <!-- Back button -->
+        <!-- Back button — href is the stable fallback; the click prefers real
+             history so the previous context (search / library) survives. -->
         <a
           href="/"
+          onclick={goBack}
           class="inline-flex items-center gap-1.5 text-sm font-medium mb-6 transition-colors no-underline touch-44"
           style="color: var(--text-secondary);"
         >
@@ -161,13 +212,32 @@
           description="This artist doesn't have any albums in your library."
         />
       {:else}
-        <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
-          {#each albums as album, i (album.id)}
-            <div class="animate-fade-in-up" style="animation-delay: {Math.min(i * 30, 300)}ms;">
-              <AlbumCard {album} />
-            </div>
-          {/each}
+        <div class="mb-4 flex flex-wrap items-center justify-end gap-3">
+          <SortControl
+            options={ALBUM_SORT_OPTIONS}
+            value={albumSort.key}
+            direction={albumSort.dir}
+            label="Sort albums"
+            defaultValue={ARTIST_ALBUMS_SORT_DEFAULT.key}
+            defaultDirection={ARTIST_ALBUMS_SORT_DEFAULT.dir}
+            disabled={isLoading}
+            onchange={onAlbumSort}
+          />
         </div>
+        {#snippet artistAlbumCard(album: AlbumRow, i: number)}
+          <div class="animate-fade-in-up" style="animation-delay: {Math.min(i * 30, 300)}ms;">
+            <AlbumCard {album} />
+          </div>
+        {/snippet}
+        <VirtualList
+          items={albums}
+          ariaLabel="Albums"
+          gridClass="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5"
+          columns={6}
+          itemHeight={260}
+          gap={20}
+          row={artistAlbumCard}
+        />
       {/if}
     </div>
   {:else}
@@ -176,7 +246,10 @@
         icon={Users}
         title="Artist not found"
         description="This artist may have been removed."
+        action={{ label: 'Browse library', href: '/?tab=artists' }}
       />
     </div>
   {/if}
 </div>
+
+<CommandPalette />

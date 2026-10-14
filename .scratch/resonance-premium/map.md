@@ -1,0 +1,128 @@
+# Resonance — Premium Completion Backlog
+
+**Base:** `master` @ `9d83dd3` + 165-file uncommitted working diff.
+**Measured baseline (2026-10-03):** Vitest `71 files / 991 tests` PASS · Rust `cargo test --all` `268 passed` PASS.
+**Source findings:** brief items 1–46, reconfirmed against working-tree code before writing each ticket.
+**Prior checklist:** `.scratch/premium-release-checklist.md` (findings P0-1…P2-4) — subsumed here where still open.
+
+Status legend: `open` · `claimed` · `resolved` · `deferred` (with reason).
+
+## Priority classification (from brief)
+
+- **P0** — security, credential exposure, data corruption/loss, trapped UI, OOM/unbounded queries, broken playback, false privacy claims.
+- **P1** — sync performance, queue isolation, MPRIS, prefetch, virtualization, accessibility, sort/filter, command palette.
+- **P2** — premium vinyl treatment, discovery surfaces, diagnostics, visual polish.
+
+## Dependency graph (waves)
+
+```
+Wave A (parallel, no shared files)
+  01 stream-protocol      (SEC: subsonic_client, lib.rs, player.svelte.ts, subsonic.ts)
+  02 token-derive-rust    (SEC: auth.ts, login, new rust command)      ── blocks 01? no (separate)
+  03 queue-isolation      (DB: db.rs, queue.rs, queue_manager)
+  04 error-mapping        (SEC: subsonic_client.rs error table)
+  05 raw-error-ui         (FE: SyncProgressBar, +page, toast audit)
+  06 privacy-defaults     (PM/SEC: prefs.ts, landing copy, docs)
+  07 cache-server-scope   (DB: download.rs, download_manager)
+  08 csp-scoping          (SEC: tauri.conf.json, SECURITY.md)
+  09 rate-limit-persist   (SEC: rate_limit.rs + SQLite)
+  10 artifact-release     (PM: .gitignore, CI checksums, docs)
+Wave B (after A)
+  11 sync-batching        (DB: sync_engine.rs)
+  12 indexes-pagination   (DB: db.rs, queries/*)
+  13 async-ipc            (DB/ARCH: commands/*)
+  14 cover-cache-lru      (DB: cover_cache.rs)
+  15 downloads            (DB: download_manager.rs)
+  16 search-paging        (DB: queries/search.rs)
+  17 play-counts          (DB: db.rs, player, queries)
+Wave C (after A)
+  18 prefetch-crossfade   (PB: player.svelte.ts)
+  19 playback-errors      (PB: player, audio_controller)
+  20 format-raw-bitrate   (PB: player.svelte.ts)
+  21 mpris-media-keys     (DESK: src-tauri new mpris.rs)
+  22 audio-controllers    (PB: audio_controller.ts)
+  23 global-error-hooks   (ARCH: app root, lib.rs panic hook)
+Wave D (parallel, file-partitioned)
+  24 ctas-tokens          (FE-VIS: design-tokens.css, app.css)
+  25 routes-nowplaying    (FE-ROUTES: +layout, routes/now-playing, routes/queue)
+  26 vinyl-treatment      (FE-VIS: FullPlayer, design-tokens)
+  27 design-enforcement   (FE-VIS + lint: eslint.config.js, tokens)
+  28 accessibility        (FE-ROUTES: TrackRow, AlbumCard, sliders, tablist, error)
+  29 mobile-responsive    (FE-ROUTES: +layout, FullPlayer, BottomNav, playlist)
+  30 virtualization       (FE-ROUTES: lists)
+  31 sort-sql             (DB + FE: queries/*, sort service)
+  32 command-palette-qa   (FE: CommandPalette — exists, verify + `?` overlay + README g→q)
+  33 onboarding-copy      (PM/FE: landing, login, meta tags, logo)
+Wave E
+  34 discovery-surfaces   (FE: discovery.ts → UI)
+  35 ratings              (FE+DB: setRating)
+  36 smart-playlists      (FE+DB)
+  37 legacy-lyrics        (FE+Rust)
+  38 track-route-folders  (FE+Rust)
+Wave F
+  39 ci-gates             (CI: workflows, e2e job, audits)
+  40 diagnostics-metrics  (ARCH: metrics, diagnostics panel, log export)
+  41 docs-reconcile       (PM: README, SECURITY, PRIVACY, DESIGN, CHANGELOG)
+```
+
+## Backlog
+
+Each row maps to a ticket file in `issues/`. Evidence column = what closes the ticket.
+
+| Ticket | Brief items | P | Owner agent(s) | Files (primary) | Depends on | Evidence required |
+|---|---|---|---|---|---|---|
+| [01](issues/01-stream-protocol.md) | 2 | P0 | security-secrets-credential-engineer, engineering-identity-access-engineer | subsonic_client.rs, lib.rs, player.svelte.ts, subsonic.ts, coverart.ts | — | E2E: `<audio src>` has no `u`/`t`/`s`; seek/duration/retry tests |
+| [02](issues/02-token-derive-rust.md) | 1, 3 | P0 | security-secrets-credential-engineer, engineering-identity-access-engineer | auth.ts, login/+page.svelte, new `derive_subsonic_token` | — | unit: password absent from FE state/logs; spark-md5 removed from package.json |
+| [03](issues/03-queue-isolation.md) | 11 | P0 | engineering-database-optimizer, engineering-software-architect | db.rs migration, commands/queue.rs, queue_manager.ts | — | migration test: server A queue survives B save; cross-server test |
+| [04](issues/04-error-mapping.md) | 6, 4 | P0 | security-appsec-engineer | subsonic_client.rs | — | unit tests for codes 0,2,3,4,5,6,7,8,9,10,11,16,17,18,19,20,21,22,23,29,30,40,41,42,43,44,47,50,51,60,70 from spec |
+| [05](issues/05-raw-error-ui.md) | 7 | P0 | engineering-frontend-developer, security-ai-generated-code-auditor | SyncProgressBar, +page, all toast/error surfaces | — | unit: raw backend strings never rendered; grep audit |
+| [06](issues/06-privacy-defaults.md) | 8, 9, 39b | P0 | engineering-privacy-engineer, product-manager | prefs.ts, login, Sidebar, PRIVACY.md, implementation-plan.md | — | tests: scrobble default OFF; requireHttps ON for public hosts; HTTP ack persisted |
+| [07](issues/07-cache-server-scope.md) | 10, 12 | P0 | engineering-database-optimizer | download.rs, download_manager.rs, db.rs | 03 | test: clear A leaves B; secure_delete + VACUUM |
+| [08](issues/08-csp-scoping.md) | 13 | P0 | security-architect | tauri.conf.json, SECURITY.md | — | csp test: media/img scoped to configured origin |
+| [09](issues/09-rate-limit.md) | 5 | P0 | security-appsec-engineer | rate_limit.rs, db.rs | 12 | test: survives restart; exponential backoff |
+| [10](issues/10-release-integrity.md) | 14 | P0 | security-architect, project-manager-senior | .gitignore, ci.yml, RELEASE.md | 39 | CI: sha256 checksums job; deferral documented |
+| [11](issues/11-sync-batching.md) | 15, 16 | P1 | engineering-database-optimizer, specialized-workflow-architect | sync_engine.rs | — | test: bounded concurrency, batch commit, resume, cancellation, progress |
+| [12](issues/12-indexes-pagination.md) | 17, 18 | P1 | engineering-database-optimizer | db.rs, queries/albums.rs | — | query plans before/after; LIMIT+keyset tests |
+| [13](issues/13-async-ipc.md) | 19 | P1 | engineering-software-architect | commands/* | — | blocking cmds async; queue restore test |
+| [14](issues/14-cover-cache.md) | 20 | P1 | engineering-database-optimizer | cover_cache.rs | — | hit/miss/eviction tests; no full scan |
+| [15](issues/15-downloads.md) | 21 | P1 | engineering-database-optimizer, engineering-frontend-developer | download_manager.rs, downloads route | — | resume/TTL/cap/parallel/throttle tests; UI rows |
+| [16](issues/16-search-paging.md) | 22 | P1 | engineering-database-optimizer | queries/search.rs, search route | 12 | paging + ranking tests; year column |
+| [17](issues/17-play-counts.md) | 23 | P1 | engineering-software-architect, engineering-frontend-developer | db.rs, player, queries | 13 | local history offline test |
+| [18](issues/18-prefetch-crossfade.md) | 24, 29 | P1 | engineering-frontend-developer, engineering-software-architect | player.svelte.ts | 01 | prefetch test; crossfade failure recovery test |
+| [19](issues/19-playback-errors.md) | 25 | P1 | engineering-frontend-developer | player, audio_controller | 04, 18 | classification tests per cause |
+| [20](issues/20-bitrate-format.md) | 26 | P1 | engineering-software-architect | player.svelte.ts | 01 | procedure doc + unit for param exclusivity |
+| [21](issues/21-mpris-mediakeys.md) | 27 | P1 | engineering-desktop-app-engineer | src-tauri (new mpris.rs), Cargo.toml | — | compile + unit; manual GNOME procedure documented |
+| [22](issues/22-audio-controllers.md) | 28 | P1 | engineering-frontend-developer, engineering-desktop-app-engineer | audio_controller.ts | — | unit: setVolume/setPlaybackRate not no-op |
+| [23](issues/23-global-error-hooks.md) | 46a | P1 | engineering-software-architect | app root, lib.rs | 05 | unhandledrejection + onerror tests; panic hook |
+| [24](issues/24-ctas-tokens.md) | 30 | P0 | engineering-frontend-developer | design-tokens.css, app.css | — | contrast tests: CTA visible, WCAG AA |
+| [25](issues/25-routes-nowplaying.md) | 31 | P1 | engineering-frontend-developer, specialized-workflow-architect | +layout.svelte, routes/now-playing, routes/queue | — | route + Back + deep-link + focus tests |
+| [26](issues/26-vinyl.md) | 32 | P2 | engineering-frontend-developer, product-manager | FullPlayer, design-tokens, settings | 25 | reduced-motion test; rotation state test |
+| [27](issues/27-design-enforcement.md) | 33 | P1 | engineering-frontend-developer | eslint.config.js, app.css, components | 24 | ESLint rules green; token usage audit |
+| [28](issues/28-accessibility.md) | 34 | P0 | engineering-frontend-developer, testing-reality-checker | TrackRow, AlbumCard, sliders, tablist, +error, playlist | 24 | per-component a11y tests |
+| [29](issues/29-mobile.md) | 35 | P0 | engineering-frontend-developer, engineering-desktop-app-engineer | +layout, FullPlayer, BottomNav, playlist | 25 | reactive isMobile test; 390px test |
+| [30](issues/30-virtualization.md) | 36 | P1 | engineering-frontend-developer | routes + VirtualList | 25 | virtualization used in 6+ lists; scroll restore |
+| [31](issues/31-sort-sql.md) | 37 | P1 | engineering-database-optimizer, engineering-frontend-developer | queries/*, sort service | 12 | SQL sort params + prefs tests |
+| [32](issues/32-palette-shortcuts.md) | 38 | P1 | engineering-frontend-developer | CommandPalette (exists), README | 25 | `?` overlay test; README g→q corrected |
+| [33](issues/33-onboarding-copy.md) | 39 | P1 | product-manager, engineering-frontend-developer | landing, login, app.html, meta | 06 | copy tests; meta tags present |
+| [34](issues/34-discovery.md) | 40 | P2 | engineering-software-architect, product-manager | discovery.ts → UI surfaces | 25 | server-backed surfacing tests |
+| [35](issues/35-ratings.md) | 41 | P2 | engineering-frontend-developer | TrackRow, outbox | 12 | setRating + outbox test |
+| [36](issues/36-smart-playlists.md) | 42 | P2 | engineering-software-architect | playlists queries + route | 34 | unsupported-server degradation test |
+| [37](issues/37-lyrics.md) | 43 | P2 | engineering-software-architect | subsonic_client, player lyrics | 04 | legacy getLyrics test |
+| [38](issues/38-track-route-folders.md) | 44 | P2 | engineering-software-architect | routes/track, musicFolderId | 12 | deep-link test; folder selector test |
+| [39](issues/39-ci-gates.md) | 45 | P1 | testing-test-automation-engineer | .github/workflows | all | required checks on PR; e2e job |
+| [40](issues/40-diagnostics.md) | 46 | P2 | engineering-software-architect, product-manager | metrics, diagnostics panel | 23 | local metrics + export test |
+| [41](issues/41-docs-reconcile.md) | 41 (docs) | P0 | testing-reality-checker, product-manager | README, SECURITY, PRIVACY, DESIGN, CHANGELOG | all | claims match shipped behavior |
+
+## Decisions so far
+
+- **2026-10-03** — Reconfirmed against working tree: `spark-md5` live at `auth.ts:48`; no `stream://`; `queue_state` still `id INTEGER PRIMARY KEY CHECK (id = 1)` at `db.rs:128`; error code 40 still mapped to "Session expired" at `subsonic_client.rs:67,87`; raw `syncProgress.error` at `SyncProgressBar.svelte:125` and `syncError` at `+page.svelte:509`; scrobble default ON (`prefs.ts:73-75`); requireHttps default OFF (`prefs.ts:130-133`); CSP `media-src http: https: blob:` + `img-src … http: https: …` unrestricted; rate limiter in-memory only (`rate_limit.rs`); `clear_cache` unscoped (`download.rs:33`); `format=raw` hardcoded with `maxBitRate` (`player.svelte.ts:85-86`); `isMobile` set once in `onMount` (`+layout.svelte:116`); no MPRIS crate; required composite indexes absent (`db.rs:164-181`).
+- **2026-10-03** — Already fixed in working tree (do not redo): `run_delta_sync` wired as default sync command (`sync.ts:112`); CommandPalette component + tests exist; VirtualList exists; sort/prefs services exist; discovery service exists; InsecureHttpWarning component exists; `aurora-debug.apk` removed; 4 of 6 requested indexes partial (`idx_albums_server_created`, `idx_albums_server_artist`, `idx_tracks_server_album`).
+- **2026-10-03** — **06 resolved.** Scrobble default now OFF, Require HTTPS default ON (public hosts only); host classification + login policy extracted to `src/lib/utils/hostClass.ts`; cleartext ack stays one keychain flag per server, read via `auth.hasInsecureAck` (fails closed) and revoked via `setInsecureAck` from Settings → Security. Gates: vitest 77/1066 PASS, eslint 0 errors, svelte-check 0 errors. Full evidence in `issues/06-privacy-defaults.md#answer`. Still open outside its file list: `docs/app-flow.html:307` ("Opt-in/out of crash reporting").
+
+- **2026-10-04** — **33 resolved.** Once-only orientation card on the home discover tab (`resonance.orientation_seen`, written when the card is *shown*, not on dismiss); jargon sweep (MD5 token / keyring / Secret Service / OpenSubsonic extension / Navidrome sync lines → plain words); one term **Favorites** (headers, empty state, sort labels incl. `Date added to Favorites`); new `BrandMark.svelte` + `static/mark.svg` favicon, brand-guidelines §3 rewritten; `app.html` gains description / theme-color `#141210` / OG tags. Gates: vitest **88/1154 PASS**, eslint **0 errors**, svelte-check **0 errors**. Evidence: `issues/33-onboarding-copy.md#answer`. Ticket **16**'s frontend half also shipped (per-section `Load more`, `searchLocal({section,limit,offset})` merge, track year via `showYear`); its Rust ranking/paging half stays with the database agent, so 16 stays open.
+
+## Fog
+
+- `format=raw` vs `maxBitRate` needs a live Navidrome to verify transcode behavior — mark procedure-verified vs env-not-verified.
+- MPRIS/manual media keys need a Linux desktop session — unit-test the D-Bus payload construction only.
+- Whether Navidrome `getAlbumList2` covers all detail needs of sync batching — inspect client first.

@@ -5,24 +5,35 @@
   import { page } from '$app/stores';
   import { player } from '$lib/stores/player.svelte';
   import { auth } from '$lib/stores/auth.svelte';
+  import { capabilities } from '$lib/stores/capabilities.svelte';
   import { HtmlAudioController, NativeAudioController } from '$lib/stores/audio_controller';
-  import { syncProgress } from '$lib/stores/sync-progress.svelte';
   import NowPlaying from '$lib/components/Player/NowPlaying.svelte';
-  import FullPlayer from '$lib/components/Player/FullPlayer.svelte';
   import Sidebar from '$lib/components/Common/Sidebar.svelte';
   import BottomNav from '$lib/components/Common/BottomNav.svelte';
   import ToastContainer from '$lib/components/Common/ToastContainer.svelte';
   import SyncProgressBar from '$lib/components/Common/SyncProgressBar.svelte';
   import { initKeyboardShortcuts } from '$lib/services/keyboardShortcuts';
+  import { installGlobalErrorHandlers } from '$lib/services/errorLog';
   import { migrateLegacyKeys } from '$lib/services/prefs';
-  import { listen } from '@tauri-apps/api/event';
+  import { flushScrobbles } from '$lib/services/scrobble';
+  import { flushOfflineMutations } from '$lib/services/offline-outbox';
+  import { applySyncProgress, onSyncProgress } from '$lib/services/sync';
+  import { markInteractive } from '$lib/services/metrics';
+  import { downloads } from '$lib/stores/downloads.svelte';
+  import { viewport } from '$lib/navigation/viewport.svelte';
+  import { openNowPlaying } from '$lib/navigation/full_player';
 
   migrateLegacyKeys();
+  // Ticket 23F: global unhandledrejection/error handlers — installed here
+  // because the root layout's script is the earliest client-side code that
+  // can import modules (before onMount/effects). Idempotent + SSR-guarded.
+  installGlobalErrorHandlers();
 
   let { children } = $props();
   let audioRef: HTMLAudioElement;
-  let showFullPlayer = $state(false);
-  let isMobile = $state(false);
+  // One media query (≤767px) drives both the shell and the controller; the
+  // store reacts to resize in either direction.
+  let isMobile = $derived(viewport.isMobile);
 
   const isLoginPage = $derived($page.url.pathname === '/login');
   // `/` is public: signed-out visitors get the landing page, not a redirect.
@@ -38,10 +49,16 @@
       return;
     }
     return new Promise<void>((resolve) => {
-      void document.startViewTransition(async () => {
+      try {
+        const transition = document.startViewTransition(async () => {
+          resolve();
+          await navigation.complete;
+        });
+        // A rejected/skipped transition must never abort the navigation.
+        void transition.finished.catch(() => {});
+      } catch {
         resolve();
-        await navigation.complete;
-      });
+      }
     });
   });
 
@@ -51,32 +68,73 @@
     }
   });
 
+  // Discover OpenSubsonic capabilities once per active server; reset on logout/switch.
+  $effect(() => {
+    if (auth.isAuthenticated && auth.serverUrl) {
+      void capabilities.load();
+    } else {
+      capabilities.reset();
+    }
+  });
+
   onMount(async () => {
     const initPromise = auth.init();
     const timeoutPromise = new Promise<void>((resolve) => setTimeout(resolve, 3000));
     await Promise.race([initPromise, timeoutPromise]);
+    // Retry any scrobbles queued while the app was closed.
+    void flushScrobbles();
+  });
+
+  // Replay durable outbox rows (offline star/playlist mutations) once the
+  // active server is known — at startup and after a mid-session login.
+  let outboxFlushed = false;
+  $effect(() => {
+    if (!auth.isAuthenticated) {
+      outboxFlushed = false;
+      return;
+    }
+    if (outboxFlushed || !auth.isInitialized) return;
+    outboxFlushed = true;
+    void flushOfflineMutations();
+  });
+
+  // Controller follows the viewport: native plugin on mobile, <audio> on
+  // desktop — init once auth has pushed the active server id to the backend
+  // (restoreQueue would otherwise read the previous server's queue during the
+  // auth.init() race) AND the media query is known, then swap on every
+  // crossing of 768px in either direction (continuity lives in
+  // player.setController). The plain — non-reactive — `controllerKind` is the
+  // re-entrancy guard: the effect only acts when the kind actually changes.
+  let controllerKind: 'native' | 'html' | null = null;
+  $effect(() => {
+    if (!auth.isInitialized || !viewport.isReady) return;
+    const kind = isMobile ? 'native' : 'html';
+    if (kind === controllerKind) return;
+    const controller =
+      kind === 'native' ? new NativeAudioController() : new HtmlAudioController(audioRef);
+    if (controllerKind === null) player.init(controller);
+    else player.setController(controller);
+    controllerKind = kind;
   });
 
   onMount(() => {
-    isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || window.innerWidth < 768;
-    if (isMobile) {
-      player.init(new NativeAudioController());
-    } else {
-      player.init(new HtmlAudioController(audioRef));
-    }
+    // Ticket 40 — cold start → interactive: the shell has mounted and this
+    // layout's effects are about to run. First call wins (metrics keeps it).
+    markInteractive();
+    // Re-reads the query + attaches the change listener (idempotent).
+    viewport.init();
     const cleanupShortcuts = initKeyboardShortcuts();
+    // Ticket 15: the global download-progress listener lives here, so active
+    // downloads keep ticking while the user navigates away from /downloads
+    // (startProgress is idempotent — the downloads page may call it too).
+    void downloads.startProgress();
 
     let unlistenCleanup: (() => void) | null = null;
     try {
-      const unlistenPromise = listen<string>('sync-progress', (event) => {
-        if (syncProgress.isSyncing) {
-          const msg = event.payload;
-          const match = msg.match(/(\d+)%/);
-          if (match) {
-            syncProgress.updateProgress(parseInt(match[1]!, 10));
-          }
-        }
-      });
+      // Structured payload — no string parsing. applySyncProgress only ticks
+      // in-progress phases: terminal complete/error events stay with runSync's
+      // completeSync/failSync, so completion never fires twice.
+      const unlistenPromise = onSyncProgress(applySyncProgress);
       unlistenPromise
         .then((unlisten) => {
           unlistenCleanup = unlisten;
@@ -88,6 +146,8 @@
 
     return () => {
       cleanupShortcuts();
+      viewport.destroy();
+      downloads.destroy();
       unlistenCleanup?.();
     };
   });
@@ -118,10 +178,10 @@
     class="flex-1 min-h-0 overflow-y-auto scroll-smooth overscroll-none"
     style={player.currentTrack
       ? isMobile
-        ? 'padding-bottom: calc(11rem + env(safe-area-inset-bottom, 0px));'
+        ? 'padding-bottom: calc(11rem + env(safe-area-inset-bottom, 0));'
         : 'padding-bottom: 5rem;'
       : isMobile && auth.isAuthenticated && !isLoginPage
-        ? 'padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));'
+        ? 'padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0));'
         : ''}
   >
     {@render children()}
@@ -133,21 +193,12 @@
     <BottomNav />
   {/if}
 
-  <button
-    onclick={() => (showFullPlayer = true)}
-    onkeydown={(e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        showFullPlayer = true;
-      }
-    }}
-    class="cursor-pointer w-full text-left"
-    aria-label="Open full player"
-  >
-    <NowPlaying {isMobile} />
-  </button>
-{/if}
-
-{#if showFullPlayer}
-  <FullPlayer onClose={() => (showFullPlayer = false)} {isMobile} />
+  <!-- Non-interactive container: NowPlaying owns a dedicated expand control,
+       so no interactive element is nested inside another one and transport
+       controls need no stopPropagation guards. Expanding pushes the
+       /now-playing route (ticket 25) — the player mounts there, Back closes
+       it, and focus returns to this trigger when the route unmounts. -->
+  <div class="w-full">
+    <NowPlaying {isMobile} onExpand={(trigger) => openNowPlaying(trigger)} />
+  </div>
 {/if}

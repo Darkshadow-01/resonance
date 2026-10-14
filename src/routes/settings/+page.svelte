@@ -2,11 +2,24 @@
   import { onMount } from 'svelte';
   import { auth } from '$lib/stores/auth.svelte';
   import { goto } from '$app/navigation';
-  import { runSync } from '$lib/services/sync';
+  import { runSync, runFullSync } from '$lib/services/sync';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { formatBytes } from '$lib/utils/format';
-  import { wipeAllData } from '$lib/services/download';
-  import { clearAllServers } from '$lib/services/auth';
+  import {
+    wipeAllData,
+    getMaxCacheSize,
+    setMaxCacheSize,
+    getDownloadTtl,
+    setDownloadTtl,
+    cleanupDownloads,
+  } from '$lib/services/download';
+  import { clearAllServers, makeServerId, setInsecureAck } from '$lib/services/auth';
+  import { sanitizeErrorMessage } from '$lib/utils/redact';
+  // Ticket 38 — kept in its own module (not folded into `sync`) so this page's
+  // callers can mock the folder commands without mocking sync with them.
+  import { getMusicFolders, setMusicFolder, type MusicFolder } from '$lib/services/music-folders';
+  import { toast } from '$lib/stores/toast.svelte';
+  import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
   import {
     getRestoreQueueOnStartup,
     setRestoreQueueOnStartup,
@@ -25,20 +38,31 @@
     type ReplayGainMode,
     getRequireHttps,
     setRequireHttps,
+    getVinylMode,
+    setVinylMode,
+    VALID_VINYL_MODES,
+    type VinylMode,
   } from '$lib/services/prefs';
   import { player } from '$lib/stores/player.svelte';
+  import {
+    clearOfflineMutations,
+    clearPlaylistSnapshots,
+    flushOfflineMutations,
+  } from '$lib/services/offline-outbox';
   import { capabilities } from '$lib/stores/capabilities.svelte';
   import {
     Settings,
     Server,
     LogOut,
     RefreshCw,
+    Database,
     HardDrive,
     Trash2,
     ListMusic,
     Check,
     X,
     Shield,
+    FolderOpen,
   } from '@lucide/svelte';
 
   let isSyncing = $state(false);
@@ -50,16 +74,120 @@
   let wipeError = $state('');
   let restoreQueue = $state(getRestoreQueueOnStartup());
   let scrobbleEnabled = $state(getScrobbleEnabled());
+  let vinylMode = $state<VinylMode>(getVinylMode());
   let maxBitRate = $state<MaxBitRate>(getMaxBitRate());
   let crossfade = $state(getCrossfadeSeconds());
   let replayGain = $state<ReplayGainMode>(getReplayGainMode());
   let requireHttps = $state(getRequireHttps());
   let switchError = $state('');
+  let ackError = $state('');
+  let ackRevoked = $state(false);
+
+  // --- Ticket 38: music folder picker (multi-library servers only) ---
+  let musicFolders = $state<MusicFolder[]>([]);
+  let selectedFolderId = $state<number | null>(null);
+  let isChangingFolder = $state(false);
+  let folderError = $state('');
+  /** Bumped only when a write fails — see the `{#key}` around the select. */
+  let folderAttempt = $state(0);
+
+  // --- Offline downloads (ticket 15): configurable cap + TTL, manual sweep. ---
+  const BYTES_PER_GB = 1024 * 1024 * 1024;
+  /** Backend bounds: cap > 0 bytes, TTL in 1..=3650 days (commands/download.rs). */
+  const TTL_MIN_DAYS = 1;
+  const TTL_MAX_DAYS = 3650;
+  let maxCacheBytes = $state(5 * BYTES_PER_GB);
+  let capInput = $state('5');
+  let ttlInput = $state('30');
+  let limitMessage = $state('');
+  let limitError = $state('');
+  let isCleaning = $state(false);
+
+  /** Storage-bar fill against the *configured* cap (not a hardcoded 5 GB). */
+  function cachePercent(): number {
+    const used = downloads.storageUsage?.cache_size_bytes ?? 0;
+    if (maxCacheBytes <= 0) return 0;
+    return Math.min(Math.round((used / maxCacheBytes) * 100), 100);
+  }
+
+  async function saveCacheCap() {
+    limitMessage = '';
+    limitError = '';
+    const gb = Number(capInput);
+    if (!Number.isFinite(gb) || gb <= 0) {
+      limitError = 'Enter a cache size above 0 GB.';
+      return;
+    }
+    const bytes = Math.round(gb * BYTES_PER_GB);
+    try {
+      await setMaxCacheSize(bytes);
+      maxCacheBytes = bytes;
+      limitMessage = `Cache cap set to ${capInput} GB.`;
+      await downloads.refreshStorageUsage();
+    } catch (e) {
+      limitError = sanitizeErrorMessage(e, 'Could not update the cache cap.');
+    }
+  }
+
+  async function saveTtl() {
+    limitMessage = '';
+    limitError = '';
+    const days = Number(ttlInput);
+    if (!Number.isInteger(days) || days < TTL_MIN_DAYS || days > TTL_MAX_DAYS) {
+      limitError = `Retention must be ${TTL_MIN_DAYS}–${TTL_MAX_DAYS} days.`;
+      return;
+    }
+    try {
+      await setDownloadTtl(days);
+      ttlInput = String(days);
+      limitMessage = `Downloads are kept for ${days} days.`;
+    } catch (e) {
+      limitError = sanitizeErrorMessage(e, 'Could not update the retention period.');
+    }
+  }
+
+  async function cleanUpNow() {
+    limitMessage = '';
+    limitError = '';
+    isCleaning = true;
+    try {
+      const removed = await cleanupDownloads();
+      limitMessage =
+        removed === 1 ? 'Removed 1 expired download.' : `Removed ${removed} expired downloads.`;
+      await downloads.refreshStorageUsage();
+    } catch (e) {
+      limitError = sanitizeErrorMessage(e, 'Could not clean up downloads.');
+    } finally {
+      isCleaning = false;
+    }
+  }
 
   onMount(() => {
     downloads.refreshStorageUsage();
     void auth.refreshServers();
+    // The bar and the inputs below reflect what the backend has stored; a
+    // failed read keeps the 5 GB/30 day defaults rather than blank fields.
+    void (async () => {
+      try {
+        const bytes = await getMaxCacheSize();
+        maxCacheBytes = bytes;
+        capInput = formatGb(bytes);
+      } catch (e) {
+        limitError = sanitizeErrorMessage(e, 'Could not load the cache cap.');
+      }
+      try {
+        ttlInput = String(await getDownloadTtl());
+      } catch (e) {
+        limitError = sanitizeErrorMessage(e, 'Could not load the retention period.');
+      }
+    })();
   });
+
+  /** Whole GB when exact (5368709120 → "5"), otherwise up to 2 decimals. */
+  function formatGb(bytes: number): string {
+    const gb = bytes / BYTES_PER_GB;
+    return Number.isInteger(gb) ? String(gb) : String(Math.round(gb * 100) / 100);
+  }
 
   function isActiveServer(id: string): boolean {
     const s = auth.servers.find((x) => x.id === id);
@@ -67,30 +195,86 @@
     return s.serverUrl === auth.serverUrl && s.username === auth.username;
   }
 
+  /** Server id of the CURRENT session — capture BEFORE switch/logout/remove. */
+  function currentOutgoingServerId(): string {
+    return auth.serverUrl && auth.username ? makeServerId(auth.serverUrl, auth.username) : '';
+  }
+
+  /**
+   * Withdraw the cleartext-HTTP acknowledgement granted for the active server:
+   * the next login to it asks again (the persistent indicator stays while the
+   * connection is still http://). Credentials are untouched — revoking is not
+   * a sign-out. On a keychain failure nothing changes and the error shows.
+   */
+  async function revokeHttpAck() {
+    ackError = '';
+    ackRevoked = false;
+    try {
+      await setInsecureAck(currentOutgoingServerId(), false);
+      auth.allowInsecure = false;
+      ackRevoked = true;
+    } catch (e) {
+      ackError = sanitizeErrorMessage(e, 'Could not revoke the HTTP acknowledgement.');
+    }
+  }
+
   async function switchToServer(id: string) {
     switchError = '';
+    const outgoing = currentOutgoingServerId();
     try {
       const ok = await auth.switchTo(id);
-      if (!ok) switchError = 'Could not switch server.';
+      if (ok) {
+        // Queue track IDs, snapshots, and queued mutations belong to the
+        // previous server; the new server's own outbox flushes next.
+        player.clearQueue();
+        clearPlaylistSnapshots();
+        await clearOfflineMutations(outgoing);
+        void flushOfflineMutations();
+      } else {
+        switchError = 'Could not switch server.';
+      }
     } catch (e) {
-      switchError = e instanceof Error ? e.message : 'Could not switch server.';
+      switchError = sanitizeErrorMessage(e, 'Could not switch server.');
     }
   }
 
   async function removeServer(id: string) {
     switchError = '';
+    const wasActive = isActiveServer(id);
+    const outgoing = wasActive ? currentOutgoingServerId() : '';
     try {
       await auth.removeServer(id);
+      if (wasActive) {
+        // Active server gone: queued mutations would target a dead config.
+        player.clearQueue();
+        clearPlaylistSnapshots();
+        await clearOfflineMutations(outgoing);
+      }
     } catch (e) {
-      switchError = e instanceof Error ? e.message : 'Could not remove server.';
+      switchError = sanitizeErrorMessage(e, 'Could not remove server.');
     }
   }
 
+  /** Primary action: the incremental sync every page's "Sync" button runs. */
   async function sync() {
+    await runLibrarySync(runSync);
+  }
+
+  /** Secondary action: rebuild the whole local library (slow). */
+  async function fullResync() {
+    await runLibrarySync(runFullSync);
+  }
+
+  /**
+   * Shared body for both actions — they differ only in which command runs.
+   * A cancelled run fires neither callback, so `syncMessage` stays empty and
+   * the page reports nothing (the stop was the user's own doing).
+   */
+  async function runLibrarySync(action: typeof runSync) {
     isSyncing = true;
     syncMessage = '';
     try {
-      await runSync({
+      await action({
         onSuccess: () => {
           syncMessage = 'Sync complete';
         },
@@ -108,6 +292,82 @@
     showClearConfirm = false;
   }
 
+  // --- Ticket 38: music folder picker ---
+
+  /**
+   * Ticket 38 — fetch the libraries once the session is actually known.
+   *
+   * `onMount` is too early: this page mounts before the layout's async
+   * `auth.init()` resolves (a cold load of /settings therefore saw
+   * `isAuthenticated === false` and never fetched, so the picker could not
+   * appear at all). The effect re-runs on init, on sign-in, and when the
+   * active server changes — which is exactly when the folder list can differ.
+   */
+  $effect(() => {
+    const server = auth.isAuthenticated ? auth.serverUrl : null;
+    if (server) {
+      void loadMusicFolders();
+    } else {
+      musicFolders = [];
+      selectedFolderId = null;
+      folderError = '';
+    }
+  });
+
+  /**
+   * Read the active server's libraries. A failure here is the single-library
+   * case (no multi-library support) or an unmodelled command, not a user
+   * error — the picker is absent in both, so nothing is shown.
+   */
+  async function loadMusicFolders() {
+    try {
+      const res = await getMusicFolders();
+      musicFolders = res.folders;
+      selectedFolderId = res.selectedId;
+    } catch (e: unknown) {
+      musicFolders = [];
+      selectedFolderId = null;
+      console.error('Could not load music folders:', sanitizeErrorMessage(e));
+    }
+  }
+
+  /**
+   * Persist the selection. The backend invalidates `last_sync_ts` (and the
+   * cached discover picks) in the same command, so the resync below rebuilds
+   * the local library under the new scope rather than leaving it stale.
+   */
+  async function changeFolder(event: Event & { currentTarget: { value: string } }) {
+    const raw = event.currentTarget.value;
+    // `''` is the "All libraries" option → `null` (the command's documented
+    // "clear the folder id" value); anything else must be a real folder id.
+    const id = raw === '' ? null : Number(raw);
+    if ((id !== null && !Number.isInteger(id)) || id === selectedFolderId || isChangingFolder) {
+      return;
+    }
+    isChangingFolder = true;
+    folderError = '';
+    try {
+      await setMusicFolder(id);
+      selectedFolderId = id;
+      toast.showToast({
+        type: 'info',
+        title: 'Library folder changed — resyncing',
+        message: 'Rebuilding the local library for the selected folder.',
+      });
+      // Same helper the Actions section uses, so "Syncing…"/"Sync complete"
+      // reflects this run too instead of leaving the section stale.
+      void runLibrarySync(runFullSync);
+    } catch (e: unknown) {
+      folderError = sanitizeErrorMessage(e, 'Could not change the library folder.');
+      // The user's pick is already in the DOM but was never adopted — bump
+      // the `{#key}` so the select is rebuilt from `selectedFolderId` and
+      // the control cannot keep showing a folder the app did not take.
+      folderAttempt += 1;
+    } finally {
+      isChangingFolder = false;
+    }
+  }
+
   async function wipeEverything() {
     isWiping = true;
     wipeError = '';
@@ -115,11 +375,14 @@
       await wipeAllData();
       await clearAllServers();
       if (typeof localStorage !== 'undefined') localStorage.clear();
+      player.clearQueue();
+      clearPlaylistSnapshots();
+      await clearOfflineMutations(currentOutgoingServerId());
       await auth.logout();
       showWipeConfirm = false;
       await goto('/login');
     } catch (e) {
-      wipeError = e instanceof Error ? e.message : 'Wipe failed.';
+      wipeError = sanitizeErrorMessage(e, 'Wipe failed.');
       showWipeConfirm = false;
     } finally {
       isWiping = false;
@@ -148,6 +411,16 @@
           <span class="text-sm" style="color: var(--text-primary);">{auth.username}</span>
         </div>
       </div>
+      {#if auth.keychainWarning}
+        <!-- Persistent (not timed): shown while saved servers are unreadable. -->
+        <div
+          class="mt-4 p-3 rounded-lg text-sm"
+          style="background: var(--warning-muted); border: var(--border-w) solid var(--warning); color: var(--warning-light);"
+          role="alert"
+        >
+          {auth.keychainWarning}
+        </div>
+      {/if}
       {#if auth.servers.length > 1}
         <div class="mt-4 space-y-2">
           <p class="eyebrow mb-2" style="color: var(--text-tertiary);">Saved servers</p>
@@ -177,7 +450,7 @@
                   <button
                     type="button"
                     onclick={() => switchToServer(server.id)}
-                    class="px-3 py-1.5 text-sm font-medium rounded-full transition-all hover:scale-[1.02] btn-primary min-h-11"
+                    class="px-3 py-1.5 text-sm font-medium rounded-full hover:scale-[1.02] btn btn-primary min-h-11"
                     aria-label={`Switch to ${server.serverUrl}`}
                   >
                     Switch
@@ -221,9 +494,22 @@
             class={isSyncing ? 'animate-spin' : ''}
           />
           <span class="text-sm font-medium" style="color: var(--text-primary);">
-            {isSyncing ? 'Syncing...' : 'Re-sync Library'}
+            {isSyncing ? 'Syncing...' : 'Sync Library'}
           </span>
         </button>
+        <button
+          onclick={fullResync}
+          disabled={isSyncing}
+          class="flex items-center gap-3 w-full rounded-xl px-5 py-4 text-left transition-colors disabled:opacity-50 hover:bg-[var(--color-surface-3)]"
+          style="background: var(--color-surface-2);"
+        >
+          <Database size={16} style="color: var(--text-secondary);" />
+          <span class="text-sm font-medium" style="color: var(--text-primary);">Full Resync</span>
+        </button>
+        <p class="text-xs" style="color: var(--text-tertiary);">
+          Sync picks up what changed since the last run. Full Resync re-reads every album and track
+          — much slower, use it when the library looks stale.
+        </p>
         <button
           onclick={() => (showSignOutConfirm = true)}
           class="flex items-center gap-3 w-full rounded-xl px-5 py-4 text-left transition-colors hover:bg-[var(--color-surface-3)]"
@@ -247,16 +533,21 @@
           </p>
           <div class="flex gap-2">
             <button
-              onclick={() => auth.logout().then(() => goto('/login'))}
-              class="px-4 py-2 text-sm font-medium rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] touch-44"
-              style="background: var(--error); color: var(--color-white);"
+              onclick={async () => {
+                const outgoing = currentOutgoingServerId();
+                player.clearQueue();
+                clearPlaylistSnapshots();
+                await clearOfflineMutations(outgoing);
+                await auth.logout();
+                void goto('/login');
+              }}
+              class="btn btn-danger px-4 py-2 text-sm font-medium rounded-full hover:scale-[1.02] active:scale-[0.98] touch-44"
             >
               Sign Out
             </button>
             <button
               onclick={() => (showSignOutConfirm = false)}
-              class="px-4 py-2 text-sm rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] touch-44"
-              style="background: rgba(255,255,255,0.06); color: var(--text-secondary);"
+              class="btn btn-secondary px-4 py-2 text-sm rounded-full hover:scale-[1.02] active:scale-[0.98] touch-44"
             >
               Cancel
             </button>
@@ -275,6 +566,46 @@
         </div>
       {/if}
     </section>
+
+    <!-- Library (ticket 38) — rendered only for a multi-library server, so a
+         single-library server shows no dead control. -->
+    {#if musicFolders.length > 1}
+      <section class="mb-8">
+        <h2 class="flex items-center gap-2 eyebrow mb-4">
+          <FolderOpen size={14} />
+          Library
+        </h2>
+        <div class="rounded-xl p-5 space-y-3" style="background: var(--color-surface-2);">
+          <!-- `{#key}` on a failure counter: a native select keeps whatever the
+               user last picked, and a `selected=` patch would not fire while
+               `selectedFolderId` is unchanged — so a rejected write would leave
+               the control advertising a folder the app never adopted. -->
+          {#key folderAttempt}
+            <select
+              onchange={changeFolder}
+              disabled={isChangingFolder}
+              aria-label="Music folder"
+              class="w-full rounded-lg px-3 py-3 text-sm"
+              style="background: var(--color-surface-3); color: var(--text-primary); border: var(--border-w) solid var(--border);"
+            >
+              <option value="" selected={selectedFolderId === null}>All libraries</option>
+              {#each musicFolders as folder (folder.id)}
+                <option value={String(folder.id)} selected={selectedFolderId === folder.id}>
+                  {folder.name}
+                </option>
+              {/each}
+            </select>
+          {/key}
+          <p class="text-xs" style="color: var(--text-tertiary);">
+            Sync and browse are scoped to the selected folder. Changing it rebuilds the local
+            library.
+          </p>
+          {#if folderError}
+            <p class="text-sm" style="color: var(--error-light);" role="alert">{folderError}</p>
+          {/if}
+        </div>
+      </section>
+    {/if}
   {/if}
 
   <!-- Playback -->
@@ -326,6 +657,31 @@
           </p>
         </div>
       </label>
+      <!-- Vinyl mode (ticket 42) — brief §7 wants the record disable-*or*
+           simplified-able, so this is a three-way mode, not a checkbox.
+           Same `<select>` vocabulary the other modes on this page use. -->
+      <label class="flex items-start gap-3 cursor-pointer mt-4">
+        <div class="w-full">
+          <span class="text-sm font-medium" style="color: var(--text-primary);"> Vinyl mode </span>
+          <p class="text-sm mt-1 mb-2" style="color: var(--text-tertiary);">
+            The full player shows a record beside the sleeve. Full turns while you listen,
+            Simplified holds still, Off shows plain artwork.
+          </p>
+          <select
+            bind:value={vinylMode}
+            onchange={() => setVinylMode(vinylMode)}
+            class="w-full rounded-lg px-3 py-3 text-sm"
+            style="background: var(--color-surface-3); color: var(--text-primary); border: var(--border-w) solid var(--border);"
+            aria-label="Vinyl mode"
+          >
+            {#each VALID_VINYL_MODES as mode (mode)}
+              <option value={mode}>
+                {mode === 'full' ? 'Full' : mode === 'simplified' ? 'Simplified' : 'Off'}
+              </option>
+            {/each}
+          </select>
+        </div>
+      </label>
       <label class="flex items-start gap-3 cursor-pointer mt-4">
         <div class="w-full">
           <span class="text-sm font-medium" style="color: var(--text-primary);"> Max bitrate </span>
@@ -336,7 +692,7 @@
             bind:value={maxBitRate}
             onchange={() => setMaxBitRate(maxBitRate)}
             class="w-full rounded-lg px-3 py-3 text-sm"
-            style="background: var(--color-surface-3); color: var(--text-primary); border: 1px solid var(--border);"
+            style="background: var(--color-surface-3); color: var(--text-primary); border: var(--border-w) solid var(--border);"
             aria-label="Max bitrate"
           >
             {#each VALID_BITRATES as rate (rate)}
@@ -349,13 +705,13 @@
         <div class="w-full">
           <span class="text-sm font-medium" style="color: var(--text-primary);"> Crossfade </span>
           <p class="text-sm mt-1 mb-2" style="color: var(--text-tertiary);">
-            Fade between tracks. Off skips the blend.
+            Fade between tracks — 2s by default. Choose Off to cut straight to the next track.
           </p>
           <select
             bind:value={crossfade}
             onchange={() => setCrossfadeSeconds(crossfade)}
             class="w-full rounded-lg px-3 py-3 text-sm"
-            style="background: var(--color-surface-3); color: var(--text-primary); border: 1px solid var(--border);"
+            style="background: var(--color-surface-3); color: var(--text-primary); border: var(--border-w) solid var(--border);"
             aria-label="Crossfade duration"
           >
             {#each VALID_CROSSFADE_SECONDS as sec (sec)}
@@ -378,7 +734,7 @@
                 player.refreshReplayGain();
               }}
               class="w-full rounded-lg px-3 py-3 text-sm"
-              style="background: var(--color-surface-3); color: var(--text-primary); border: 1px solid var(--border);"
+              style="background: var(--color-surface-3); color: var(--text-primary); border: var(--border-w) solid var(--border);"
               aria-label="ReplayGain mode"
             >
               {#each VALID_REPLAYGAIN_MODES as mode (mode)}
@@ -387,7 +743,7 @@
             </select>
           {:else}
             <p class="text-sm mt-1" style="color: var(--text-tertiary);">
-              Not supported by this server (OpenSubsonic replayGain extension missing).
+              Not available: your server does not store the volume tags this uses.
             </p>
           {/if}
         </div>
@@ -416,34 +772,89 @@
             class="w-full rounded-full h-2 overflow-hidden"
             style="background: rgba(255,255,255,0.06);"
             role="progressbar"
-            aria-valuenow={Math.min(
-              Math.round(
-                (downloads.storageUsage.cache_size_bytes / (5 * 1024 * 1024 * 1024)) * 100,
-              ),
-              100,
-            )}
+            aria-valuenow={cachePercent()}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-label="Storage usage"
           >
             <div
-              class="h-2 rounded-full transition-all duration-500 ease-out"
-              style="background: var(--accent); width: {Math.min(
-                (downloads.storageUsage.cache_size_bytes / (5 * 1024 * 1024 * 1024)) * 100,
-                100,
-              )}%;"
+              class="h-2 rounded-full transition-[width] duration-slow ease-out"
+              style="background: var(--accent); width: {cachePercent()}%;"
             ></div>
           </div>
           <div class="flex justify-between items-center mt-2">
             <p class="text-sm" style="color: var(--text-tertiary);">
               {downloads.storageUsage.track_count} tracks
             </p>
-            <p class="meta" style="color: var(--text-muted);">5 GB max</p>
+            <p class="meta" style="color: var(--text-muted);">{formatGb(maxCacheBytes)} GB max</p>
           </div>
         </div>
       {:else}
         <p class="text-sm" style="color: var(--text-tertiary);">Loading storage info...</p>
       {/if}
+      <!-- Cap + retention + manual sweep (ticket 15): these inputs are the only
+           callers of set_max_cache_size / set_download_ttl / cleanup_downloads,
+           so the backend's hardcoded 5 GB / 30 days become user settings. -->
+      <div class="pt-4" style="border-top: var(--border-w) solid var(--border);">
+        <span class="text-sm font-medium" style="color: var(--text-primary);">Download limits</span>
+        <p class="text-sm mt-1" style="color: var(--text-tertiary);">
+          Cap the offline cache and choose how long downloads are kept. Both apply immediately:
+          lowering the cap evicts the oldest files, shortening the retention sweeps everything past
+          it.
+        </p>
+
+        <div class="flex flex-wrap items-end gap-3 mt-3">
+          <div>
+            <label class="meta block mb-1" for="cache-cap-gb">Cache cap (GB)</label>
+            <input
+              id="cache-cap-gb"
+              type="number"
+              min="1"
+              step="any"
+              inputmode="decimal"
+              value={capInput}
+              oninput={(e) => (capInput = e.currentTarget.value)}
+              class="w-32 rounded-lg px-3 py-2.5 text-sm"
+              style="background: var(--color-surface-3); color: var(--text-primary); border: var(--border-w) solid var(--border);"
+            />
+          </div>
+          <button type="button" onclick={saveCacheCap} class="btn btn-secondary">Save cap</button>
+
+          <div>
+            <label class="meta block mb-1" for="download-ttl-days">Keep for (days)</label>
+            <input
+              id="download-ttl-days"
+              type="number"
+              min={TTL_MIN_DAYS}
+              max={TTL_MAX_DAYS}
+              inputmode="numeric"
+              value={ttlInput}
+              oninput={(e) => (ttlInput = e.currentTarget.value)}
+              class="w-32 rounded-lg px-3 py-2.5 text-sm"
+              style="background: var(--color-surface-3); color: var(--text-primary); border: var(--border-w) solid var(--border);"
+            />
+          </div>
+          <button type="button" onclick={saveTtl} class="btn btn-secondary">Save retention</button>
+
+          <button
+            type="button"
+            onclick={cleanUpNow}
+            disabled={isCleaning}
+            class="btn btn-secondary disabled:opacity-50"
+          >
+            {isCleaning ? 'Cleaning…' : 'Clean up now'}
+          </button>
+        </div>
+
+        {#if limitMessage}
+          <p class="text-sm mt-3" style="color: var(--text-secondary);" role="status">
+            {limitMessage}
+          </p>
+        {/if}
+        {#if limitError}
+          <p class="text-sm mt-3" style="color: var(--error-light);" role="alert">{limitError}</p>
+        {/if}
+      </div>
       <button
         onclick={() => (showClearConfirm = true)}
         class="flex items-center gap-3 w-full rounded-xl px-4 py-3 text-left transition-colors group hover:bg-white/[0.06]"
@@ -467,15 +878,13 @@
           <div class="flex gap-2">
             <button
               onclick={clearCache}
-              class="px-4 py-2 text-sm font-medium rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] touch-44"
-              style="background: var(--error); color: var(--color-white);"
+              class="btn btn-danger px-4 py-2 text-sm font-medium rounded-full hover:scale-[1.02] active:scale-[0.98] touch-44"
             >
               Clear
             </button>
             <button
               onclick={() => (showClearConfirm = false)}
-              class="px-4 py-2 text-sm rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] touch-44"
-              style="background: rgba(255,255,255,0.06); color: var(--text-secondary);"
+              class="btn btn-secondary px-4 py-2 text-sm rounded-full hover:scale-[1.02] active:scale-[0.98] touch-44"
             >
               Cancel
             </button>
@@ -512,16 +921,14 @@
               type="button"
               onclick={wipeEverything}
               disabled={isWiping}
-              class="px-4 py-2 text-sm font-medium rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 touch-44"
-              style="background: var(--error); color: var(--color-white);"
+              class="btn btn-danger px-4 py-2 text-sm font-medium rounded-full hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 touch-44"
             >
               Delete Everything
             </button>
             <button
               type="button"
               onclick={() => (showWipeConfirm = false)}
-              class="px-4 py-2 text-sm rounded-full transition-all hover:scale-[1.02] active:scale-[0.98] touch-44"
-              style="background: rgba(255,255,255,0.06); color: var(--text-secondary);"
+              class="btn btn-secondary px-4 py-2 text-sm rounded-full hover:scale-[1.02] active:scale-[0.98] touch-44"
             >
               Cancel
             </button>
@@ -558,10 +965,36 @@
             Require HTTPS
           </span>
           <p class="text-sm mt-1" style="color: var(--text-tertiary);">
-            Block cleartext HTTP logins entirely. Recommended for public networks.
+            Refuse logins to public servers over plain HTTP (the default). Switching it off lets you
+            type the hostname to confirm instead. Loopback/LAN servers are never blocked by this —
+            they take a one-time warning, remembered per server and revocable below.
           </p>
         </div>
       </label>
+
+      {#if auth.allowInsecure}
+        <div class="mt-4 pt-4" style="border-top: var(--border-w) solid var(--border);">
+          <span class="text-sm font-medium" style="color: var(--text-primary);">
+            Unencrypted connection acknowledged
+          </span>
+          <p class="text-sm mt-1" style="color: var(--text-tertiary);">
+            You allowed Resonance to keep connecting to {auth.serverUrl} over plain HTTP, so this session
+            skips the cleartext warning. Your traffic is still not encrypted. Revoking does not sign you
+            out — the next login simply asks again.
+          </p>
+          <button type="button" onclick={revokeHttpAck} class="btn btn-secondary mt-3">
+            Revoke acknowledgment
+          </button>
+          {#if ackRevoked}
+            <p class="text-sm mt-2" style="color: var(--text-secondary);" role="status">
+              Acknowledgment revoked — you will be asked to confirm again at the next login.
+            </p>
+          {/if}
+          {#if ackError}
+            <p class="text-sm mt-2" style="color: var(--error-light);" role="alert">{ackError}</p>
+          {/if}
+        </div>
+      {/if}
     </div>
   </section>
 
@@ -580,3 +1013,5 @@
     </div>
   </section>
 </div>
+
+<CommandPalette />

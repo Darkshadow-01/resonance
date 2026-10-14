@@ -1,5 +1,13 @@
 # Technical Requirements Document (TRD)
 
+> **Accuracy note (2026-10-05, ticket 41):** this document was written during
+> design; where it says _deferred / not yet implemented / in progress_, the code
+> has since moved on. Shipped since writing: delta sync, offline downloads with
+> TTL/cap, crossfade, MPRIS, mobile native-audio plugin + debug builds, lyrics,
+> ratings, diagnostics export, Rust-side token derivation, the `stream://`
+> protocol. [`CHANGELOG.md`](../CHANGELOG.md) and the source are authoritative;
+> §11's tree is a simplified snapshot, not a literal listing.
+
 ## 1. System Overview
 
 The application is a cross-platform client (Linux, iOS, Android) connecting to user-hosted Navidrome servers using the Subsonic/OpenSubsonic API protocol. It utilizes a local-first architecture, aggressively caching metadata and media to provide a seamless, offline-capable experience.
@@ -10,7 +18,7 @@ We will use **Tauri v2** to deliver a single codebase across Desktop and Mobile.
 
 - **Core Logic / Backend (Rust):** Handles networking, SQLite database management, filesystem interactions, native audio playback, and download management.
 - **Frontend (SvelteKit + TypeScript):** Handles the UI, state management, and user interactions. Svelte 5 (with runes: `$state`, `$derived`, `$effect`) provides the high performance and minimal bundle size required for a fluid mobile experience.
-- **Styling:** TailwindCSS + custom CSS for premium animations/glassmorphism.
+- **Styling:** TailwindCSS + custom CSS driven by the token system in `src/design-tokens.css`; `DESIGN.md` §7 bans glassmorphism.
 
 ### 2.1 SvelteKit Configuration (Mandatory for Tauri)
 
@@ -106,9 +114,7 @@ Error responses use `status: "failed"` with an `error` object containing `code` 
 ## 4. Auth Model & Security
 
 - **Credentials:** Username, Password, Server URL.
-- **Token Generation:** `token = md5(password + salt)` where `salt` is a random string ≥6 characters. Since the Web Crypto API does **not** support MD5, token generation must use either:
-  - A lightweight JS library (e.g., `spark-md5`, ~5KB gzipped), or
-  - Delegation to a Rust Tauri command that performs the hash
+- **Token Generation:** `token = md5(password + salt)` where `salt` is a **random 16-character** string. The Web Crypto API does **not** support MD5, so the hash is delegated to a Rust Tauri command (`derive_subsonic_token`); the frontend never bundles an MD5 library (`spark-md5` was removed) and keeps only the password + salt in memory during login.
 - **Storage:** Tokens and server URL are stored using `tauri-plugin-secure-storage` (wraps native OS keychain: Keychain on iOS/macOS, Keystore on Android, Secret Service/GNOME Keyring on Linux). **Do NOT use `tauri-plugin-store`** — it stores data as plaintext JSON files and is not secure for credentials.
 - **Password Handling:** The plaintext password is used only during token generation, then immediately discarded from memory. It is never persisted to disk.
 - **Network:** Enforce HTTPS. Provide a clear warning (requiring manual override) if a user attempts to connect to an HTTP-only Navidrome instance.
@@ -119,46 +125,49 @@ Error responses use `status: "failed"` with an `error` object containing `code` 
 - **Database State Management:** The SQLite `Mutex<Connection>` is managed via `app.manage()` (Tauri State) and injected into commands as `State<'_, DbState>` — no global variables.
 - **Subsonic API:** Returns typed Rust structs (`AlbumDetail`, `AlbumSong`, `Playlist`, etc.) — no raw `serde_json::Value` in sync engine. Star/unstar commands live in `star.rs` with testable inner functions taking `&Mutex<Connection>`.
 - **Initial Sync:** On first login, a background Rust thread fetches the entire library structure (Artists, Albums, Tracks, Playlists) via paginated API calls and writes to SQLite.
-- **Delta Sync:** Deferred to Phase 3. Will check `/rest/getScanStatus` and `/rest/getIndexes` to update modified records locally.
+- **Delta Sync:** **Shipped** — `run_delta_sync` is the default sync command; it checks `/rest/getScanStatus` and `/rest/getIndexes` to update modified records locally.
 - **Frontend State:** Svelte subscribes to Rust-managed SQLite queries. The UI reads _only_ from the local DB, never directly from the network (except for initial streaming before cache completes).
 
 ## 6. Media Playback Architecture
 
 ### 6.1 Desktop (Linux)
 
-- **Audio Engine:** HTML5 `<audio>` element managed by `PlayerStore` in the frontend. Rust `rodio` crate exists in Cargo.toml but is not the active playback path.
-- **State Management:** `PlayerStore` (Svelte 5 runes) wraps `HTMLAudioElement` and delegates queue logic to `QueueManager`. Stream URLs built from auth state.
-- **Playback Flow:** `PlayerStore.playTrack()` → `QueueManager.playTrack()` → `HTMLAudioElement.src = streamUrl` → `audio.play()`. Timeupdate/ended events drive state updates.
+- **Audio Engine:** HTML5 `<audio>` element managed by `PlayerStore` in the frontend through the `AudioController` interface (`HtmlAudioController`). The Rust `rodio` crate has been **removed** from `Cargo.toml` — Rust does not decode or output audio on desktop; it only serves the credential-free `stream://` protocol the `<audio>` element plays.
+- **State Management:** `PlayerStore` (Svelte 5 runes) wraps the `AudioController` and delegates queue logic to `QueueManager`. Stream URLs are credential-free `stream://localhost/<id>` URLs resolved by Rust at play time (never built in the webview).
+- **Playback Flow:** `PlayerStore.playTrack()` → `QueueManager` → `AudioController.setSrc(streamUrl)` → `audio.play()`. Timeupdate/ended events drive state updates.
 - **Gapless Playback:** Not yet implemented. HTML5 Audio does not support gapless. Research doc recommends Symphonia+cpal dual-buffer architecture (Phase 4).
-- **Crossfade (Deferred):** Would use equal-power crossfade: `Gain_A = cos(t * π/2)`, `Gain_B = sin(t * π/2)` over configurable duration.
+- **Crossfade:** **Shipped (desktop only)** — equal-power crossfade via a secondary `<audio>` element: `Gain_A = cos(t * π/2)`, `Gain_B = sin(t * π/2)`; honors `prefers-reduced-motion` and blocks retry spam after a failed fade.
 
-### 6.2 Mobile (iOS/Android) — DEFERRED to Phase 2
+### 6.2 Mobile (iOS/Android)
 
-Mobile native audio requires Tauri mobile plugins (`tauri-plugin-native-audio`, `tauri-plugin-media-session`). Not yet implemented.
+**Shipped to the "builds exist" bar:** `tauri-plugin-native-audio` is wired (`NativeAudioController` — the mobile path asks Rust to mint a signed URL via `mint_stream_url` because the native player can't resolve custom protocols), OS media keys/lock-screen metadata go through the standard web **Media Session API** (`navigator.mediaSession`, installed by `PlayerStore` — a no-op where the webview doesn't support it), and `mobile.yml` produces debug builds for Android (iOS advisory, `continue-on-error`). **No physical-device verification has been performed**, and background playback is not implemented.
 
 ## 7. Search & Indexing
 
 - **Execution:** Handled entirely by SQLite using Full-Text Search (FTS5) extensions.
-- **Performance:** Indexed by Artist Name, Album Name, Track Title, and Year. Search results return in < 50ms.
+- **Performance:** Indexed by Artist Name, Album Name, Track Title, and Year. **Target** < 50 ms for a local FTS5 query — not yet measured in a release build.
 - **Fallback:** If local FTS5 returns no results, optionally fall back to the Subsonic `search3` endpoint for server-side search.
 
-## 8. Offline Caching Approach — IN PROGRESS (Phase 3)
+## 8. Offline Caching Approach — SHIPPED (was Phase 3)
 
 - **Metadata:** Always cached in SQLite (implemented).
-- **Images:** Album art fetched via `getCoverArt` API, served by browser cache (implemented).
-- **Audio Files:** Phase 3 adds `track_downloads` table, `DownloadManager` in Rust, download commands, and offline playback. Downloads stored in `app_cache_dir()/downloads/`. Atomic writes via temp file + rename.
-- **Storage Management:** Phase 3 adds cache size display, LRU eviction, and "Clear Cache" in Settings.
+- **Images:** Album art fetched via `getCoverArt` API through the `cover://` protocol with an on-disk LRU cache capped at 100 MB (implemented).
+- **Audio Files:** `track_downloads` table + `DownloadManager` in Rust: download commands, offline playback, atomic writes via temp file + rename, HTTP resume for partials, ≥2-way parallel album downloads, throttled progress events. Downloads stored in `app_cache_dir()/downloads/`.
+- **Storage Management:** Cache size display, LRU eviction, TTL retention sweep (default 30 days), configurable size cap (default 5 GB), and "Clear Cache" in Settings.
 
 ## 9. Observability & Error Handling
 
-- **Logging:** Rust `tracing` crate writing to local rotating log files. Logs can be exported manually by the user via Settings for debugging.
-- **Crash Reporting:** Optional integration (e.g., Sentry). Must be explicitly opted into during onboarding. If opted out, the app makes zero external network requests other than to the user's Navidrome server.
+- **Logging:** Rust `tracing` crate with a `fmt` subscriber writing to **stdout** (level via `RUST_LOG`, default `warn`) — there are no rotating log files. The webview keeps a bounded, sanitized error log in memory; the user views and **exports it as JSON from the hidden `/diagnostics` page** (command palette → "Diagnostics"), which also shows process-local performance metrics. Nothing is uploaded — no `fetch`, no telemetry.
+- **Crash Reporting:** None. No crash reporter or telemetry SDK is integrated
+  (there is no Sentry or equivalent dependency, and none is planned as a default),
+  so there is no onboarding opt-in to collect. The app makes zero external network
+  requests other than to the user's Navidrome server; diagnostics stay on-device.
 - **Error Types:** All Rust errors are mapped to a custom `AppError` enum that implements `Serialize`, allowing the TypeScript frontend to pattern-match on error types via discriminated unions.
 
 ## 10. Performance Constraints
 
-- **Memory:** Max 150MB footprint on mobile during active playback.
-- **Bundle Size:** Keep Tauri binary < 30MB.
+- **Memory:** Target ≤ 150 MB footprint on mobile during active playback (not yet measured on a device).
+- **Bundle Size:** Target Tauri binary < 30 MB (not yet measured for a release artifact).
 - **Animation:** Minimum 60fps on mobile. Use CSS transforms (`transform`, `opacity`) avoiding layout-triggering properties.
 
 ## 11. Project File Structure
@@ -180,56 +189,68 @@ music_streaming/
 │   └── constraints.md
 ├── src/                            # SvelteKit frontend (SPA mode)
 │   ├── lib/
-│   │   ├── types/
-│   │   │   └── domain.ts           # Zod schemas (Subsonic response envelope)
 │   │   ├── services/
-│   │   │   ├── auth.ts             # Token generation, secure storage CRUD
+│   │   │   ├── auth.ts             # Token generation (Rust `derive_subsonic_token`), secure storage CRUD
 │   │   │   ├── subsonic.ts         # buildSubsonicUrl, pingServer
-│   │   │   ├── sync.ts             # triggerSync IPC call
-│   │   │   ├── queries.ts          # 9 IPC wrappers (library, starred, search, playlists)
-│   │   │   ├── star.ts             # Star/unstar IPC calls
-│   │   │   ├── coverart.ts         # getCoverArtUrl(auth, coverArt, size) + handleImageError
+│   │   │   ├── sync.ts             # triggerSync / runDeltaSync IPC calls
+│   │   │   ├── queries.ts          # IPC wrappers (library, starred, search, playlists)
+│   │   │   ├── star.ts             # Star/unstar IPC calls (queued offline via outbox)
+│   │   │   ├── rating.ts           # setRating IPC (0–5 stars)
+│   │   │   ├── coverart.ts         # cover:// URLs, remote artist-image proxy, handleImageError
 │   │   │   └── types.ts            # TypeScript interfaces (TrackRow, AlbumRow, etc.)
 │   │   ├── stores/
 │   │   │   ├── auth.svelte.ts      # AuthStore singleton with Svelte 5 runes
+│   │   │   ├── capabilities.svelte.ts # OpenSubsonic capability probe (lyrics, ReplayGain, smart playlists)
 │   │   │   ├── player.svelte.ts    # PlayerStore — delegates queue to QueueManager
+│   │   │   ├── audio_controller.ts # AudioController interface + HTML/native impls
 │   │   │   └── queue_manager.ts    # Pure QueueManager state machine (testable)
 │   │   ├── utils/
 │   │   │   └── format.ts           # formatDuration(seconds, style)
 │   │   ├── components/
 │   │   │   ├── Player/             # NowPlaying, FullPlayer, QueuePanel
-│   │   │   ├── Library/            # AlbumCard, ArtistRow, TrackRow
-│   │   │   └── Common/             # StarButton, Sidebar
-│   │   └── __tests__/              # Service tests (auth, subsonic, coverart)
+│   │   │   ├── Library/            # AlbumCard, ArtistRow, TrackRow, VirtualList
+│   │   │   └── Common/             # StarButton, RatingStars, Sidebar, CommandPalette
+│   │   └── __tests__/              # Service/component tests
 │   ├── routes/
 │   │   ├── +layout.ts             # ssr = false, prerender = true
-│   │   ├── +layout.svelte         # Global layout (sidebar, auth guard, keyboard shortcuts)
-│   │   ├── +page.svelte           # Home (Discover/Albums/Artists/Starred tabs)
+│   │   ├── +layout.svelte         # Global layout (sidebar, auth guard, keyboard shortcuts, global error handlers)
+│   │   ├── +error.svelte           # Route-level error surface
+│   │   ├── +page.svelte           # Home (Home/Albums/Artists/Favorites tabs + discovery shelves)
 │   │   ├── login/+page.svelte
 │   │   ├── search/+page.svelte
+│   │   ├── genres/+page.svelte
 │   │   ├── playlists/+page.svelte
 │   │   ├── playlist/[id]/+page.svelte
 │   │   ├── album/[id]/+page.svelte
 │   │   ├── artist/[id]/+page.svelte
+│   │   ├── track/[id]/+page.svelte
+│   │   ├── now-playing/+page.svelte
+│   │   ├── queue/+page.svelte
+│   │   ├── downloads/+page.svelte
+│   │   ├── diagnostics/+page.svelte  # Hidden — command palette only
 │   │   └── settings/+page.svelte
 │   ├── app.css                     # TailwindCSS v4, dark theme, scrollbar, range inputs
+│   ├── fonts.css                   # Self-hosted @font-face (static/fonts/*.woff2)
 │   └── app.html                    # HTML shell
 ├── src-tauri/
 │   ├── src/
 │   │   ├── main.rs                 # Tauri entry point
-│   │   ├── lib.rs                  # Module declarations + 43 IPC command registration
-│   │   ├── db.rs                   # SQLite schema (5 tables, 3 FTS5), Mutex<Connection>
+│   │   ├── lib.rs                  # Module declarations + 72 IPC command registration (68 async, 4 sync), stream:// cover:// protocols, panic hook
+│   │   ├── db.rs                   # SQLite schema (11 app tables + 3 FTS5 virtual tables), Mutex<Connection>
 │   │   ├── error.rs                # AppError enum (Serialize, Display, From impls)
-│   │   ├── subsonic_client.rs      # SubsonicApi trait + SubsonicClient impl + typed structs
-│   │   ├── sync_engine.rs          # SyncEngine<'a, C: SubsonicApi> with typed responses
-│   │   ├── queries.rs              # 9 query commands + row mappers (8 tests)
-│   │   ├── sync.rs                 # start_sync Tauri command (thin wrapper)
-│   │   ├── star.rs                 # star_entity + star_entity_cmd (5 tests)
-│   │   ├── audio_engine.rs         # AudioEngine (rodio wrapper, not active path)
-│   │   └── audio_commands.rs       # 7 Tauri IPC commands for audio
-│   ├── Cargo.toml                  # tauri 2, rusqlite (bundled), reqwest, rodio, tokio
+│   │   ├── subsonic_client.rs      # SubsonicApi traits + SubsonicClient impl + typed structs + error-code map
+│   │   ├── sync_engine.rs          # SyncEngine<'a, C: SubsonicApi> — batched, resumable, cancellable
+│   │   ├── queries/                # albums, artists, tracks, playlists, search, sort (+ row mappers)
+│   │   ├── commands/               # sync, queue, playlists, download, scrobble, rate_limit, privacy, lyrics, discovery, token, …
+│   │   ├── stream_protocol.rs      # stream:// + SSRF-hardened remote artist-image fetch
+│   │   ├── cover_cache.rs          # 100 MB LRU cover cache
+│   │   ├── download_manager.rs     # resume, parallel, TTL sweep, size cap
+│   │   ├── mpris.rs                # org.mpris.MediaPlayer2.Resonance (Linux)
+│   │   ├── star.rs                 # star_entity + star_entity_cmd
+│   │   └── rating.rs               # rating commands
+│   ├── Cargo.toml                  # tauri 2, rusqlite (bundled), reqwest, tokio, mpris-server, tauri-plugin-native-audio
 │   ├── capabilities/               # Tauri v2 capability files
-│   ├── tauri.conf.json             # Tauri config (devUrl: localhost:1420)
+│   ├── tauri.conf.json             # Tauri config (devUrl: localhost:1420, static CSP)
 │   └── build.rs                    # tauri_build::build()
 ├── opencode.json                   # OpenCode config (ponytail plugin)
 ├── .opencode/skills/               # UI/UX Pro Max skill

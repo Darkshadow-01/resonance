@@ -39,9 +39,10 @@
 | Surface 1 | `#1c1a17` | Sidebar, bottom nav, player panels      |
 | Surface 2 | `#252220` | Cards, inputs, inset containers         |
 | Surface 3 | `#2e2a26` | Floating overlays, toasts, active menus |
-| Surface 4 | `#373229` | Hover states                            |
-| Surface 5 | `#403a30` | Pressed / active states                 |
-| Surface 6 | `#494238` | Strong borders, dividers                |
+| Surface 4 | `#373229` | Hover / pressed states                  |
+
+The ladder stops at Surface 4 (`--color-surface-0…4`); there is no Surface 5/6.
+Pressed depth comes from the `.btn` transform, not a sixth surface step.
 
 Rules: no pure black (`#000000`), no cold slate/blue, no neon glow. Elevation is expressed
 as a **step up the surface ladder plus a hairline**, never as a heavy shadow.
@@ -60,13 +61,13 @@ solid-pill/text-link pairing on aicss.dev (16/16).
 
 ### Text
 
-| Token          | Value     | Usage                           |
-| -------------- | --------- | ------------------------------- |
-| Text Primary   | `#f0ede8` | Headings, body, track titles    |
-| Text Secondary | `#9a9490` | Artist names, tab labels        |
-| Text Tertiary  | `#807a74` | Album titles in rows, subtitles |
-| Text Muted     | `#6b6560` | Quiet meta (paired with mono)   |
-| Text Disabled  | `#5a5550` | Disabled controls only          |
+| Token          | Value     | Usage                                                          |
+| -------------- | --------- | -------------------------------------------------------------- |
+| Text Primary   | `#f0ede8` | Headings, body, track titles                                   |
+| Text Secondary | `#9a9490` | Artist names, tab labels                                       |
+| Text Tertiary  | `#95908b` | Album titles in rows, subtitles (AA ≥4.5:1 on Canvas–S3)       |
+| Text Muted     | `#8f8a85` | Quiet meta (paired with mono) (AA on Canvas/S1/S2, ≥3:1 on S3) |
+| Text Disabled  | `#5a5550` | Disabled controls only                                         |
 
 ### Borders & Focus
 
@@ -105,9 +106,12 @@ toast/status context, never as brand accents.
 --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;
 ```
 
-Fonts load once in `src/app.css` (Google Fonts `@import` — DM Sans, Instrument Serif,
-JetBrains Mono at `400;500`; there is no `<link rel=preconnect>` and no self-hosting yet,
-and the Tauri CSP likely blocks the import — see DESIGN.md §3 "Font loading").
+Fonts load once from the app itself: `src/app.css` imports `./fonts.css`, which
+`@font-face`-es the self-hosted WOFF2 files under `static/fonts/` (DM Sans,
+Instrument Serif, JetBrains Mono at `400;500`). No Google Fonts request, no
+`<link rel=preconnect>` — the Tauri CSP (`style-src 'self'`) permits exactly
+this, and `csp.test.ts` fails the build if a remote font import ever returns
+(see DESIGN.md §3 "Font loading").
 
 ### Roles & Scale
 
@@ -132,14 +136,20 @@ Rules:
 
 ## 3. Logo Usage
 
-> ⚠️ **No logo assets currently exist in the repository** (`logo-*.svg` not found).
-> The rules below apply once assets are added; do not invent a wordmark in the meantime —
-> use the Instrument Serif logotype in `text-primary` instead.
+The mark is one shape in two forms: an amber tile (`#e8a43a`, `rx` 8/32) with a dark play glyph
+(`#141210`).
+
+- **Component** — `src/lib/components/Common/BrandMark.svelte` (`size` prop, default 24). Used in
+  the landing nav and the login header, always beside the Instrument Serif wordmark. It is
+  decorative (`aria-hidden`): the wordmark carries the accessible name.
+- **Favicon** — `static/mark.svg`, the same geometry in solid hex (a standalone SVG has no access
+  to the CSS custom properties, so the component's `var(--…)` fills become literals). Keep the
+  `d` path in sync with the component — the copy test asserts they match.
 
 - Minimum clear space = height of the logo mark.
-- Minimum digital width: full logo 120px, icon 24px.
+- Minimum digital width: icon 24px.
 - Don't rotate, skew, recolour outside the palette, add shadows/gradients, or crop.
-- On dark surfaces the mark uses Linen Cream `#f0ede8`; amber only for the accent glyph.
+- Do not invent a wordmark: the logotype is the Instrument Serif "Resonance" set in `text-primary`.
 
 ---
 
@@ -280,14 +290,18 @@ _(Replaces v1.0's "Glassmorphic System" — glassmorphism is banned by DESIGN.md
 
 ### Buttons
 
-| Type      | Background             | Text                | Radius    |
-| --------- | ---------------------- | ------------------- | --------- |
-| Primary   | Amber `#e8a43a`        | Surface 0 `#141210` | Full pill |
-| Secondary | Transparent + hairline | `text-primary`      | Full pill |
-| Ghost     | Transparent            | text-secondary      | 8px       |
-| Danger    | Error `#ef4444`        | white               | 8px       |
+| Type      | Background             | Text                          | Radius    |
+| --------- | ---------------------- | ----------------------------- | --------- |
+| Primary   | Amber `#e8a43a`        | Surface 0 `#141210`           | Full pill |
+| Secondary | Transparent + hairline | `text-primary`                | Full pill |
+| Ghost     | Transparent            | text-secondary                | Full pill |
+| Danger    | Error `#ef4444`        | `text-primary` on danger fill | Full pill |
 
-- Tactile press: `translateY(1px) scale(0.98)` over 120ms; no hover-lift on cards.
+All four variants inherit `border-radius: 9999px` from `.btn` (`src/app.css`); none
+overrides it.
+
+- Tactile press: `translateY(1px) scale(0.98)` over **140ms** (`--transition-fast`);
+  no hover-lift on cards.
 - Primary actions include a subtle top inner highlight
   (`inset 0 1px 0 rgba(255,255,255,0.25)`).
 
@@ -314,16 +328,11 @@ _(Replaces v1.0's "Glassmorphic System" — glassmorphism is banned by DESIGN.md
 - Pill container, Surface 2 fill, 1px `--border`
 - Focus: amber hairline + warm ring (`rgba(232,164,58,0.2)`), no floating labels
 
-### Spacing Scale
+### Spacing
 
-| Token | Value | Usage            |
-| ----- | ----- | ---------------- |
-| xs    | 4px   | Tight spacing    |
-| sm    | 8px   | Compact elements |
-| md    | 16px  | Standard spacing |
-| lg    | 24px  | Section spacing  |
-| xl    | 32px  | Large gaps       |
-| 2xl   | 48px  | Section dividers |
+Spacing uses **Tailwind's default scale** (`gap-*`, `p-*`, `space-y-*`, `mt-*`).
+The custom `--space-*` token set was removed as unused (DESIGN.md §8, ticket 27) —
+there are no spacing variables in `src/design-tokens.css` to reference.
 
 ### Border Radius
 

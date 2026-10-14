@@ -370,4 +370,41 @@ describe('QueueManager', () => {
       expect(cb).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('restore', () => {
+    it('loads queue, index, shuffle, repeat', () => {
+      qm.restore([track('1'), track('2'), track('3')], 2, true, 'all');
+      expect(qm.queue).toHaveLength(3);
+      expect(qm.currentIndex).toBe(2);
+      expect(qm.shuffle).toBe(true);
+      expect(qm.repeat).toBe('all');
+    });
+
+    it('clamps out-of-range index', () => {
+      qm.restore([track('1'), track('2')], 99, false, 'off');
+      expect(qm.currentIndex).toBe(1);
+      qm.restore([track('1')], -5, false, 'off');
+      expect(qm.currentIndex).toBe(0);
+    });
+
+    it('handles empty track list', () => {
+      qm.restore([], 0, false, 'off');
+      expect(qm.currentIndex).toBe(-1);
+      expect(qm.currentTrack).toBeNull();
+    });
+
+    it('shuffle-off after restore does not wipe queue (regression)', () => {
+      qm.restore([track('1'), track('2'), track('3')], 0, true, 'off');
+      qm.toggleShuffle();
+      expect(qm.shuffle).toBe(false);
+      expect(qm.queue.map((t) => t.id)).toEqual(['1', '2', '3']);
+    });
+
+    it('fires onChange', () => {
+      const cb = vi.fn();
+      qm.onChange(cb);
+      qm.restore([track('1')], 0, false, 'off');
+      expect(cb).toHaveBeenCalledTimes(1);
+    });
+  });
 });

@@ -1,0 +1,208 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+
+const { mockGetPlaylists, mockGetPlaylistTracks } = vi.hoisted(() => ({
+  mockGetPlaylists: vi.fn(),
+  mockGetPlaylistTracks: vi.fn(),
+}));
+
+vi.mock('$app/stores', () => ({
+  page: {
+    subscribe(run: (value: unknown) => void) {
+      run({ url: new URL('http://localhost/playlist/pl-1'), params: { id: 'pl-1' } });
+      return () => {};
+    },
+  },
+}));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+
+vi.mock('$lib/services/queries', () => ({
+  getPlaylists: mockGetPlaylists,
+  getPlaylistTracks: mockGetPlaylistTracks,
+}));
+vi.mock('$lib/services/offline-outbox', () => ({ registerPlaylistSnapshot: vi.fn() }));
+vi.mock('$lib/services/playlists', () => ({
+  renamePlaylist: vi.fn(),
+  deletePlaylist: vi.fn(),
+  removeTrackFromPlaylist: vi.fn(),
+  reorderPlaylist: vi.fn(),
+  addTrackToPlaylist: vi.fn(),
+}));
+// TrackRow (imported by the page) pulls in the star + coverart services.
+vi.mock('$lib/services/star', () => ({
+  starEntity: vi.fn(),
+  unstarEntity: vi.fn(),
+  refreshStarred: vi.fn(),
+}));
+vi.mock('$lib/services/star-queue', () => ({ enqueueStar: vi.fn() }));
+vi.mock('$lib/services/coverart', () => ({ getCoverArtUrl: vi.fn(() => null) }));
+vi.mock('$lib/stores/auth.svelte', () => ({
+  auth: { username: 'alice', serverUrl: 'https://navidrome.example.com', token: 't', salt: 's' },
+}));
+vi.mock('$lib/stores/player.svelte', () => ({
+  player: { currentTrack: null, isPlaying: false, playTrack: vi.fn(), togglePlay: vi.fn() },
+}));
+vi.mock('$lib/stores/downloads.svelte', () => ({
+  downloads: { downloadTrack: vi.fn(), downloadedTracks: [] },
+}));
+vi.mock('$lib/stores/toast.svelte', () => ({ toast: { showToast: vi.fn() } }));
+
+import PlaylistPage from '../+page.svelte';
+
+const playlist = {
+  id: 'pl-1',
+  name: 'Road Trip',
+  owner: 'alice',
+  comment: null,
+  song_count: 0,
+  duration: null,
+  created: '2024-01-01',
+  cover_art: null,
+};
+
+describe('Playlist detail page empty states (sub-item A)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetPlaylists.mockResolvedValue([playlist]);
+    mockGetPlaylistTracks.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('empty playlist offers a Search for tracks link to the search page', async () => {
+    render(PlaylistPage);
+
+    const empty = await screen.findByText('This playlist is empty');
+    const status = empty.closest('[role="status"]')!;
+    expect(status).not.toBeNull();
+
+    // Real path: search → TrackRow "Add … to playlist" → pick this playlist.
+    const link = within(status).getByRole('link', { name: 'Search for tracks' });
+    expect(link).toHaveAttribute('href', '/search');
+  });
+
+  it('the page keeps its single h1 while the rename form is open', async () => {
+    const user = userEvent.setup();
+    render(PlaylistPage);
+    await screen.findByText('This playlist is empty');
+
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Rename playlist' }));
+
+    // The form takes over the visible title, but the h1 it replaces must
+    // stay mounted (sr-only): a page with no h1 breaks the heading outline
+    // screen reader users navigate by, and two would be no better.
+    const headings = screen.getAllByRole('heading', { level: 1 });
+    expect(headings).toHaveLength(1);
+    expect(headings[0]).toHaveTextContent('Road Trip');
+    expect(headings[0]).toHaveClass('sr-only');
+    expect(screen.getByLabelText('Playlist name')).toBeInTheDocument();
+  });
+
+  it('playlist not found links back to the playlists list', async () => {
+    mockGetPlaylists.mockResolvedValue([]);
+    render(PlaylistPage);
+
+    const notFound = await screen.findByText('Playlist not found');
+    const status = notFound.closest('[role="status"]')!;
+    expect(status).not.toBeNull();
+
+    const link = within(status).getByRole('link', { name: 'Back to playlists' });
+    expect(link).toHaveAttribute('href', '/playlists');
+  });
+});
+
+describe('Playlist detail page responsive structure (ticket 29.6)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetPlaylists.mockResolvedValue([playlist]);
+    mockGetPlaylistTracks.mockResolvedValue([]);
+  });
+
+  afterEach(() => cleanup());
+
+  it('the hero stacks below sm so the row never overflows a 390px viewport', async () => {
+    render(PlaylistPage);
+    await screen.findByText('This playlist is empty');
+
+    const h1 = screen.getByRole('heading', { level: 1 });
+    const content = h1.parentElement!;
+    const hero = content.parentElement!;
+
+    // Column on mobile, the original row at ≥640px — jsdom computes no
+    // layout, so this asserts the responsive classes that drive it.
+    expect(hero.className).toContain('flex-col');
+    expect(hero.className).toContain('sm:flex-row');
+    expect(hero.className).toContain('sm:items-center');
+    // Artwork: 128px on mobile, the old 160px from sm up.
+    const artwork = hero.querySelector('[class*="w-32"]')!;
+    expect(artwork).not.toBeNull();
+    expect(artwork.className).toContain('sm:w-40');
+    // Long playlist names must be able to shrink beside the artwork.
+    expect(content.className).toContain('min-w-0');
+  });
+
+  it('the rename form wraps instead of pushing past the viewport edge', async () => {
+    const user = userEvent.setup();
+    render(PlaylistPage);
+    await screen.findByText('This playlist is empty');
+
+    await user.click(screen.getByRole('button', { name: 'Rename playlist' }));
+
+    const input = screen.getByLabelText('Playlist name');
+    const form = input.closest('form')!;
+    expect(form.className).toContain('flex-wrap');
+    expect(input.className).toContain('min-w-0');
+    expect(input.className).toContain('flex-1');
+  });
+});
+
+describe('Smart playlist opens read-only (ticket 36)', () => {
+  const smartPlaylist = { ...playlist, name: 'Five Stars', smart: true };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetPlaylists.mockResolvedValue([playlist]);
+    mockGetPlaylistTracks.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('drops rename and delete — a server-derived playlist cannot be mutated from here', async () => {
+    mockGetPlaylists.mockResolvedValue([smartPlaylist]);
+
+    render(PlaylistPage);
+    await screen.findByRole('heading', { name: 'Five Stars' });
+
+    expect(screen.queryByRole('button', { name: 'Rename playlist' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete playlist' })).toBeNull();
+    // Playing is not a mutation, so the useful controls stay.
+    expect(screen.getByRole('button', { name: 'Play playlist' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download playlist' })).toBeInTheDocument();
+  });
+
+  it('says "Smart" beside the title with a read-only hint', async () => {
+    mockGetPlaylists.mockResolvedValue([smartPlaylist]);
+
+    render(PlaylistPage);
+    const chip = await screen.findByText('Smart');
+    expect(chip).toHaveAttribute('title', expect.stringMatching(/read-only/i));
+  });
+
+  it('keeps the full edit surface for an ordinary playlist', async () => {
+    mockGetPlaylists.mockResolvedValue([{ ...playlist, name: 'Road Trip' }]);
+
+    render(PlaylistPage);
+    await screen.findByRole('heading', { name: 'Road Trip' });
+
+    expect(screen.getByRole('button', { name: 'Rename playlist' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete playlist' })).toBeInTheDocument();
+    expect(screen.queryByText('Smart')).toBeNull();
+  });
+});

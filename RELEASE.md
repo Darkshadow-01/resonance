@@ -2,6 +2,16 @@
 
 Steps to cut a public beta release of Resonance.
 
+## Release integrity status — NOT READY for public distribution
+
+| Property | Status |
+|---|---|
+| SHA-256 checksums | **Enabled** — `.github/workflows/release.yml` builds the frontend + Rust release binary and emits `SHA256SUMS.txt` on `v*` tag push and manual dispatch (downloaded from the run's artifacts). |
+| Code signing (Linux / macOS / Windows) | **DEFERRED** — no signing credentials exist in this environment or in repository secrets. Builds are unsigned / ad-hoc. |
+| Tauri updater | **NOT READY / NOT ENABLED** — no signing keypair, no `createUpdaterArtifacts`, no pinned `pubkey`, no `latest.json` endpoint. Auto-update must not be advertised; see “Tauri updater” below for the exact enablement steps. |
+
+Until signing credentials exist, publish only as an explicitly **unsigned** beta with checksums attached.
+
 ## Pre-release checks
 
 Run all verification commands and confirm they pass:
@@ -47,7 +57,7 @@ Create the tag only after all checks pass and the commit is reviewed:
 
 ```bash
 git tag -a v0.1.0-beta.1 -m "Resonance 0.1.0-beta.1"
-git push origin main
+git push origin master
 git push origin v0.1.0-beta.1
 ```
 
@@ -75,9 +85,9 @@ shasum -a 256 * > SHA256SUMS
 - Publish the same digest string in the release notes body (optional but recommended).
 - Users verify with `sha256sum -c SHA256SUMS` (Linux) or `shasum -a 256 -c SHA256SUMS` (macOS).
 
-## Code signing (env-based, no secrets in repo)
+## Code signing — DEFERRED (env-based, no secrets in repo)
 
-Signing is configured entirely through environment variables. Never commit certificates, keystores, or passwords.
+**Status: not enabled.** No signing credentials exist in this environment or in CI, and no signed artifacts are produced today. The env vars below are the *mechanism to enable later*: signing is configured entirely through environment variables / repository secrets. Never commit certificates, keystores, or passwords.
 
 ### Linux (deb / AppImage)
 
@@ -110,18 +120,78 @@ export WINDOWS_SIGNING_PASSWORD="..."    # cert password
 
 Or use `signtool` manually after `tauri build`.
 
-### Updater (optional)
+### Tauri updater — NOT YET ENABLED
 
-```bash
-export TAURI_SIGNING_PRIVATE_KEY="..."        # ed25519 private key (base64 or file path)
-export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="..."
-```
+**Status: not enabled.** No keypair, no pinned public key, no updater plugin, no `latest.json` endpoint. Do not advertise auto-update. The steps below are the exact sequence to enable it later — each step is currently a “not yet enabled” placeholder:
 
-Generate with `pnpm tauri signer generate -w ~/.tauri/resonance.key`. Public key goes into `tauri.conf.json` → `plugins.updater.pubkey`. Do not commit the private key.
+1. **Generate the signing keypair** (once, offline; never commit the private key):
+
+   ```bash
+   npm run tauri signer generate -w ~/.tauri/resonance.key
+   # prints the PUBLIC key; the private key stays in ~/.tauri/resonance.key
+   ```
+
+2. **Emit updater artifacts at build time** — `src-tauri/tauri.conf.json` → `bundle`:
+
+   ```json
+   "createUpdaterArtifacts": true
+   ```
+
+3. **Pin the public key and endpoint** — `src-tauri/tauri.conf.json`:
+
+   ```json
+   "plugins": {
+     "updater": {
+       "pubkey": "<PUBLIC_KEY_FROM_STEP_1>",
+       "endpoints": ["https://<release-host>/resonance/latest.json"]
+     }
+   }
+   ```
+
+   The `pubkey` pin is the trust anchor: without it, whoever controls the endpoint controls code execution on user machines. Never ship an updater without it.
+
+4. **Add the updater plugin to the app** — `src-tauri/Cargo.toml`: `tauri-plugin-updater = "2"`; register `.plugin(tauri_plugin_updater::Builder::new().build())` in `lib.rs`; grant its capability in `src-tauri/capabilities/`.
+
+5. **Sign during the build** — repository secrets:
+
+   ```bash
+   export TAURI_SIGNING_PRIVATE_KEY="..."        # contents/path of ~/.tauri/resonance.key
+   export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="..." # empty if the key has no passphrase
+   ```
+
+   `tauri build` then writes a `.sig` next to each updater artifact.
+
+6. **Publish `latest.json`** next to the artifacts (exact shape):
+
+   ```json
+   {
+     "version": "0.1.0-beta.2",
+     "notes": "Fixes …",
+     "pub_date": "2026-10-03T12:00:00Z",
+     "platforms": {
+       "linux-x86_64": {
+         "signature": "<contents of the .sig file>",
+         "url": "https://<release-host>/resonance_0.1.0-beta.2_amd64.AppImage.tar.gz"
+       },
+       "darwin-aarch64": {
+         "signature": "<contents of the .sig file>",
+         "url": "https://<release-host>/Resonance_aarch64.app.tar.gz"
+       },
+       "windows-x86_64": {
+         "signature": "<contents of the .sig file>",
+         "url": "https://<release-host>/resonance_0.1.0-beta.2_x64-setup.nsis.zip"
+       }
+     }
+   }
+   ```
+
+7. **Verify before announcing**: install the current build, publish a newer `latest.json`, confirm the in-app update prompt appears, the signature validates against the pinned `pubkey`, and the installed version increments.
+
+All of the above is **not yet enabled** — releases today are plain artifacts + `SHA256SUMS.txt` only.
 
 ### CI notes
 
-- `.github/workflows/ci.yml` runs frontend checks, Rust checks, and dependency audits on every PR/push to `main`. It does **not** publish signed installers yet — signing env vars above belong in repository secrets when a release workflow is added.
-- No GitHub Actions **release** workflow exists yet; when added, inject the signing env vars via repository secrets and emit `SHA256SUMS` as part of the job.
+- `.github/workflows/ci.yml` runs frontend checks, Rust checks, and dependency audits on every PR/push to `master`. It publishes nothing.
+- `.github/workflows/release.yml` runs on `v*` tag push and manual dispatch: builds the frontend + Rust release binary, collects artifacts (including any `src-tauri/target/release/bundle/**` output a future `tauri build` produces), and uploads `SHA256SUMS.txt` with them. It does **not** sign or publish — signing env vars belong in repository secrets when signing is enabled per the sections above.
 - Verify unsigned builds locally before wiring CI: `npm run tauri build` with no signing env should still succeed (ad-hoc).
 - Release artifacts must never contain credentials, keystores, or local config (see pre-release checklist above).

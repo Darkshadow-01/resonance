@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- Resonance mark — same shape as src/lib/components/Common/BrandMark.svelte. -->
+  <rect width="32" height="32" rx="8" fill="#e8a43a" />
+  <path
+    d="M12.8 9.7c0-.82.92-1.31 1.6-.86l8.4 5.04c.67.4.67 1.32 0 1.72l-8.4 5.04c-.68.45-1.6-.04-1.6-.86V9.7Z"
+    fill="#141210"
+  />
+</svg>

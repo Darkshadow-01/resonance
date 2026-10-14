@@ -1,3 +1,5 @@
+import { sanitizeErrorMessage } from '../utils/redact';
+
 export interface BufferedRange {
   start: number;
   end: number;
@@ -10,6 +12,18 @@ export interface AudioController {
   seek(time: number): void;
   setVolume(vol: number): void;
   setPlaybackRate(rate: number): void;
+
+  /**
+   * Whether `setVolume` actually affects audio output. When false, callers
+   * must not ramp volume (seek dip, crossfade) and the UI should disable the
+   * volume control with an explanation instead of showing a dead slider.
+   */
+  readonly supportsVolume: boolean;
+  /**
+   * Whether `setPlaybackRate` actually affects audio output. When false, the
+   * UI should disable the speed control rather than silently no-op.
+   */
+  readonly supportsPlaybackRate: boolean;
 
   onTimeUpdate(cb: (time: number) => void): () => void;
   onLoadedMetadata(cb: (duration: number) => void): () => void;
@@ -27,6 +41,10 @@ export interface AudioController {
 
 export class HtmlAudioController implements AudioController {
   private el: HTMLAudioElement;
+
+  /** The element exposes both controls natively. */
+  readonly supportsVolume = true;
+  readonly supportsPlaybackRate = true;
 
   constructor(el: HTMLAudioElement) {
     this.el = el;
@@ -49,11 +67,25 @@ export class HtmlAudioController implements AudioController {
   }
 
   setVolume(vol: number) {
-    this.el.volume = vol;
+    // The spec's setter throws IndexSizeError outside [0, 1] (jsdom follows
+    // suit), so clamp — an out-of-range caller must not escape the sync
+    // `void` contract. Non-finite input is an invalid request: ignore it.
+    if (!Number.isFinite(vol)) return;
+    this.el.volume = Math.min(1, Math.max(0, vol));
   }
 
   setPlaybackRate(rate: number) {
-    this.el.playbackRate = rate;
+    // Plain synchronous setter — there is no rate promise to await on an
+    // <audio> element (the promise-returning path is the NATIVE setRate).
+    // The spec throws NotSupportedError for infinite rates, so clamp to a
+    // sane range and catch anything the element still raises: the interface
+    // is sync `void`, and a throw would bubble into the player's tick loop.
+    if (!Number.isFinite(rate)) return;
+    try {
+      this.el.playbackRate = Math.min(4, Math.max(0.25, rate));
+    } catch (e) {
+      console.error('setPlaybackRate failed:', sanitizeErrorMessage(e));
+    }
   }
 
   onTimeUpdate(cb: (time: number) => void): () => void {
@@ -128,25 +160,68 @@ export class HtmlAudioController implements AudioController {
 type AudioEventListener = (...args: unknown[]) => void;
 
 export class NativeAudioController implements AudioController {
+  /**
+   * `tauri-plugin-native-audio-api` (v1.0.5) exposes NO volume API — verified
+   * against `dist-js/index.d.ts` (only initialize/setSource/play/pause/seekTo/
+   * setRate/getState/checkpoint/dispose/listener), the crate's permission
+   * commands (set_rate but no set_volume), and its Android/iOS sources. The
+   * requested value is tracked here for state introspection, but it does not
+   * reach the hardware: callers must check `supportsVolume` instead of
+   * assuming the ramp did something.
+   */
+  readonly supportsVolume = false;
+  /**
+   * The plugin exposes `setRate(rate)` (JS + Android `SetRateArgs` + iOS
+   * `setRate`), and {@link NativeAudioController.setPlaybackRate} forwards to
+   * it — so the flag is true on every platform this controller runs on,
+   * Android included. Android is thus exercised through the same unit path
+   * (plugin mock → setRate with the requested value); whether the hardware
+   * actually changes speed on a real Android device is env-not-verified here
+   * (no emulator/device in CI).
+   */
+  readonly supportsPlaybackRate = true;
+
   private _currentTime = 0;
   private _duration = 0;
   private _paused = true;
-  private _initialized = false;
   private _playing = false;
-  private _endedCallback: (() => void) | null = null;
+  private _requestedVolume = 1;
   private _unlisten: (() => void) | null = null;
 
   private callbacks = new Map<string, Set<AudioEventListener>>();
 
-  private static async ensureInitialized() {
-    if (!this._initialized) {
-      const { initialize } = await import('tauri-plugin-native-audio-api');
-      await initialize();
-      this._initialized = true;
-    }
+  /**
+   * Single canonical load of the plugin module. Every method funnels through
+   * this promise: two concurrent first-time `import()` calls of the same
+   * specifier can resolve through different module graphs (a real bug this
+   * caught in tests — one caller got the mocked module, the other the real
+   * one), and even in production a duplicated load means `initialize()` racing
+   * itself. Cached promise ⇒ exactly one import, ever.
+   */
+  private static _plugin: Promise<typeof import('tauri-plugin-native-audio-api')> | null = null;
+
+  private static loadPlugin() {
+    return (this._plugin ??= import('tauri-plugin-native-audio-api'));
   }
 
-  private static _initialized = false;
+  /**
+   * Idempotent init: concurrent callers (PlayerStore.init sets playback rate
+   * while playTrack starts a source) share ONE initialization promise instead
+   * of both passing the `!_initialized` check and double-running initialize().
+   */
+  private static _init: Promise<void> | null = null;
+
+  private static ensureInitialized() {
+    this._init ??= (async () => {
+      const { initialize } = await NativeAudioController.loadPlugin();
+      await initialize();
+    })().catch((e) => {
+      // A failed init must not poison the cache — the next play retries.
+      this._init = null;
+      throw e;
+    });
+    return this._init;
+  }
 
   private on(event: string, cb: (...args: never[]) => void): () => void {
     if (!this.callbacks.has(event)) this.callbacks.set(event, new Set());
@@ -159,55 +234,92 @@ export class NativeAudioController implements AudioController {
   }
 
   async setSrc(url: string) {
-    await NativeAudioController.ensureInitialized();
-    const { setSource, addStateListener } = await import('tauri-plugin-native-audio-api');
+    try {
+      await NativeAudioController.ensureInitialized();
+      const { setSource, addStateListener } = await NativeAudioController.loadPlugin();
 
-    this._unlisten?.();
-    this._playing = false;
+      this._unlisten?.();
+      this._playing = false;
 
-    await setSource({ src: url, title: '', artist: '' });
+      await setSource({ src: url, title: '', artist: '' });
 
-    this._unlisten = await addStateListener(
-      (state: { isPlaying: boolean; progress?: number; duration?: number; ended?: boolean }) => {
-        if (state.progress !== undefined) {
-          this._currentTime = state.progress;
-          this.emit('timeupdate', state.progress);
-        }
-        if (
-          state.duration !== undefined &&
-          state.duration > 0 &&
-          state.duration !== this._duration
-        ) {
-          this._duration = state.duration;
-          this.emit('loadedmetadata', state.duration);
-        }
-        if (state.ended) this.emit('ended');
-        if (state.isPlaying !== this._playing) {
-          this._playing = state.isPlaying;
-          this._paused = !state.isPlaying;
-          this.emit(state.isPlaying ? 'play' : 'pause');
-        }
-      },
-    );
+      this._unlisten = await addStateListener(
+        (state: { isPlaying: boolean; progress?: number; duration?: number; ended?: boolean }) => {
+          if (state.progress !== undefined) {
+            this._currentTime = state.progress;
+            this.emit('timeupdate', state.progress);
+          }
+          if (
+            state.duration !== undefined &&
+            state.duration > 0 &&
+            state.duration !== this._duration
+          ) {
+            this._duration = state.duration;
+            this.emit('loadedmetadata', state.duration);
+          }
+          if (state.ended) this.emit('ended');
+          if (state.isPlaying !== this._playing) {
+            this._playing = state.isPlaying;
+            this._paused = !state.isPlaying;
+            this.emit(state.isPlaying ? 'play' : 'pause');
+          }
+        },
+      );
+    } catch (e) {
+      // A failed setSrc would otherwise dead-end silently (nothing ever plays
+      // and no native error event arrives). Route it through `onError` so the
+      // player's retry-then-skip path surfaces a toast instead.
+      const message = sanitizeErrorMessage(e, 'Could not load audio source');
+      console.error('setSrc failed:', message);
+      this.emit('error', message);
+    }
   }
 
+  /**
+   * Rejects on failure — callers use `.catch(logPlaybackError)`, so the error
+   * propagates rather than being swallowed.
+   */
   async play() {
-    const { play } = await import('tauri-plugin-native-audio-api');
+    await NativeAudioController.ensureInitialized();
+    const { play } = await NativeAudioController.loadPlugin();
     await play();
   }
 
+  /** Never rejects — the interface is sync `void` and callers don't attach handlers. */
   async pause() {
-    const { pause } = await import('tauri-plugin-native-audio-api');
-    await pause();
+    try {
+      const { pause } = await NativeAudioController.loadPlugin();
+      await pause();
+    } catch (e) {
+      console.error('pause failed:', sanitizeErrorMessage(e));
+    }
   }
 
+  /** Never rejects — see `pause()`. */
   async seek(time: number) {
-    const { seekTo } = await import('tauri-plugin-native-audio-api');
-    await seekTo(time);
+    try {
+      const { seekTo } = await NativeAudioController.loadPlugin();
+      await seekTo(time);
+    } catch (e) {
+      console.error('seek failed:', sanitizeErrorMessage(e));
+    }
   }
 
-  setVolume(_vol: number) {}
-  setPlaybackRate(_rate: number) {}
+  setVolume(vol: number) {
+    // No plugin API exists (see supportsVolume) — tracked but NOT applied.
+    this._requestedVolume = Math.max(0, Math.min(1, vol));
+  }
+
+  /** Fire-and-forget: the interface is sync `void`; failures are logged redacted. */
+  setPlaybackRate(rate: number) {
+    void (async () => {
+      await NativeAudioController.ensureInitialized();
+      const { setRate } = await NativeAudioController.loadPlugin();
+      await setRate(rate);
+    })().catch((e) => {
+      console.error('setPlaybackRate failed:', sanitizeErrorMessage(e));
+    });
+  }
 
   onTimeUpdate(cb: (time: number) => void) {
     return this.on('timeupdate', cb);
@@ -222,9 +334,13 @@ export class NativeAudioController implements AudioController {
     return this.on('pause', cb);
   }
   onEnded(cb: () => void) {
-    this._endedCallback = cb;
     return this.on('ended', cb);
   }
+  /**
+   * The plugin reports no buffered ranges, so this never fires. The returned
+   * unsubscriber is still a real (identity) unsubscribe so callers can follow
+   * the same cleanup contract; the player's `buffered` state stays empty.
+   */
   onProgress(_cb: (buffered: BufferedRange[]) => void) {
     return () => {};
   }
@@ -243,5 +359,9 @@ export class NativeAudioController implements AudioController {
   }
   get paused() {
     return this._paused;
+  }
+  /** Last volume requested via `setVolume` (never applied — see supportsVolume). */
+  get volume() {
+    return this._requestedVolume;
   }
 }

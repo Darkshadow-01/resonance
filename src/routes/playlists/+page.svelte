@@ -5,11 +5,21 @@
   import { createPlaylist } from '$lib/services/playlists';
   import type { PlaylistRow } from '$lib/services/types';
   import { formatDuration } from '$lib/utils/format';
-  import { ListMusic, Music, Clock, RefreshCw, Plus } from '@lucide/svelte';
+  import { ListMusic, Clock, RefreshCw, Plus } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
+  import Artwork from '$lib/components/Common/Artwork.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
   import Heading from '$lib/components/Common/Heading.svelte';
+  import SmartBadge from '$lib/components/Common/SmartBadge.svelte';
   import { toast } from '$lib/stores/toast.svelte';
+  import { auth } from '$lib/stores/auth.svelte';
+  import { getCoverArtUrl } from '$lib/services/coverart';
+  import { sanitizeErrorMessage } from '$lib/utils/redact';
+  import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
+  import SortControl from '$lib/components/Controls/SortControl.svelte';
+  import { PLAYLIST_SORT_OPTIONS, PLAYLIST_SORT_DEFAULT } from '$lib/services/sort';
+  import type { SortChoice, SortDirection } from '$lib/services/sort';
+  import { getSortChoice, setSortChoice } from '$lib/services/sortPrefs';
 
   let playlists: PlaylistRow[] = $state([]);
   let isLoading = $state(true);
@@ -18,11 +28,27 @@
   let newName = $state('');
   let isCreating = $state(false);
 
+  // --- Sort (ticket 31): SQL-backed via get_playlists sort args, persisted
+  // per surface; a change re-fetches instead of re-sorting loaded rows.
+  let playlistSort = $state<SortChoice>(
+    getSortChoice(
+      'playlists',
+      PLAYLIST_SORT_DEFAULT,
+      PLAYLIST_SORT_OPTIONS.map((o) => o.value),
+    ),
+  );
+
+  function onPlaylistSort(key: string, dir: SortDirection) {
+    playlistSort = { key, dir };
+    setSortChoice('playlists', playlistSort);
+    void loadPlaylists();
+  }
+
   async function loadPlaylists() {
     try {
-      playlists = await getPlaylists();
+      playlists = await getPlaylists(playlistSort);
     } catch (e: unknown) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error('Failed to load playlists:', sanitizeErrorMessage(e));
     } finally {
       isLoading = false;
     }
@@ -42,16 +68,19 @@
     if (!name || isCreating) return;
     isCreating = true;
     try {
-      await createPlaylist(name);
+      const applied = await createPlaylist(name);
       newName = '';
       showCreate = false;
-      await loadPlaylists();
-      toast.showToast({ type: 'success', title: 'Playlist created', message: name });
+      if (applied) {
+        await loadPlaylists();
+        toast.showToast({ type: 'success', title: 'Playlist created', message: name });
+      }
+      // Queued create: it appears after the next refresh.
     } catch (e: unknown) {
       toast.showToast({
         type: 'error',
         title: 'Create failed',
-        message: e instanceof Error ? e.message : 'Could not create playlist',
+        message: sanitizeErrorMessage(e, 'Could not create playlist'),
       });
     } finally {
       isCreating = false;
@@ -89,7 +118,7 @@
         bind:value={newName}
         placeholder="Playlist name"
         class="flex-1 rounded-lg px-3 py-3 text-sm"
-        style="background: var(--color-surface-2); border: 1px solid var(--border); color: var(--input-text);"
+        style="background: var(--color-surface-2); border: var(--border-w) solid var(--border); color: var(--input-text);"
         aria-label="New playlist name"
         disabled={isCreating}
       />
@@ -117,29 +146,58 @@
       icon={ListMusic}
       title="No playlists found"
       description="Create a playlist or sync your library."
+      action={{ label: 'Create playlist', onclick: () => (showCreate = true) }}
+      secondaryAction={{ label: 'Sync', onclick: sync }}
     />
   {:else}
+    <div class="mb-4 flex flex-wrap items-center justify-end gap-3">
+      <SortControl
+        options={PLAYLIST_SORT_OPTIONS}
+        value={playlistSort.key}
+        direction={playlistSort.dir}
+        label="Sort playlists"
+        defaultValue={PLAYLIST_SORT_DEFAULT.key}
+        defaultDirection={PLAYLIST_SORT_DEFAULT.dir}
+        disabled={isSyncing}
+        onchange={onPlaylistSort}
+      />
+    </div>
     <div class="flex flex-col gap-1">
       {#each playlists as playlist (playlist.id)}
         <a
           href="/playlist/{playlist.id}"
-          class="flex items-center gap-4 p-4 rounded-xl transition-colors group hover:bg-[var(--track-row-bg-hover)]"
-          style="background: transparent;"
+          class="bg-transparent flex items-center gap-4 p-4 rounded-xl transition-colors group hover:bg-[var(--track-row-bg-hover)]"
         >
-          <div
-            class="w-14 h-14 rounded-lg flex items-center justify-center shrink-0"
-            style="background: var(--bg-elevated);"
-          >
+          <div class="w-14 h-14 rounded-lg shrink-0" aria-hidden="true">
             {#if playlist.cover_art}
-              <Music size={20} style="color: var(--text-tertiary);" />
+              {@const coverUrl = getCoverArtUrl(auth, playlist.cover_art, '100')}
+              <Artwork
+                src={coverUrl}
+                alt=""
+                fallbackIcon={ListMusic}
+                fadeIn={false}
+                className="w-full h-full rounded-lg"
+              />
             {:else}
-              <ListMusic size={20} style="color: var(--text-tertiary);" />
+              <div
+                class="w-full h-full rounded-lg flex items-center justify-center"
+                style="background: var(--bg-elevated);"
+              >
+                <ListMusic size={20} style="color: var(--text-tertiary);" />
+              </div>
             {/if}
           </div>
           <div class="flex-1 min-w-0">
-            <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
-              {playlist.name}
-            </p>
+            <!-- Ticket 36: a server-owned (smart) playlist is marked so the
+                 read-only detail page is never a surprise. -->
+            <div class="flex items-center gap-2 min-w-0">
+              <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
+                {playlist.name}
+              </p>
+              {#if playlist.smart}
+                <SmartBadge />
+              {/if}
+            </div>
             <div class="flex items-center gap-2 meta" style="color: var(--text-tertiary);">
               {#if playlist.song_count}
                 <span>{playlist.song_count} tracks</span>
@@ -161,3 +219,5 @@
     </div>
   {/if}
 </div>
+
+<CommandPalette />

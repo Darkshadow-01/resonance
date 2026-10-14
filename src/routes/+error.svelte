@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from '$app/stores';
   import { goto } from '$app/navigation';
+  import { sanitizeErrorMessage } from '$lib/utils/redact';
 
   let error = $page.error;
 
@@ -13,7 +14,7 @@
   <div class="max-w-md w-full text-center">
     <div
       class="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-6"
-      style="background: var(--error-muted); border: 1px solid var(--error);"
+      style="background: var(--error-muted); border: var(--border-w) solid var(--error);"
     >
       <svg
         xmlns="http://www.w3.org/2000/svg"
@@ -34,10 +35,14 @@
       </svg>
     </div>
 
-    <h2 class="heading heading-2 heading-serif mb-2">Something went wrong</h2>
+    <!-- h1: the error page is a document of its own — an h2-only page leaves
+         screen-reader users without a top-level heading to land on. -->
+    <h1 class="heading heading-2 heading-serif mb-2">Something went wrong</h1>
 
     {#if error?.message}
-      <p class="text-sm mb-6" style="color: var(--text-secondary);">{error.message}</p>
+      <p class="text-sm mb-6" style="color: var(--text-secondary);">
+        {sanitizeErrorMessage(error)}
+      </p>
     {:else}
       <p class="text-sm mb-6" style="color: var(--text-secondary);">
         An unexpected error occurred. Please try again.
@@ -53,8 +58,7 @@
       </button>
       <a
         href="/"
-        class="px-5 py-2.5 text-sm font-medium rounded-lg transition-colors touch-44"
-        style="background: var(--bg-elevated); color: var(--text-secondary);"
+        class="btn btn-secondary px-5 py-2.5 text-sm font-medium rounded-lg transition-colors touch-44"
       >
         Go Home
       </a>

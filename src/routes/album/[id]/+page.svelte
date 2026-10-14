@@ -7,7 +7,9 @@
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
+  import VirtualList from '$lib/components/Library/VirtualList.svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
+  import RatingStars from '$lib/components/Common/RatingStars.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import {
     ArrowLeft,
@@ -21,7 +23,13 @@
   } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import { toast } from '$lib/stores/toast.svelte';
-  import { downloadAlbumTracks } from '$lib/services/download';
+  import { downloads } from '$lib/stores/downloads.svelte';
+  import { shuffle } from '$lib/utils/shuffle';
+  import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
+  import { handleBackClick } from '$lib/utils/navigation';
+  import { sanitizeErrorMessage } from '$lib/utils/redact';
+  import { playMoreLikeThis } from '$lib/services/more_like_this';
+  import { Sparkles } from '@lucide/svelte';
 
   let albumId = $page.params.id;
   let album: AlbumRow | null = $state(null);
@@ -45,7 +53,7 @@
         }
       }
     } catch (e: unknown) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error('Failed to load album:', sanitizeErrorMessage(e));
     } finally {
       isLoading = false;
     }
@@ -73,8 +81,20 @@
     }
   }
 
+  /**
+   * Ticket 34 — album-level "More like this". Similar-tracks commands are
+   * track-scoped in Subsonic, so the album seeds from its first track; the
+   * shared helper handles the server/unsupported/empty/error branches.
+   */
+  function moreLikeThis() {
+    const seed = tracks[0];
+    if (seed) void playMoreLikeThis(seed.id);
+  }
+
   function shufflePlay() {
-    const shuffled = [...tracks].sort(() => Math.random() - 0.5);
+    // Fisher–Yates (shared helper) — `sort(() => Math.random() - 0.5)` is
+    // biased and `shuffle` leaves `tracks` untouched for the unshuffled list.
+    const shuffled = shuffle(tracks);
     const first = shuffled[0];
     if (first) player.playTrack(first, shuffled);
   }
@@ -83,7 +103,11 @@
     if (!albumId || isDownloading) return;
     isDownloading = true;
     try {
-      const enqueued = await downloadAlbumTracks(albumId);
+      const enqueued = await downloads.downloadAlbum(
+        albumId,
+        { title: album?.name ?? 'Album', artist: album?.artist, coverArt: album?.cover_art },
+        tracks,
+      );
       if (enqueued.length === 0) {
         toast.showToast({
           type: 'info',
@@ -103,13 +127,20 @@
         title: 'Download failed',
         message: 'Unable to start album download',
       });
-      console.error('Download failed:', e);
+      console.error('Download failed:', sanitizeErrorMessage(e));
     } finally {
       isDownloading = false;
     }
   }
 
   const totalDuration = $derived(tracks.reduce((acc, t) => acc + (t.duration || 0), 0));
+
+  /** Back returns to the view the user came from (search, library, …) when the
+      history stack has an entry to return to; otherwise the anchor's stable
+      `/` href takes over. */
+  function goBack(event: MouseEvent) {
+    handleBackClick(event, window.history);
+  }
 
   function formatTotalDuration(seconds: number) {
     const h = Math.floor(seconds / 3600);
@@ -134,10 +165,7 @@
 <div class="min-h-full">
   {#if isLoading}
     <div class="flex items-center justify-center py-32" role="status">
-      <div
-        class="w-8 h-8 border-2 rounded-full animate-spin"
-        style="border-color: rgba(255,255,255,0.1); border-top-color: var(--accent);"
-      ></div>
+      <div class="spinner w-8 h-8"></div>
       <span class="sr-only">Loading album...</span>
     </div>
   {:else if album}
@@ -145,7 +173,7 @@
     <div class="relative">
       <!-- Blurred background -->
       {#if coverUrl}
-        <div class="absolute inset-0 overflow-hidden" style="height: 340px;">
+        <div class="absolute inset-0 overflow-hidden" style="height: var(--hero-h);">
           <img
             src={coverUrl}
             alt=""
@@ -159,9 +187,11 @@
       {/if}
 
       <div class="relative px-8 pt-6 pb-8">
-        <!-- Back button -->
+        <!-- Back button — href is the stable fallback; the click prefers real
+             history so the previous context (search / library) survives. -->
         <a
           href="/"
+          onclick={goBack}
           class="inline-flex items-center gap-1.5 text-sm font-medium mb-6 transition-colors no-underline touch-44"
           style="color: var(--text-secondary);"
         >
@@ -212,11 +242,13 @@
                 <!-- Action buttons — exactly one amber action (decision 7).
                      gap-4 (was gap-3): StarButton's 44px halo reaches 13px
                      past its 18px box and the download button's reaches 3px,
-                     so 12px of gap would have let them collide. -->
-                <div class="flex items-center gap-4 mt-6">
+                     so 12px of gap would have let them collide.
+                     flex-wrap: the five-star strip (5×44px, ticket 35) joins
+                     the row and would otherwise push it off a narrow hero. -->
+                <div class="flex flex-wrap items-center gap-4 mt-6">
                   <button
                     onclick={togglePlay}
-                    class="flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold transition-all duration-150 hover:scale-[1.02] active:scale-[0.98] btn-primary touch-44"
+                    class="flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold hover:scale-[1.02] active:scale-[0.98] btn btn-primary touch-44"
                     aria-label={isAlbumPlaying && player.isPlaying ? 'Pause album' : 'Play album'}
                   >
                     {#if isAlbumPlaying && player.isPlaying}
@@ -229,8 +261,7 @@
 
                   <button
                     onclick={shufflePlay}
-                    class="flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold transition-all duration-150 hover:scale-[1.02] active:scale-[0.98] touch-44"
-                    style="background: rgba(255,255,255,0.08); color: var(--text-primary);"
+                    class="btn btn-secondary flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold hover:scale-[1.02] active:scale-[0.98] touch-44"
                     aria-label="Shuffle play album"
                   >
                     <Shuffle size={16} />
@@ -238,9 +269,19 @@
                   </button>
 
                   <button
+                    onclick={moreLikeThis}
+                    disabled={tracks.length === 0}
+                    class="btn btn-secondary flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 touch-44"
+                    aria-label="Play tracks similar to this album"
+                  >
+                    <Sparkles size={16} />
+                    More like this
+                  </button>
+
+                  <button
                     onclick={downloadAlbum}
                     disabled={isDownloading}
-                    class="p-2.5 rounded-full transition-all disabled:opacity-50 touch-44"
+                    class="p-2.5 rounded-full disabled:opacity-50 touch-44"
                     style="color: var(--text-secondary);"
                     aria-label="Download album"
                   >
@@ -252,6 +293,15 @@
                   </button>
 
                   <StarButton id={album.id} type="album" starred={!!album.starred} />
+
+                  <!-- Ticket 35 — album rating. Renders nothing when the
+                       server has reported it cannot store ratings. -->
+                  <RatingStars
+                    id={album.id}
+                    type="album"
+                    rating={album.rating}
+                    label={album.name}
+                  />
                 </div>
               </div>
             </div>
@@ -266,7 +316,7 @@
               <!-- Header row — columns mirror TrackRow's grid exactly -->
               <div
                 class="track-row-grid px-4 py-2.5"
-                style="border-bottom: 1px solid var(--border-subtle);"
+                style="border-bottom: var(--border-w) solid var(--border-subtle);"
               >
                 <div class="eyebrow text-center">#</div>
                 <div class="eyebrow">Title</div>
@@ -275,9 +325,10 @@
               </div>
 
               <!-- Tracks -->
-              {#each tracks as track, i (track.id)}
+              {#snippet albumTrackRow(track: TrackRow, i: number)}
                 <TrackRowComponent {track} index={i} queue={tracks} />
-              {/each}
+              {/snippet}
+              <VirtualList items={tracks} ariaLabel="Tracks" gap={0} row={albumTrackRow} />
             </div>
           </div>
         </div>
@@ -289,7 +340,10 @@
         icon={Disc3}
         title="Album not found"
         description="This album may have been removed."
+        action={{ label: 'Browse library', href: '/?tab=albums' }}
       />
     </div>
   {/if}
 </div>
+
+<CommandPalette />

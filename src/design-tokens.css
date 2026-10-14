@@ -14,61 +14,46 @@
   --color-surface-2: #252220;
   --color-surface-3: #2e2a26;
   --color-surface-4: #373229;
-  --color-surface-5: #403a30;
-  --color-surface-6: #494238;
 
   /* Zinc scale (neutral fallback) */
-  --color-zinc-50: #fafafa;
-  --color-zinc-100: #f4f4f5;
-  --color-zinc-200: #e4e4e7;
-  --color-zinc-300: #d4d4d8;
-  --color-zinc-400: #a1a1aa;
-  --color-zinc-500: #71717a;
-  --color-zinc-600: #52525b;
-  --color-zinc-700: #3f3f46;
-  --color-zinc-800: #27272a;
-  --color-zinc-850: #1e1e22;
-  --color-zinc-900: #18181b;
-  --color-zinc-950: #09090b;
 
   /* Amber accent (primary brand) — tube amp glow */
   --color-amber-300: #f0b86a;
   --color-amber-400: #e8a43a;
-  --color-amber-500: #d4912a;
-  --color-amber-600: #b87d20;
 
   /* Coral accent (secondary) — warmth */
-  --color-coral-300: #f0a08a;
   --color-coral-400: #e8907a;
   --color-coral-500: #e07a5f;
-  --color-coral-600: #c96648;
 
   /* Teal accent (utility) — calm contrast */
-  --color-teal-300: #7ab8a5;
   --color-teal-400: #5b9a8b;
-  --color-teal-500: #4a8577;
-  --color-teal-600: #3d7063;
 
   /* Orange warm accent */
-  --color-orange-400: #fb923c;
-  --color-orange-500: #f97316;
 
   /* Green (success) */
   --color-green-400: #4ade80;
   --color-green-500: #22c55e;
-  --color-green-600: #16a34a;
 
   /* Blue accent */
   --color-blue-400: #60a5fa;
-  --color-blue-500: #3b82f6;
 
   /* Yellow (warning) */
   --color-yellow-400: #facc15;
   --color-yellow-500: #eab308;
+  /* Deep amber rather than Tailwind's #ca8a04: the security CTAs pair this
+     fill with a white label, and #ca8a04 would only reach 2.9:1 against
+     white. #a16207 holds 4.7:1 (WCAG AA) — enforced by contrast.test.ts. */
+  --color-yellow-600: #a16207;
+  --color-yellow-600-hover: #8a5406;
+
+  /* Red (danger) — only the -600 step exists; it is what the login
+     "Connect Over HTTP" CTA references. #dc2626 gives a white label
+     4.8:1 (contrast.test.ts). */
+  --color-red-600: #dc2626;
+  --color-red-600-hover: #b91c1c;
 
   /* White/Black */
   --color-white: #ffffff;
-  --color-black: #000000;
 
   /* Typography — warm serif + clean sans */
   --font-display: 'Instrument Serif', Georgia, 'Times New Roman', serif;
@@ -93,12 +78,6 @@
   --text-6xl: 3.75rem;
 
   /* Font weights */
-  --weight-light: 300;
-  --weight-normal: 400;
-  --weight-medium: 500;
-  --weight-semibold: 600;
-  --weight-bold: 700;
-  --weight-black: 900;
 
   /* Line heights */
   --leading-none: 1;
@@ -115,25 +94,9 @@
   --tracking-wider: 0.06em;
 
   /* Spacing scale — generous */
-  --space-0: 0;
-  --space-0\.5: 0.125rem;
-  --space-1: 0.25rem;
-  --space-1\.5: 0.375rem;
-  --space-2: 0.5rem;
-  --space-2\.5: 0.625rem;
-  --space-3: 0.75rem;
-  --space-3\.5: 0.875rem;
-  --space-4: 1rem;
-  --space-5: 1.25rem;
-  --space-6: 1.5rem;
-  --space-7: 1.75rem;
-  --space-8: 2rem;
-  --space-10: 2.5rem;
-  --space-12: 3rem;
-  --space-14: 3.5rem;
-  --space-16: 4rem;
-  --space-20: 5rem;
-  --space-24: 6rem;
+
+  /* Layout dimensions — fixed bands shared across routes */
+  --hero-h: 340px;
 
   /* Border radius */
   --radius-none: 0;
@@ -153,17 +116,43 @@
   --shadow-lg: 0 4px 8px rgba(0, 0, 0, 0.08), 0 12px 32px rgba(0, 0, 0, 0.07);
   --shadow-xl: 0 8px 16px rgba(0, 0, 0, 0.08), 0 24px 48px rgba(0, 0, 0, 0.08);
   --shadow-2xl: 0 12px 24px rgba(0, 0, 0, 0.08), 0 32px 64px rgba(0, 0, 0, 0.1);
-  --shadow-glow: 0 0 24px rgba(232, 164, 58, 0.25);
+  /* Brand-mark lift under the gradient tile in the sidebar */
+  --shadow-brand: 0 2px 10px rgba(232, 164, 58, 0.25);
 
   /* Motion — learned from references (curated.design / aicss.dev / transitions.dev /
      threeui.com): expo-out is the shared curve. Colour + transform 140–180ms,
-     reveals 240–280ms, press feedback 80ms micro. */
+     reveals 240–280ms, press feedback 80ms micro.
+
+     ONE motion scale (ticket 27): every transition duration in src/ resolves to
+     --transition-duration-fast / -base / -slow. They live in @theme below so
+     Tailwind's `duration-<key>` utilities generate from them (namespace
+     --transition-duration-*), while `--transition-*` here bundles each duration
+     with the easing curve for `transition:` declarations in <style> blocks.
+     The hardcoded step values the UI used to carry (100/120/150/200/300/500/
+     700ms) map onto these three:
+       100·120·150 → fast, 200 → base, 300·500·700 → slow. */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
-  --transition-fast: 140ms var(--ease-out);
-  --transition-base: 180ms var(--ease-out);
-  --transition-slow: 260ms var(--ease-out);
-  --transition-spring: 350ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  --transition-fast: var(--transition-duration-fast) var(--ease-out);
+
+  /* Focus halo (ticket 27) — the ONE soft focus treatment, for bordered
+     inputs/selects/kbds where an offset outline would collide with the pill
+     toolbar around them (DESIGN.md §4 "Search & Inputs"). Everything else
+     takes the global `:focus-visible` outline in src/app.css. Declared once
+     here; the five inline copies this replaces are gone. */
+  --focus-halo: rgba(232, 164, 58, 0.2);
+}
+
+/* The three durations + Tailwind's implicit default, registered as theme
+   keys (see the motion comment above). @theme so `duration-fast` and friends
+   are real utilities; nothing else may declare a transition duration. */
+@theme {
+  --transition-duration-fast: 140ms;
+  --transition-duration-base: 180ms;
+  --transition-duration-slow: 260ms;
+  /* Tailwind's stock default is a hard 150ms — a duration outside the scale.
+     Point every duration-less `transition-*` utility at the scale instead. */
+  --default-transition-duration: var(--transition-duration-fast);
 }
 
 /* ============================================================
@@ -174,15 +163,13 @@
   --bg: var(--color-surface-0);
   --bg-surface: var(--color-surface-1);
   --bg-elevated: var(--color-surface-3);
-  --bg-hover: var(--color-surface-4);
-  --bg-active: var(--color-surface-5);
-  --bg-muted: var(--color-surface-2);
 
   /* Border */
   --border: rgba(255, 255, 255, 0.08);
   --border-subtle: rgba(255, 255, 255, 0.05);
   --border-strong: rgba(255, 255, 255, 0.12);
-  --border-focus: var(--color-amber-400);
+  /* Hairline width — every 1px rule in inline styles references this */
+  --border-w: 1px;
   /* Focus ring is implemented as an *outline* on `:focus-visible`
      (src/app.css — 2px solid amber, 2px offset ≈ canvas gap), not as a
      box-shadow token: inline `box-shadow`s on buttons would override a
@@ -199,8 +186,12 @@
   /* Text — soft, warm whites */
   --text-primary: #f0ede8;
   --text-secondary: #9a9490;
-  --text-tertiary: #807a74;
-  --text-muted: #6b6560;
+  /* Contrast: tertiary/muted are lifted from the legacy #807a74/#6b6560 so
+     they reach >=4.5:1 (WCAG AA) on the base surface #141210 and stay >=3:1
+     on the raised surfaces s1 #1c1a17 / s2 #252220 / s3 #2e2a26, while
+     keeping the warm grey hue and the hierarchy below --text-secondary. */
+  --text-tertiary: #95908b;
+  --text-muted: #8f8a85;
   --text-disabled: #5a5550;
   --text-inverse: var(--color-surface-0);
 
@@ -216,22 +207,15 @@
   --accent-tint: rgba(232, 164, 58, 0.12);
   --accent-tint-border: rgba(232, 164, 58, 0.25);
   --accent-tint-quiet: rgba(232, 164, 58, 0.08);
-  --accent-hover: var(--color-amber-500);
   --accent-light: var(--color-amber-300);
   --accent-muted: rgba(232, 164, 58, 0.15);
 
   /* Secondary accent (coral) */
-  --secondary: var(--color-coral-500);
-  --secondary-hover: var(--color-coral-400);
 
   /* Play action (teal) */
-  --play: var(--color-teal-400);
-  --play-hover: var(--color-teal-500);
-  --play-light: var(--color-teal-300);
 
   /* Error / Destructive */
   --error: #ef4444;
-  --error-hover: #dc2626;
   --error-light: #f87171;
   --error-muted: rgba(239, 68, 68, 0.12);
 
@@ -253,6 +237,7 @@
   /* Input range */
   --range-track: rgba(255, 255, 255, 0.12);
   --range-thumb: var(--color-white);
+  --range-thumb-glow: 0 0 6px rgba(232, 164, 58, 0.4);
 }
 
 /* ============================================================
@@ -262,7 +247,6 @@
 /* Button */
 :root {
   --button-primary-bg: var(--accent);
-  --button-primary-bg-hover: var(--accent-hover);
   /* Decision 13 / phase 3d: dark ink on the amber fill, never white —
      white on #e8a43a is 2.1:1 (fails AA), #141210 on it is 8.8:1. This token
      was still `var(--color-white)`; nothing emitted used it yet, but it was a
@@ -271,37 +255,40 @@
   --button-primary-border: transparent;
 
   --button-secondary-bg: transparent;
-  --button-secondary-bg-hover: rgba(255, 255, 255, 0.06);
+  /* Hover = opaque surface step (DESIGN.md §4 "transitioning to
+     --color-surface-3 on hover"), not a white-alpha wash — wired into
+     `.btn-secondary` by ticket 27 so class and token cannot drift. */
+  --button-secondary-bg-hover: var(--color-surface-3);
   --button-secondary-text: var(--text-secondary);
-  --button-secondary-border: var(--border-strong);
+  --button-secondary-border: var(--border);
 
   --button-ghost-bg: transparent;
   --button-ghost-bg-hover: rgba(255, 255, 255, 0.06);
   --button-ghost-text: var(--text-secondary);
 
-  --button-danger-bg: var(--error);
-  --button-danger-bg-hover: var(--error-hover);
+  /* Danger tokens (ticket 24) — solid `--color-red-600` fill + white label,
+     same opaque-fill pattern as warning: white-on-fill is then independent of
+      the surface behind the button (a soft tint dropped to 3.9:1 over
+      --color-surface-3). contrast.test.ts asserts both states. */
+  --button-danger-bg: var(--color-red-600);
+  --button-danger-bg-hover: var(--color-red-600-hover);
   --button-danger-text: var(--color-white);
-}
+  --button-danger-border: transparent;
 
-/* Card */
-:root {
-  --card-bg: var(--color-surface-2);
-  --card-bg-hover: var(--color-surface-3);
-  --card-border: var(--border);
-  --card-radius: var(--radius-xl);
-  --card-padding: var(--space-4);
+  /* Warning CTA (ticket 24) — solid deep-amber fill + white label, the
+     treatment `.btn-warning` ships and the login HTTP dialogs use inline. */
+  --button-warning-bg: var(--color-yellow-600);
+  --button-warning-bg-hover: var(--color-yellow-600-hover);
+  --button-warning-text: var(--color-white);
+  --button-warning-border: transparent;
 }
 
 /* Input */
 :root {
   --input-bg: var(--color-surface-2);
-  --input-bg-focus: var(--color-surface-3);
   --input-border: var(--border);
-  --input-border-focus: var(--accent);
   --input-text: var(--text-primary);
   --input-placeholder: var(--text-muted);
-  --input-radius: var(--radius-lg);
 }
 
 /* Sidebar */
@@ -312,24 +299,16 @@
   --sidebar-item-bg-active: rgba(232, 164, 58, 0.1);
   --sidebar-item-text: var(--text-secondary);
   --sidebar-item-text-active: var(--accent);
-  --sidebar-width: 14rem;
 }
 
 /* Player */
 :root {
   --player-bg: var(--color-surface-1);
   --player-border: rgba(255, 255, 255, 0.06);
-  --player-progress-bg: var(--range-track);
-  --player-progress-fill: var(--color-amber-400);
-  --player-text: var(--text-primary);
-  --player-text-secondary: var(--text-secondary);
 }
 
 /* Toast */
 :root {
-  --toast-bg: var(--color-surface-3);
-  --toast-border: var(--border);
-  --toast-text: var(--text-primary);
   --toast-success-bg: var(--success-muted);
   --toast-success-border: var(--success);
   --toast-error-bg: var(--error-muted);
@@ -340,35 +319,22 @@
 
 /* Track row */
 :root {
-  --track-row-bg: transparent;
   --track-row-bg-hover: rgba(255, 255, 255, 0.04);
   --track-row-bg-active: rgba(255, 255, 255, 0.06);
-  --track-row-text: var(--text-primary);
-  --track-row-text-secondary: var(--text-secondary);
-  --track-row-border: var(--border-subtle);
 }
 
 /* Album card — radius/border standardised against reference evidence:
    aicss 12px (16/16), skiper + godly media 16px (100+100), card definition
    by hairline + bg step rather than shadow (amicro 78/78, godly 100/100). */
 :root {
-  --album-card-bg: transparent;
   --album-card-bg-hover: rgba(255, 255, 255, 0.04);
   --album-card-text: var(--text-primary);
   --album-card-text-secondary: var(--text-secondary);
   --album-card-radius: var(--radius-xl);
   --album-card-border: rgba(255, 255, 255, 0.06);
   --album-card-border-hover: rgba(255, 255, 255, 0.12);
-  --album-card-shadow: none;
   --artwork-radius: var(--radius-xl);
   --artwork-radius-hero: var(--radius-2xl);
-}
-
-/* Badge / Tag */
-:root {
-  --badge-bg: rgba(255, 255, 255, 0.06);
-  --badge-text: var(--text-secondary);
-  --badge-border: var(--border);
 }
 
 /* Glass tokens removed — DESIGN.md §7 bans fake glassmorphism, and no

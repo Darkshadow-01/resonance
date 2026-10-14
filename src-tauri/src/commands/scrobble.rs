@@ -37,13 +37,14 @@ pub fn is_scrobble_eligible(duration_sec: f64, position_sec: f64) -> bool {
 /// Enqueue a scrobble for reliable delivery (survives offline / network failure).
 pub fn enqueue_scrobble(
     conn: &rusqlite::Connection,
+    server_id: &str,
     track_id: &str,
     time_ms: i64,
 ) -> AppResult<()> {
     conn.execute(
-        "INSERT INTO scrobble_queue (track_id, time_ms, attempts, next_attempt_at)
-         VALUES (?1, ?2, 0, ?3)",
-        params![track_id, time_ms, now_sec()],
+        "INSERT INTO scrobble_queue (server_id, track_id, time_ms, attempts, next_attempt_at)
+         VALUES (?1, ?2, ?3, 0, ?4)",
+        params![server_id, track_id, time_ms, now_sec()],
     )?;
     Ok(())
 }
@@ -56,13 +57,13 @@ struct DueScrobble {
 }
 
 /// Read due scrobbles without holding the lock across await.
-fn load_due(conn: &rusqlite::Connection, now: i64) -> AppResult<Vec<DueScrobble>> {
+fn load_due(conn: &rusqlite::Connection, server_id: &str, now: i64) -> AppResult<Vec<DueScrobble>> {
     let mut stmt = conn.prepare(
         "SELECT id, track_id, time_ms, attempts FROM scrobble_queue
-         WHERE next_attempt_at <= ?1 ORDER BY id LIMIT 50",
+         WHERE server_id = ?1 AND next_attempt_at <= ?2 ORDER BY id LIMIT 50",
     )?;
     let due = stmt
-        .query_map(params![now], |row| {
+        .query_map(params![server_id, now], |row| {
             Ok(DueScrobble {
                 row_id: row.get(0)?,
                 track_id: row.get(1)?,
@@ -110,11 +111,12 @@ pub async fn flush_scrobbles_inner(
     auth: &AuthConfig,
 ) -> AppResult<u32> {
     let now = now_sec();
+    let sid = auth.server_id();
     let due = {
         let conn = db
             .lock()
             .map_err(|e| crate::error::AppError::System(e.to_string()))?;
-        load_due(&conn, now)?
+        load_due(&conn, &sid, now)?
     };
 
     let mut flushed = 0u32;
@@ -163,7 +165,7 @@ pub async fn submit_scrobble(
             .conn
             .lock()
             .map_err(|e| crate::error::AppError::System(e.to_string()))?;
-        enqueue_scrobble(&conn, &track_id, time_ms)?;
+        enqueue_scrobble(&conn, &auth.server_id(), &track_id, time_ms)?;
     }
     let _ = flush_scrobbles_inner(&db.conn, &client, &auth).await;
     Ok(())
@@ -234,7 +236,7 @@ mod tests {
     #[test]
     fn enqueue_inserts_row() {
         let conn = db::in_memory_db();
-        enqueue_scrobble(&conn, "t1", 1_700_000_000_000).unwrap();
+        enqueue_scrobble(&conn, "", "t1", 1_700_000_000_000).unwrap();
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM scrobble_queue", [], |r| r.get(0))
             .unwrap();
@@ -250,7 +252,7 @@ mod tests {
     #[test]
     fn apply_result_schedules_retry_with_backoff() {
         let conn = db::in_memory_db();
-        enqueue_scrobble(&conn, "t1", 1).unwrap();
+        enqueue_scrobble(&conn, "", "t1", 1).unwrap();
         let item = DueScrobble {
             row_id: 1,
             track_id: "t1".into(),
@@ -273,7 +275,7 @@ mod tests {
     #[test]
     fn apply_result_drops_after_max_attempts() {
         let conn = db::in_memory_db();
-        enqueue_scrobble(&conn, "t1", 1).unwrap();
+        enqueue_scrobble(&conn, "", "t1", 1).unwrap();
         let item = DueScrobble {
             row_id: 1,
             track_id: "t1".into(),
@@ -290,7 +292,7 @@ mod tests {
     #[test]
     fn apply_result_deletes_on_success() {
         let conn = db::in_memory_db();
-        enqueue_scrobble(&conn, "t1", 1).unwrap();
+        enqueue_scrobble(&conn, "", "t1", 1).unwrap();
         let item = DueScrobble {
             row_id: 1,
             track_id: "t1".into(),
@@ -302,5 +304,14 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM scrobble_queue", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn load_due_scoped_to_server() {
+        let conn = db::in_memory_db();
+        enqueue_scrobble(&conn, "srv-a", "t1", 1).unwrap();
+        let now = now_sec() + 10;
+        assert!(load_due(&conn, "srv-b", now).unwrap().is_empty());
+        assert_eq!(load_due(&conn, "srv-a", now).unwrap().len(), 1);
     }
 }

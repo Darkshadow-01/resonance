@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getGenres, getYears, getAlbumsByYear } from '$lib/services/queries';
+  import { runSync } from '$lib/services/sync';
   import type { AlbumRow } from '$lib/services/types';
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
@@ -8,6 +9,23 @@
   import Heading from '$lib/components/Common/Heading.svelte';
   import FilterPills from '$lib/components/Common/FilterPills.svelte';
   import { Tag, Calendar } from '@lucide/svelte';
+  import { sanitizeErrorMessage } from '$lib/utils/redact';
+  import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
+  import SortControl from '$lib/components/Controls/SortControl.svelte';
+  import {
+    sortRows,
+    genreChipComparator,
+    yearChipComparator,
+    albumComparator,
+    GENRE_CHIP_SORT_OPTIONS,
+    GENRE_CHIP_SORT_DEFAULT,
+    YEAR_CHIP_SORT_OPTIONS,
+    YEAR_CHIP_SORT_DEFAULT,
+    ALBUM_SORT_OPTIONS,
+    ALBUM_SORT_DEFAULT,
+  } from '$lib/services/sort';
+  import type { SortChoice, SortDirection } from '$lib/services/sort';
+  import { getSortChoice, setSortChoice } from '$lib/services/sortPrefs';
 
   interface GenreCount {
     genre: string;
@@ -21,13 +39,67 @@
   let genres: GenreCount[] = $state([]);
   let years: YearCount[] = $state([]);
   let yearAlbums: AlbumRow[] | null = $state(null);
+  let yearHasMore = $state(false);
+  let isLoadingMoreYear = $state(false);
   let selectedYear: number | null = $state(null);
   let isLoading = $state(true);
+  let isSyncing = $state(false);
   /** Decision 6 — pill scope row above the chip lists (both often >12 rows). */
   type Scope = 'all' | 'genres' | 'years';
   let scope: Scope = $state('all');
   /** Generation counter so a slow year-A response can't overwrite year-B. */
   let yearRequest = 0;
+
+  /**
+   * Matches the app's `PAGE_SIZE` and the backend's `ALBUM_PAGE_DEFAULT`, so
+   * year results page in the same units as every other album grid — and an
+   * omitted pair on the backend side can never mean "unbounded".
+   */
+  const PAGE_SIZE = 60;
+
+  // --- Sort (P1-4): client-side over loaded rows, persisted per section.
+  let genreSort = $state<SortChoice>(
+    getSortChoice(
+      'browse-genres',
+      GENRE_CHIP_SORT_DEFAULT,
+      GENRE_CHIP_SORT_OPTIONS.map((o) => o.value),
+    ),
+  );
+  let yearSort = $state<SortChoice>(
+    getSortChoice(
+      'browse-years',
+      YEAR_CHIP_SORT_DEFAULT,
+      YEAR_CHIP_SORT_OPTIONS.map((o) => o.value),
+    ),
+  );
+  let yearAlbumSort = $state<SortChoice>(
+    getSortChoice(
+      'browse-year-albums',
+      ALBUM_SORT_DEFAULT,
+      ALBUM_SORT_OPTIONS.map((o) => o.value),
+    ),
+  );
+
+  function onGenreSort(key: string, dir: SortDirection) {
+    genreSort = { key, dir };
+    setSortChoice('browse-genres', genreSort);
+  }
+  function onYearSort(key: string, dir: SortDirection) {
+    yearSort = { key, dir };
+    setSortChoice('browse-years', yearSort);
+  }
+  function onYearAlbumSort(key: string, dir: SortDirection) {
+    yearAlbumSort = { key, dir };
+    setSortChoice('browse-year-albums', yearAlbumSort);
+  }
+
+  const sortedGenres = $derived(
+    sortRows(genres, genreChipComparator(genreSort.key, genreSort.dir)),
+  );
+  const sortedYears = $derived(sortRows(years, yearChipComparator(yearSort.key, yearSort.dir)));
+  const sortedYearAlbums = $derived(
+    sortRows(yearAlbums ?? [], albumComparator(yearAlbumSort.key, yearAlbumSort.dir)),
+  );
 
   const scopeOptions: Array<{ id: Scope; label: string; count?: number }> = $derived([
     { id: 'all', label: 'All', count: genres.length + years.length },
@@ -35,29 +107,65 @@
     { id: 'years', label: 'Years', count: years.length },
   ]);
 
-  onMount(async () => {
+  onMount(loadGenres);
+
+  async function loadGenres() {
     try {
       [genres, years] = await Promise.all([getGenres(), getYears()]);
     } catch (e: unknown) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error('Failed to load genres:', sanitizeErrorMessage(e));
     } finally {
       isLoading = false;
     }
-  });
+  }
+
+  /** Same runSync entry point the home/settings/playlists pages use. */
+  async function sync() {
+    if (isSyncing) return;
+    isSyncing = true;
+    try {
+      await runSync({ onSuccess: loadGenres });
+    } finally {
+      isSyncing = false;
+    }
+  }
 
   async function selectYear(year: number) {
     const gen = ++yearRequest;
     if (selectedYear === year) {
       selectedYear = null;
       yearAlbums = null;
+      yearHasMore = false;
       return;
     }
     selectedYear = year;
     // clear the previous year's grid immediately — otherwise the old albums
     // linger under the new selection until the response lands
     yearAlbums = null;
-    const albums = await getAlbumsByYear(year);
-    if (gen === yearRequest) yearAlbums = albums;
+    yearHasMore = false;
+    const page = await getAlbumsByYear(year, PAGE_SIZE, 0);
+    if (gen === yearRequest) {
+      yearAlbums = page.albums;
+      yearHasMore = page.has_more;
+    }
+  }
+
+  /** Next page of the selected year; appends, guarded by the year generation. */
+  async function loadMoreYearAlbums() {
+    if (isLoadingMoreYear || selectedYear === null || !yearHasMore) return;
+    const gen = yearRequest;
+    const year = selectedYear;
+    isLoadingMoreYear = true;
+    try {
+      const page = await getAlbumsByYear(year, PAGE_SIZE, yearAlbums?.length ?? 0);
+      if (gen !== yearRequest) return;
+      yearAlbums = [...(yearAlbums ?? []), ...page.albums];
+      yearHasMore = page.has_more;
+    } catch (e: unknown) {
+      console.error('Failed to load more year albums:', sanitizeErrorMessage(e));
+    } finally {
+      isLoadingMoreYear = false;
+    }
   }
 </script>
 
@@ -89,6 +197,7 @@
       icon={Tag}
       title="No genres yet"
       description="Sync your library to browse by genre and year."
+      action={{ label: isSyncing ? 'Syncing…' : 'Sync library', onclick: sync }}
     />
   {:else}
     {#if genres.length > 0 && years.length > 0}
@@ -107,12 +216,23 @@
           <Tag size={14} />
           Genres
         </h2>
+        <div class="mb-4 flex flex-wrap items-center justify-end gap-3">
+          <SortControl
+            options={GENRE_CHIP_SORT_OPTIONS}
+            value={genreSort.key}
+            direction={genreSort.dir}
+            label="Sort genres"
+            defaultValue={GENRE_CHIP_SORT_DEFAULT.key}
+            defaultDirection={GENRE_CHIP_SORT_DEFAULT.dir}
+            disabled={isLoading}
+            onchange={onGenreSort}
+          />
+        </div>
         <div class="flex flex-wrap gap-2" role="group" aria-label="Genre chips">
-          {#each genres as g (g.genre)}
+          {#each sortedGenres as g (g.genre)}
             <a
               href="/genres/{encodeURIComponent(g.genre)}"
-              class="px-4 py-2 rounded-full text-sm font-medium transition-all btn-tactile touch-44 no-underline hover:scale-[1.02]"
-              style="background: var(--color-surface-1); color: var(--text-secondary); border: 1px solid transparent;"
+              class="btn btn-secondary px-4 py-2 rounded-full text-sm font-medium btn-tactile touch-44 no-underline hover:scale-[1.02]"
             >
               {g.genre}
               <span class="meta ml-1.5" style="color: var(--text-muted);">{g.album_count}</span>
@@ -128,16 +248,28 @@
           <Calendar size={14} />
           Years
         </h2>
+        <div class="mb-4 flex flex-wrap items-center justify-end gap-3">
+          <SortControl
+            options={YEAR_CHIP_SORT_OPTIONS}
+            value={yearSort.key}
+            direction={yearSort.dir}
+            label="Sort years"
+            defaultValue={YEAR_CHIP_SORT_DEFAULT.key}
+            defaultDirection={YEAR_CHIP_SORT_DEFAULT.dir}
+            disabled={isLoading}
+            onchange={onYearSort}
+          />
+        </div>
         <!-- Same grouping contract as FilterPills: role=group + a name, so the
              pill row is announced as one control rather than N loose toggles. -->
         <div class="flex flex-wrap gap-2" role="group" aria-label="Years">
-          {#each years as y (y.year)}
+          {#each sortedYears as y (y.year)}
             <button
               onclick={() => selectYear(y.year)}
-              class="px-4 py-2 rounded-full text-sm font-medium transition-all btn-tactile touch-44 hover:scale-[1.02]"
+              class="px-4 py-2 rounded-full text-sm font-medium btn-tactile touch-44 hover:scale-[1.02]"
               style={selectedYear === y.year
-                ? 'background: var(--color-surface-3); color: var(--text-primary); border: 1px solid var(--border);'
-                : 'background: var(--color-surface-1); color: var(--text-secondary); border: 1px solid transparent;'}
+                ? 'background: var(--color-surface-3); color: var(--text-primary); border: var(--border-w) solid var(--border);'
+                : 'background: var(--color-surface-1); color: var(--text-secondary); border: var(--border-w) solid transparent;'}
               aria-pressed={selectedYear === y.year}
             >
               {y.year}
@@ -174,11 +306,34 @@
                 No albums from {selectedYear}.
               </p>
             {:else}
+              <div class="mb-4 flex flex-wrap items-center justify-end gap-3">
+                <SortControl
+                  options={ALBUM_SORT_OPTIONS}
+                  value={yearAlbumSort.key}
+                  direction={yearAlbumSort.dir}
+                  label="Sort albums"
+                  defaultValue={ALBUM_SORT_DEFAULT.key}
+                  defaultDirection={ALBUM_SORT_DEFAULT.dir}
+                  disabled={isLoadingMoreYear}
+                  onchange={onYearAlbumSort}
+                />
+              </div>
               <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
-                {#each yearAlbums as album (album.id)}
+                {#each sortedYearAlbums as album (album.id)}
                   <AlbumCard {album} />
                 {/each}
               </div>
+              {#if yearHasMore}
+                <div class="mt-6 flex justify-center">
+                  <button
+                    onclick={loadMoreYearAlbums}
+                    disabled={isLoadingMoreYear}
+                    class="btn btn-secondary px-6 py-3 rounded-full text-sm font-medium btn-tactile touch-44 disabled:opacity-50"
+                  >
+                    {isLoadingMoreYear ? 'Loading…' : 'Load more albums'}
+                  </button>
+                </div>
+              {/if}
             {/if}
           </div>
         {/if}
@@ -186,3 +341,5 @@
     {/if}
   {/if}
 </div>
+
+<CommandPalette />

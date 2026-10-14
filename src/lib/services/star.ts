@@ -13,3 +13,11 @@ export async function unstarEntity(
 ): Promise<void> {
   await invoke('star_entity_cmd', { id, entityType, star: false });
 }
+
+/**
+ * Light favorites refresh: server getStarred2 reconcile into local flags.
+ * Non-fatal on backend failure (local stars kept). No full library scan.
+ */
+export async function refreshStarred(): Promise<void> {
+  await invoke('refresh_starred');
+}

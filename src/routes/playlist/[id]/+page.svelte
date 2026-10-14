@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { getPlaylists, getPlaylistTracks } from '$lib/services/queries';
+  import { registerPlaylistSnapshot } from '$lib/services/offline-outbox';
   import {
     renamePlaylist,
     deletePlaylist,
@@ -16,6 +17,7 @@
   import { toast } from '$lib/stores/toast.svelte';
   import { auth } from '$lib/stores/auth.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
+  import VirtualList from '$lib/components/Library/VirtualList.svelte';
   import {
     ArrowLeft,
     Play,
@@ -29,7 +31,9 @@
     ChevronDown,
   } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
+  import SmartBadge from '$lib/components/Common/SmartBadge.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
+  import { sanitizeErrorMessage } from '$lib/utils/redact';
 
   let playlistId = $page.params.id;
   let playlist: PlaylistRow | null = $state(null);
@@ -44,6 +48,11 @@
   /** Owner-only mutations; unknown owner (None) treated as editable until server rejects. */
   const canEdit = $derived.by(() => {
     if (!playlist) return false;
+    // Ticket 36: a smart playlist is derived by the server. The backend does
+    // not guard these writes and the server dead-letters them, so the whole
+    // edit surface (rename / delete / remove / reorder) is absent rather than
+    // present-and-failing. Play and queue are untouched.
+    if (playlist.smart) return false;
     if (!playlist.owner || !auth.username) return true;
     return playlist.owner === auth.username;
   });
@@ -54,8 +63,12 @@
       const allPlaylists = await getPlaylists();
       playlist = allPlaylists.find((p) => p.id === playlistId) || null;
       tracks = await getPlaylistTracks(playlistId);
+      registerPlaylistSnapshot(
+        playlistId,
+        tracks.map((t) => t.id),
+      );
     } catch (e: unknown) {
-      console.error(e instanceof Error ? e.message : String(e));
+      console.error('Failed to load playlist:', sanitizeErrorMessage(e));
     } finally {
       isLoading = false;
     }
@@ -68,10 +81,14 @@
     isDownloading = true;
     try {
       for (const track of tracks) {
-        await downloads.downloadTrack(track.id);
+        await downloads.downloadTrack(track.id, {
+          title: track.title ?? undefined,
+          artist: track.artist ?? undefined,
+          coverArt: track.cover_art,
+        });
       }
     } catch (e) {
-      console.error('Download failed:', e);
+      console.error('Download failed:', sanitizeErrorMessage(e));
     } finally {
       isDownloading = false;
     }
@@ -90,7 +107,7 @@
       toast.showToast({
         type: 'error',
         title: 'Rename failed',
-        message: e instanceof Error ? e.message : 'Could not rename playlist',
+        message: sanitizeErrorMessage(e, 'Could not rename playlist'),
       });
     }
   }
@@ -108,7 +125,7 @@
       toast.showToast({
         type: 'error',
         title: 'Delete failed',
-        message: e instanceof Error ? e.message : 'Could not delete playlist',
+        message: sanitizeErrorMessage(e, 'Could not delete playlist'),
       });
       showDelete = false;
     }
@@ -132,7 +149,7 @@
       toast.showToast({
         type: 'error',
         title: 'Remove failed',
-        message: e instanceof Error ? e.message : 'Could not remove track',
+        message: sanitizeErrorMessage(e, 'Could not remove track'),
       });
     }
   }
@@ -158,7 +175,7 @@
       toast.showToast({
         type: 'error',
         title: 'Reorder failed',
-        message: e instanceof Error ? e.message : 'Could not reorder playlist',
+        message: sanitizeErrorMessage(e, 'Could not reorder playlist'),
       });
     } finally {
       isReordering = false;
@@ -166,7 +183,54 @@
   }
 </script>
 
-<div class="p-6 max-w-5xl mx-auto">
+{#snippet playlistRow(track: TrackRow, i: number)}
+  <div class="flex items-stretch gap-2">
+    <!-- `compact` swaps in `.track-row-grid--compact` (app.css): below 768px
+         the row drops its Duration column and tightens gaps so the three
+         reorder buttons can no longer squeeze the title column to 0
+         (P0-7 — the row used to be 222px wide against a 248.8px minimum). -->
+    <div class="flex-1 min-w-0">
+      <TrackRowComponent {track} index={i} queue={tracks} compact />
+    </div>
+    {#if canEdit}
+      <!-- Own cluster with gap-3: each 32px button carries a 44px touch
+           halo reaching 6px past its box, so two halos need 12px between
+           boxes to meet at equality instead of stealing taps (DESIGN.md §5
+           "sum the reaches"). The row↔cluster gap stays gap-2 (8px ≥ 1+6):
+           the star's halo reaches ~1px past the row's padding edge. -->
+      <div class="flex items-center gap-3 self-center shrink-0">
+        <button
+          onclick={() => moveTrack(i, i - 1)}
+          disabled={i === 0 || isReordering}
+          class="p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
+          style="color: var(--text-tertiary);"
+          aria-label="Move {track.title} up"
+        >
+          <ChevronUp size={16} />
+        </button>
+        <button
+          onclick={() => moveTrack(i, i + 1)}
+          disabled={i === tracks.length - 1 || isReordering}
+          class="p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
+          style="color: var(--text-tertiary);"
+          aria-label="Move {track.title} down"
+        >
+          <ChevronDown size={16} />
+        </button>
+        <button
+          onclick={() => removeAt(i)}
+          class="p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 touch-44"
+          style="color: var(--text-tertiary);"
+          aria-label="Remove {track.title} from playlist"
+        >
+          <X size={16} />
+        </button>
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
+<div class="p-4 md:p-6 max-w-5xl mx-auto">
   <header class="flex items-center gap-4 mb-6">
     <a
       href="/playlists"
@@ -180,23 +244,36 @@
 
   {#if isLoading}
     <div class="flex justify-center py-24">
-      <div
-        class="w-8 h-8 border-2 rounded-full animate-spin"
-        style="border-color: rgba(255,255,255,0.3); border-top-color: var(--color-white);"
-      ></div>
+      <div class="spinner w-8 h-8" aria-hidden="true"></div>
     </div>
   {:else if playlist}
-    <div class="flex items-center gap-6 mb-8">
+    <!-- Stack below 640px (390px targets): the 160px artwork + gap + heading
+         row overflowed narrow viewports; artwork shrinks to 128px on mobile. -->
+    <div class="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6 mb-8">
       <Artwork
         fallbackIcon={ListMusic}
         fadeIn={false}
-        className="w-40 h-40 rounded-[var(--artwork-radius-hero)] shrink-0 shadow-2xl"
+        className="w-32 h-32 sm:w-40 sm:h-40 rounded-[var(--artwork-radius-hero)] shrink-0 shadow-2xl"
       />
-      <div>
-        <p class="eyebrow mb-2" style="color: var(--text-secondary);">Playlist</p>
+      <div class="min-w-0">
+        <p class="eyebrow mb-2 flex items-center gap-2" style="color: var(--text-secondary);">
+          Playlist
+          {#if playlist.smart}
+            <SmartBadge />
+          {/if}
+        </p>
+        <!-- Single title for the page (mirrors album/artist: hero is the h1) —
+             the header back-bar used to repeat the same name at h1 AND h2,
+             with the h2 (36px, synthetic bold) outranking it.
+             It stays mounted while the rename form is open (sr-only rather
+             than removed): dropping it left the page with no h1 at all, which
+             is the heading outline a screen reader navigates by. -->
+        <h1 class="heading heading-1 heading-serif mb-2 break-words{isRenaming ? ' sr-only' : ''}">
+          {playlist.name}
+        </h1>
         {#if isRenaming}
           <form
-            class="flex gap-2 mb-2"
+            class="flex flex-wrap gap-2 mb-2"
             onsubmit={(e) => {
               e.preventDefault();
               void submitRename();
@@ -205,8 +282,8 @@
             <input
               type="text"
               bind:value={renameValue}
-              class="rounded-lg px-3 py-3 text-sm"
-              style="background: var(--color-surface-2); border: 1px solid var(--border); color: var(--input-text);"
+              class="min-w-0 flex-1 rounded-lg px-3 py-3 text-sm"
+              style="background: var(--color-surface-2); border: var(--border-w) solid var(--border); color: var(--input-text);"
               aria-label="Playlist name"
             />
             <button type="submit" class="btn btn-primary btn-sm" disabled={!renameValue.trim()}>
@@ -220,13 +297,6 @@
               Cancel
             </button>
           </form>
-        {:else}
-          <!-- Single title for the page (mirrors album/artist: hero is the h1) —
-               the header back-bar used to repeat the same name at h1 AND h2,
-               with the h2 (36px, synthetic bold) outranking it. -->
-          <h1 class="heading heading-1 heading-serif mb-2 break-words">
-            {playlist.name}
-          </h1>
         {/if}
         <p class="text-sm" style="color: var(--text-tertiary);">
           {playlist.song_count || tracks.length} tracks{playlist.duration
@@ -242,7 +312,7 @@
               const first = tracks[0];
               if (first) player.playTrack(first, tracks);
             }}
-            class="rounded-full p-3 transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98] flex items-center justify-center btn-primary"
+            class="rounded-full p-3 hover:scale-[1.02] active:scale-[0.98] flex items-center justify-center btn btn-primary"
             aria-label="Play playlist"
           >
             <Play size={20} fill="currentColor" />
@@ -250,8 +320,7 @@
           <button
             onclick={downloadPlaylist}
             disabled={isDownloading}
-            class="rounded-full p-3 transition-colors flex items-center justify-center disabled:opacity-50 touch-44"
-            style="background: rgba(255,255,255,0.08); color: var(--text-primary);"
+            class="btn btn-secondary rounded-full p-3 transition-colors flex items-center justify-center disabled:opacity-50 touch-44"
             aria-label="Download playlist"
           >
             {#if isDownloading}
@@ -275,7 +344,7 @@
             <button
               onclick={() => (showDelete = true)}
               class="rounded-full p-3 transition-colors shadow-lg flex items-center justify-center touch-44"
-              style="background: var(--bg-elevated); color: var(--error-light, #f87171);"
+              style="background: var(--bg-elevated); color: var(--error-light);"
               aria-label="Delete playlist"
             >
               <Trash2 size={18} />
@@ -285,7 +354,7 @@
         {#if showDelete}
           <div
             class="mt-4 p-4 rounded-xl text-sm"
-            style="background: var(--error-muted); border: 1px solid rgba(239, 68, 68, 0.25);"
+            style="background: var(--error-muted); border: var(--border-w) solid rgba(239, 68, 68, 0.25);"
             role="alertdialog"
             aria-label="Confirm delete playlist"
           >
@@ -296,13 +365,7 @@
               <button class="btn btn-secondary btn-sm" onclick={() => (showDelete = false)}>
                 Cancel
               </button>
-              <button
-                class="btn btn-primary btn-sm"
-                style="background: var(--error-hover);"
-                onclick={confirmDelete}
-              >
-                Delete
-              </button>
+              <button class="btn btn-danger btn-sm" onclick={confirmDelete}> Delete </button>
             </div>
           </div>
         {/if}
@@ -310,48 +373,13 @@
     </div>
 
     {#if tracks.length > 0}
-      <div class="flex flex-col gap-0.5">
-        {#each tracks as track, i (track.id + ':' + i)}
-          <div class="flex items-stretch gap-2">
-            <div class="flex-1 min-w-0">
-              <TrackRowComponent {track} index={i} queue={tracks} />
-            </div>
-            {#if canEdit}
-              <button
-                onclick={() => moveTrack(i, i - 1)}
-                disabled={i === 0 || isReordering}
-                class="self-center p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
-                style="color: var(--text-tertiary);"
-                aria-label="Move {track.title} up"
-              >
-                <ChevronUp size={16} />
-              </button>
-              <button
-                onclick={() => moveTrack(i, i + 1)}
-                disabled={i === tracks.length - 1 || isReordering}
-                class="self-center p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
-                style="color: var(--text-tertiary);"
-                aria-label="Move {track.title} down"
-              >
-                <ChevronDown size={16} />
-              </button>
-              <button
-                onclick={() => removeAt(i)}
-                class="self-center p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 touch-44"
-                style="color: var(--text-tertiary);"
-                aria-label="Remove {track.title} from playlist"
-              >
-                <X size={16} />
-              </button>
-            {/if}
-          </div>
-        {/each}
-      </div>
+      <VirtualList items={tracks} ariaLabel="Playlist tracks" row={playlistRow} />
     {:else}
       <EmptyState
         icon={ListMusic}
         title="This playlist is empty"
         description="Search for tracks and add them to this playlist."
+        action={{ label: 'Search for tracks', href: '/search' }}
       />
     {/if}
   {:else}
@@ -359,6 +387,7 @@
       icon={ListMusic}
       title="Playlist not found"
       description="This playlist may have been removed."
+      action={{ label: 'Back to playlists', href: '/playlists' }}
     />
   {/if}
 </div>

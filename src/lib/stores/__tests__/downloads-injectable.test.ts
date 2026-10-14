@@ -124,6 +124,19 @@ describe('DownloadStore (injectable)', () => {
       expect(deps.getDownloadedTracks).toHaveBeenCalled();
       expect(deps.getStorageUsage).toHaveBeenCalled();
     });
+
+    it('never labels an untagged row with the raw track id', async () => {
+      const store = new DownloadStore(deps);
+      void store.downloadTrack('track-1');
+      expect(store.activeDownloads[0]?.title).toBe('Untitled track');
+      expect(store.activeDownloads[0]?.title).not.toBe('track-1');
+    });
+
+    it('keeps a supplied title verbatim', async () => {
+      const store = new DownloadStore(deps);
+      void store.downloadTrack('track-1', { title: ' So What ' });
+      expect(store.activeDownloads[0]?.title).toBe('So What');
+    });
   });
 
   describe('deleteDownload', () => {

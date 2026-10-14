@@ -2,7 +2,8 @@
  * Media Session API integration.
  * Surfaces play/pause/next/prev/seek to OS lock screen and media keys
  * where supported (Chrome, WebView2, WebKit on macOS/iOS).
- * Linux desktop MPRIS needs a native plugin — not wired yet.
+ * Linux desktop MPRIS is a separate bridge (`mpris.ts`), where Rust owns the
+ * D-Bus object and the webview only pushes snapshots / receives commands.
  */
 
 export interface MediaSessionHandlers {

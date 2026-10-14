@@ -95,7 +95,8 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
       const genreChips = page.getByRole('group', { name: 'Genre chips' });
       await expect(genreChips).toBeVisible();
       await expect(genreChips.getByRole('link', { name: 'Jazz' })).toBeVisible();
-      await expect(page.getByRole('group', { name: 'Years' })).toBeVisible();
+      // `exact` — the sort control's own group is named "Sort years controls".
+      await expect(page.getByRole('group', { name: 'Years', exact: true })).toBeVisible();
 
       await captureScreenshot('browse', viewportName);
       expectNoAppConsoleErrors(consoleErrors);
@@ -287,15 +288,13 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
       // playback actually starts (the `<audio>` element reaches readyState 4).
       await page.getByRole('button', { name: 'Play Slow Tide' }).click();
 
-      // The mini player bar is `position: fixed` *inside* the "Open full
-      // player" button, so the button itself measures 1280x0 and Playwright
-      // (rightly) won't click a zero-height box. Click the bar a user sees;
-      // the click bubbles to the labelled button, exactly as it does for a
-      // pointer. Scoped through the button's accessible name rather than a bare
-      // positional guess.
-      const miniPlayerBar = page.locator('[aria-label="Open full player"] > div').first();
-      await expect(miniPlayerBar).toBeVisible();
-      await miniPlayerBar.click({ position: { x: 60, y: 30 } });
+      // The mini player bar is `position: fixed` inside a plain container;
+      // transport and seek controls own their own actions and no longer bubble
+      // into an "open the player" wrapper. Expansion is a dedicated, labelled
+      // control — the same one a keyboard or screen-reader user reaches.
+      const expandControl = page.locator('[aria-label="Open full player"]').first();
+      await expect(expandControl).toBeVisible();
+      await expandControl.click();
 
       const player = page.getByRole('dialog', { name: 'Full player' });
       await expect(player).toBeVisible();

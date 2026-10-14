@@ -2,8 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   getAllArtists,
   getArtist,
+  getArtistInfo,
+  getAlbumById,
+  getAlbumFallback,
   getAllAlbums,
   getDiscoverPicks,
+  getAlbumListRemote,
   getAlbumsByArtist,
   getTracksByAlbum,
   searchLocal,
@@ -39,6 +43,8 @@ describe('getAllArtists', () => {
     expect(mockInvoke).toHaveBeenCalledWith('get_all_artists', {
       limit: null,
       offset: null,
+      sortBy: null,
+      sortDir: null,
     });
     expect(result).toEqual(artists);
   });
@@ -49,6 +55,8 @@ describe('getAllArtists', () => {
     expect(mockInvoke).toHaveBeenCalledWith('get_all_artists', {
       limit: 60,
       offset: 60,
+      sortBy: null,
+      sortDir: null,
     });
   });
 });
@@ -69,6 +77,50 @@ describe('getArtist', () => {
   });
 });
 
+describe('getArtistInfo', () => {
+  it('invokes get_artist_info with artistId', async () => {
+    const info = { bio: 'English rock band', image_url: 'https://img/x.jpg' };
+    mockInvoke.mockResolvedValue(info);
+    const result = await getArtistInfo('ar-1');
+    expect(mockInvoke).toHaveBeenCalledWith('get_artist_info', { artistId: 'ar-1' });
+    expect(result).toEqual(info);
+  });
+});
+
+describe('getAlbumById', () => {
+  it('invokes get_album_by_id with albumId', async () => {
+    mockInvoke.mockResolvedValue(null);
+    const result = await getAlbumById('al-1');
+    expect(mockInvoke).toHaveBeenCalledWith('get_album_by_id', { albumId: 'al-1' });
+    expect(result).toBeNull();
+  });
+});
+
+describe('getAlbumFallback', () => {
+  it('invokes get_album_fallback with albumId', async () => {
+    const payload = {
+      album: {
+        id: 'al-1',
+        name: 'OK Computer',
+        artist: 'Radiohead',
+        artist_id: 'ar-1',
+        song_count: 12,
+        duration: 3180,
+        created: null,
+        cover_art: null,
+        year: 1997,
+        genre: null,
+        starred: null,
+      },
+      tracks: [],
+    };
+    mockInvoke.mockResolvedValue(payload);
+    const result = await getAlbumFallback('al-1');
+    expect(mockInvoke).toHaveBeenCalledWith('get_album_fallback', { albumId: 'al-1' });
+    expect(result).toEqual(payload);
+  });
+});
+
 describe('getAllAlbums', () => {
   it('invokes get_all_albums with null limit/offset by default', async () => {
     mockInvoke.mockResolvedValue([]);
@@ -76,6 +128,8 @@ describe('getAllAlbums', () => {
     expect(mockInvoke).toHaveBeenCalledWith('get_all_albums', {
       limit: null,
       offset: null,
+      sortBy: null,
+      sortDir: null,
     });
   });
 
@@ -85,6 +139,8 @@ describe('getAllAlbums', () => {
     expect(mockInvoke).toHaveBeenCalledWith('get_all_albums', {
       limit: 60,
       offset: 60,
+      sortBy: null,
+      sortDir: null,
     });
   });
 });
@@ -97,11 +153,35 @@ describe('getDiscoverPicks', () => {
   });
 });
 
+describe('getAlbumListRemote', () => {
+  it('invokes get_album_list_remote with listType and size', async () => {
+    mockInvoke.mockResolvedValue([]);
+    await getAlbumListRemote('recent', 6);
+    expect(mockInvoke).toHaveBeenCalledWith('get_album_list_remote', {
+      listType: 'recent',
+      size: 6,
+    });
+  });
+
+  it('supports frequent mode', async () => {
+    mockInvoke.mockResolvedValue([]);
+    await getAlbumListRemote('frequent', 6);
+    expect(mockInvoke).toHaveBeenCalledWith('get_album_list_remote', {
+      listType: 'frequent',
+      size: 6,
+    });
+  });
+});
+
 describe('getAlbumsByArtist', () => {
   it('invokes get_albums_by_artist with artistId', async () => {
     mockInvoke.mockResolvedValue([]);
     await getAlbumsByArtist('ar-1');
-    expect(mockInvoke).toHaveBeenCalledWith('get_albums_by_artist', { artistId: 'ar-1' });
+    expect(mockInvoke).toHaveBeenCalledWith('get_albums_by_artist', {
+      artistId: 'ar-1',
+      sortBy: null,
+      sortDir: null,
+    });
   });
 });
 
@@ -120,6 +200,24 @@ describe('searchLocal', () => {
     const result = await searchLocal('radiohead');
     expect(mockInvoke).toHaveBeenCalledWith('search_local', { query: 'radiohead' });
     expect(result).toEqual(results);
+  });
+
+  it('forwards section/limit/offset for a scoped page (ticket 16)', async () => {
+    const page = {
+      artists: [],
+      albums: [],
+      tracks: [],
+      has_more: { artists: false, albums: false, tracks: false },
+    };
+    mockInvoke.mockResolvedValue(page);
+    const result = await searchLocal('radiohead', { section: 'tracks', limit: 30, offset: 60 });
+    expect(mockInvoke).toHaveBeenCalledWith('search_local', {
+      query: 'radiohead',
+      section: 'tracks',
+      limit: 30,
+      offset: 60,
+    });
+    expect(result).toEqual(page);
   });
 });
 
@@ -144,7 +242,7 @@ describe('searchLibrary', () => {
     const result = await searchLibrary('a');
     expect(mockInvoke).toHaveBeenCalledTimes(1);
     expect(mockInvoke).toHaveBeenCalledWith('search_local', { query: 'a' });
-    expect(result).toEqual(local);
+    expect(result).toEqual({ results: local, source: 'local', remoteFailed: false });
   });
 
   it('falls back to search_remote when local empty', async () => {
@@ -176,10 +274,10 @@ describe('searchLibrary', () => {
     const result = await searchLibrary('query');
     expect(mockInvoke).toHaveBeenCalledWith('search_local', { query: 'query' });
     expect(mockInvoke).toHaveBeenCalledWith('search_remote', { query: 'query' });
-    expect(result).toEqual(remote);
+    expect(result).toEqual({ results: remote, source: 'server', remoteFailed: false });
   });
 
-  it('returns empty local when remote fails', async () => {
+  it('marks remoteFailed when remote fails', async () => {
     const empty = { artists: [], albums: [], tracks: [] };
     mockInvoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'search_local') return empty;
@@ -187,7 +285,7 @@ describe('searchLibrary', () => {
       throw new Error(`unexpected ${cmd}`);
     });
     const result = await searchLibrary('query');
-    expect(result).toEqual(empty);
+    expect(result).toEqual({ results: empty, source: 'local', remoteFailed: true });
   });
 });
 
@@ -195,7 +293,14 @@ describe('getStarred', () => {
   it('invokes get_starred', async () => {
     mockInvoke.mockResolvedValue({ artists: [], albums: [], tracks: [] });
     await getStarred();
-    expect(mockInvoke).toHaveBeenCalledWith('get_starred');
+    expect(mockInvoke).toHaveBeenCalledWith('get_starred', {
+      artistSortBy: null,
+      artistSortDir: null,
+      albumSortBy: null,
+      albumSortDir: null,
+      trackSortBy: null,
+      trackSortDir: null,
+    });
   });
 });
 
@@ -203,7 +308,70 @@ describe('getPlaylists', () => {
   it('invokes get_playlists', async () => {
     mockInvoke.mockResolvedValue([]);
     await getPlaylists();
-    expect(mockInvoke).toHaveBeenCalledWith('get_playlists');
+    expect(mockInvoke).toHaveBeenCalledWith('get_playlists', {
+      sortBy: null,
+      sortDir: null,
+    });
+  });
+});
+
+describe('sort params forwarded to SQL (ticket 31)', () => {
+  it('getAllAlbums forwards sortBy/sortDir', async () => {
+    mockInvoke.mockResolvedValue([]);
+    await getAllAlbums(60, 0, { key: 'title', dir: 'desc' });
+    expect(mockInvoke).toHaveBeenCalledWith('get_all_albums', {
+      limit: 60,
+      offset: 0,
+      sortBy: 'title',
+      sortDir: 'desc',
+    });
+  });
+
+  it('getAllArtists forwards sortBy/sortDir', async () => {
+    mockInvoke.mockResolvedValue([]);
+    await getAllArtists(60, 0, { key: 'albums', dir: 'desc' });
+    expect(mockInvoke).toHaveBeenCalledWith('get_all_artists', {
+      limit: 60,
+      offset: 0,
+      sortBy: 'albums',
+      sortDir: 'desc',
+    });
+  });
+
+  it('getAlbumsByArtist forwards sortBy/sortDir', async () => {
+    mockInvoke.mockResolvedValue([]);
+    await getAlbumsByArtist('ar-1', { key: 'added', dir: 'asc' });
+    expect(mockInvoke).toHaveBeenCalledWith('get_albums_by_artist', {
+      artistId: 'ar-1',
+      sortBy: 'added',
+      sortDir: 'asc',
+    });
+  });
+
+  it('getPlaylists forwards sortBy/sortDir', async () => {
+    mockInvoke.mockResolvedValue([]);
+    await getPlaylists({ key: 'created', dir: 'desc' });
+    expect(mockInvoke).toHaveBeenCalledWith('get_playlists', {
+      sortBy: 'created',
+      sortDir: 'desc',
+    });
+  });
+
+  it('getStarred forwards independent per-section sorts', async () => {
+    mockInvoke.mockResolvedValue({ artists: [], albums: [], tracks: [] });
+    await getStarred({
+      artists: { key: 'name', dir: 'asc' },
+      albums: { key: 'title', dir: 'asc' },
+      tracks: { key: 'play_count', dir: 'desc' },
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('get_starred', {
+      artistSortBy: 'name',
+      artistSortDir: 'asc',
+      albumSortBy: 'title',
+      albumSortDir: 'asc',
+      trackSortBy: 'play_count',
+      trackSortDir: 'desc',
+    });
   });
 });
 
@@ -251,6 +419,57 @@ describe('loadQueueState', () => {
   });
 });
 
+// Ticket 03 — per-server queue isolation. queue_manager.ts holds no Tauri
+// calls; persistence lives in services/queries.ts, so the server-switch
+// contract is asserted against these invoke wrappers.
+describe('Per-server queue isolation (ticket 03)', () => {
+  const trackA = { id: 'a1', title: 'A', artist: 'X', duration: 1, cover_art: null, starred: null };
+  const trackB = { id: 'b1', title: 'B', artist: 'Y', duration: 2, cover_art: null, starred: null };
+
+  it('save passes no server identity — Rust keys the row by active server', async () => {
+    mockInvoke.mockResolvedValue(undefined);
+    await saveQueueState([trackA], 0, false, 'off');
+    const [cmd, payload] = mockInvoke.mock.calls[0] as [string, Record<string, unknown>];
+    expect(cmd).toBe('save_queue_state');
+    // Exact key set: nothing server-scoped may leak into the IPC contract.
+    expect(Object.keys(payload).sort()).toEqual([
+      'queueIndex',
+      'repeatMode',
+      'shuffle',
+      'trackJson',
+    ]);
+  });
+
+  it('server switch: the same load resolves to the new active server queue', async () => {
+    // Server A active: load returns A's persisted queue.
+    mockInvoke.mockResolvedValueOnce({
+      tracks: [trackA],
+      index: 0,
+      shuffle: false,
+      repeat_mode: 'off',
+    });
+    const beforeSwitch = await loadQueueState();
+    expect(beforeSwitch?.tracks[0]?.id).toBe('a1');
+
+    // After switching to server B, the identical invoke — still argument-free,
+    // because isolation is Rust's job (active_server_id) — returns B's queue.
+    // The frontend neither forwards nor caches a server key.
+    mockInvoke.mockResolvedValueOnce({
+      tracks: [trackB],
+      index: 0,
+      shuffle: false,
+      repeat_mode: 'off',
+    });
+    const afterSwitch = await loadQueueState();
+    expect(afterSwitch?.tracks[0]?.id).toBe('b1');
+
+    for (const call of mockInvoke.mock.calls) {
+      const [cmd, args] = call as [string, unknown];
+      if (cmd === 'load_queue_state') expect(args).toBeUndefined();
+    }
+  });
+});
+
 describe('loadQueueTrackJson', () => {
   it('invokes load_queue_track_json', async () => {
     mockInvoke.mockResolvedValue('[]');
@@ -278,10 +497,27 @@ describe('getGenres', () => {
 });
 
 describe('getAlbumsByGenre', () => {
-  it('invokes get_albums_by_genre with genre', async () => {
-    mockInvoke.mockResolvedValue([]);
-    await getAlbumsByGenre('Rock');
-    expect(mockInvoke).toHaveBeenCalledWith('get_albums_by_genre', { genre: 'Rock' });
+  it('invokes get_albums_by_genre with the genre and an unset page', async () => {
+    mockInvoke.mockResolvedValue({ albums: [], has_more: false });
+    const page = await getAlbumsByGenre('Rock');
+    expect(mockInvoke).toHaveBeenCalledWith('get_albums_by_genre', {
+      genre: 'Rock',
+      limit: null,
+      offset: null,
+    });
+    expect(page).toEqual({ albums: [], has_more: false });
+  });
+
+  it('forwards an explicit page and returns the envelope unchanged', async () => {
+    const envelope = { albums: [{ id: 'al-2' }], has_more: true };
+    mockInvoke.mockResolvedValue(envelope);
+    const page = await getAlbumsByGenre('Rock', 60, 60);
+    expect(mockInvoke).toHaveBeenCalledWith('get_albums_by_genre', {
+      genre: 'Rock',
+      limit: 60,
+      offset: 60,
+    });
+    expect(page).toEqual(envelope);
   });
 });
 
@@ -294,9 +530,24 @@ describe('getYears', () => {
 });
 
 describe('getAlbumsByYear', () => {
-  it('invokes get_albums_by_year with year', async () => {
-    mockInvoke.mockResolvedValue([]);
-    await getAlbumsByYear(1997);
-    expect(mockInvoke).toHaveBeenCalledWith('get_albums_by_year', { year: 1997 });
+  it('invokes get_albums_by_year with the year and an unset page', async () => {
+    mockInvoke.mockResolvedValue({ albums: [], has_more: false });
+    const page = await getAlbumsByYear(1997);
+    expect(mockInvoke).toHaveBeenCalledWith('get_albums_by_year', {
+      year: 1997,
+      limit: null,
+      offset: null,
+    });
+    expect(page).toEqual({ albums: [], has_more: false });
+  });
+
+  it('forwards an explicit page', async () => {
+    mockInvoke.mockResolvedValue({ albums: [], has_more: false });
+    await getAlbumsByYear(1997, 60, 120);
+    expect(mockInvoke).toHaveBeenCalledWith('get_albums_by_year', {
+      year: 1997,
+      limit: 60,
+      offset: 120,
+    });
   });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/svelte';
+import { render, screen, cleanup, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('$lib/stores/auth.svelte', () => ({
@@ -12,6 +12,7 @@ vi.mock('$lib/stores/auth.svelte', () => ({
     username: 'testuser',
     logout: vi.fn(),
     servers: [],
+    keychainWarning: null as string | null,
     refreshServers: vi.fn().mockResolvedValue(undefined),
     switchTo: vi.fn().mockResolvedValue(true),
     removeServer: vi.fn().mockResolvedValue(undefined),
@@ -22,24 +23,65 @@ vi.mock('$app/navigation', () => ({
   goto: vi.fn(),
 }));
 
+const { mockGetMusicFolders, mockSetMusicFolder } = vi.hoisted(() => ({
+  mockGetMusicFolders: vi.fn(),
+  mockSetMusicFolder: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('$lib/services/music-folders', () => ({
+  getMusicFolders: mockGetMusicFolders,
+  setMusicFolder: mockSetMusicFolder,
+}));
+
+vi.mock('$lib/stores/toast.svelte', () => ({ toast: { showToast: vi.fn() } }));
+
 vi.mock('$lib/services/sync', () => ({
   runSync: vi.fn(),
+  runFullSync: vi.fn(),
+}));
+
+const storageState = vi.hoisted(() => ({
+  usage: null as { track_count: number; cache_size_bytes: number } | null,
 }));
 
 vi.mock('$lib/stores/downloads.svelte', () => ({
   downloads: {
-    storageUsage: null,
-    refreshStorageUsage: vi.fn(),
+    get storageUsage() {
+      return storageState.usage;
+    },
+    refreshStorageUsage: vi.fn().mockResolvedValue(undefined),
     clearCache: vi.fn(),
   },
 }));
 
+const {
+  mockWipeAllData,
+  mockGetMaxCacheSize,
+  mockSetMaxCacheSize,
+  mockGetDownloadTtl,
+  mockSetDownloadTtl,
+  mockCleanupDownloads,
+} = vi.hoisted(() => ({
+  mockWipeAllData: vi.fn().mockResolvedValue(undefined),
+  mockGetMaxCacheSize: vi.fn().mockResolvedValue(5 * 1024 * 1024 * 1024),
+  mockSetMaxCacheSize: vi.fn().mockResolvedValue(undefined),
+  mockGetDownloadTtl: vi.fn().mockResolvedValue(30),
+  mockSetDownloadTtl: vi.fn().mockResolvedValue(undefined),
+  mockCleanupDownloads: vi.fn().mockResolvedValue(0),
+}));
+
 vi.mock('$lib/services/download', () => ({
-  wipeAllData: vi.fn().mockResolvedValue(undefined),
+  wipeAllData: mockWipeAllData,
+  getMaxCacheSize: mockGetMaxCacheSize,
+  setMaxCacheSize: mockSetMaxCacheSize,
+  getDownloadTtl: mockGetDownloadTtl,
+  setDownloadTtl: mockSetDownloadTtl,
+  cleanupDownloads: mockCleanupDownloads,
 }));
 
 vi.mock('$lib/services/auth', () => ({
   clearAllServers: vi.fn().mockResolvedValue(undefined),
+  makeServerId: vi.fn((serverUrl: string, username: string) => `${serverUrl}::${username}`),
+  setInsecureAck: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('$lib/utils/format', () => ({
@@ -54,6 +96,8 @@ const mockGetMaxBitRate = vi.fn(() => 0);
 const mockSetMaxBitRate = vi.fn();
 const mockGetRequireHttps = vi.fn(() => false);
 const mockSetRequireHttps = vi.fn();
+const mockGetVinyl = vi.fn(() => 'full');
+const mockSetVinyl = vi.fn();
 
 vi.mock('$lib/services/prefs', () => ({
   get getRestoreQueueOnStartup() {
@@ -92,13 +136,97 @@ vi.mock('$lib/services/prefs', () => ({
   get setRequireHttps() {
     return mockSetRequireHttps;
   },
+  get getVinylMode() {
+    return mockGetVinyl;
+  },
+  get setVinylMode() {
+    return mockSetVinyl;
+  },
   VALID_BITRATES: [0, 128, 192, 256, 320],
   VALID_CROSSFADE_SECONDS: [0, 2, 5, 10],
   VALID_REPLAYGAIN_MODES: ['off', 'track', 'album'],
+  VALID_VINYL_MODES: ['full', 'simplified', 'off'],
   migrateLegacyKeys: vi.fn(),
 }));
 
 import SettingsPage from '../+page.svelte';
+import { auth } from '$lib/stores/auth.svelte';
+import { clearAllServers, setInsecureAck } from '$lib/services/auth';
+import { runSync, runFullSync } from '$lib/services/sync';
+import { toast } from '$lib/stores/toast.svelte';
+
+describe('Settings page — sync actions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // Fresh resolved implementations every time — the pending-promise test
+    // below must not leak into the next case.
+    vi.mocked(runSync).mockResolvedValue(undefined);
+    vi.mocked(runFullSync).mockResolvedValue(undefined);
+    // Single-library default: no Library section unless a test asks for one.
+    mockGetMusicFolders.mockResolvedValue({ folders: [], selectedId: null });
+    mockSetMusicFolder.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('primary action runs the incremental sync', async () => {
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    await user.click(screen.getByRole('button', { name: /Sync Library/ }));
+
+    expect(runSync).toHaveBeenCalledTimes(1);
+    expect(runFullSync).not.toHaveBeenCalled();
+  });
+
+  it('secondary action runs the full library resync', async () => {
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    await user.click(screen.getByRole('button', { name: 'Full Resync' }));
+
+    expect(runFullSync).toHaveBeenCalledTimes(1);
+    expect(runSync).not.toHaveBeenCalled();
+  });
+
+  it('both actions are disabled while a sync runs', async () => {
+    let resolveRun: (() => void) | undefined;
+    vi.mocked(runSync).mockReturnValue(new Promise<void>((r) => (resolveRun = r)));
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    await user.click(screen.getByRole('button', { name: /Sync Library/ }));
+    expect(screen.getByRole('button', { name: /Full Resync/ })).toBeDisabled();
+
+    resolveRun?.();
+  });
+});
+
+describe('Settings page — keychain warning banner', () => {
+  afterEach(() => {
+    auth.keychainWarning = null;
+    cleanup();
+  });
+
+  it('renders a persistent warning when saved servers could not be read', () => {
+    auth.keychainWarning =
+      'Your saved servers could not be read from the system keychain. Nothing was changed — unlock your keychain and try again.';
+
+    render(SettingsPage);
+
+    const banner = screen.getByText(/could not be read from the system keychain/i);
+    expect(banner).toBeInTheDocument();
+    expect(banner.closest('[role="alert"]')).not.toBeNull();
+  });
+
+  it('renders no warning when the keychain is healthy', () => {
+    render(SettingsPage);
+
+    expect(screen.queryByText(/could not be read from the system keychain/i)).toBeNull();
+  });
+});
 
 describe('Settings page — restore queue on startup', () => {
   beforeEach(() => {
@@ -178,5 +306,315 @@ describe('Settings page — restore queue on startup', () => {
     await user.click(checkbox);
 
     expect(mockSetScrobble).toHaveBeenCalledWith(false);
+  });
+
+  it('offers all three vinyl treatments, not a checkbox (ticket 42, contract §11)', () => {
+    mockGetVinyl.mockReturnValue('full');
+    render(SettingsPage);
+
+    const select = screen.getByRole('combobox', { name: /Vinyl mode/i });
+    // A user must be able to disable *or simplify* the record — brief §7.
+    expect(within(select).getAllByRole('option').map((o) => o.textContent?.trim())).toEqual([
+      'Full',
+      'Simplified',
+      'Off',
+    ]);
+    expect(select).toHaveValue('full');
+  });
+
+  it('selecting Off disables the treatment and persists it (ticket 42)', async () => {
+    mockGetVinyl.mockReturnValue('full');
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    const select = screen.getByRole('combobox', { name: /Vinyl mode/i });
+    await user.selectOptions(select, 'off');
+
+    expect(mockSetVinyl).toHaveBeenCalledWith('off');
+  });
+
+  it('selecting Simplified persists the middle state (ticket 42)', async () => {
+    mockGetVinyl.mockReturnValue('full');
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    await user.selectOptions(screen.getByRole('combobox', { name: /Vinyl mode/i }), 'simplified');
+
+    expect(mockSetVinyl).toHaveBeenCalledWith('simplified');
+  });
+
+  it('renders the stored vinyl treatment as the selected option (ticket 26 → 42)', () => {
+    mockGetVinyl.mockReturnValue('simplified');
+    render(SettingsPage);
+    expect(screen.getByRole('combobox', { name: /Vinyl mode/i })).toHaveValue('simplified');
+  });
+});
+
+describe('Settings page — cleartext HTTP acknowledgment', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(setInsecureAck).mockResolvedValue(undefined);
+    auth.allowInsecure = true;
+    auth.serverUrl = 'http://192.168.1.10:4533';
+    auth.username = 'admin';
+  });
+
+  afterEach(() => {
+    auth.allowInsecure = false;
+    auth.serverUrl = null;
+    auth.username = null;
+    cleanup();
+  });
+
+  it('hides the control when no acknowledgment is on file', () => {
+    auth.allowInsecure = false;
+
+    render(SettingsPage);
+
+    expect(screen.queryByRole('button', { name: 'Revoke acknowledgment' })).toBeNull();
+  });
+
+  it('revokes the per-server acknowledgment and drops the session flag', async () => {
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    expect(screen.getByText(/still not encrypted/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Revoke acknowledgment' }));
+
+    expect(setInsecureAck).toHaveBeenCalledWith('http://192.168.1.10:4533::admin', false);
+    expect(auth.allowInsecure).toBe(false);
+    expect(await screen.findByRole('status')).toHaveTextContent(/asked to confirm again/i);
+    // Not a sign-out and not a wipe: the session and its servers stay put.
+    expect(clearAllServers).not.toHaveBeenCalled();
+  });
+
+  it('keeps the flag and reports the error when the keychain write fails', async () => {
+    vi.mocked(setInsecureAck).mockRejectedValueOnce(new Error('keyring daemon unavailable'));
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    await user.click(screen.getByRole('button', { name: 'Revoke acknowledgment' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('keyring daemon unavailable');
+    expect(auth.allowInsecure).toBe(true);
+  });
+});
+
+describe('Settings page — download limits (ticket 15)', () => {
+  /**
+   * onMount loads the cap/TTL asynchronously; every test waits for that read
+   * to land (with a value that differs from the 5 GB / 30 day defaults) so a
+   * late `capInput = ...` write can never clobber what the test types.
+   */
+  async function renderWithLoadedSettings(capGb = 6, ttlDays = 14) {
+    mockGetMaxCacheSize.mockResolvedValue(capGb * 1024 * 1024 * 1024);
+    mockGetDownloadTtl.mockResolvedValue(ttlDays);
+    render(SettingsPage);
+    // jest-dom reads type=number values as numbers, not strings.
+    await waitFor(() => expect(screen.getByLabelText('Cache cap (GB)')).toHaveValue(capGb));
+    await waitFor(() => expect(screen.getByLabelText('Keep for (days)')).toHaveValue(ttlDays));
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    storageState.usage = null;
+    mockGetMaxCacheSize.mockResolvedValue(5 * 1024 * 1024 * 1024);
+    mockGetDownloadTtl.mockResolvedValue(30);
+    mockSetMaxCacheSize.mockResolvedValue(undefined);
+    mockSetDownloadTtl.mockResolvedValue(undefined);
+    mockCleanupDownloads.mockResolvedValue(0);
+  });
+
+  afterEach(() => {
+    storageState.usage = null;
+    cleanup();
+  });
+
+  it('loads the stored cap and retention into the fields', async () => {
+    await renderWithLoadedSettings(10, 14);
+
+    expect(screen.getByLabelText('Cache cap (GB)')).toHaveValue(10);
+    expect(screen.getByLabelText('Keep for (days)')).toHaveValue(14);
+  });
+
+  it('saves a new cap through set_max_cache_size and confirms', async () => {
+    const user = userEvent.setup();
+    await renderWithLoadedSettings();
+
+    const input = screen.getByLabelText('Cache cap (GB)');
+    await user.clear(input);
+    await user.type(input, '8');
+    await user.click(screen.getByRole('button', { name: 'Save cap' }));
+
+    expect(mockSetMaxCacheSize).toHaveBeenCalledWith(8 * 1024 * 1024 * 1024);
+    expect(await screen.findByRole('status')).toHaveTextContent('Cache cap set to 8 GB.');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('rejects a non-positive cap without calling the backend', async () => {
+    const user = userEvent.setup();
+    await renderWithLoadedSettings();
+
+    const input = screen.getByLabelText('Cache cap (GB)');
+    await user.clear(input);
+    await user.type(input, '0');
+    await user.click(screen.getByRole('button', { name: 'Save cap' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter a cache size above 0 GB.');
+    expect(mockSetMaxCacheSize).not.toHaveBeenCalled();
+  });
+
+  it('saves a retention within the backend bounds', async () => {
+    const user = userEvent.setup();
+    await renderWithLoadedSettings();
+
+    const input = screen.getByLabelText('Keep for (days)');
+    await user.clear(input);
+    await user.type(input, '45');
+    await user.click(screen.getByRole('button', { name: 'Save retention' }));
+
+    expect(mockSetDownloadTtl).toHaveBeenCalledWith(45);
+    expect(await screen.findByRole('status')).toHaveTextContent('Downloads are kept for 45 days.');
+  });
+
+  it('rejects retention outside 1–3650 days', async () => {
+    const user = userEvent.setup();
+    await renderWithLoadedSettings();
+
+    const input = screen.getByLabelText('Keep for (days)');
+    await user.clear(input);
+    await user.type(input, '9999');
+    await user.click(screen.getByRole('button', { name: 'Save retention' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Retention must be 1–3650 days.');
+    expect(mockSetDownloadTtl).not.toHaveBeenCalled();
+  });
+
+  it('runs cleanup_downloads and reports how many rows went', async () => {
+    mockCleanupDownloads.mockResolvedValue(3);
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    await user.click(await screen.findByRole('button', { name: 'Clean up now' }));
+
+    expect(mockCleanupDownloads).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('status')).toHaveTextContent('Removed 3 expired downloads.');
+  });
+
+  it('measures the storage bar against the configured cap, not 5 GB', async () => {
+    storageState.usage = { track_count: 4, cache_size_bytes: 1024 * 1024 * 1024 };
+    mockGetMaxCacheSize.mockResolvedValue(4 * 1024 * 1024 * 1024);
+
+    render(SettingsPage);
+
+    // 1 GiB of 4 GiB — the old hardcoded 5 GB denominator would say 20%.
+    await waitFor(() =>
+      expect(screen.getByLabelText('Storage usage')).toHaveAttribute('aria-valuenow', '25'),
+    );
+    expect(await screen.findByText('4 GB max')).toBeInTheDocument();
+  });
+});
+
+describe('Settings page — music folder picker (ticket 38)', () => {
+  const twoFolders = {
+    folders: [
+      { id: 1, name: 'Music' },
+      { id: 2, name: 'Audiobooks' },
+    ],
+    selectedId: 1,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(runSync).mockResolvedValue(undefined);
+    vi.mocked(runFullSync).mockResolvedValue(undefined);
+    mockSetMusicFolder.mockResolvedValue(undefined);
+    mockGetMusicFolders.mockResolvedValue(twoFolders);
+    // The cleartext suite above cleans up by clearing the session; the picker
+    // only fetches while a server is active, so restore the default first.
+    auth.serverUrl = 'https://navidrome.example.com';
+    auth.username = 'testuser';
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('shows the selector only when the server exposes more than one library', async () => {
+    render(SettingsPage);
+
+    const select = (await screen.findByLabelText('Music folder')) as HTMLSelectElement;
+    const options = [...select.options].map((o) => ({ text: o.textContent, value: o.value }));
+    expect(options).toEqual([
+      { text: 'All libraries', value: '' },
+      { text: 'Music', value: '1' },
+      { text: 'Audiobooks', value: '2' },
+    ]);
+    // The persisted selection is what the user is looking at.
+    expect(select.value).toBe('1');
+  });
+
+  it('hides the selector entirely for a single-library server', async () => {
+    mockGetMusicFolders.mockResolvedValue({ folders: [{ id: 1, name: 'Music' }], selectedId: 1 });
+    render(SettingsPage);
+
+    await screen.findByRole('heading', { name: 'Settings' });
+    expect(screen.queryByRole('heading', { name: 'Library' })).toBeNull();
+    expect(screen.queryByLabelText('Music folder')).toBeNull();
+    expect(mockSetMusicFolder).not.toHaveBeenCalled();
+  });
+
+  it('hides the selector when the command is unavailable (IPC layer that does not model it)', async () => {
+    // The e2e shim answers an unmodelled command with `[]` — that must read
+    // as "single library", never as a crash or a dead control.
+    mockGetMusicFolders.mockResolvedValue({ folders: [], selectedId: null });
+    render(SettingsPage);
+
+    await screen.findByRole('heading', { name: 'Settings' });
+    expect(screen.queryByLabelText('Music folder')).toBeNull();
+  });
+
+  it('persists the chosen folder, tells the user, and resyncs under the new scope', async () => {
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    const select = await screen.findByLabelText('Music folder');
+    await user.selectOptions(select, '2');
+
+    await vi.waitFor(() => expect(mockSetMusicFolder).toHaveBeenCalledWith(2));
+    expect(toast.showToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Library folder changed — resyncing' }),
+    );
+    // The backend only invalidates the sync cursor; the rebuild is ours.
+    await vi.waitFor(() => expect(runFullSync).toHaveBeenCalledTimes(1));
+  });
+
+  it('clears the scope when "All libraries" is picked (null, not 0)', async () => {
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    const select = await screen.findByLabelText('Music folder');
+    await user.selectOptions(select, '');
+
+    await vi.waitFor(() => expect(mockSetMusicFolder).toHaveBeenCalledWith(null));
+  });
+
+  it('keeps the previous selection and reports when the write fails', async () => {
+    mockSetMusicFolder.mockRejectedValueOnce(new Error('server said no'));
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    const select = await screen.findByLabelText('Music folder');
+    await user.selectOptions(select, '2');
+
+    const alert = await screen.findByRole('alert');
+    // `sanitizeErrorMessage` keeps the (credential-redacted) backend reason —
+    // the same contract every other settings error uses.
+    expect(alert).toHaveTextContent('server said no');
+    expect(runFullSync).not.toHaveBeenCalled();
+    // Re-query: the select is rebuilt from `selectedFolderId` on failure, so
+    // the pre-change node the test held is detached.
+    expect((screen.getByLabelText('Music folder') as HTMLSelectElement).value).toBe('1');
   });
 });

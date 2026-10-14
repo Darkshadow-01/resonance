@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AuthStore, type AuthDependencies } from '../auth.svelte';
+import { KeychainError } from '../../services/auth';
 
 function fakeDeps(overrides: Partial<AuthDependencies> = {}): AuthDependencies {
   return {
@@ -247,6 +248,223 @@ describe('AuthStore', () => {
       await store.removeServer('a');
       expect(store.isAuthenticated).toBe(false);
       expect(deps.updateAuth).toHaveBeenLastCalledWith('', '', '', '');
+    });
+  });
+
+  describe('keychain failure surfacing', () => {
+    it('refreshServers keeps the last known list on failure instead of collapsing to []', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      deps.listServers = vi
+        .fn()
+        .mockResolvedValueOnce([
+          { id: 'a', serverUrl: 'https://a.example', username: 'alice' },
+          { id: 'b', serverUrl: 'https://b.example', username: 'bob' },
+        ])
+        .mockRejectedValueOnce(new KeychainError('read', 'read failed message'));
+
+      const store = new AuthStore(deps);
+      await store.init();
+      expect(store.servers).toHaveLength(2);
+      expect(store.keychainWarning).toBeNull();
+
+      await store.refreshServers();
+
+      expect(store.servers).toHaveLength(2); // NOT wiped by the failure
+      expect(store.keychainWarning).toBe('read failed message');
+      consoleSpy.mockRestore();
+    });
+
+    it('clears keychainWarning after a later successful refresh', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      deps.listServers = vi
+        .fn()
+        .mockRejectedValueOnce(new KeychainError('read', 'read failed message'))
+        .mockResolvedValueOnce([{ id: 'a', serverUrl: 'https://a.example', username: 'alice' }]);
+
+      const store = new AuthStore(deps);
+      await store.refreshServers();
+      expect(store.keychainWarning).toBe('read failed message');
+
+      await store.refreshServers();
+      expect(store.keychainWarning).toBeNull();
+      expect(store.servers).toHaveLength(1);
+      consoleSpy.mockRestore();
+    });
+
+    it('init surfaces a keychain read failure as a warning, not as "no saved servers"', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      deps.loadCredentials = vi
+        .fn()
+        .mockRejectedValue(new KeychainError('read', 'read failed message'));
+
+      const store = new AuthStore(deps);
+      await store.init();
+
+      expect(store.isInitialized).toBe(true);
+      expect(store.isAuthenticated).toBe(false);
+      expect(store.keychainWarning).toBe('read failed message');
+      expect(deps.listServers).not.toHaveBeenCalled();
+      consoleSpy.mockRestore();
+    });
+
+    it('logout clears the session even when the keychain clear fails, and warns', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      deps.loadCredentials = vi.fn().mockResolvedValue({
+        serverUrl: 'https://server',
+        username: 'user',
+        token: 'tok',
+        salt: 'sa',
+      });
+      deps.clearCredentials = vi
+        .fn()
+        .mockRejectedValue(new KeychainError('read', 'clear failed message'));
+      deps.listServers = vi
+        .fn()
+        .mockResolvedValue([{ id: 'a', serverUrl: 'https://server', username: 'user' }]);
+
+      const store = new AuthStore(deps);
+      await store.init();
+      expect(store.isAuthenticated).toBe(true);
+
+      await store.logout(); // must not throw
+
+      expect(store.isAuthenticated).toBe(false);
+      expect(store.serverUrl).toBeNull();
+      expect(deps.updateAuth).toHaveBeenLastCalledWith('', '', '', '');
+      expect(store.keychainWarning).toBe('clear failed message');
+      consoleSpy.mockRestore();
+    });
+
+    it('a refused removeServer keeps the list and surfaces the warning', async () => {
+      deps.listServers = vi.fn().mockResolvedValue([
+        { id: 'a', serverUrl: 'https://a.example', username: 'alice' },
+        { id: 'b', serverUrl: 'https://b.example', username: 'bob' },
+      ]);
+      deps.removeServer = vi
+        .fn()
+        .mockRejectedValue(new KeychainError('read', 'read failed message'));
+
+      const store = new AuthStore(deps);
+      await store.refreshServers();
+      expect(store.servers).toHaveLength(2);
+
+      await expect(store.removeServer('a')).rejects.toBeInstanceOf(KeychainError);
+
+      expect(store.servers).toHaveLength(2);
+      expect(store.keychainWarning).toBe('read failed message');
+      expect(deps.updateAuth).not.toHaveBeenCalled();
+    });
+
+    it('a failed switchServer surfaces the warning and leaves the session untouched', async () => {
+      deps.switchServer = vi
+        .fn()
+        .mockRejectedValue(new KeychainError('read', 'read failed message'));
+
+      const store = new AuthStore(deps);
+      await expect(store.switchTo('b')).rejects.toBeInstanceOf(KeychainError);
+
+      expect(store.keychainWarning).toBe('read failed message');
+      expect(store.isAuthenticated).toBe(false);
+    });
+  });
+
+  describe('insecure connection indicator state', () => {
+    it('restores the HTTP acknowledgement from saved credentials on init', async () => {
+      deps.loadCredentials = vi.fn().mockResolvedValue({
+        serverUrl: 'http://192.168.1.10:4533',
+        username: 'user',
+        token: 'tok',
+        salt: 'sa',
+        allowInsecure: true,
+      });
+
+      const store = new AuthStore(deps);
+      await store.init();
+
+      expect(store.allowInsecure).toBe(true);
+      expect(store.isInsecureConnection).toBe(true);
+    });
+
+    it('trips the indicator from the http:// scheme alone, even without the flag', async () => {
+      // Belt and braces: a stored server whose URL is cleartext must show the
+      // indicator even if a migration or a bug lost the acknowledgement flag.
+      deps.loadCredentials = vi.fn().mockResolvedValue({
+        serverUrl: 'http://192.168.1.10:4533',
+        username: 'user',
+        token: 'tok',
+        salt: 'sa',
+        allowInsecure: false,
+      });
+
+      const store = new AuthStore(deps);
+      await store.init();
+
+      expect(store.allowInsecure).toBe(false);
+      expect(store.isInsecureConnection).toBe(true);
+    });
+
+    it('stays off for an HTTPS server with no acknowledgement', async () => {
+      deps.loadCredentials = vi.fn().mockResolvedValue({
+        serverUrl: 'https://music.example.com',
+        username: 'user',
+        token: 'tok',
+        salt: 'sa',
+        allowInsecure: false,
+      });
+
+      const store = new AuthStore(deps);
+      await store.init();
+
+      expect(store.isInsecureConnection).toBe(false);
+    });
+
+    it('is off before init and when there are no credentials', async () => {
+      deps.loadCredentials = vi.fn().mockResolvedValue(null);
+      const store = new AuthStore(deps);
+      expect(store.isInsecureConnection).toBe(false);
+      await store.init();
+      expect(store.allowInsecure).toBe(false);
+      expect(store.isInsecureConnection).toBe(false);
+    });
+
+    it('switchTo carries the newly active server’s acknowledgement', async () => {
+      deps.switchServer = vi.fn().mockResolvedValue({
+        serverUrl: 'http://192.168.1.10:4533',
+        username: 'lan',
+        token: 't2',
+        salt: 's2',
+        allowInsecure: true,
+      });
+      deps.listServers = vi.fn().mockResolvedValue([]);
+
+      const store = new AuthStore(deps);
+      expect(await store.switchTo('lan')).toBe(true);
+
+      expect(store.allowInsecure).toBe(true);
+      expect(store.isInsecureConnection).toBe(true);
+    });
+
+    it('logout clears the in-session indicator (even if the keychain kept the flag)', async () => {
+      deps.loadCredentials = vi.fn().mockResolvedValue({
+        serverUrl: 'http://192.168.1.10:4533',
+        username: 'user',
+        token: 'tok',
+        salt: 'sa',
+        allowInsecure: true,
+      });
+      deps.clearCredentials = vi
+        .fn()
+        .mockRejectedValue(new KeychainError('write', 'clear failed message'));
+
+      const store = new AuthStore(deps);
+      await store.init();
+      expect(store.isInsecureConnection).toBe(true);
+
+      await store.logout(); // must not throw
+
+      expect(store.allowInsecure).toBe(false);
+      expect(store.isInsecureConnection).toBe(false);
+      expect(store.keychainWarning).toBe('clear failed message');
     });
   });
 });

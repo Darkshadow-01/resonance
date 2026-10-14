@@ -2,11 +2,24 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <link rel="icon" href="%sveltekit.assets%/favicon.png" />
+    <link rel="icon" href="%sveltekit.assets%/mark.svg" type="image/svg+xml" />
     <!-- viewport-fit=cover: lets the page extend under the Android/iOS system
          bars so the env(safe-area-inset-*) values the CSS reads are non-zero;
          without it the WebView letterboxes inside the insets instead. -->
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="description"
+      content="Resonance — a private, local-first client for your own music server. Your library stays yours: no cloud, no telemetry."
+    />
+    <!-- Matches `--bg` (theme surface-0) so the tab/OS chrome stays on brand. -->
+    <meta name="theme-color" content="#141210" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Resonance" />
+    <meta property="og:title" content="Resonance — private, local-first music client" />
+    <meta
+      property="og:description"
+      content="Browse and play the library on your own server. Local-first, offline-ready, no account with us."
+    />
     <title>Resonance</title>
     %sveltekit.head%
   </head>

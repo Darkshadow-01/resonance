@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import userEvent from '@testing-library/user-event';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -24,10 +25,20 @@ let currentTrack: {
   starred: string | null;
 } | null = null;
 let playbackRate = 1;
+// Vinyl treatment (ticket 26): the class gate reads these at render time.
+let isPlaying = false;
+let reducedMotionPref = false;
+// Destination completeness (ticket 42): volume + playback-boundary readout.
+let supportsVolume = true;
+let volume = 0.8;
+let nextTrackWarmed = false;
+let nextTrackIsWarmed = false;
+let crossfadeBlocked = false;
 
-const { mockSeek, mockSetPlaybackRate } = vi.hoisted(() => ({
+const { mockSeek, mockSetPlaybackRate, mockSetVolume } = vi.hoisted(() => ({
   mockSeek: vi.fn(),
   mockSetPlaybackRate: vi.fn(),
+  mockSetVolume: vi.fn(),
 }));
 
 vi.mock('$lib/stores/player.svelte', () => ({
@@ -46,7 +57,7 @@ vi.mock('$lib/stores/player.svelte', () => ({
         return currentTrack;
       },
       get isPlaying() {
-        return false;
+        return isPlaying;
       },
       get shuffle() {
         return false;
@@ -57,6 +68,22 @@ vi.mock('$lib/stores/player.svelte', () => ({
       get playbackRate() {
         return playbackRate;
       },
+      get supportsVolume() {
+        return supportsVolume;
+      },
+      get volume() {
+        return volume;
+      },
+      get nextTrackWarmed() {
+        return nextTrackWarmed;
+      },
+      get crossfadeBlocked() {
+        return crossfadeBlocked;
+      },
+      // The flag alone can go stale (a queue edit invalidates the warm
+      // entry), so components pair it with this check — see player.svelte.ts.
+      isNextTrackWarmed: () => nextTrackIsWarmed,
+      setVolume: mockSetVolume,
       seek: mockSeek,
       setPlaybackRate: mockSetPlaybackRate,
       togglePlay: vi.fn(),
@@ -66,6 +93,7 @@ vi.mock('$lib/stores/player.svelte', () => ({
       toggleRepeat: vi.fn(),
     };
   },
+  prefersReducedMotion: () => reducedMotionPref,
 }));
 
 vi.mock('$lib/stores/auth.svelte', () => ({
@@ -108,6 +136,13 @@ describe('FullPlayer', () => {
     duration = 300;
     buffered = [];
     playbackRate = 1;
+    isPlaying = false;
+    reducedMotionPref = false;
+    supportsVolume = true;
+    volume = 0.8;
+    nextTrackWarmed = false;
+    nextTrackIsWarmed = false;
+    crossfadeBlocked = false;
     currentTrack = {
       id: 't1',
       title: 'Test Song',
@@ -115,10 +150,14 @@ describe('FullPlayer', () => {
       cover_art: null,
       starred: null,
     };
+    // The destination reads vinyl mode + crossfade at mount; start from the
+    // shipped defaults so one test's choice cannot leak into the next.
+    localStorage.clear();
   });
 
   afterEach(() => {
     cleanup();
+    localStorage.clear();
   });
 
   it('renders track info and time display', () => {
@@ -127,6 +166,15 @@ describe('FullPlayer', () => {
     expect(screen.getByText('Test Artist')).toBeInTheDocument();
     expect(screen.getByText('1:00')).toBeInTheDocument();
     expect(screen.getByText('-4:00')).toBeInTheDocument();
+  });
+
+  it('keeps the full track text reachable when the title truncates', () => {
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+    expect(screen.getByRole('heading', { name: 'Test Song' })).toHaveAttribute(
+      'title',
+      'Test Song',
+    );
+    expect(screen.getByText('Test Artist')).toHaveAttribute('title', 'Test Artist');
   });
 
   it('renders seek bar with slider role', () => {
@@ -231,6 +279,51 @@ describe('FullPlayer', () => {
     expect(mockSeek).toHaveBeenCalledWith(55);
   });
 
+  it('seek slider announces its position as a time, not a percentage', () => {
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+    const seekBar = screen.getByRole('slider', { name: 'Seek' });
+    // aria-valuenow stays a 0-100 number; the human-readable position rides
+    // on aria-valuetext, which is what a screen reader reads out.
+    expect(seekBar).toHaveAttribute('aria-valuenow', '20');
+    expect(seekBar).toHaveAttribute('aria-valuetext', '1:00 of 5:00');
+  });
+
+  it('Page keys take the coarse step and Home/End jump to the ends', () => {
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+    const seekBar = screen.getByRole('slider', { name: 'Seek' });
+    seekBar.focus();
+
+    fireEvent.keyDown(seekBar, { key: 'PageUp' });
+    expect(mockSeek).toHaveBeenLastCalledWith(70);
+
+    fireEvent.keyDown(seekBar, { key: 'PageDown' });
+    expect(mockSeek).toHaveBeenLastCalledWith(50);
+
+    fireEvent.keyDown(seekBar, { key: 'Home' });
+    expect(mockSeek).toHaveBeenLastCalledWith(0);
+
+    fireEvent.keyDown(seekBar, { key: 'End' });
+    expect(mockSeek).toHaveBeenLastCalledWith(300);
+  });
+
+  it('consumes the keys it handles so the page cannot scroll instead', () => {
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+    const seekBar = screen.getByRole('slider', { name: 'Seek' });
+    seekBar.focus();
+
+    const handled = new KeyboardEvent('keydown', {
+      key: 'PageDown',
+      bubbles: true,
+      cancelable: true,
+    });
+    seekBar.dispatchEvent(handled);
+    expect(handled.defaultPrevented).toBe(true);
+
+    const ignored = new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true });
+    seekBar.dispatchEvent(ignored);
+    expect(ignored.defaultPrevented).toBe(false);
+  });
+
   it('renders speed button with default 1x', () => {
     render(FullPlayer, { props: { onClose: vi.fn() } });
     expect(screen.getByRole('button', { name: 'Playback speed' })).toHaveTextContent('1x');
@@ -248,5 +341,367 @@ describe('FullPlayer', () => {
     render(FullPlayer, { props: { onClose: vi.fn() } });
     const btn = screen.getByRole('button', { name: 'Playback speed' });
     expect(btn).toHaveTextContent('1.5x');
+  });
+
+  it('renders a labelled close control on desktop', () => {
+    render(FullPlayer, { props: { onClose: vi.fn(), isMobile: false } });
+    expect(screen.getByRole('button', { name: 'Close player' })).toBeInTheDocument();
+  });
+
+  it('renders a labelled close control on mobile — not Escape-only', () => {
+    render(FullPlayer, { props: { onClose: vi.fn(), isMobile: true } });
+    expect(screen.getByRole('button', { name: 'Close player' })).toBeInTheDocument();
+  });
+
+  it('close button dismisses the dialog', async () => {
+    const onClose = vi.fn();
+    render(FullPlayer, { props: { onClose, isMobile: true } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Close player' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('still dismisses on Escape', async () => {
+    const onClose = vi.fn();
+    render(FullPlayer, { props: { onClose, isMobile: true } });
+    await fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('focuses the close control when mounted so the dialog is immediately dismissable', async () => {
+    render(FullPlayer, { props: { onClose: vi.fn(), isMobile: true } });
+    await tick();
+    expect(screen.getByRole('button', { name: 'Close player' })).toHaveFocus();
+  });
+
+  it('exposes a single dialog close affordance with no nested interactive elements', () => {
+    render(FullPlayer, { props: { onClose: vi.fn(), isMobile: true } });
+    const closeButtons = screen.getAllByRole('button', { name: 'Close player' });
+    expect(closeButtons).toHaveLength(1);
+    for (const btn of document.querySelectorAll('button')) {
+      expect(btn.querySelector('button, a, [role="button"], input, select')).toBeNull();
+    }
+  });
+});
+
+describe('FullPlayer swipe-to-dismiss + scroll lock (ticket 29.2)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    currentTime = 60;
+    duration = 300;
+    buffered = [];
+    playbackRate = 1;
+    isPlaying = false;
+    reducedMotionPref = false;
+    currentTrack = {
+      id: 't1',
+      title: 'Test Song',
+      artist: 'Test Artist',
+      cover_art: null,
+      starred: null,
+    };
+    document.body.style.overflow = '';
+  });
+
+  afterEach(() => {
+    cleanup();
+    document.body.style.overflow = '';
+  });
+
+  /** Drag down from the header by `dy` px (fires on a header child → bubbles). */
+  async function dragFromHeader(dy: number, pointerId = 7) {
+    const from = screen.getByRole('button', { name: 'Close player' });
+    await fireEvent.pointerDown(from, { pointerId, clientY: 100 });
+    await fireEvent.pointerMove(from, { pointerId, clientY: 100 + dy });
+    await fireEvent.pointerUp(from, { pointerId, clientY: 100 + dy });
+  }
+
+  it('swiping down past the threshold dismisses (mobile)', async () => {
+    const onClose = vi.fn();
+    render(FullPlayer, { props: { onClose, isMobile: true } });
+
+    await dragFromHeader(150);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows the finger while dragging and snaps back below the threshold', async () => {
+    const onClose = vi.fn();
+    render(FullPlayer, { props: { onClose, isMobile: true } });
+    const sheet = screen.getByRole('dialog', { name: 'Full player' });
+    const from = screen.getByRole('button', { name: 'Close player' });
+
+    await fireEvent.pointerDown(from, { pointerId: 7, clientY: 100 });
+    await fireEvent.pointerMove(from, { pointerId: 7, clientY: 150 });
+    await tick(); // flush the swipe-follow style update
+    // 50px: tracking (> slop) but under the 96px dismiss threshold.
+    expect(sheet.getAttribute('style')).toContain('translateY(50px)');
+    expect(sheet.getAttribute('style')).toContain('animation: none');
+
+    await fireEvent.pointerUp(from, { pointerId: 7, clientY: 150 });
+    await tick();
+    expect(onClose).not.toHaveBeenCalled();
+    // Reset: parked at rest, intro animation stays suppressed (no replay).
+    expect(sheet.getAttribute('style')).toContain('translateY(0px)');
+  });
+
+  it('ignores swipe gestures on desktop', async () => {
+    const onClose = vi.fn();
+    render(FullPlayer, { props: { onClose, isMobile: false } });
+
+    await dragFromHeader(150);
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('ignores drags that originate outside the header (body keeps scrolling)', async () => {
+    const onClose = vi.fn();
+    render(FullPlayer, { props: { onClose, isMobile: true } });
+    const seek = screen.getByRole('slider', { name: 'Seek' });
+
+    await fireEvent.pointerDown(seek, { pointerId: 7, clientY: 100 });
+    await fireEvent.pointerMove(seek, { pointerId: 7, clientY: 300 });
+    await fireEvent.pointerUp(seek, { pointerId: 7, clientY: 300 });
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('locks body scroll while mounted and restores the previous value', async () => {
+    document.body.style.overflow = 'scroll';
+    const { unmount } = render(FullPlayer, { props: { onClose: vi.fn(), isMobile: true } });
+    expect(document.body.style.overflow).toBe('hidden');
+
+    unmount();
+    expect(document.body.style.overflow).toBe('scroll');
+  });
+});
+
+describe('FullPlayer vinyl mode (ticket 26)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    currentTime = 60;
+    duration = 300;
+    buffered = [];
+    playbackRate = 1;
+    isPlaying = false;
+    reducedMotionPref = false;
+    currentTrack = {
+      id: 't1',
+      title: 'Test Song',
+      artist: 'Test Artist',
+      cover_art: null,
+      starred: null,
+    };
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  it('shows the sleeve + record by default (ticket 42: the record is the default view)', () => {
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const stage = document.querySelector('.vinyl-stage');
+    expect(stage).not.toBeNull();
+    expect(document.querySelector('.vinyl-disc')).not.toBeNull();
+    // Paused at rest — no rotation without playback.
+    expect(stage!.className).not.toContain('vinyl-spinning');
+  });
+
+  it('an explicit opt-out restores the plain artwork view', () => {
+    localStorage.setItem('resonance.vinyl_mode', 'false');
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+    expect(document.querySelector('.vinyl-stage')).toBeNull();
+    expect(document.querySelector('.vinyl-disc')).toBeNull();
+  });
+
+  it('shows sleeve + record when enabled, paused while nothing plays', () => {
+    localStorage.setItem('resonance.vinyl_mode', 'true');
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const stage = document.querySelector('.vinyl-stage');
+    expect(stage).not.toBeNull();
+    expect(stage!.className).not.toContain('vinyl-spinning');
+    // The sleeve holds the artwork (Artwork root div); the record is decoration.
+    expect(document.querySelector('.vinyl-sleeve div')).not.toBeNull();
+    expect(document.querySelector('.vinyl-disc')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('spins only while the track is playing', () => {
+    localStorage.setItem('resonance.vinyl_mode', 'true');
+    isPlaying = true;
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    expect(document.querySelector('.vinyl-stage')!.className).toContain('vinyl-spinning');
+  });
+
+  it('does not spin while playing when the OS asks for reduced motion', () => {
+    localStorage.setItem('resonance.vinyl_mode', 'true');
+    isPlaying = true;
+    reducedMotionPref = true;
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const stage = document.querySelector('.vinyl-stage');
+    expect(stage).not.toBeNull();
+    expect(stage!.className).not.toContain('vinyl-spinning');
+  });
+
+  it('Simplified keeps the record and drops the motion (ticket 42)', () => {
+    localStorage.setItem('resonance.vinyl_mode', 'simplified');
+    // Playing, OS allows motion — and it still holds still: that is the
+    // whole point of the middle state.
+    isPlaying = true;
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const stage = document.querySelector('.vinyl-stage');
+    expect(stage).not.toBeNull();
+    expect(document.querySelector('.vinyl-disc')).not.toBeNull();
+    expect(stage!.className).not.toContain('vinyl-spinning');
+  });
+
+  it('Off shows plain artwork with no record at all (ticket 42)', () => {
+    localStorage.setItem('resonance.vinyl_mode', 'off');
+    isPlaying = true;
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    expect(document.querySelector('.vinyl-stage')).toBeNull();
+    expect(document.querySelector('.vinyl-disc')).toBeNull();
+  });
+
+  it('ships the stylesheet: paused by default, running under the class, cut for reduced motion', () => {
+    // The class gate is JS; these are the CSS lines of defense.
+    const discBlock = appCss.match(/\.vinyl-disc\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(discBlock).toContain('animation-play-state: paused');
+    expect(appCss).toContain('@keyframes vinyl-spin');
+
+    const running = appCss.match(/\.vinyl-spinning \.vinyl-disc\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(running).toContain('animation-play-state: running');
+
+    // Everything after the vinyl block — keyframes then the media rule.
+    const fromVinyl = appCss.slice(appCss.indexOf('.vinyl-spinning'));
+    const reducedCut = fromVinyl.match(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.vinyl-disc\s*\{[^}]*\}/,
+    )?.[0];
+    expect(reducedCut).toBeTruthy();
+    expect(reducedCut).toContain('animation: none');
+  });
+});
+
+/**
+ * Ticket 42 — brief §7: the destination must carry volume and state the
+ * playback-boundary conditions it would otherwise run silently.
+ */
+describe('FullPlayer destination completeness (ticket 42)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    currentTime = 60;
+    duration = 300;
+    buffered = [];
+    playbackRate = 1;
+    isPlaying = false;
+    reducedMotionPref = false;
+    supportsVolume = true;
+    volume = 0.8;
+    nextTrackWarmed = false;
+    nextTrackIsWarmed = false;
+    crossfadeBlocked = false;
+    currentTrack = {
+      id: 't1',
+      title: 'Test Song',
+      artist: 'Test Artist',
+      cover_art: null,
+      starred: null,
+    };
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  it('carries a volume slider, not only the mini dock does', () => {
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const slider = screen.getByRole('slider', { name: 'Volume' });
+    expect(slider).toBeEnabled();
+    expect(slider).toHaveValue('0.8');
+    expect(slider).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('its volume slider drives the shared store', async () => {
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const slider = screen.getByRole('slider', { name: 'Volume' });
+    await fireEvent.input(slider, { target: { value: '0.5' } });
+
+    expect(mockSetVolume).toHaveBeenCalledWith(0.5);
+  });
+
+  it('is honest when the device has no volume control — disabled and explained', () => {
+    supportsVolume = false;
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const slider = screen.getByRole('slider', { name: 'Volume' });
+    expect(slider).toBeDisabled();
+    // Prefixed per mount: the dock and this route are in the DOM together.
+    expect(slider).toHaveAttribute('aria-describedby', 'full-volume-unavailable-note');
+    expect(document.getElementById('full-volume-unavailable-note')?.textContent).toMatch(
+      /Volume isn't available/,
+    );
+  });
+
+  it('states the configured crossfade and the preload state', () => {
+    localStorage.setItem('resonance.crossfade_seconds', '5');
+    nextTrackWarmed = true;
+    nextTrackIsWarmed = true;
+
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const readout = screen.getByRole('group', { name: 'Playback transitions' });
+    expect(readout).toHaveTextContent('CROSSFADE 5S');
+    expect(readout).toHaveTextContent('NEXT PREBUFFERED');
+  });
+
+  it('says OFF for crossfade and ON DEMAND when nothing is warmed', () => {
+    localStorage.setItem('resonance.crossfade_seconds', '0');
+
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const readout = screen.getByRole('group', { name: 'Playback transitions' });
+    expect(readout).toHaveTextContent('CROSSFADE OFF');
+    expect(readout).toHaveTextContent('NEXT ON DEMAND');
+  });
+
+  it('does not claim a warm entry that the queue edit has invalidated', () => {
+    // The write-flag says "a warm entry was written"; only the companion
+    // check proves it still matches the queue it was written for.
+    nextTrackWarmed = true;
+    nextTrackIsWarmed = false;
+
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    expect(screen.getByRole('group', { name: 'Playback transitions' })).toHaveTextContent(
+      'NEXT ON DEMAND',
+    );
+  });
+
+  it('states a blocked crossfade rather than failing silently', () => {
+    crossfadeBlocked = true;
+
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    expect(screen.getByRole('group', { name: 'Playback transitions' })).toHaveTextContent(
+      'CROSSFADE SKIPPED',
+    );
+  });
+
+  it('omits the skipped notice when crossfade is not blocked', () => {
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    expect(screen.getByRole('group', { name: 'Playback transitions' })).not.toHaveTextContent(
+      'CROSSFADE SKIPPED',
+    );
   });
 });

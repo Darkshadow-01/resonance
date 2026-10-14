@@ -2,11 +2,11 @@
 
 ## Architecture & Decisions
 
-- **Phase 1 Goal**: Premium, local-first Subsonic (Navidrome) client for Desktop. Mobile is deferred to Phase 2 to derisk Tauri native audio first.
+- **Phase 1 Goal**: Premium, local-first Subsonic (Navidrome) client for Desktop. Mobile was originally deferred to Phase 2 to derisk Tauri native audio first; Android/iOS debug builds now exist (`mobile.yml`) but remain unverified on physical devices.
 - **Frontend Stack**: Tauri v2, Svelte 5 (Runes), TypeScript, TailwindCSS v4. No heavy component frameworks.
 - **Backend Stack**: Rust, rusqlite (bundled feature) for SQLite.
 - **State Management**: SQLite is the single source of truth for library metadata. Svelte reads via IPC. Network calls only fetch raw streams or delta sync data to DB.
-- **Auth Model**: Subsonic token auth (`spark-md5` to generate MD5 token). Passwords are never persisted after token generation. `tauri-plugin-secure-storage` used.
+- **Auth Model**: Subsonic token auth — `token = md5(password + salt)` computed **in Rust** (`derive_subsonic_token`; the frontend never bundles an MD5 library — `spark-md5` was removed) with a **16-character** random salt. Passwords are never persisted after token generation. `tauri-plugin-secure-storage` used.
 - **Plugin Adoption (Graphify)**: Graphify installed via python virtual environment (`graphifyy`). Currently acting as the durable memory layer for the AI assistant context.
 - **Plugin Adoption (Ponytail)**: YAGNI-first code enforcement. ~54% avg LOC reduction. Installed via opencode.json plugin config.
 - **Plugin Adoption (UI/UX Pro Max)**: Design system generation with 192 industry-specific reasoning rules. Installed via uipro CLI.
@@ -41,14 +41,14 @@
   - [x] Ticket 20: Offline Playback
   - [x] Ticket 21: Cache Management (LRU)
   - [x] Ticket 22: Tests + Polish
-- **Phase 4 (Deferred)**: Gapless playback, scrobbling, lyrics, ReplayGain, system media controls.
+- **Phase 4 (Deferred)**: Gapless playback _(still open)_; ~~scrobbling, lyrics, ReplayGain~~ **shipped** (opt-in scrobble, OpenSubsonic + legacy lyrics, capability-gated ReplayGain); system media controls **shipped on desktop (MPRIS, unit-tested — live session unverified)**, mobile lock screen still open.
 - **Phase 5 (Deferred)**: Beta hardening, store provisioning.
 
 ## Key Decisions
 
 - Ensure FTS5 is used for search within rusqlite.
 - Stick to single `Mutex<Connection>` for SQLite.
-- **Audio playback** via HTML5 Audio element (not rodio). `AudioEngine` exists in Rust but is not the active path.
+- **Audio playback** via HTML5 Audio element driven from TypeScript through the `AudioController` interface (`HtmlAudioController` desktop / `NativeAudioController` mobile). The Rust `AudioEngine`/`rodio` path was **removed** — Rust only serves the credential-free `stream://` protocol.
 - **Cover art** centralized via `getCoverArtUrl(auth, coverArt, size)` in `src/lib/services/coverart.ts` — takes auth as parameter, not global import.
 - **Player store** uses `QueuedTrack[]` directly (no lossy `TrackRow` conversion). `QueuedTrack` carries `cover_art` and `starred` for UI rendering.
 - **Shuffle** uses Fisher-Yates algorithm, preserves current track at queue start.
@@ -70,5 +70,5 @@
 - Tauri Mobile native audio is a recognized risk requiring mitigation in Phase 2.
 - SvelteKit must be configured with `adapter-static` (`ssr = false`, `fallback = 'index.html`).
 - HTML5 Audio does not support gapless playback. Requires Symphonia+cpal for gapless (Phase 4).
-- No system media controls yet (Phase 4).
+- System media controls: **shipped on Linux desktop via MPRIS** (`mpris.rs`, unit-tested; live GNOME/KDE session manually unverified); mobile lock screen/background controls still open.
 - Downloads are stored in `app_cache_dir()/downloads/`. LRU eviction manages disk usage.

@@ -34,12 +34,12 @@
   };
 </script>
 
-<!-- Top/right offsets carry the same `env(..., 0px)` + class-fallback pair as
+<!-- Top/right offsets carry the same `env(..., 0)` + class-fallback pair as
      the bottom dock: with `viewport-fit=cover` the toasts would otherwise sit
      under the status bar / cutout (right inset matters in landscape). -->
 <div
   class="fixed top-4 right-4 z-[60] flex flex-col gap-2"
-  style="top: calc(1rem + env(safe-area-inset-top, 0px)); right: calc(1rem + env(safe-area-inset-right, 0px));"
+  style="top: calc(1rem + env(safe-area-inset-top, 0)); right: calc(1rem + env(safe-area-inset-right, 0));"
 >
   {#each toast.toasts as t (t.id)}
     {@const colors = TOAST_COLORS[t.type]}

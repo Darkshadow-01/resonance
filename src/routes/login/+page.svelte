@@ -1,11 +1,21 @@
 <script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
   import { auth } from '$lib/stores/auth.svelte';
-  import { generateSalt, generateToken, saveCredentials, updateAuth } from '$lib/services/auth';
+  import {
+    generateSalt,
+    saveCredentials,
+    updateAuth,
+    hasInsecureAck,
+    type KeychainFailure,
+    type TokenDerivation,
+  } from '$lib/services/auth';
   import { pingServer } from '$lib/services/subsonic';
   import { getRequireHttps } from '$lib/services/prefs';
+  import { classifyHost, hostnameOf, httpLoginPolicy } from '$lib/utils/hostClass';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import { goto } from '$app/navigation';
   import { toast } from '$lib/stores/toast.svelte';
+  import BrandMark from '$lib/components/Common/BrandMark.svelte';
 
   let serverUrl = $state('');
   let username = $state('');
@@ -13,8 +23,14 @@
   let isLoading = $state(false);
   let errorMessage = $state('');
   let storageWarning = $state('');
-  let httpStep = $state(0); // 0 = idle, 1 = private-host confirm, 2 = public-host typed confirm
+  let httpStep = $state(0); // 0 = idle, 1 = loopback/LAN confirm, 2 = public-host typed confirm
   let httpConfirmText = $state('');
+  /**
+   * Cleartext acknowledgement for the attempt currently being made. It is
+   * only ever set to true on a path that gated on the CURRENT url (private-
+   * host confirm, or typed public-host confirm) — never by the HTTPS path,
+   * and never carried across a failed attempt.
+   */
   let allowInsecure = false;
 
   function validateUrl(url: string): string | null {
@@ -33,34 +49,34 @@
     return null;
   }
 
-  /** RFC1918 + loopback + link-local + .local — treated as "trusted LAN" for single-confirm HTTP. */
-  function isPrivateHost(url: string): boolean {
-    try {
-      const host = new URL(url).hostname.toLowerCase();
-      if (host === 'localhost' || host === '::1' || host === '[::1]') return true;
-      if (host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.internal'))
-        return true;
-      const v4 = host.split('.').map((p) => Number(p));
-      if (v4.length === 4 && v4.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
-        const [a, b] = v4 as [number, number, number, number];
-        if (a === 10) return true;
-        if (a === 127) return true;
-        if (a === 192 && b === 168) return true;
-        if (a === 172 && b >= 16 && b <= 31) return true;
-        if (a === 169 && b === 254) return true;
-      }
-      return false;
-    } catch {
-      return false;
+  /**
+   * Loopback-vs-LAN-vs-public lives in `$lib/utils/hostClass` (shared with
+   * the Require-HTTPS policy check below) so this route can't drift from the
+   * classification the gate is judged on. `hostnameOf` also feeds the typed
+   * confirmation placeholder.
+   */
+
+  /** Structural check for the typed KeychainError shape (kind of failure). */
+  function keychainFailure(e: unknown): KeychainFailure | null {
+    if (e && typeof e === 'object' && 'failure' in e) {
+      const f = (e as { failure: unknown }).failure;
+      if (f === 'read' || f === 'malformed' || f === 'write') return f;
     }
+    return null;
   }
 
-  function hostOf(url: string): string {
-    try {
-      return new URL(url).hostname;
-    } catch {
-      return '';
-    }
+  /**
+   * Structured AppError kind carried by `pingServer` as `error.cause` —
+   * the serialized `{ type, message }` from Rust. `'Authentication'` means
+   * the server rejected the credentials themselves (Subsonic codes 40/41),
+   * so the UI can prompt a re-auth instead of pattern-matching on message
+   * text that a server could influence.
+   */
+  function causeType(e: unknown): unknown {
+    if (!e || typeof e !== 'object' || !('cause' in e)) return undefined;
+    const cause = (e as { cause?: unknown }).cause;
+    if (!cause || typeof cause !== 'object' || !('type' in cause)) return undefined;
+    return (cause as { type?: unknown }).type;
   }
 
   async function attemptLogin() {
@@ -70,7 +86,12 @@
 
     try {
       const salt = generateSalt();
-      const token = generateToken(password, salt);
+      // MD5(password + salt) is derived in Rust — the plaintext password
+      // crosses the IPC boundary and never appears in a JS module graph.
+      const { token } = await invoke<TokenDerivation>('derive_subsonic_token', {
+        password,
+        salt,
+      });
 
       await pingServer(serverUrl, username, token, salt);
 
@@ -78,20 +99,41 @@
       try {
         await saveCredentials(serverUrl, username, token, salt, allowInsecure);
       } catch (storageErr) {
-        console.warn('Secure storage unavailable, using in-memory credentials:', storageErr);
-        storageWarning =
-          'Secure keychain unavailable — credentials are only kept in memory and will be lost when you quit. Check your system keyring (Secret Service / KWallet) and log in again once it works.';
-        toast.showToast({
-          type: 'error',
-          title: 'Keychain unavailable',
-          message: 'Login works this session only — credentials were not saved.',
-        });
+        console.warn(
+          'Secure storage unavailable, using in-memory credentials:',
+          sanitizeErrorMessage(storageErr),
+        );
+        const failure = keychainFailure(storageErr);
+        if (failure === 'read' || failure === 'malformed') {
+          // Persistent banner: the save was REFUSED because the existing list
+          // could not be read — say so, and say what is at stake.
+          storageWarning =
+            'Your saved servers could not be read from your system keychain, so saving was blocked — saving now could overwrite them. This login only lasts until you quit the app. Unlock your keychain and log in again.';
+          toast.showToast({
+            type: 'warning',
+            title: 'Saved servers could not be read',
+            message:
+              'Saving was blocked to protect them — unlock your keychain, then log in again.',
+            timeout: 0,
+          });
+        } else {
+          storageWarning =
+            'Secure keychain unavailable — credentials are only kept in memory and will be lost when you quit. Unlock your keychain and log in again.';
+          toast.showToast({
+            type: 'error',
+            title: 'Keychain unavailable',
+            message: 'Login works this session only — credentials were not saved.',
+          });
+        }
       }
 
       auth.serverUrl = serverUrl;
       auth.username = username;
       auth.token = token;
       auth.salt = salt;
+      // Surfaces the cleartext state to the shell immediately (the persistent
+      // HTTP indicator reads it); it is also derived from the server scheme.
+      auth.allowInsecure = allowInsecure;
       await updateAuth(serverUrl, username, token, salt);
 
       // Clear password from memory immediately after successful auth
@@ -101,7 +143,9 @@
       toast.showToast({ type: 'success', title: 'Login successful', message: 'Welcome back!' });
     } catch (e: unknown) {
       const msg = sanitizeErrorMessage(e);
-      if (msg.includes('401')) {
+      if (causeType(e) === 'Authentication' || msg.includes('401')) {
+        // Credential rejection (Subsonic 40/41, tagged AppError::Authentication
+        // by the Rust ping path) — steer straight to a re-auth prompt.
         toast.showToast({
           type: 'error',
           title: 'Invalid credentials',
@@ -119,6 +163,9 @@
         toast.showToast({ type: 'error', title: 'Login failed', message: msg || 'Unknown error' });
         errorMessage = msg || 'Failed to connect to server.';
       }
+      // A failed attempt closes any HTTP confirm dialog and drops the
+      // acknowledgement for the NEXT attempt (typed URL/username/password are
+      // deliberately kept so the user can retry without retyping them).
       httpStep = 0;
       httpConfirmText = '';
       allowInsecure = false;
@@ -140,34 +187,51 @@
       return;
     }
 
-    // Global HTTPS kill switch: refuse cleartext regardless of host class.
-    if (serverUrl.startsWith('http://') && getRequireHttps()) {
+    // One classification, one policy (see $lib/utils/hostClass):
+    //   https://                      → go straight through
+    //   http:// loopback / LAN        → one warning, remembered per server
+    //   http:// public + Require HTTPS→ refuse (the default)
+    //   http:// public, Require off   → typed-hostname confirmation, every time
+    const policy = httpLoginPolicy(serverUrl, getRequireHttps());
+
+    if (policy === 'block') {
       errorMessage =
-        'HTTPS is required by your security settings. Use https://, or turn off “Require HTTPS” in Settings → Security.';
+        'HTTPS is required by your security settings: this is a public host reached over plain HTTP, so your credentials would travel unencrypted. Use https://, or turn off “Require HTTPS” in Settings → Security to allow it.';
       return;
     }
 
-    // HTTPS path
-    if (!serverUrl.startsWith('http://')) {
+    // HTTPS path — no acknowledgement needed, and any stale HTTP
+    // acknowledgement from a previous attempt is dropped.
+    if (policy === 'allow') {
       allowInsecure = false;
       await attemptLogin();
       return;
     }
 
-    // HTTP: private host → single confirm; public host → typed hostname confirm
+    // Cleartext path.
     if (httpStep === 0) {
-      if (isPrivateHost(serverUrl)) {
-        httpStep = 1;
-      } else {
+      if (classifyHost(serverUrl) === 'public') {
+        // Public host reached over HTTP (Require HTTPS switched off): the
+        // typed confirmation is deliberately NOT skippable by a persisted
+        // acknowledgement — the risk is per-attempt, not per-server.
         httpStep = 2;
         httpConfirmText = '';
+      } else if (await hasInsecureAck(serverUrl, username)) {
+        // Loopback/LAN host the user already acknowledged: proceed without
+        // re-prompting. The ack lives in the keychain, so it holds across
+        // restarts; revoking it in Settings makes the gate ask again.
+        allowInsecure = true;
+        await attemptLogin();
+        return;
+      } else {
+        httpStep = 1;
       }
       errorMessage = '';
       return;
     }
 
     if (httpStep === 2) {
-      const expected = hostOf(serverUrl);
+      const expected = hostnameOf(serverUrl);
       if (httpConfirmText.trim().toLowerCase() !== expected.toLowerCase()) {
         errorMessage = `Type the server hostname exactly to continue over HTTP: ${expected}`;
         return;
@@ -179,7 +243,7 @@
       return;
     }
 
-    // httpStep === 1 → private host "Connect Anyway" button calls confirmPrivateHttp
+    // httpStep === 1 → loopback/LAN "Connect Anyway" button calls confirmPrivateHttp
   }
 
   async function confirmPrivateHttp() {
@@ -202,14 +266,15 @@
 >
   <div
     class="max-w-md w-full rounded-xl p-8 shadow-2xl"
-    style="background: var(--bg-surface); border: 1px solid var(--border);"
+    style="background: var(--bg-surface); border: var(--border-w) solid var(--border);"
   >
     <div class="text-center mb-8">
-      <h1 class="heading heading-1 heading-serif mb-2">
+      <h1 class="heading heading-1 heading-serif mb-2 flex items-center justify-center gap-2.5">
+        <BrandMark size={26} />
         Resonance
         <span
           class="ml-2 px-2 py-0.5 meta rounded-full"
-          style="background: var(--accent-muted); color: var(--accent-light); border: 1px solid var(--accent-muted);"
+          style="background: var(--accent-muted); color: var(--accent-light); border: var(--border-w) solid var(--accent-muted);"
         >
           Beta
         </span>
@@ -220,7 +285,7 @@
     {#if errorMessage}
       <div
         class="p-3 rounded-lg mb-6 text-sm"
-        style="background: var(--error-muted); border: 1px solid var(--error); color: var(--error-light);"
+        style="background: var(--error-muted); border: var(--border-w) solid var(--error); color: var(--error-light);"
         role="alert"
       >
         {errorMessage}
@@ -230,7 +295,7 @@
     {#if storageWarning}
       <div
         class="p-3 rounded-lg mb-6 text-sm"
-        style="background: var(--warning-muted, rgba(234, 179, 8, 0.12)); border: 1px solid var(--warning, #eab308); color: var(--warning-light, #facc15);"
+        style="background: var(--warning-muted); border: var(--border-w) solid var(--warning); color: var(--warning-light);"
         role="alert"
       >
         {storageWarning}
@@ -240,15 +305,16 @@
     {#if httpStep === 1}
       <div
         class="p-4 rounded-lg mb-6 text-sm"
-        style="background: var(--warning-muted); border: 1px solid var(--warning); color: var(--warning-light);"
+        style="background: var(--warning-muted); border: var(--border-w) solid var(--warning); color: var(--warning-light);"
         role="alertdialog"
         aria-labelledby="http-warning-title"
         aria-describedby="http-warning-desc"
       >
         <p id="http-warning-title" class="font-medium mb-2">Insecure Connection Warning</p>
         <p id="http-warning-desc" class="mb-3">
-          You are about to connect over unencrypted HTTP to a local/private host. Your credentials
-          (MD5 token) will be transmitted in plaintext on this network.
+          You are about to connect over unencrypted HTTP to a local/private host. Your password
+          never leaves this device unhashed, but the sign-in key sent in its place travels in plain
+          text on this network.
         </p>
         <p class="text-sm mb-3" style="opacity: 0.7;">
           We strongly recommend using HTTPS whenever your server supports it.
@@ -257,15 +323,13 @@
           <button
             onclick={confirmPrivateHttp}
             disabled={isLoading}
-            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm touch-44"
-            style="background: var(--color-yellow-600); color: var(--color-white);"
+            class="btn btn-warning flex-1 rounded-lg"
           >
             Connect Anyway
           </button>
           <button
             onclick={cancelHttp}
-            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm touch-44"
-            style="background: var(--bg-elevated); color: var(--text-secondary);"
+            class="btn btn-secondary flex-1 font-medium py-2 rounded-lg transition-colors text-sm touch-44"
           >
             Go Back
           </button>
@@ -276,16 +340,16 @@
     {#if httpStep === 2}
       <div
         class="p-4 rounded-lg mb-6 text-sm"
-        style="background: var(--error-muted); border: 1px solid var(--error); color: var(--error-light);"
+        style="background: var(--error-muted); border: var(--border-w) solid var(--error); color: var(--error-light);"
         role="alertdialog"
         aria-labelledby="http-public-title"
         aria-describedby="http-public-desc"
       >
         <p id="http-public-title" class="font-medium mb-2">Public HTTP Server</p>
         <p id="http-public-desc" class="mb-3">
-          This host is not private. Connecting over HTTP sends your password-derived token in
-          plaintext over the public internet. Type the hostname below to confirm you understand the
-          risk.
+          This host is not private. Connecting over HTTP sends a sign-in key derived from your
+          password in plain text over the public internet. Type the hostname below to confirm you
+          understand the risk.
         </p>
         <label for="httpConfirm" class="block eyebrow mb-1" style="color: var(--text-secondary);">
           Hostname
@@ -294,9 +358,9 @@
           id="httpConfirm"
           type="text"
           bind:value={httpConfirmText}
-          placeholder={hostOf(serverUrl)}
+          placeholder={hostnameOf(serverUrl)}
           class="w-full rounded-lg px-3 py-3 mb-3"
-          style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
+          style="background: var(--input-bg); border: var(--border-w) solid var(--input-border); color: var(--input-text);"
           autocomplete="off"
           spellcheck="false"
         />
@@ -304,15 +368,13 @@
           <button
             onclick={handleLogin}
             disabled={isLoading}
-            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm touch-44"
-            style="background: var(--color-red-600); color: var(--color-white);"
+            class="btn btn-danger flex-1 rounded-lg"
           >
             Connect Over HTTP
           </button>
           <button
             onclick={cancelHttp}
-            class="flex-1 font-medium py-2 rounded-lg transition-colors text-sm touch-44"
-            style="background: var(--bg-elevated); color: var(--text-secondary);"
+            class="btn btn-secondary flex-1 font-medium py-2 rounded-lg transition-colors text-sm touch-44"
           >
             Go Back
           </button>
@@ -331,8 +393,8 @@
             type="url"
             bind:value={serverUrl}
             placeholder="https://music.yourdomain.com"
-            class="w-full rounded-lg px-4 py-3 transition-all"
-            style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
+            class="w-full rounded-lg px-4 py-3 transition-colors"
+            style="background: var(--input-bg); border: var(--border-w) solid var(--input-border); color: var(--input-text);"
             required
           />
         </div>
@@ -345,8 +407,8 @@
             id="username"
             type="text"
             bind:value={username}
-            class="w-full rounded-lg px-4 py-3 transition-all"
-            style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
+            class="w-full rounded-lg px-4 py-3 transition-colors"
+            style="background: var(--input-bg); border: var(--border-w) solid var(--input-border); color: var(--input-text);"
             required
           />
         </div>
@@ -359,8 +421,8 @@
             id="password"
             type="password"
             bind:value={password}
-            class="w-full rounded-lg px-4 py-3 transition-all"
-            style="background: var(--input-bg); border: 1px solid var(--input-border); color: var(--input-text);"
+            class="w-full rounded-lg px-4 py-3 transition-colors"
+            style="background: var(--input-bg); border: var(--border-w) solid var(--input-border); color: var(--input-text);"
             required
           />
         </div>
@@ -368,14 +430,11 @@
         <button
           type="submit"
           disabled={isLoading}
-          class="w-full font-medium py-2.5 rounded-full transition-colors mt-6 disabled:opacity-50 disabled:cursor-not-allowed flex justify-center btn-primary touch-44"
+          class="w-full font-medium py-2.5 rounded-full mt-6 disabled:opacity-50 disabled:cursor-not-allowed flex justify-center btn btn-primary touch-44"
           aria-label={isLoading ? 'Connecting...' : undefined}
         >
           {#if isLoading}
-            <div
-              class="w-5 h-5 border-2 rounded-full animate-spin"
-              style="border-color: rgba(255,255,255,0.3); border-top-color: var(--color-white);"
-            ></div>
+            <div class="spinner spinner-inverse w-5 h-5" aria-hidden="true"></div>
           {:else}
             Connect
           {/if}

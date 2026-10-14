@@ -1,4 +1,5 @@
 import { enqueueMutation } from './offline-outbox';
+import { sanitizeErrorMessage } from '$lib/utils/redact';
 
 export type StarOp = {
   id: string;
@@ -31,6 +32,6 @@ export async function enqueueStar(op: StarOp): Promise<void> {
       payload: '{}',
     });
   } catch (e) {
-    console.error('[outbox] failed to enqueue star mutation', e);
+    console.error('[outbox] failed to enqueue star mutation', sanitizeErrorMessage(e));
   }
 }

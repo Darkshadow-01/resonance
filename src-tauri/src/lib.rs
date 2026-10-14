@@ -4,8 +4,12 @@ pub mod cover_cache;
 pub mod db;
 pub mod download_manager;
 pub mod error;
+pub mod mpris;
+pub mod panic_stats;
 pub mod queries;
+pub mod rating;
 pub mod star;
+pub mod stream_protocol;
 pub mod subsonic_client;
 pub mod sync_engine;
 
@@ -19,6 +23,7 @@ use commands::sync as sync_cmds;
 use cover_cache::CoverCache;
 use db::init_db;
 use download_manager::DownloadManager;
+use stream_protocol::RemoteImageCache;
 use subsonic_client::SubsonicClient;
 use tauri::Manager;
 
@@ -28,6 +33,10 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[allow(clippy::expect_used)]
 pub fn run() {
+    // Ticket 23: install the panic hook first so even failures during logging
+    // or Tauri setup are recorded. In-memory only — zero telemetry.
+    panic_stats::install_panic_hook();
+
     // Initialize structured logging. RUST_LOG env var controls level; defaults to "warn".
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -43,7 +52,9 @@ pub fn run() {
             let db_state = init_db(app.handle()).expect("Failed to initialize database");
             app.manage(db_state);
             app.manage(AuthState::new());
-            app.manage(crate::commands::rate_limit::RateLimitState::new());
+            app.manage(crate::commands::rate_limit::RateLimitState::from_app(
+                app.handle(),
+            ));
             app.manage(SubsonicClient::new());
 
             let cover_cache = CoverCache::new(app.handle());
@@ -51,15 +62,38 @@ pub fn run() {
                 .ensure_dir()
                 .expect("Failed to create cover cache dir");
             app.manage(cover_cache);
+            app.manage(RemoteImageCache::new());
+            // MPRIS (Linux): registers org.mpris.MediaPlayer2.Resonance when a
+            // session bus exists; degrades to a no-op handle otherwise.
+            app.manage(mpris::MprisHandle::init(app.handle()));
 
             let dm = DownloadManager::new(app.handle().clone());
             dm.ensure_downloads_dir()
                 .expect("Failed to create downloads directory");
-            let dm_clone = dm.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = dm_clone.cleanup_orphaned_files().await;
-            });
             app.manage(dm);
+
+            // Ticket 15: restore the persisted cache cap / download TTL, then
+            // sweep expired downloads + stale partials now and every
+            // TTL_SWEEP_INTERVAL (the interval's first tick fires immediately).
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let db_state = handle.state::<db::DbState>();
+                let dm = handle.state::<DownloadManager>();
+                if let Err(e) = dm.hydrate_settings(&db_state.conn).await {
+                    tracing::warn!(target: "download", error = %e, "settings hydration failed; defaults apply");
+                }
+                let mut ticker = tokio::time::interval(download_manager::TTL_SWEEP_INTERVAL);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    ticker.tick().await;
+                    if let Err(e) = dm.cleanup_expired(&db_state.conn).await {
+                        tracing::warn!(target: "download", error = %e, "TTL sweep failed");
+                    }
+                    if let Err(e) = dm.cleanup_orphaned_files().await {
+                        tracing::warn!(target: "download", error = %e, "partial-download sweep failed");
+                    }
+                }
+            });
 
             Ok(())
         })
@@ -81,6 +115,19 @@ pub fn run() {
             let cover_id = urlencoding::decode(&raw_id)
                 .map(|s| s.into_owned())
                 .unwrap_or(raw_id);
+
+            // `cover://localhost/remote?url=…` proxies a third-party artist
+            // image (SSRF-hardened, see stream_protocol). Detected before the
+            // cover-id path so it never hits the CoverCache.
+            let wants_remote = cover_id == "remote";
+            let remote_url = uri.query().and_then(|q| {
+                q.split('&').find_map(|kv| {
+                    let (k, v) = kv.split_once('=')?;
+                    (k == "url").then(|| v.to_string())
+                })
+            });
+            let remote_url =
+                remote_url.and_then(|v| urlencoding::decode(&v).ok().map(|s| s.into_owned()));
 
             let size = uri
                 .query()
@@ -107,32 +154,56 @@ pub fn run() {
 
             tauri::async_runtime::spawn(async move {
                 let auth = app.state::<AuthState>().get();
-                let response = match auth {
-                    Err(_) => tauri::http::Response::builder()
-                        .status(401)
-                        .header("Content-Type", "text/plain")
-                        .body(b"not authenticated".to_vec())
-                        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
-                    Ok(auth) => {
-                        let cache = app.state::<CoverCache>();
-                        match cache.get_or_fetch(&auth, &cover_id, &size).await {
-                            Ok(bytes) => {
-                                let mime = cover_cache::sniff_image_mime(&bytes);
-                                tauri::http::Response::builder()
-                                    .status(200)
-                                    .header("Content-Type", mime)
-                                    .header("Cache-Control", "private, max-age=86400")
-                                    .body(bytes)
-                                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+                let response = if wants_remote {
+                    let cache = app.state::<RemoteImageCache>();
+                    stream_protocol::remote_image_response(&cache, auth, remote_url.as_deref())
+                        .await
+                } else {
+                    match auth {
+                        Err(_) => tauri::http::Response::builder()
+                            .status(401)
+                            .header("Content-Type", "text/plain")
+                            .body(b"not authenticated".to_vec())
+                            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
+                        Ok(auth) => {
+                            let cache = app.state::<CoverCache>();
+                            match cache.get_or_fetch(&auth, &cover_id, &size).await {
+                                Ok(bytes) => {
+                                    let mime = cover_cache::sniff_image_mime(&bytes);
+                                    tauri::http::Response::builder()
+                                        .status(200)
+                                        .header("Content-Type", mime)
+                                        .header("Cache-Control", "private, max-age=86400")
+                                        .body(bytes)
+                                        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+                                }
+                                Err(_) => tauri::http::Response::builder()
+                                    .status(404)
+                                    .header("Content-Type", "text/plain")
+                                    .body(b"cover not found".to_vec())
+                                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
                             }
-                            Err(_) => tauri::http::Response::builder()
-                                .status(404)
-                                .header("Content-Type", "text/plain")
-                                .body(b"cover not found".to_vec())
-                                .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
                         }
                     }
                 };
+                responder.respond(response);
+            });
+        })
+        // Credential-free stream protocol: webview asks stream://localhost/<id>
+        // (?maxBitRate=N); Rust mints the credentialed URL from AuthState,
+        // proxies the bytes and relays status/headers (see stream_protocol).
+        .register_asynchronous_uri_scheme_protocol("stream", |ctx, request, responder| {
+            let uri = request.uri().to_string();
+            let range = request
+                .headers()
+                .get(tauri::http::header::RANGE)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string());
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let auth = app.state::<AuthState>().get();
+                let response =
+                    stream_protocol::handle_stream_request(auth, &uri, range.as_deref()).await;
                 responder.respond(response);
             });
         })
@@ -141,16 +212,22 @@ pub fn run() {
         .plugin(tauri_plugin_native_audio::init())
         .invoke_handler(tauri::generate_handler![
             sync_cmds::start_sync,
+            sync_cmds::refresh_starred,
             star::star_entity_cmd,
+            rating::set_rating,
             queries::get_all_artists,
             queries::get_artist,
             queries::get_all_albums,
+            queries::get_album_by_id,
             queries::get_discover_picks,
             queries::get_albums_by_artist,
             queries::get_tracks_by_album,
             queries::get_starred,
             queries::get_playlists,
             queries::get_playlist_tracks,
+            queries::get_recently_played,
+            crate::commands::play_stats::record_playback,
+            crate::commands::play_stats::apply_server_play_stats,
             queries::search_local,
             queries::get_genres,
             queries::get_albums_by_genre,
@@ -162,9 +239,17 @@ pub fn run() {
             download_cmds::clear_cache,
             download_cmds::get_storage_usage,
             download_cmds::download_album_tracks,
+            download_cmds::get_max_cache_size,
+            download_cmds::set_max_cache_size,
+            download_cmds::get_download_ttl,
+            download_cmds::set_download_ttl,
+            download_cmds::cleanup_downloads,
             sync_cmds::run_delta_sync,
             sync_cmds::update_auth,
             sync_cmds::ping_server,
+            sync_cmds::get_song,
+            sync_cmds::get_music_folders,
+            sync_cmds::set_music_folder,
             queue_cmds::save_queue_state,
             queue_cmds::load_queue_state,
             queue_cmds::prune_stale_queue_state,
@@ -174,6 +259,9 @@ pub fn run() {
             crate::commands::scrobble::flush_scrobbles,
             crate::commands::lyrics::get_lyrics,
             crate::commands::search::search_remote,
+            crate::commands::search::get_album_list_remote,
+            crate::commands::search::get_artist_info,
+            crate::commands::search::get_album_fallback,
             crate::commands::cover::clear_cover_cache,
             crate::commands::cover::get_cover_cache_size,
             crate::commands::privacy::wipe_all_data,
@@ -182,7 +270,19 @@ pub fn run() {
             crate::commands::playlists::delete_playlist,
             crate::commands::playlists::add_track_to_playlist,
             crate::commands::playlists::remove_track_from_playlist,
+            crate::commands::playlists::reorder_playlist,
             crate::commands::playlists::get_open_subsonic_extensions,
+            crate::commands::offline_outbox::enqueue_mutation,
+            crate::commands::offline_outbox::flush_pending_mutations,
+            crate::commands::offline_outbox::clear_mutations_for_server,
+            crate::commands::discovery::get_similar_songs_remote,
+            crate::commands::discovery::get_random_songs_remote,
+            crate::commands::discovery::get_top_songs_remote,
+            crate::commands::discovery::get_now_playing_remote,
+            crate::commands::token::derive_subsonic_token,
+            mpris::report_playback_state,
+            stream_protocol::mint_stream_url,
+            panic_stats::get_panic_count,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

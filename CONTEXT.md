@@ -1,6 +1,6 @@
 # Resonance — Domain Context
 
-Resonance is a desktop/Android Subsonic/Navidrome client. It syncs library metadata from a remote Subsonic server into a local SQLite database, and plays audio streams from the server.
+Resonance is a desktop Subsonic/Navidrome client. It syncs library metadata from a remote Subsonic server into a local SQLite database, and plays audio streams from the server.
 
 ## Language
 
@@ -17,11 +17,11 @@ A creator of Albums. Identified by its Subsonic ID.
 _Avoid_: Band, musician
 
 **Playlist**:
-A user-curated ordered list of Tracks, stored on the Subsonic server. Distinct from Queue — Playlists are persistent, Queues are ephemeral.
+A user-curated ordered list of Tracks, stored on the Subsonic server. Distinct from Queue — Playlists are persistent, Queues are stored locally (SQLite) only and never on the server.
 _Avoid_: List, collection
 
 **Queue**:
-The runtime ordered list of Tracks prepared for playback. Owned by the player. A snapshot (tracks, index, shuffle, repeat) persists to local SQLite so the Queue can restore on next launch; never synced to the server. Distinct from Playlist.
+The ordered list of Tracks prepared for playback. Held in memory by the player and **persisted locally** to the SQLite `queue_state` table (debounced, per server) so it survives an app restart; it is never sent to the Navidrome server. Managed by the player.
 _Avoid_: Playlist (use Queue for playback, Playlist for persisted lists)
 
 **Library**:
@@ -33,11 +33,11 @@ The process of fetching library metadata from the Subsonic server into local SQL
 _Avoid_: Refresh, update, pull
 
 **Star / Unstar**:
-Marking or unmarking an entity (Track, Album, Artist) as a favorite. Persists to both the Subsonic server and local SQLite.
-_Avoid_: Favorite, like, save
+Marking or unmarking an entity (Track, Album, Artist) as a favorite. Persists to both the Subsonic server and local SQLite (offline mutations queue in the outbox). `star`/`starred` is the protocol/domain vocabulary; the **user-facing label is "favorites"** (heart button, Favorites shelf/section) — that shipped copy is not a vocabulary violation.
+_Avoid_: Like, save (as verbs for this action)
 
 **Stream URL**:
-An authenticated Subsonic URL that serves the raw audio for a Track. Built from server credentials. Short-lived — regenerated from auth state each time playback starts.
+The webview-facing URL is the credential-free `stream://localhost/<id>` form — Rust resolves it at play time against saved credentials and serves the raw audio through the custom protocol. Short-lived: regenerated from auth state each time playback starts; `u`/`t`/`s` never appear in a media URL, the DOM, or the persisted queue — the salt/token pair itself lives in JS memory only for the session and in the OS keychain at rest (the native mobile player alone asks Rust to mint a direct signed URL via `mint_stream_url`).
 _Avoid_: Audio URL, playback URL
 
 **Cover art**:
@@ -51,7 +51,7 @@ _Avoid_: Server, backend, Navidrome (use Subsonic server since the protocol is S
 ## Architecture
 
 **SubsonicClient**:
-A concrete Rust module that wraps the Subsonic HTTP API. Builds authenticated URLs, defines deserialization structs for API responses, and executes requests. Implements `SyncApiClient` and `StarApiClient` traits — adapters for sync and star operations respectively.
+A concrete Rust module that wraps the Subsonic HTTP API. Builds authenticated URLs, defines deserialization structs for API responses, and executes requests. Capability methods are exposed through narrow client traits (`SyncApiClient`, `StarApiClient`, `RatingApiClient`, `ScrobbleApiClient`, …) so command handlers can be tested against fakes.
 _Avoid_: SubsonicService, ApiClient
 
 **SyncEngine**:
@@ -59,21 +59,13 @@ A Rust module that orchestrates library sync. Takes a database trait (testable w
 _Avoid_: SyncService, SyncWorker
 
 **QueueManager**:
-A TypeScript class managing the ephemeral playback queue. Owns queue state, shuffle/repeat mode, and navigation logic (next/prev). Pure state machine — no audio, no auth, no URL construction. Testable without DOM or IPC mocking.
+A TypeScript class managing the playback queue (persisted to `queue_state`, restored on launch). Owns queue state, shuffle/repeat mode, and navigation logic (next/prev). Pure state machine — no audio, no auth, no URL construction. Testable without DOM or IPC mocking.
 _Avoid_: PlayerQueue, PlaybackManager
 
 **QueuedTrack**:
-A minimal track representation for the queue: `id`, `url`, `title`, `artist`, `duration`, `cover_art`, `starred`. PlayerStore maps `TrackRow` → `QueuedTrack` before handing off to QueueManager. QueueManager never sees the full `TrackRow`.
+A minimal track representation for the queue: `id`, `url` (a credential-free `stream://` URL), `title`, `artist`, `duration`, `cover_art`, `starred`, plus optional ReplayGain fields (`track_gain`/`album_gain`/`track_peak`). PlayerStore maps `TrackRow` → `QueuedTrack` before handing off to QueueManager. QueueManager never sees the full `TrackRow`.
 _Avoid_: QueueItem, PlaybackTrack
 
-**AudioEngine**:
-Desktop playback backend. A Rust struct wrapping `rodio::Player`, managed as Tauri state. Handles decode + output for local files and streams.
-_Avoid_: AudioPlayer, PlaybackEngine (and do not use for Android — that is NativeAudio)
-
-**NativeAudio**:
-Android playback backend. Provided by the native-audio plugin (ExoPlayer + MediaSessionService). Owns background playback, media notification, and lock-screen controls on Android. Desktop uses AudioEngine instead.
-_Avoid_: AudioEngine (desktop-only), MediaPlayer
-
-**PlaybackRouter**:
-A TypeScript module that resolves playback sources (local file vs remote stream) and builds authenticated Subsonic stream URLs. Accepts `AuthLike` and `DownloadsLike` dependencies via constructor (dependency injection). Maps `TrackRow` → `QueuedTrack`. Does not import singletons directly — testable via injected seams.
-_Avoid_: StreamResolver, UrlBuilder
+**AudioController**:
+A TypeScript interface (`src/lib/stores/audio_controller.ts`) with two implementations: `HtmlAudioController` (wraps the webview's `<audio>` element — desktop) and `NativeAudioController` (wraps the native-audio plugin — mobile). Playback commands (`play`, `pause`, `seek`, `set_volume`, …) are calls on this controller from PlayerStore, not Tauri IPC handlers; Rust stays out of decode/output and instead supplies the credential-free `stream://` protocol the desktop controller plays.
+_Avoid_: AudioEngine (removed — it was a `rodio` wrapper that no longer exists), PlaybackEngine

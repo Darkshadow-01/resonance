@@ -6,7 +6,11 @@ import type {
   PlaylistRow,
   SearchResults,
   QueueState,
+  PlayedTrackRow,
 } from './types';
+import type { SortChoice } from './sort';
+import { sanitizeErrorMessage } from '$lib/utils/redact';
+import { recordSearchLocal } from './metrics';
 
 export interface GenreCount {
   genre: string;
@@ -18,10 +22,22 @@ export interface YearCount {
   album_count: number;
 }
 
-export async function getAllArtists(limit?: number, offset?: number): Promise<ArtistRow[]> {
+/**
+ * Ticket 31 — `sort_by`/`sort_dir` ride the list commands as camelCase args.
+ * Rust allowlists both against a fixed key table (`queries/sort.rs`) before
+ * any SQL is built; an unknown key rejects the command rather than interpolating.
+ * Omitted (`null`) → the query's own default ORDER BY.
+ */
+export async function getAllArtists(
+  limit?: number,
+  offset?: number,
+  sort?: SortChoice,
+): Promise<ArtistRow[]> {
   return await invoke('get_all_artists', {
     limit: limit ?? null,
     offset: offset ?? null,
+    sortBy: sort?.key ?? null,
+    sortDir: sort?.dir ?? null,
   });
 }
 
@@ -53,10 +69,16 @@ export async function getAlbumFallback(albumId: string): Promise<AlbumFallback> 
   return await invoke('get_album_fallback', { albumId });
 }
 
-export async function getAllAlbums(limit?: number, offset?: number): Promise<AlbumRow[]> {
+export async function getAllAlbums(
+  limit?: number,
+  offset?: number,
+  sort?: SortChoice,
+): Promise<AlbumRow[]> {
   return await invoke('get_all_albums', {
     limit: limit ?? null,
     offset: offset ?? null,
+    sortBy: sort?.key ?? null,
+    sortDir: sort?.dir ?? null,
   });
 }
 
@@ -65,58 +87,177 @@ export async function getDiscoverPicks(): Promise<AlbumRow[]> {
   return await invoke('get_discover_picks');
 }
 
-export async function getAlbumsByArtist(artistId: string): Promise<AlbumRow[]> {
-  return await invoke('get_albums_by_artist', { artistId });
+/** Server `getAlbumList2` shelf (e.g. `recent`, `frequent`). Not persisted locally. */
+export async function getAlbumListRemote(
+  listType: 'recent' | 'frequent' | 'random' | 'starred' | 'newest',
+  size: number,
+): Promise<AlbumRow[]> {
+  return await invoke('get_album_list_remote', { listType, size });
+}
+
+export async function getAlbumsByArtist(artistId: string, sort?: SortChoice): Promise<AlbumRow[]> {
+  return await invoke('get_albums_by_artist', {
+    artistId,
+    sortBy: sort?.key ?? null,
+    sortDir: sort?.dir ?? null,
+  });
 }
 
 export async function getGenres(): Promise<GenreCount[]> {
   return await invoke('get_genres');
 }
 
-export async function getAlbumsByGenre(genre: string): Promise<AlbumRow[]> {
-  return await invoke('get_albums_by_genre', { genre });
+/**
+ * One bounded page of albums plus a next-page signal.
+ * Mirrors `AlbumPage` in `src-tauri/src/queries/albums.rs` — change both.
+ */
+export interface AlbumPage {
+  albums: AlbumRow[];
+  /** True when more rows exist beyond this page (exact, not inferred). */
+  has_more: boolean;
+}
+
+/**
+ * Albums of one genre, newest first. `limit`/`offset` are optional: the
+ * backend defaults to its own page size and clamps any value it is given, so
+ * an omitted pair can never mean "unbounded".
+ */
+export async function getAlbumsByGenre(
+  genre: string,
+  limit?: number,
+  offset?: number,
+): Promise<AlbumPage> {
+  return await invoke('get_albums_by_genre', {
+    genre,
+    limit: limit ?? null,
+    offset: offset ?? null,
+  });
 }
 
 export async function getYears(): Promise<YearCount[]> {
   return await invoke('get_years');
 }
 
-export async function getAlbumsByYear(year: number): Promise<AlbumRow[]> {
-  return await invoke('get_albums_by_year', { year });
+/** Albums from one year — same bounded-page contract as [`getAlbumsByGenre`]. */
+export async function getAlbumsByYear(
+  year: number,
+  limit?: number,
+  offset?: number,
+): Promise<AlbumPage> {
+  return await invoke('get_albums_by_year', {
+    year,
+    limit: limit ?? null,
+    offset: offset ?? null,
+  });
 }
 
 export async function getTracksByAlbum(albumId: string): Promise<TrackRow[]> {
   return await invoke('get_tracks_by_album', { albumId });
 }
 
-export async function searchLocal(query: string): Promise<SearchResults> {
-  return await invoke('search_local', { query });
+/**
+ * Ticket 38 — one track straight from the server (`getSong`), for the
+ * `/track/[id]` deep link. Unlike the other getters this does NOT read the
+ * local library, so it also works for a track that is not synced yet (and
+ * rejects when offline — the caller renders "not found" for that).
+ */
+export async function getSong(songId: string): Promise<TrackRow> {
+  return await invoke<TrackRow>('get_song', { songId });
+}
+
+/**
+ * Ticket 17 — local play history, newest first (`get_recently_played`).
+ * Reads the local SQLite table only: works offline, reflects plays recorded
+ * on this device, never blocks on the server.
+ */
+export async function getRecentlyPlayed(limit?: number): Promise<PlayedTrackRow[]> {
+  return await invoke('get_recently_played', { limit: limit ?? null });
+}
+
+/** Which sections a paged `search_local` call populates. */
+export type SearchSection = 'all' | 'artists' | 'albums' | 'tracks';
+
+export interface SearchLocalOptions {
+  /**
+   * Omit for the initial load — all three sections come back populated.
+   * A scoped call returns ONLY that section's rows (the others are empty,
+   * `has_more: false`), so the caller merges instead of replacing.
+   */
+  section?: SearchSection;
+  /** Page size. Backend defaults to 30 and clamps to `[1, 100]`. */
+  limit?: number;
+  /** Rows to skip within the section. Backend defaults to 0. */
+  offset?: number;
+}
+
+export async function searchLocal(
+  query: string,
+  opts: SearchLocalOptions = {},
+): Promise<SearchResults> {
+  // Ticket 40 — search-local latency sample (bounded ring in `metrics.ts`).
+  // Timed in a `finally` so a rejected search still records its duration.
+  const startedAt = performance.now();
+  try {
+    return await invoke('search_local', { query, ...opts });
+  } finally {
+    recordSearchLocal(performance.now() - startedAt);
+  }
 }
 
 export async function searchRemote(query: string): Promise<SearchResults> {
   return await invoke('search_remote', { query });
 }
 
-/** Local FTS5 first; empty → server search3 fallback (TRD). */
-export async function searchLibrary(query: string): Promise<SearchResults> {
+export interface LibrarySearch {
+  results: SearchResults;
+  /** Where results came from: local FTS5 or server search3. */
+  source: 'local' | 'server';
+  /** True when local was empty and server search also failed (offline/unreachable). */
+  remoteFailed: boolean;
+}
+
+/** Local FTS5 first; empty → server search3 fallback (TRD). Provenance returned for UI badge. */
+export async function searchLibrary(query: string): Promise<LibrarySearch> {
   const local = await searchLocal(query);
   if (local.artists.length > 0 || local.albums.length > 0 || local.tracks.length > 0) {
-    return local;
+    return { results: local, source: 'local', remoteFailed: false };
   }
   try {
-    return await searchRemote(query);
+    const remote = await searchRemote(query);
+    return { results: remote, source: 'server', remoteFailed: false };
   } catch (e: unknown) {
-    console.error('Remote search failed:', e instanceof Error ? e.message : String(e));
-    return local;
+    console.error('Remote search failed:', sanitizeErrorMessage(e));
+    return { results: local, source: 'local', remoteFailed: true };
   }
 }
 
-export async function getStarred(): Promise<SearchResults> {
-  return await invoke('get_starred');
+/**
+ * Per-section sorts for `get_starred` (ticket 31): the three lists carry
+ * independently persisted prefs, so each gets its own `(key, dir)` pair —
+ * matching `StarredSorts` in `queries/mod.rs`.
+ */
+export interface StarredSort {
+  artists?: SortChoice;
+  albums?: SortChoice;
+  tracks?: SortChoice;
 }
 
-export async function getPlaylists(): Promise<PlaylistRow[]> {
-  return await invoke('get_playlists');
+export async function getStarred(sort?: StarredSort): Promise<SearchResults> {
+  return await invoke('get_starred', {
+    artistSortBy: sort?.artists?.key ?? null,
+    artistSortDir: sort?.artists?.dir ?? null,
+    albumSortBy: sort?.albums?.key ?? null,
+    albumSortDir: sort?.albums?.dir ?? null,
+    trackSortBy: sort?.tracks?.key ?? null,
+    trackSortDir: sort?.tracks?.dir ?? null,
+  });
+}
+
+export async function getPlaylists(sort?: SortChoice): Promise<PlaylistRow[]> {
+  return await invoke('get_playlists', {
+    sortBy: sort?.key ?? null,
+    sortDir: sort?.dir ?? null,
+  });
 }
 
 export async function getPlaylistTracks(playlistId: string): Promise<TrackRow[]> {

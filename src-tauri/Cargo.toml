@@ -24,9 +24,17 @@ tauri-plugin-secure-storage = "1.5.0"
 tokio = { version = "1.53.1", features = ["full"] }
 futures-util = "0.3"
 urlencoding = "2"
+# Subsonic token derivation (md5(password + salt)) — previously done in the
+# webview with spark-md5; kept in Rust so the raw password never enters JS.
+md5 = "0.7"
 
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# MPRIS (org.mpris.MediaPlayer2) service. Pure Rust over zbus; Linux-only so
+# Windows/macOS builds never pull in a D-Bus stack.
+mpris-server = "0.10"
 
 [lints.rust]
 unsafe_code = "forbid"

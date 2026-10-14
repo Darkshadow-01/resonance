@@ -4,6 +4,12 @@
 **Date:** 2025-09-06
 **Version:** 0.1.0
 
+> **Accuracy note (2026-10-05, ticket 41):** counts and architecture lines in
+> this spec (e.g. "43 IPC commands", "AudioEngine (rodio, not active path)")
+> describe the build as of the spec date. Today there are 72 IPC commands (68 async, 4 sync), and
+> the `AudioEngine`/`rodio` path was removed — playback runs through
+> `AudioController` + the `stream://` protocol. See `CHANGELOG.md`.
+
 ---
 
 ## Product Goal

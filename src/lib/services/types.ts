@@ -18,6 +18,10 @@ export interface AlbumRow {
   year: number | null;
   genre: string | null;
   starred: string | null;
+  /** Ticket 35 — 1..=5 server rating, null/absent = unrated (rating 0 clears).
+   *  Optional only so pre-ticket fixtures keep type-checking; every backend
+   *  list query (`queries/albums.rs`) selects it. */
+  rating?: number | null;
 }
 
 export interface TrackRow {
@@ -36,6 +40,10 @@ export interface TrackRow {
   album_id: string | null;
   artist_id: string | null;
   starred: string | null;
+  /** Ticket 35 — 1..=5 server rating, null/absent = unrated (rating 0 clears).
+   *  Selected by every track list query (`queries/tracks.rs`), so a row read
+   *  from the local library carries the server's value without a refetch. */
+  rating?: number | null;
   track_gain?: number | null;
   album_gain?: number | null;
   track_peak?: number | null;
@@ -51,12 +59,32 @@ export interface PlaylistRow {
   duration: number | null;
   created: string | null;
   cover_art: string | null;
+  /** Ticket 36 — server-declared smart playlist (Navidrome/OpenSubsonic
+   *  extension). The backend always sends it; optional here so fixtures that
+   *  predate the flag still type-check — `!!smart` is the supported reading. */
+  smart?: boolean;
+}
+
+/**
+ * Per-section "there is at least one more row" flags from paged local search
+ * (`search_local`, ticket 16) — exact, never inferred from a full page.
+ */
+export interface SearchHasMore {
+  artists: boolean;
+  albums: boolean;
+  tracks: boolean;
 }
 
 export interface SearchResults {
   artists: ArtistRow[];
   albums: AlbumRow[];
   tracks: TrackRow[];
+  /**
+   * Present only where the backend pages: local FTS search. Server `search3`
+   * and `get_starred` return the same rows without a next-page signal, so
+   * callers must treat this as optional rather than assume `false` means "end".
+   */
+  has_more?: SearchHasMore;
 }
 
 export interface QueuedTrackDto {
@@ -73,4 +101,31 @@ export interface QueueState {
   index: number;
   shuffle: boolean;
   repeat_mode: string;
+}
+
+/**
+ * Ticket 17 — one row of local play history (`get_recently_played`): the
+ * track plus its local play stats. `last_played_at` is a SQLite
+ * `datetime('now')` string (`YYYY-MM-DD HH:MM:SS`, UTC) or null when the
+ * track was never played on this device.
+ */
+export interface PlayedTrackRow {
+  id: string;
+  title: string;
+  album: string | null;
+  artist: string | null;
+  cover_art: string | null;
+  duration: number;
+  play_count: number;
+  last_played_at: string | null;
+}
+
+/**
+ * Ticket 17 — a track's play stats as exchanged with the reconciliation
+ * command (`apply_server_play_stats`); mirrors Rust `commands::PlayStat`.
+ */
+export interface PlayStat {
+  track_id: string;
+  play_count: number;
+  last_played_at: string | null;
 }

@@ -1,31 +1,56 @@
 <script lang="ts">
-  import { searchLibrary } from '$lib/services/queries';
+  import { searchLibrary, searchLocal } from '$lib/services/queries';
   import {
     getRecentSearches,
     addRecentSearch,
     clearRecentSearches,
     removeRecentSearch,
   } from '$lib/services/recent-searches';
-  import type { SearchResults } from '$lib/services/types';
+  import type { SearchResults, ArtistRow, AlbumRow, TrackRow } from '$lib/services/types';
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
+  import VirtualList from '$lib/components/Library/VirtualList.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import SectionHeader from '$lib/components/Common/SectionHeader.svelte';
   import FilterPills from '$lib/components/Common/FilterPills.svelte';
   import { Search, Music, SearchX, History, X } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
+  import { sanitizeErrorMessage } from '$lib/utils/redact';
+  import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
+  import { paletteShortcutLabel } from '$lib/components/CommandPalette/platform';
+  import { commandPalette } from '$lib/stores/commandPalette.svelte';
 
   let query = $state('');
   let results: SearchResults = $state({ artists: [], albums: [], tracks: [] });
   let isSearching = $state(false);
   let errorMessage = $state('');
+  let searchSource: 'local' | 'server' | null = $state(null);
+  let remoteFailed = $state(false);
   let recents = $state<string[]>([]);
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   // Generation counter: only the latest search may write results (race guard).
   let searchGen = 0;
   // Bumped by Retry to re-run the effect without changing query text.
   let retryTick = $state(0);
+  // Section currently paging (per-section "Load more"), null when idle.
+  let loadingSection: Section | null = $state(null);
+
+  let searchField: HTMLInputElement | undefined = $state();
+
+  // The search screen is a destination, so the caret lands in the box on
+  // arrival. Written as code rather than the `autofocus` attribute because a
+  // formatting pass stripped the attribute once and no test caught it.
+  $effect(() => {
+    if (searchField && document.activeElement !== searchField) searchField.focus();
+  });
+
+  /**
+   * Matches the backend's `SEARCH_PAGE_DEFAULT`, so every page of one query
+   * is the same size — the offset a "Load more" sends is the row count the
+   * user can already see.
+   */
+  const SEARCH_PAGE_SIZE = 30;
 
   $effect(() => {
     // Refresh recents whenever query clears (effect re-runs on query change)
@@ -44,6 +69,8 @@
     if (!q.trim()) {
       results = { artists: [], albums: [], tracks: [] };
       errorMessage = '';
+      searchSource = null;
+      remoteFailed = false;
       return;
     }
 
@@ -53,14 +80,19 @@
       try {
         const next = await searchLibrary(q);
         if (gen !== searchGen) return; // stale response — newer search owns results
-        results = next;
-        if (next.artists.length > 0 || next.albums.length > 0 || next.tracks.length > 0) {
+        results = next.results;
+        searchSource = next.source;
+        remoteFailed = next.remoteFailed;
+        if (
+          next.results.artists.length > 0 ||
+          next.results.albums.length > 0 ||
+          next.results.tracks.length > 0
+        ) {
           recents = addRecentSearch(q);
         }
       } catch (e: unknown) {
         if (gen !== searchGen) return;
-        const msg = e instanceof Error ? e.message : String(e);
-        console.error('Search failed:', msg);
+        console.error('Search failed:', sanitizeErrorMessage(e));
         errorMessage = 'Search failed. Please try again.';
       } finally {
         if (gen === searchGen) isSearching = false;
@@ -76,11 +108,62 @@
     results.artists.length > 0 || results.albums.length > 0 || results.tracks.length > 0,
   );
 
+  /**
+   * Merge one section-scoped page into the current results. A scoped
+   * `search_local` call returns the other sections empty (with
+   * `has_more: false`) — replacing the whole object would wipe rows the user
+   * is already looking at, and adopting its `false` flags would hide their
+   * load-more buttons, so only the requested section is written.
+   */
+  function appendSection(
+    current: SearchResults,
+    section: Section,
+    page: SearchResults,
+  ): SearchResults {
+    const more = page.has_more ?? { artists: false, albums: false, tracks: false };
+    const currentMore = current.has_more ?? { artists: false, albums: false, tracks: false };
+    return {
+      artists: section === 'artists' ? [...current.artists, ...page.artists] : current.artists,
+      albums: section === 'albums' ? [...current.albums, ...page.albums] : current.albums,
+      tracks: section === 'tracks' ? [...current.tracks, ...page.tracks] : current.tracks,
+      has_more: {
+        artists: section === 'artists' ? more.artists : currentMore.artists,
+        albums: section === 'albums' ? more.albums : currentMore.albums,
+        tracks: section === 'tracks' ? more.tracks : currentMore.tracks,
+      },
+    };
+  }
+
+  /** Fetch the next page of one section and append it; the button disappears
+   *  when the backend says there is nothing further. */
+  async function loadMore(section: Section) {
+    if (loadingSection || isSearching) return;
+    const gen = searchGen;
+    const q = query;
+    loadingSection = section;
+    try {
+      const page = await searchLocal(q, {
+        section,
+        limit: SEARCH_PAGE_SIZE,
+        offset: results[section].length,
+      });
+      if (gen !== searchGen) return; // a newer query owns the results
+      results = appendSection(results, section, page);
+    } catch (e: unknown) {
+      if (gen !== searchGen) return;
+      console.error('Failed to load more results:', sanitizeErrorMessage(e));
+    } finally {
+      loadingSection = null;
+    }
+  }
+
   // Result-scope filter — decision 6: pill row with counts above any list,
   // shown only once there is something to filter.
   // The options array is annotated so `id` stays a literal union — without it
   // the array widens to `string` and FilterPills' generic T infers `string`.
   type Filter = 'all' | 'artists' | 'albums' | 'tracks';
+  /** One paged section — the shape "Load more" operates on. */
+  type Section = Exclude<Filter, 'all'>;
   let filter = $state<Filter>('all');
 
   const filterOptions: Array<{ id: Filter; label: string; count?: number }> = $derived([
@@ -103,6 +186,7 @@
 </script>
 
 <div class="px-8 py-6 max-w-4xl mx-auto">
+  <CommandPalette />
   <h1 class="heading heading-1 heading-serif mb-6">Search</h1>
 
   <div class="relative mb-8 max-w-lg">
@@ -113,16 +197,28 @@
     />
     <input
       type="search"
+      bind:this={searchField}
       bind:value={query}
       placeholder="Artists, albums, tracks..."
-      class="w-full rounded-full pl-11 pr-4 py-3 text-sm transition-all"
-      style="background: var(--color-surface-2); border: 1px solid var(--border); color: var(--input-text);"
+      class="w-full rounded-full pl-11 pr-20 py-3 text-sm transition-colors"
+      style="background: var(--color-surface-2); border: var(--border-w) solid var(--border); color: var(--input-text);"
       aria-label="Search library"
     />
+    <!-- DESIGN §4 accessory: the keyboard chip advertised in "Search & Inputs"
+         — real button, opens the command palette it advertises. -->
+    <button
+      type="button"
+      class="search-kbd meta focus-halo"
+      aria-label="Open command palette"
+      title="Open command palette ({paletteShortcutLabel()})"
+      onclick={() => commandPalette.open()}
+    >
+      {paletteShortcutLabel()}
+    </button>
     {#if isSearching}
       <div
-        class="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 border-2 rounded-full animate-spin"
-        style="border-color: rgba(255,255,255,0.1); border-top-color: var(--accent);"
+        class="spinner absolute right-[4.25rem] top-1/2 -translate-y-1/2 w-4 h-4"
+        aria-hidden="true"
       ></div>
     {/if}
   </div>
@@ -155,8 +251,7 @@
             <div class="relative">
               <button
                 onclick={() => (query = term)}
-                class="px-4 py-2 pr-9 rounded-full text-sm font-medium transition-all btn-tactile touch-44 hover:scale-[1.02]"
-                style="background: var(--color-surface-2); color: var(--text-primary); border: 1px solid var(--border);"
+                class="btn btn-secondary px-4 py-2 pr-9 rounded-full text-sm font-medium btn-tactile touch-44 hover:scale-[1.02]"
               >
                 {term}
               </button>
@@ -182,7 +277,7 @@
   {:else if errorMessage && !isSearching}
     <div
       class="p-4 rounded-xl text-sm flex items-center justify-between my-6"
-      style="background: var(--error-muted); border: 1px solid rgba(239, 68, 68, 0.25); color: var(--error-light);"
+      style="background: var(--error-muted); border: var(--border-w) solid rgba(239, 68, 68, 0.25); color: var(--error-light);"
       role="alert"
     >
       <span>{errorMessage}</span>
@@ -198,13 +293,32 @@
     </div>
   {:else if !hasResults && !isSearching}
     <div role="status" class="mb-4">
+      {#if remoteFailed}
+        <div
+          class="p-3 rounded-xl text-sm mb-4"
+          style="background: var(--error-muted); border: var(--border-w) solid rgba(239, 68, 68, 0.2); color: var(--error-light);"
+        >
+          Server unreachable — showing local results only.
+        </div>
+      {/if}
       <EmptyState
         icon={SearchX}
         title="No results for &ldquo;{query}&rdquo;"
         description="Try checking spelling or syncing your library."
+        action={{ label: 'Clear search', onclick: () => (query = '') }}
+        secondaryAction={{ label: 'Browse library', href: '/?tab=albums' }}
       />
     </div>
   {:else}
+    {#if remoteFailed}
+      <div
+        class="p-3 rounded-xl text-sm mb-4"
+        role="status"
+        style="background: var(--error-muted); border: var(--border-w) solid rgba(239, 68, 68, 0.2); color: var(--error-light);"
+      >
+        Server unreachable — showing local results only.
+      </div>
+    {/if}
     <div role="status" aria-live="polite" class="sr-only">
       {#if results.artists.length > 0 || results.albums.length > 0 || results.tracks.length > 0}
         Found {results.artists.length}
@@ -215,6 +329,15 @@
         {results.tracks.length === 1 ? 'track' : 'tracks'}.
       {/if}
     </div>
+    {#if searchSource && (hasResults || remoteFailed)}
+      <p class="meta mb-4" style="color: var(--text-tertiary);">
+        {#if searchSource === 'server'}
+          From server
+        {:else}
+          From local library
+        {/if}
+      </p>
+    {/if}
 
     <!-- Pill filter row (decision 6) — active pill is a surface step + hairline,
          counts are mono; amber stays reserved for the single primary action -->
@@ -231,31 +354,42 @@
     {#if visibleArtists.length > 0}
       <section class="mb-8">
         <SectionHeader title="Artists" count={visibleArtists.length} />
-        <div class="flex flex-col gap-0.5">
-          {#each visibleArtists as artist (artist.id)}
-            <a
-              href="/artist/{artist.id}"
-              class="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors no-underline hover:bg-white/[0.04]"
-              style="color: var(--text-primary);"
-            >
-              <Artwork
-                letterFallback={artist.name[0]?.toUpperCase()}
-                fadeIn={false}
-                className="w-10 h-10 rounded-full shrink-0"
-              />
-              <div class="min-w-0">
-                <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
-                  {artist.name}
+        {#snippet searchArtistRow(artist: ArtistRow)}
+          <a
+            href="/artist/{artist.id}"
+            class="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors no-underline hover:bg-white/[0.04]"
+            style="color: var(--text-primary);"
+          >
+            <Artwork
+              letterFallback={artist.name[0]?.toUpperCase()}
+              fadeIn={false}
+              className="w-10 h-10 rounded-full shrink-0"
+            />
+            <div class="min-w-0">
+              <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
+                {artist.name}
+              </p>
+              {#if artist.album_count}
+                <p class="meta" style="color: var(--text-tertiary);">
+                  {artist.album_count} albums
                 </p>
-                {#if artist.album_count}
-                  <p class="meta" style="color: var(--text-tertiary);">
-                    {artist.album_count} albums
-                  </p>
-                {/if}
-              </div>
-            </a>
-          {/each}
-        </div>
+              {/if}
+            </div>
+          </a>
+        {/snippet}
+        <VirtualList items={visibleArtists} ariaLabel="Artists" row={searchArtistRow} />
+        {#if results.has_more?.artists}
+          <div class="mt-3 flex justify-center">
+            <button
+              type="button"
+              onclick={() => loadMore('artists')}
+              disabled={loadingSection !== null}
+              class="btn btn-secondary px-6 py-3 rounded-full text-sm font-medium btn-tactile touch-44 disabled:opacity-50"
+            >
+              {loadingSection === 'artists' ? 'Loading…' : 'Load more artists'}
+            </button>
+          </div>
+        {/if}
       </section>
     {/if}
 
@@ -263,32 +397,42 @@
     {#if visibleAlbums.length > 0}
       <section class="mb-8">
         <SectionHeader title="Albums" count={visibleAlbums.length} />
-        <div class="flex flex-col gap-0.5">
-          {#each visibleAlbums as album (album.id)}
-            {@const albumCover = getCoverArtUrl(auth, album.cover_art, '100')}
-            <a
-              href="/album/{album.id}"
-              class="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors no-underline hover:bg-white/[0.04]"
-              style="color: var(--text-primary); background: transparent;"
+        {#snippet searchAlbumRow(album: AlbumRow)}
+          {@const albumCover = getCoverArtUrl(auth, album.cover_art, '100')}
+          <a
+            href="/album/{album.id}"
+            class="bg-transparent text-[var(--text-primary)] flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors no-underline hover:bg-white/[0.04]"
+          >
+            <Artwork
+              src={albumCover}
+              alt={album.name}
+              fallbackIcon={Music}
+              fadeIn={false}
+              className="w-10 h-10 rounded-lg shrink-0"
+            />
+            <div class="min-w-0">
+              <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
+                {album.name}
+              </p>
+              <p class="meta truncate" style="color: var(--text-tertiary);">
+                {album.artist}{album.year ? ` · ${album.year}` : ''}
+              </p>
+            </div>
+          </a>
+        {/snippet}
+        <VirtualList items={visibleAlbums} ariaLabel="Albums" row={searchAlbumRow} />
+        {#if results.has_more?.albums}
+          <div class="mt-3 flex justify-center">
+            <button
+              type="button"
+              onclick={() => loadMore('albums')}
+              disabled={loadingSection !== null}
+              class="btn btn-secondary px-6 py-3 rounded-full text-sm font-medium btn-tactile touch-44 disabled:opacity-50"
             >
-              <Artwork
-                src={albumCover}
-                alt={album.name}
-                fallbackIcon={Music}
-                fadeIn={false}
-                className="w-10 h-10 rounded-lg shrink-0"
-              />
-              <div class="min-w-0">
-                <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
-                  {album.name}
-                </p>
-                <p class="meta truncate" style="color: var(--text-tertiary);">
-                  {album.artist}{album.year ? ` · ${album.year}` : ''}
-                </p>
-              </div>
-            </a>
-          {/each}
-        </div>
+              {loadingSection === 'albums' ? 'Loading…' : 'Load more albums'}
+            </button>
+          </div>
+        {/if}
       </section>
     {/if}
 
@@ -296,11 +440,22 @@
     {#if visibleTracks.length > 0}
       <section>
         <SectionHeader title="Tracks" count={visibleTracks.length} />
-        <div class="flex flex-col gap-0.5">
-          {#each visibleTracks as track (track.id)}
-            <TrackRowComponent {track} queue={visibleTracks} />
-          {/each}
-        </div>
+        {#snippet searchTrackRow(track: TrackRow)}
+          <TrackRowComponent {track} queue={visibleTracks} showYear />
+        {/snippet}
+        <VirtualList items={visibleTracks} ariaLabel="Tracks" row={searchTrackRow} />
+        {#if results.has_more?.tracks}
+          <div class="mt-3 flex justify-center">
+            <button
+              type="button"
+              onclick={() => loadMore('tracks')}
+              disabled={loadingSection !== null}
+              class="btn btn-secondary px-6 py-3 rounded-full text-sm font-medium btn-tactile touch-44 disabled:opacity-50"
+            >
+              {loadingSection === 'tracks' ? 'Loading…' : 'Load more tracks'}
+            </button>
+          </div>
+        {/if}
       </section>
     {/if}
 
@@ -311,8 +466,40 @@
           icon={SearchX}
           title="No {filter} in these results"
           description="Try the All filter to see every match."
+          action={{ label: 'Show all results', onclick: () => (filter = 'all') }}
         />
       </div>
     {/if}
   {/if}
 </div>
+
+<style>
+  /* Keyboard chip (DESIGN §4 "Search & Inputs"): absolutely parked inside the
+     pill, `top/bottom: 1px` makes it a real 44px box (46px pill − 1px borders)
+     rather than a halo that would steal taps from the input's right edge. */
+  .search-kbd {
+    position: absolute;
+    top: 1px;
+    bottom: 1px;
+    right: 0.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 3.5rem;
+    padding: 0 0.5rem;
+    font-size: var(--text-xs);
+    color: var(--text-tertiary);
+    background: var(--color-surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-full);
+    cursor: pointer;
+    transition:
+      color var(--transition-fast),
+      border-color var(--transition-fast);
+  }
+
+  .search-kbd:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+</style>

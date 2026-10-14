@@ -1,10 +1,13 @@
 <script lang="ts">
-  import { player } from '$lib/stores/player.svelte';
+  import { player, prefersReducedMotion } from '$lib/stores/player.svelte';
   import { getCoverArtUrl } from '$lib/services/coverart';
+  import { getCrossfadeSeconds, getVinylMode } from '$lib/services/prefs';
   import { auth } from '$lib/stores/auth.svelte';
   import { formatDuration } from '$lib/utils/format';
+  import { applySeekKeys } from '$lib/utils/seek_keys';
   import StarButton from '$lib/components/Common/StarButton.svelte';
   import QueuePanel from './QueuePanel.svelte';
+  import VolumeControl from './VolumeControl.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import { fetchLyrics, type StructuredLyrics } from '$lib/services/lyrics';
   import { capabilities } from '$lib/stores/capabilities.svelte';
@@ -27,6 +30,14 @@
   const SPEEDS = [0.5, 1, 1.5, 2] as const;
 
   let { onClose, isMobile = false }: { onClose: () => void; isMobile?: boolean } = $props();
+
+  // Ticket 26 → 42 — the record treatment is Full / Simplified / Off
+  // (Settings → Playback). Read at mount: the settings route closes the
+  // player, so the next open re-reads. Only `full` gets rotation; the
+  // reduced-motion check is the second line of defense behind the CSS rule.
+  const vinylMode = getVinylMode();
+  const reducedMotion = prefersReducedMotion();
+
   let showQueue = $state(false);
   let showLyrics = $state(false);
   let lyrics = $state<StructuredLyrics | null>(null);
@@ -36,6 +47,7 @@
   let isDragging = $state(false);
   let dragTime = $state(0);
   let overlayRef: HTMLElement;
+  let headerRef: HTMLElement;
 
   function cycleSpeed() {
     const idx = SPEEDS.indexOf(player.playbackRate as (typeof SPEEDS)[number]);
@@ -107,6 +119,19 @@
     }));
   });
 
+  /**
+   * Ticket 42 — brief §7 asks the destination to show crossfade and preload
+   * state rather than leaving both as silent background behaviour.
+   *
+   * Both prefs are read at mount under the same contract the vinyl toggle
+   * uses: the settings route closes the player, so the next open re-reads.
+   * `nextWarmed` pairs the `nextTrackWarmed` write-flag with
+   * `isNextTrackWarmed()`, which re-checks the live queue so a queue edit
+   * cannot leave a stale "prebuffered" claim on screen.
+   */
+  const crossfadeSeconds = getCrossfadeSeconds();
+  const nextWarmed = $derived(player.nextTrackWarmed && player.isNextTrackWarmed());
+
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -129,31 +154,102 @@
     }
   }
 
+  // Swipe-to-dismiss (mobile, ticket 29): a downward drag from the header
+  // follows the finger 1:1 and dismisses past the threshold. Handlers live on
+  // the dialog root (role="dialog" → no static-element a11y warning) but only
+  // engage for drags ORIGINATING in the header — the scrollable body below
+  // keeps its native scrolling, and the 8px slop keeps header buttons tappable.
+  const SWIPE_SLOP_PX = 8;
+  const SWIPE_DISMISS_PX = 96;
+  let swipe = $state(0);
+  // Sticky once a drag engages: kills the intro slide-up (fill:both would
+  // replay it) and parks the sheet at translateY(swipe) until release.
+  let swipeEngaged = $state(false);
+  let swipePointerId: number | null = null;
+  let swipeTracking = false;
+  let swipeStartY = 0;
+
+  function sheetPointerDown(e: PointerEvent): void {
+    if (!isMobile) return;
+    if (!headerRef?.contains(e.target as Node)) return;
+    swipePointerId = e.pointerId;
+    swipeStartY = e.clientY;
+    swipeTracking = false;
+  }
+
+  function sheetPointerMove(e: PointerEvent): void {
+    if (e.pointerId !== swipePointerId) return;
+    const dy = e.clientY - swipeStartY;
+    if (!swipeTracking) {
+      if (dy < SWIPE_SLOP_PX) return;
+      swipeTracking = true;
+      swipeEngaged = true; // kill the intro slide-up for the rest of this mount
+      // Capture at the root so the drag survives leaving the header (release
+      // lands here even over a button).
+      overlayRef?.setPointerCapture?.(e.pointerId);
+    }
+    swipe = Math.max(dy, 0);
+  }
+
+  function sheetPointerUp(e: PointerEvent): void {
+    if (e.pointerId !== swipePointerId) return;
+    const dismiss = swipeTracking && swipe >= SWIPE_DISMISS_PX;
+    resetSwipe();
+    if (dismiss) onClose();
+  }
+
+  function sheetPointerCancel(e: PointerEvent): void {
+    if (e.pointerId !== swipePointerId) return;
+    resetSwipe();
+  }
+
+  function resetSwipe(): void {
+    swipePointerId = null;
+    swipeTracking = false;
+    swipe = 0;
+  }
+
   onMount(() => {
+    // Body scroll lock: the shell root already clips, but mobile Safari
+    // rubber-bands a scrollable body underneath the sheet — pin it while the
+    // player owns the screen, restore the previous value on unmount.
+    const prevBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     tick().then(() => {
       const closeBtn = overlayRef?.querySelector('button') as HTMLElement | null;
       closeBtn?.focus();
     });
     document.addEventListener('keydown', handleKeydown);
     return () => {
+      document.body.style.overflow = prevBodyOverflow;
       document.removeEventListener('keydown', handleKeydown);
     };
   });
 </script>
 
+<!-- z-[55]: the player mounts in the ROUTE (earlier in DOM than the layout's
+     z-50 mini dock, which would otherwise paint over its transport controls);
+     toasts and the command palette both sit at 60 and stay on top. -->
 <div
   bind:this={overlayRef}
-  class="fixed inset-0 z-50 flex flex-col animate-slide-up"
-  style="background: var(--bg); padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);"
+  class="fixed inset-0 z-[55] flex flex-col animate-slide-up"
+  style="background: var(--bg); padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) 0 env(safe-area-inset-left, 0); {swipeEngaged
+    ? `animation: none; transform: translateY(${swipe}px);`
+    : ''}"
   role="dialog"
   aria-modal="true"
   aria-label="Full player"
+  tabindex="-1"
+  onpointerdown={sheetPointerDown}
+  onpointermove={sheetPointerMove}
+  onpointerup={sheetPointerUp}
+  onpointercancel={sheetPointerCancel}
 >
   <!-- Background blur + ambient tint from cover color -->
   <div class="absolute inset-0 overflow-hidden pointer-events-none">
     {#if ambient}
       <div
-        class="absolute inset-0 opacity-30 transition-colors duration-700"
+        class="absolute inset-0 opacity-30 transition-colors duration-slow"
         style="background: radial-gradient(ellipse at 50% 30%, {ambient} 0%, transparent 70%);"
       ></div>
     {/if}
@@ -171,24 +267,29 @@
   </div>
 
   <!-- Header -->
-  <div class="relative flex items-center justify-between px-6 py-4">
+  <div
+    bind:this={headerRef}
+    class="relative flex items-center justify-between px-6 py-4"
+    style={isMobile ? 'touch-action: none;' : ''}
+  >
     {#if isMobile}
-      <!-- Mobile: swipe down handle -->
+      <!-- Drag handle: decorative cue for the swipe-to-dismiss gesture wired
+           on the dialog root above (header-originated drags only). -->
       <div
         class="absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1 rounded-full"
         style="background: rgba(255,255,255,0.2);"
+        aria-hidden="true"
       ></div>
-      <div class="w-10"></div>
-    {:else}
-      <button
-        onclick={onClose}
-        class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06] touch-44"
-        style="color: var(--text-secondary);"
-        aria-label="Close player"
-      >
-        <ChevronDown size={22} />
-      </button>
     {/if}
+
+    <button
+      onclick={onClose}
+      class="p-2 rounded-full transition-colors duration-fast hover:bg-white/[0.06] touch-44"
+      style="color: var(--text-secondary);"
+      aria-label="Close player"
+    >
+      <ChevronDown size={22} />
+    </button>
 
     <p class="eyebrow">Now Playing</p>
 
@@ -199,7 +300,7 @@
       {#if capabilities.supportsLyrics}
         <button
           onclick={toggleLyrics}
-          class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06] touch-44"
+          class="p-2 rounded-full transition-colors duration-fast hover:bg-white/[0.06] touch-44"
           style={showLyrics ? 'color: var(--accent);' : 'color: var(--text-secondary);'}
           aria-label={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
           aria-expanded={showLyrics}
@@ -209,7 +310,7 @@
       {/if}
       <button
         onclick={() => (showQueue = !showQueue)}
-        class="p-2 rounded-full transition-colors duration-100 hover:bg-white/[0.06] touch-44"
+        class="p-2 rounded-full transition-colors duration-fast hover:bg-white/[0.06] touch-44"
         style={showQueue ? 'color: var(--accent);' : 'color: var(--text-secondary);'}
         aria-label={showQueue ? 'Hide queue' : 'Show queue'}
         aria-expanded={showQueue}
@@ -232,8 +333,7 @@
         <QueuePanel />
       {:else if showLyrics}
         <div
-          class="w-full max-w-lg mx-auto overflow-y-auto scrollbar-hide animate-fade-in"
-          style="max-height: min(60vh, 480px);"
+          class="lyrics-scroll w-full max-w-lg mx-auto overflow-y-auto scrollbar-hide animate-fade-in"
           role="region"
           aria-label="Lyrics"
           aria-busy={lyricsLoading}
@@ -266,7 +366,7 @@
                       (lyrics.line[i + 1]?.start ?? Infinity) + (lyrics.offset ?? 0) >
                         player.currentTime * 1000)}
                   <p
-                    class="transition-colors duration-200 leading-relaxed"
+                    class="transition-colors duration-base leading-relaxed"
                     style="color: {active
                       ? 'var(--text-primary); font-weight: 600;'
                       : 'var(--text-tertiary);'}"
@@ -275,7 +375,7 @@
                   </p>
                 {:else}
                   <p
-                    class="transition-colors duration-200 leading-relaxed"
+                    class="transition-colors duration-base leading-relaxed"
                     style="color: var(--text-secondary);"
                   >
                     {line.value}
@@ -290,21 +390,51 @@
         <div
           class="mb-6 shrink-0 animate-scale-in"
           style={isMobile
-            ? 'width: min(75vw, 280px, 45vh); height: min(75vw, 280px, 45vh);'
+            ? 'width: min(75vw, 17.5rem, 45vh); height: min(75vw, 17.5rem, 45vh);'
             : 'width: min(20rem, 45vh); height: min(20rem, 45vh);'}
         >
-          <Artwork
-            src={coverUrl}
-            alt={player.currentTrack.title}
-            fallbackIcon={Music}
-            className="w-full h-full rounded-[var(--artwork-radius-hero)] shadow-2xl"
-          />
+          {#if vinylMode !== 'off'}
+            <!-- Ticket 26 → 42 — the record object. `simplified` keeps the
+                 composition and drops the motion (the middle of Full /
+                 Simplified / Off); rotation also needs the OS to allow it. -->
+            <div
+              class="vinyl-stage"
+              class:vinyl-spinning={vinylMode === 'full' && player.isPlaying && !reducedMotion}
+            >
+              <div class="vinyl-sleeve">
+                <Artwork
+                  src={coverUrl}
+                  alt={player.currentTrack.title}
+                  fallbackIcon={Music}
+                  className="w-full h-full rounded-[var(--artwork-radius-hero)] shadow-2xl"
+                />
+              </div>
+              <div class="vinyl-disc" aria-hidden="true">
+                <span class="vinyl-label" style={ambient ? `background-color: ${ambient};` : ''}
+                ></span>
+                <span class="vinyl-hole"></span>
+              </div>
+            </div>
+          {:else}
+            <Artwork
+              src={coverUrl}
+              alt={player.currentTrack.title}
+              fallbackIcon={Music}
+              className="w-full h-full rounded-[var(--artwork-radius-hero)] shadow-2xl"
+            />
+          {/if}
         </div>
 
         <!-- Track Info -->
         <div class="w-full text-center mb-5 animate-fade-in" style="max-width: 28rem;">
-          <h2 class="heading heading-2 heading-serif truncate">{player.currentTrack.title}</h2>
-          <p class="truncate mt-1.5 text-base font-medium" style="color: var(--text-secondary);">
+          <h2 class="heading heading-2 heading-serif truncate" title={player.currentTrack.title}>
+            {player.currentTrack.title}
+          </h2>
+          <p
+            class="truncate mt-1.5 text-base font-medium"
+            style="color: var(--text-secondary);"
+            title={player.currentTrack.artist}
+          >
             {player.currentTrack.artist}
           </p>
         </div>
@@ -320,6 +450,7 @@
             aria-valuenow={Math.round(progressPercent)}
             aria-valuemin={0}
             aria-valuemax={100}
+            aria-valuetext="{formatDuration(displayTime)} of {formatDuration(player.duration)}"
             onpointerdown={(e) => {
               isDragging = true;
               const rect = e.currentTarget.getBoundingClientRect();
@@ -342,15 +473,14 @@
               isDragging = false;
             }}
             onkeydown={(e) => {
-              if (e.key === 'ArrowRight')
-                player.seek(Math.min(player.currentTime + 5, player.duration));
-              else if (e.key === 'ArrowLeft') player.seek(Math.max(player.currentTime - 5, 0));
+              // The slider owns its keys: consume them so the page does not
+              // scroll instead of seeking (see applySeekKeys).
+              if (applySeekKeys(e, (t) => player.seek(t), player.currentTime, player.duration)) {
+                e.preventDefault();
+              }
             }}
           >
-            <div
-              class="relative w-full rounded-full"
-              style="background: var(--range-track); height: 4px;"
-            >
+            <div class="relative w-full rounded-full h-1" style="background: var(--range-track);">
               {#each bufferedPercents as range (range.start)}
                 <div
                   class="absolute top-0 h-full rounded-full"
@@ -364,8 +494,8 @@
               ></div>
               {#if !isMobile}
                 <div
-                  class="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-100"
-                  style="background: var(--accent); left: calc({progressPercent}% - 7px); box-shadow: 0 0 8px rgba(232,164,58,0.4);"
+                  class="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-fast"
+                  style="background: var(--accent); left: {progressPercent}%; box-shadow: var(--range-thumb-glow);"
                 ></div>
               {/if}
             </div>
@@ -386,7 +516,7 @@
         <div class="flex items-center" style="gap: {isMobile ? '2rem;' : '1.5rem;'}">
           <button
             onclick={() => player.toggleShuffle()}
-            class="transition-colors duration-100 touch-44"
+            class="transition-colors duration-fast touch-44"
             style="color: {player.shuffle ? 'var(--accent)' : 'var(--text-secondary)'};"
             aria-label={player.shuffle ? 'Shuffle on' : 'Shuffle off'}
           >
@@ -395,7 +525,7 @@
 
           <button
             onclick={() => player.playPrevious()}
-            class="transition-colors duration-100 touch-44"
+            class="transition-colors duration-fast touch-44"
             style="color: var(--text-secondary);"
             aria-label="Previous"
           >
@@ -404,7 +534,7 @@
 
           <button
             onclick={() => player.togglePlay()}
-            class="rounded-full flex items-center justify-center transition-all duration-150 active:scale-95 btn-primary"
+            class="rounded-full flex items-center justify-center active:scale-95 btn btn-primary"
             style={isMobile ? 'width: 4.25rem; height: 4.25rem;' : 'width: 4rem; height: 4rem;'}
             aria-label={player.isPlaying ? 'Pause' : 'Play'}
           >
@@ -417,7 +547,7 @@
 
           <button
             onclick={() => player.playNext()}
-            class="transition-colors duration-100 touch-44"
+            class="transition-colors duration-fast touch-44"
             style="color: var(--text-secondary);"
             aria-label="Next"
           >
@@ -426,7 +556,7 @@
 
           <button
             onclick={() => player.toggleRepeat()}
-            class="transition-colors duration-100 touch-44"
+            class="transition-colors duration-fast touch-44"
             style="color: {player.repeat !== 'off' ? 'var(--accent)' : 'var(--text-secondary)'};"
             aria-label={player.repeat === 'one'
               ? 'Repeat one'
@@ -469,6 +599,37 @@
             </button>
           {/if}
         </div>
+
+        <!-- Volume (ticket 42) — §7 requires it on the destination, not only
+             on the mini dock. Same shared control, same vocabulary; `full`
+             scopes its described-by id so it cannot collide with the dock's
+             (both mount together in the root layout). -->
+        <div class="w-full mt-5" style="max-width: 28rem;">
+          <VolumeControl idPrefix="full" className="flex items-center gap-3" />
+        </div>
+
+        <!-- Playback-boundary state (ticket 42) — crossfade and the
+             next-track prefetch both run silently in the background; §7 asks
+             for their state. Mono meta type: this is a readout, not prose. -->
+        <div
+          class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 mt-4"
+          role="group"
+          aria-label="Playback transitions"
+        >
+          <span class="meta" style="color: var(--text-muted);">
+            CROSSFADE {crossfadeSeconds === 0 ? 'OFF' : `${crossfadeSeconds}S`}
+          </span>
+          <span aria-hidden="true" style="color: var(--text-disabled);">·</span>
+          <span class="meta" style="color: {nextWarmed ? 'var(--accent)' : 'var(--text-muted)'};">
+            {nextWarmed ? 'NEXT PREBUFFERED' : 'NEXT ON DEMAND'}
+          </span>
+          {#if player.crossfadeBlocked}
+            <span aria-hidden="true" style="color: var(--text-disabled);">·</span>
+            <!-- Stated, never silent (ticket 19's rule): the configured
+                 crossfade is not happening on this track. -->
+            <span class="meta" style="color: var(--warning);">CROSSFADE SKIPPED</span>
+          {/if}
+        </div>
       {/if}
     {:else}
       <div class="flex flex-col items-center" style="color: var(--text-muted);">
@@ -478,3 +639,9 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .lyrics-scroll {
+    max-height: min(60vh, 480px);
+  }
+</style>

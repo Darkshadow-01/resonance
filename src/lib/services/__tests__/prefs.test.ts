@@ -37,6 +37,10 @@ import {
   setReplayGainMode,
   getRequireHttps,
   setRequireHttps,
+  getVinylMode,
+  setVinylMode,
+  VALID_VINYL_MODES,
+  DEFAULT_VINYL_MODE,
 } from '../prefs';
 
 describe('prefs', () => {
@@ -143,19 +147,67 @@ describe('scrobble prefs', () => {
     localStorage.clear();
   });
 
-  it('defaults to true when key is absent', () => {
+  it('defaults to OFF when the key is absent (fresh install, privacy default)', () => {
+    expect(getScrobbleEnabled()).toBe(false);
+  });
+
+  it('an explicit opt-in is preserved', () => {
+    setScrobbleEnabled(true);
+    expect(getScrobbleEnabled()).toBe(true);
+    // …and survives a re-read from storage, not just the in-memory write.
+    expect(localStorage.getItem('resonance.scrobble_enabled')).toBe('true');
     expect(getScrobbleEnabled()).toBe(true);
   });
 
   it('returns false when set to false', () => {
+    setScrobbleEnabled(true);
     setScrobbleEnabled(false);
     expect(getScrobbleEnabled()).toBe(false);
   });
 
-  it('returns true when set to true', () => {
-    setScrobbleEnabled(false);
-    setScrobbleEnabled(true);
-    expect(getScrobbleEnabled()).toBe(true);
+  it('an unrecognized stored value stays off (only "true" enables)', () => {
+    localStorage.setItem('resonance.scrobble_enabled', 'banana');
+    expect(getScrobbleEnabled()).toBe(false);
+  });
+});
+
+describe('vinyl mode pref (tickets 26, 42)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('defaults to full when the key is absent (the record is the default view)', () => {
+    expect(getVinylMode()).toBe('full');
+  });
+
+  it('exposes exactly the three states the contract names', () => {
+    expect(VALID_VINYL_MODES).toEqual(['full', 'simplified', 'off']);
+  });
+
+  it('persists and re-reads each of the three states', () => {
+    for (const mode of VALID_VINYL_MODES) {
+      setVinylMode(mode);
+      expect(localStorage.getItem('resonance.vinyl_mode')).toBe(mode);
+      expect(getVinylMode()).toBe(mode);
+    }
+  });
+
+  it('a stored value from the old boolean era still resolves (upgrade path)', () => {
+    localStorage.setItem('resonance.vinyl_mode', 'false');
+    expect(getVinylMode()).toBe('off');
+    localStorage.setItem('resonance.vinyl_mode', 'true');
+    expect(getVinylMode()).toBe('full');
+  });
+
+  it('an unrecognized stored value behaves like no value at all', () => {
+    // Same fallback as the absent key: an unknown word is not a state we
+    // ship, so it resolves to the default rather than to something unlabelled.
+    localStorage.setItem('resonance.vinyl_mode', 'banana');
+    expect(getVinylMode()).toBe('full');
+  });
+
+  it('SSR-safe: the default is a shipped state, not a boolean flag', () => {
+    expect(DEFAULT_VINYL_MODE).toBe('full');
   });
 });
 
@@ -216,7 +268,12 @@ describe('crossfade prefs', () => {
     localStorage.clear();
   });
 
-  it('defaults to 0 (off)', () => {
+  it('defaults to 2s when never configured', () => {
+    expect(getCrossfadeSeconds()).toBe(2);
+  });
+
+  it('keeps an explicitly stored 0 (off)', () => {
+    localStorage.setItem('resonance.crossfade_seconds', '0');
     expect(getCrossfadeSeconds()).toBe(0);
   });
 
@@ -226,9 +283,9 @@ describe('crossfade prefs', () => {
     expect(localStorage.getItem('resonance.crossfade_seconds')).toBe('5');
   });
 
-  it('falls back to 0 on invalid stored value', () => {
+  it('falls back to the default on invalid stored value', () => {
     localStorage.setItem('resonance.crossfade_seconds', '7');
-    expect(getCrossfadeSeconds()).toBe(0);
+    expect(getCrossfadeSeconds()).toBe(2);
   });
 });
 
@@ -258,8 +315,8 @@ describe('require HTTPS pref', () => {
     localStorage.clear();
   });
 
-  it('defaults to false', () => {
-    expect(getRequireHttps()).toBe(false);
+  it('defaults to ON (privacy default — public http:// refused)', () => {
+    expect(getRequireHttps()).toBe(true);
   });
 
   it('persists true', () => {
@@ -268,9 +325,17 @@ describe('require HTTPS pref', () => {
     expect(localStorage.getItem('resonance.require_https')).toBe('true');
   });
 
-  it('persists false', () => {
-    setRequireHttps(true);
+  it('persists an explicit opt-out (the Settings override)', () => {
     setRequireHttps(false);
     expect(getRequireHttps()).toBe(false);
+    // Stored, so the override survives a restart — and only an explicit
+    // 'false' turns the default off.
+    expect(localStorage.getItem('resonance.require_https')).toBe('false');
+    expect(getRequireHttps()).toBe(false);
+  });
+
+  it('a non-"false" stored value keeps the ON default', () => {
+    localStorage.setItem('resonance.require_https', 'banana');
+    expect(getRequireHttps()).toBe(true);
   });
 });

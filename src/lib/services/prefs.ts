@@ -69,15 +69,72 @@ export function setPlaybackSpeedPreference(speed: number): void {
 
 const PREF_SCOBBLE = STORAGE_PREFIX + 'scrobble_enabled';
 
+/**
+ * Scrobbling is OFF until the user turns it on (privacy default): plays are
+ * never reported to the server — and never leave the machine — without an
+ * explicit opt-in. Only a stored `'true'` counts, so a fresh install (and any
+ * value we did not write) stays off.
+ */
 export function getScrobbleEnabled(): boolean {
-  if (typeof localStorage === 'undefined') return true;
-  const val = localStorage.getItem(PREF_SCOBBLE);
-  return val !== 'false';
+  if (typeof localStorage === 'undefined') return false;
+  return localStorage.getItem(PREF_SCOBBLE) === 'true';
 }
 
 export function setScrobbleEnabled(value: boolean): void {
   if (typeof localStorage === 'undefined') return;
   localStorage.setItem(PREF_SCOBBLE, String(value));
+}
+
+const PREF_VINYL_MODE = STORAGE_PREFIX + 'vinyl_mode';
+
+/**
+ * How far the full-player record treatment goes (design contract §11).
+ *
+ * - `full` — sleeve with the record beside it, turning while you listen.
+ * - `simplified` — same composition, but the record never turns: the object
+ *   without the motion.
+ * - `off` — plain album artwork, no record at all.
+ *
+ * Three states, three visibly different outcomes: the record turns / the
+ * record sits still / there is no record. `simplified` and `off` are not
+ * near-duplicates because `.vinyl-sleeve` is only a sized wrapper — sleeve
+ * minus disc is pixel-identical to the plain `Artwork` — so the middle
+ * option has to differ by motion to differ at all.
+ */
+export const VALID_VINYL_MODES = ['full', 'simplified', 'off'] as const;
+export type VinylMode = (typeof VALID_VINYL_MODES)[number];
+
+/**
+ * Vinyl sleeve treatment on the full player (ticket 26; default revised by
+ * ticket 42).
+ *
+ * The record is Resonance's signature object (design contract §11: "the
+ * catalog is dry; the record is the only thing that gets to be physical"),
+ * so it is the *default* experience. The brief asks for "a user setting to
+ * disable or simplify the treatment" — a control that hides a feature
+ * nobody has ever seen is not a setting, hence the flip from opt-in to
+ * opt-out, and hence three options rather than a checkbox.
+ *
+ * Values this module used to write (`'true'` / `'false'`) still resolve, so
+ * an existing install keeps its choice across the upgrade. Anything else we
+ * did not write degrades to `full` — the default — rather than to an
+ * unlabelled state.
+ */
+export const DEFAULT_VINYL_MODE: VinylMode = 'full';
+
+export function getVinylMode(): VinylMode {
+  if (typeof localStorage === 'undefined') return DEFAULT_VINYL_MODE;
+  const raw = localStorage.getItem(PREF_VINYL_MODE);
+  if (raw === null) return DEFAULT_VINYL_MODE;
+  // Pre-ticket-42 storage held `String(boolean)`.
+  if (raw === 'false') return 'off';
+  if (raw === 'true') return 'full';
+  return raw === 'simplified' || raw === 'off' ? raw : DEFAULT_VINYL_MODE;
+}
+
+export function setVinylMode(value: VinylMode): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(PREF_VINYL_MODE, value);
 }
 
 /** Subsonic maxBitRate kbps. 0 = original (no param). */
@@ -102,17 +159,32 @@ export function setMaxBitRate(value: MaxBitRate): void {
 export const VALID_CROSSFADE_SECONDS = [0, 2, 5, 10] as const;
 export type CrossfadeSeconds = (typeof VALID_CROSSFADE_SECONDS)[number];
 
+/**
+ * Fresh installs crossfade at 2s rather than butting tracks together with a
+ * hard cut (there is no gapless engine yet, so "off" is a click, not silence).
+ * An explicitly stored 0 is still honoured — the default only applies when
+ * the preference was never written or holds junk.
+ */
+export const DEFAULT_CROSSFADE_SECONDS: CrossfadeSeconds = 2;
+
 export function getCrossfadeSeconds(): CrossfadeSeconds {
-  if (typeof localStorage === 'undefined') return 0;
+  if (typeof localStorage === 'undefined') return DEFAULT_CROSSFADE_SECONDS;
   const raw = localStorage.getItem(STORAGE_PREFIX + 'crossfade_seconds');
+  // getItem returns null when unset; Number(null) === 0, which would silently
+  // read as "off" instead of "never configured".
+  if (raw === null) return DEFAULT_CROSSFADE_SECONDS;
   const n = Number(raw);
-  if (!Number.isFinite(n)) return 0;
-  return (VALID_CROSSFADE_SECONDS as readonly number[]).includes(n) ? (n as CrossfadeSeconds) : 0;
+  if (!Number.isFinite(n)) return DEFAULT_CROSSFADE_SECONDS;
+  return (VALID_CROSSFADE_SECONDS as readonly number[]).includes(n)
+    ? (n as CrossfadeSeconds)
+    : DEFAULT_CROSSFADE_SECONDS;
 }
 
 export function setCrossfadeSeconds(value: CrossfadeSeconds): void {
   if (typeof localStorage === 'undefined') return;
-  const clamped = (VALID_CROSSFADE_SECONDS as readonly number[]).includes(value) ? value : 0;
+  const clamped = (VALID_CROSSFADE_SECONDS as readonly number[]).includes(value)
+    ? value
+    : DEFAULT_CROSSFADE_SECONDS;
   localStorage.setItem(STORAGE_PREFIX + 'crossfade_seconds', String(clamped));
 }
 
@@ -123,13 +195,19 @@ export type ReplayGainMode = (typeof VALID_REPLAYGAIN_MODES)[number];
 const PREF_REQUIRE_HTTPS = STORAGE_PREFIX + 'require_https';
 
 /**
- * Global HTTPS kill switch. When true, login refuses `http://` servers
- * entirely (overrides per-host private-LAN confirmation). Default false
- * so existing homelab HTTP setups keep working until the user opts in.
+ * Require HTTPS for public hosts. Default ON (privacy default): a public
+ * server reached over `http://` is refused at login, because the sign-in key
+ * and every library request would cross the internet unencrypted.
+ *
+ * Turning this OFF (Settings → Security) does not disable the rest of the
+ * cleartext policy — loopback/LAN hosts are governed by their own persisted
+ * per-server acknowledgement, and a public HTTP server still warns before
+ * every login. The indicator in the shell keeps showing while the connection
+ * is cleartext either way.
  */
 export function getRequireHttps(): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  return localStorage.getItem(PREF_REQUIRE_HTTPS) === 'true';
+  if (typeof localStorage === 'undefined') return true;
+  return localStorage.getItem(PREF_REQUIRE_HTTPS) !== 'false';
 }
 
 export function setRequireHttps(value: boolean): void {
@@ -149,4 +227,51 @@ export function setReplayGainMode(mode: ReplayGainMode): void {
   if (typeof localStorage === 'undefined') return;
   const clamped = (VALID_REPLAYGAIN_MODES as readonly string[]).includes(mode) ? mode : 'track';
   localStorage.setItem(STORAGE_PREFIX + 'replaygain_mode', clamped);
+}
+
+const PREF_ORIENTATION_SEEN = STORAGE_PREFIX + 'orientation_seen';
+
+/**
+ * The post-connect orientation card (ticket 33) is a once-per-install thing:
+ * written the moment it is first shown, so a reload, revisit, or tab switch
+ * never repeats it. Only an explicit `'true'` counts — a fresh install (and
+ * SSR, which has no storage) starts unset.
+ */
+export function getOrientationSeen(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  return localStorage.getItem(PREF_ORIENTATION_SEEN) === 'true';
+}
+
+export function markOrientationSeen(): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(PREF_ORIENTATION_SEEN, 'true');
+}
+
+/**
+ * Ticket 35 — rating capability, persisted per server.
+ *
+ * `set_rating` answers `source: 'unsupported'` on a server that does not
+ * implement Subsonic `setRating`. Nothing is written locally then, so the
+ * control is hidden rather than shown-but-broken — and the answer is cached
+ * here (not re-probed) so the stars never flash before disappearing on the
+ * next page. Keyed by server URL: the endpoint is a property of the server,
+ * not of the account that happens to be signed in. `'wipe all data'` clears
+ * it with the rest of localStorage; a server that later gains the endpoint
+ * therefore needs a wipe (or a manual key drop) to re-enable the control —
+ * a deliberate ceiling: re-probing on every page load would cost one extra
+ * round trip per view to serve a capability that essentially never changes.
+ */
+const ratingUnsupportedKey = (serverUrl: string | null): string =>
+  `${STORAGE_PREFIX}rating_unsupported.${serverUrl ?? ''}`;
+
+/** True once this server has told us it cannot store ratings. */
+export function isRatingUnsupported(serverUrl: string | null): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  return localStorage.getItem(ratingUnsupportedKey(serverUrl)) === 'true';
+}
+
+/** Remember a `source: 'unsupported'` answer for the active server. */
+export function markRatingUnsupported(serverUrl: string | null): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(ratingUnsupportedKey(serverUrl), 'true');
 }

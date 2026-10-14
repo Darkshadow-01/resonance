@@ -85,15 +85,52 @@ export function tauriShimMain(cfg: ShimConfig): void {
   const artistById = (id: string) => lib.artists.find((a) => a.id === id) ?? null;
   const tracksOfAlbum = (albumId: string) => lib.tracks.filter((t) => t.album_id === albumId);
 
+  /**
+   * AlbumPage window (mirrors src-tauri/src/queries/albums.rs): null limit
+   * means "everything from offset", and `has_more` says whether any rows lie
+   * past the window — the browse/genre grids read both fields.
+   */
+  const pageOf = (rows: typeof lib.albums, args: Args) => {
+    const offset = Math.max(0, num(args?.offset, 0));
+    const limit = args?.limit == null ? rows.length : Math.max(0, num(args?.limit, 0));
+    const albums = rows.slice(offset, offset + limit);
+    return { albums, has_more: offset + albums.length < rows.length };
+  };
+
+  /** Backend `SEARCH_PAGE_DEFAULT` — the page `search_local` serves when no
+   *  limit is sent (and the size a load-more asks for). */
+  const SEARCH_PAGE = 30;
+
   function searchResults(query: string) {
     const q = query.trim().toLowerCase();
     const hit = (haystack: string | null | undefined) =>
       !!haystack && haystack.toLowerCase().includes(q);
-    if (!q) return { artists: [], albums: [], tracks: [] };
+    // `has_more` mirrors the real limit+1 probe: exact per section, false when
+    // the fixture holds no further row (the page reads it to gate Load more).
+    const page = <T>(rows: T[]) => ({
+      rows: rows.slice(0, SEARCH_PAGE),
+      has_more: rows.length > SEARCH_PAGE,
+    });
+    if (!q) {
+      return {
+        artists: [],
+        albums: [],
+        tracks: [],
+        has_more: { artists: false, albums: false, tracks: false },
+      };
+    }
+    const artists = page(lib.artists.filter((a) => hit(a.name)));
+    const albums = page(lib.albums.filter((a) => hit(a.name) || hit(a.artist)));
+    const tracks = page(lib.tracks.filter((t) => hit(t.title) || hit(t.artist) || hit(t.album)));
     return {
-      artists: lib.artists.filter((a) => hit(a.name)),
-      albums: lib.albums.filter((a) => hit(a.name) || hit(a.artist)),
-      tracks: lib.tracks.filter((t) => hit(t.title) || hit(t.artist) || hit(t.album)),
+      artists: artists.rows,
+      albums: albums.rows,
+      tracks: tracks.rows,
+      has_more: {
+        artists: artists.has_more,
+        albums: albums.has_more,
+        tracks: tracks.has_more,
+      },
     };
   }
 
@@ -123,6 +160,12 @@ export function tauriShimMain(cfg: ShimConfig): void {
   const handlers: Record<string, Handler> = {
     // --- auth / session ---------------------------------------------------
     update_auth: () => null,
+    // Rust derives md5(password + salt); the shim models the response shape
+    // only ({ token, salt }) and deliberately never reads args.password.
+    derive_subsonic_token: (args) => ({
+      token: 'e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0',
+      salt: str(args?.salt),
+    }),
     ping_server: (args) => {
       const serverUrl = str(args?.serverUrl);
       if (isReachable(serverUrl)) return null;
@@ -148,8 +191,18 @@ export function tauriShimMain(cfg: ShimConfig): void {
     },
     get_tracks_by_album: (args) => tracksOfAlbum(str(args?.albumId)),
     get_albums_by_artist: (args) => lib.albums.filter((a) => a.artist_id === str(args?.artistId)),
-    get_albums_by_genre: (args) => lib.albums.filter((a) => a.genre === str(args?.genre)),
-    get_albums_by_year: (args) => lib.albums.filter((a) => a.year === num(args?.year)),
+    // Paged contract (AlbumPage { albums, has_more }) — mirrors
+    // src-tauri/src/queries/albums.rs; the browse/genre grids read `.albums`.
+    get_albums_by_genre: (args) =>
+      pageOf(
+        lib.albums.filter((a) => a.genre === str(args?.genre)),
+        args,
+      ),
+    get_albums_by_year: (args) =>
+      pageOf(
+        lib.albums.filter((a) => a.year === num(args?.year)),
+        args,
+      ),
     get_artist: (args) => artistById(str(args?.artistId)),
     get_artist_info: (args) =>
       lib.artistInfo[str(args?.artistId)] ?? { bio: null, image_url: null },
@@ -196,6 +249,14 @@ export function tauriShimMain(cfg: ShimConfig): void {
     // --- downloads / storage ---------------------------------------------
     get_downloaded_tracks: () => state.downloads,
     get_storage_usage: () => storageUsage(),
+    // Settings → Storage reads these on mount (download_manager.rs defaults:
+    // 5 GiB cap / 30-day TTL). Unmatched they return [], which the page
+    // coerces to a 0 GB label AND the afterEach unmatched-IPC guard fails —
+    // six settings tests went red on the first run that shipped the reads.
+    get_max_cache_size: () => 5 * 1024 * 1024 * 1024,
+    get_download_ttl: () => 30,
+    // single library by default → the settings picker stays hidden in e2e
+    get_music_folders: () => ({ folders: [{ id: 1, name: 'Music' }], selectedId: 1 }),
     download_track: (args) => {
       const trackId = str(args?.trackId);
       const track = lib.tracks.find((t) => t.id === trackId);
@@ -232,6 +293,15 @@ export function tauriShimMain(cfg: ShimConfig): void {
       return null;
     },
 
+    // --- stream minting (phone layout only) --------------------------------
+    // The native audio plugin can't read `stream://`, so setAudioSrc asks
+    // Rust to mint a signed http URL (product: subsonic_client::
+    // mint_stream_url). The fixture rewrites it onto the demo host, where
+    // the network policy already stubs the stream with WAV bytes.
+    mint_stream_url: (args) => {
+      const id = new URL(str(args?.streamUrl)).pathname.replace(/^\//, '');
+      return `http://127.0.0.1:4533/stream?id=${encodeURIComponent(id)}`;
+    },
     // --- queue / scrobble / sync -----------------------------------------
     // A fresh browser session starts with an empty queue — no persistence.
     load_queue_state: () => null,
@@ -241,6 +311,18 @@ export function tauriShimMain(cfg: ShimConfig): void {
     now_playing: () => null,
     submit_scrobble: () => null,
     flush_scrobbles: () => null,
+    // Ticket 17 — local play history + reconciliation. The seeded library
+    // starts with no plays; record_playback is acknowledged but the fixture
+    // is rebuilt per test, so counts never leak between tests.
+    get_recently_played: () => [],
+    record_playback: () => true,
+    apply_server_play_stats: () => 0,
+    get_now_playing_remote: () => ({ source: 'server', entries: [] }),
+    get_top_songs_remote: () => ({ source: 'server', tracks: [] }),
+    // MPRIS: push-only playback snapshot, fired on every transition and ~1×/s
+    // while playing (the desktop Position tick). Nothing to model — it only
+    // has to be a known command so the fixture does not report a hole.
+    report_playback_state: () => null,
     start_sync: () => null,
     refresh_starred: () => null,
     star_entity_cmd: () => null,

@@ -1,5 +1,14 @@
 # Product Requirements Document (PRD)
 
+> **Accuracy note (2026-10-05, ticket 41):** this document describes the original
+> Phase-1 plan. Development continued well beyond the planned phases — offline
+> downloads, scrobbling (opt-in), lyrics, ReplayGain, crossfade, delta sync,
+> multi-server isolation, mobile workflows, MPRIS, ratings, and diagnostics have
+> since shipped. Items below marked _deferred_ should be read against
+> [`CHANGELOG.md`](../CHANGELOG.md), which is the authority on what is actually in
+> the build. Test counts in §7 are periodically stale by design; run the suites
+> (`npm run test`, `cargo test`) for exact numbers.
+
 ## 0. Product Identity
 
 - **Working Name:** Resonance
@@ -43,40 +52,40 @@ A premium, local-first music client that treats your self-hosted Navidrome libra
 - Podcasts or video support.
 - Complex multi-server unified search (one active server at a time for MVP).
 - Light mode / theme switching (dark mode only for MVP).
-- macOS or Windows builds (deferred to Phase 2).
-- iOS or Android builds (deferred to Phase 2 — requires Tauri mobile native audio plugins).
-- Gapless playback (deferred to Phase 4 — requires Symphonia+cpal dual-buffer architecture).
-- Offline downloads (deferred to Phase 3 — requires DownloadManager and local file caching).
-- System media controls / lock screen integration (deferred to Phase 2).
-- Scrobbling (deferred to P2).
-- Lyrics (deferred to P2).
-- ReplayGain / volume normalization (deferred to P2).
-- Crossfade (deferred to P2).
-- Background playback on mobile (deferred to Phase 2).
-- Delta sync (deferred to Phase 3 — requires getScanStatus + getIndexes endpoints).
+- macOS or Windows builds (deferred to Phase 2 — bundle targets exist; not regularly tested on this machine).
+- iOS or Android builds (deferred to Phase 2 — **now have debug workflow builds** via `mobile.yml`, but no physical-device verification).
+- Gapless playback (deferred to Phase 4 — requires Symphonia+cpal dual-buffer architecture). _Still not shipped._
+- ~~Offline downloads (deferred to Phase 3 — requires DownloadManager and local file caching).~~ **Shipped** (DownloadManager, resume, TTL, configurable cap).
+- System media controls / lock screen integration (deferred to Phase 2). _Desktop **MPRIS** shipped; mobile lock-screen/background controls still not shipped._
+- ~~Scrobbling (deferred to P2).~~ **Shipped** (opt-in, off by default).
+- ~~Lyrics (deferred to P2).~~ **Shipped** (OpenSubsonic + legacy fallback).
+- ~~ReplayGain / volume normalization (deferred to P2).~~ **Shipped** (capability-gated).
+- ~~Crossfade (deferred to P2).~~ **Shipped** (desktop only).
+- Background playback on mobile (deferred to Phase 2). _Still not shipped._
+- ~~Delta sync (deferred to Phase 3 — requires getScanStatus + getIndexes endpoints).~~ **Shipped** (`run_delta_sync` is the default sync command).
 
 ## 7. Success Metrics
 
 - **Performance:** App startup to interactive state < 2.0 seconds. Search results latency < 50ms (local FTS5). Navigation transitions < 100ms.
 - **Reliability:** Crash-free session rate > 99.5%.
 - **Playback:** Audio streams successfully from Navidrome. Play/pause/seek/next/prev all functional.
-- **Test Coverage:** 482 TypeScript + 167 Rust tests passing. Zero type errors.
+- **Test Coverage:** TypeScript and Rust suites in the **1,400+/470+ test** range respectively (exact counts move with every change — run `npm run test` and `cargo test`), zero type errors.
 
 ## 8. Feature Priorities
 
-| Priority | Feature                           | Description                                                                                                                                                      |
-| :------- | :-------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **P0**   | Subsonic Auth                     | Securely connect to Navidrome via URL, Username, Password (token auth). Token generated as `md5(password + salt)`, transmitted as `t` and `s` params.            |
-| **P0**   | Core Playback                     | HTML5 Audio streaming with play/pause/skip/seek. Lossless streaming from Navidrome. Gapless deferred to Phase 4.                                                 |
-| **P0**   | Local Metadata Sync               | Pull down Navidrome library metadata into a local SQLite database for instant UI. Uses `getArtists`, `getAlbumList2`, `getAlbum` endpoints.                      |
-| **P1**   | Starred / Favorites               | Star/unstar tracks, albums, and artists. Synced via `star`, `unstar`, `getStarred2` Subsonic endpoints. Optimistic UI updates.                                   |
-| **P1**   | Offline Downloads                 | Deferred to Phase 3. Requires DownloadManager and local file caching.                                                                                            |
-| **P1**   | Global Search                     | Instant fuzzy search across local SQLite FTS5 metadata cache. Debounced 150ms. Results grouped by type.                                                          |
-| **P1**   | Queue Management                  | Up Next, Reorder, Clear, Repeat (off/all/one), Shuffle (Fisher-Yates). Pure state machine, testable without DOM.                                                 |
-| **P2**   | Scrobbling                        | Call the Subsonic `scrobble` endpoint to report plays. Navidrome handles Last.fm/ListenBrainz scrobbling server-side — no direct Last.fm API integration needed. |
-| **P2**   | ReplayGain / Volume Normalization | Honor `replayGain` data from track metadata (provided by OpenSubsonic `Child` response). Apply track/album gain normalization.                                   |
-| **P2**   | Media Keys & CarPlay              | OS-level media controls, lock screen integration, basic Android Auto/CarPlay.                                                                                    |
-| **P2**   | Lyrics                            | Display synced/unsynced lyrics via OpenSubsonic `getLyricsBySongId` endpoint.                                                                                    |
+| Priority | Feature                           | Description                                                                                                                                                                                             |
+| :------- | :-------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **P0**   | Subsonic Auth                     | Securely connect to Navidrome via URL, Username, Password (token auth). Token generated as `md5(password + salt)`, transmitted as `t` and `s` params.                                                   |
+| **P0**   | Core Playback                     | HTML5 Audio streaming with play/pause/skip/seek. Lossless streaming from Navidrome. Gapless deferred to Phase 4.                                                                                        |
+| **P0**   | Local Metadata Sync               | Pull down Navidrome library metadata into a local SQLite database for instant UI. Uses `getArtists`, `getAlbumList2`, `getAlbum` endpoints.                                                             |
+| **P1**   | Starred / Favorites               | Star/unstar tracks, albums, and artists. Synced via `star`, `unstar`, `getStarred2` Subsonic endpoints. Optimistic UI updates.                                                                          |
+| **P1**   | Offline Downloads                 | ~~Deferred to Phase 3.~~ **Shipped**: DownloadManager and local file caching (resume, TTL, configurable cap).                                                                                           |
+| **P1**   | Global Search                     | Instant search across local SQLite FTS5 metadata cache (multi-term **AND** with prefix matching, not fuzzy edit-distance). Debounced 150ms. Results grouped by type.                                    |
+| **P1**   | Queue Management                  | Up Next, Reorder, Clear, Repeat (off/all/one), Shuffle (Fisher-Yates). Pure state machine, testable without DOM.                                                                                        |
+| **P2**   | Scrobbling                        | **Shipped** (opt-in, off by default): calls the Subsonic `scrobble` endpoint to report plays. Navidrome handles Last.fm/ListenBrainz scrobbling server-side — no direct Last.fm API integration needed. |
+| **P2**   | ReplayGain / Volume Normalization | **Shipped** (capability-gated): honors `replayGain` data from track metadata (provided by OpenSubsonic `Child` response). Apply track/album gain normalization.                                         |
+| **P2**   | Media Keys & CarPlay              | **Desktop MPRIS shipped** (unit-tested; manual desktop verification pending). Lock screen, Android Auto/CarPlay **not** shipped.                                                                        |
+| **P2**   | Lyrics                            | **Shipped**: display synced/unsynced lyrics via OpenSubsonic `getLyricsBySongId` endpoint with legacy `getLyrics` fallback.                                                                             |
 
 ## 9. UX Principles
 
@@ -87,7 +96,11 @@ A premium, local-first music client that treats your self-hosted Navidrome libra
 ## 10. Trust & Privacy Principles
 
 - **Zero Third-Party Trackers:** No Google Analytics, no Facebook SDK, no Mixpanel.
-- **Opt-In Only:** Any crash reporting (e.g., Sentry) is strictly opt-in and anonymized.
+- **No Telemetry At All:** There is no crash reporting, analytics, or usage telemetry —
+  third-party or self-hosted — so there is nothing to opt into or out of. The only
+  network destinations are the user's own Navidrome server and, when the server
+  supplies one, the third-party host of an artist image (fetched through the
+  SSRF-hardened `cover://remote` proxy).
 - **On-Device Processing:** All search and sorting happens locally on the user's hardware.
 
 ## 11. Risks & Assumptions
@@ -95,5 +108,5 @@ A premium, local-first music client that treats your self-hosted Navidrome libra
 - **Risk:** Tauri v2 mobile support is relatively new; native audio handling might require writing custom Rust/Swift/Kotlin plugins.
 - **Assumption:** The Subsonic API provided by Navidrome is stable and performant enough to handle initial full-library syncs without timing out.
 - **Risk:** iOS background execution limits might restrict large background library syncs. _Mitigation: Perform delta syncs actively while the app is in the foreground._
-- **Risk:** MD5 hashing is not available in Web Crypto API — token generation must use a lightweight JS library (`spark-md5`) or be delegated to the Rust backend.
+- **Risk:** MD5 hashing is not available in Web Crypto API — token generation must use a lightweight JS library (`spark-md5`) or be delegated to the Rust backend. _Resolved: delegated to Rust (`derive_subsonic_token`); no JS MD5 library ships._
 - **Assumption:** Navidrome supports OpenSubsonic extensions (lyrics, replay gain, etc.). If the server doesn't support them, the app degrades gracefully by hiding those features.

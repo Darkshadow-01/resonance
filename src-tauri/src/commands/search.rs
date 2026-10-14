@@ -1,7 +1,9 @@
 use crate::auth::AuthState;
 use crate::error::AppResult;
 use crate::queries::{AlbumRow, ArtistRow, EntityResults, TrackRow};
-use crate::subsonic_client::{Album, AlbumSong, Artist, SearchApiClient, SubsonicClient};
+use crate::subsonic_client::{
+    Album, AlbumSong, Artist, ArtistInfoApiClient, SearchApiClient, SubsonicClient, SyncApiClient,
+};
 use tauri::State;
 
 const REMOTE_ARTIST_COUNT: u32 = 10;
@@ -31,10 +33,12 @@ fn map_remote_album(a: &Album) -> AlbumRow {
         year: a.year,
         genre: a.genre.clone(),
         starred: a.starred.clone(),
+        // AlbumID3 `userRating: 0` means unrated (no omitempty) — store NULL.
+        rating: a.user_rating.filter(|&r| r > 0),
     }
 }
 
-fn map_remote_song(s: &AlbumSong) -> TrackRow {
+pub(crate) fn map_remote_song(s: &AlbumSong) -> TrackRow {
     let rg = s.replay_gain.as_ref();
     TrackRow {
         id: s.id.clone(),
@@ -56,17 +60,25 @@ fn map_remote_song(s: &AlbumSong) -> TrackRow {
         album_gain: rg.and_then(|g| g.album_gain),
         track_peak: rg.and_then(|g| g.track_peak),
         album_peak: rg.and_then(|g| g.album_peak),
+        rating: s.user_rating.filter(|&r| r > 0),
     }
 }
 
 /// Server-side search3 fallback (TRD: local FTS5 empty → search3).
+///
+/// Gated by the persistent rate limiter (ticket 09): remote search is an
+/// unauthenticated-from-the-UI-path request the user can fire in a loop, so
+/// it respects the same per-server lockout as ping/sync. No counters are
+/// recorded here — a failed search is not a credential guess.
 #[tauri::command]
 pub async fn search_remote(
     query: String,
     auth_state: State<'_, AuthState>,
     client: State<'_, SubsonicClient>,
+    rate_limit: State<'_, crate::commands::rate_limit::RateLimitState>,
 ) -> AppResult<EntityResults> {
     let auth = auth_state.get()?;
+    rate_limit.check(&auth.server_id(), &auth.username)?;
     let result = client
         .search3(
             &auth,
@@ -81,6 +93,110 @@ pub async fn search_remote(
         albums: result.album.iter().map(map_remote_album).collect(),
         tracks: result.song.iter().map(map_remote_song).collect(),
     })
+}
+
+/// Server `getAlbumList2` for home shelves (`recent`, `frequent`, …).
+/// Not written to local DB — shelf-only, non-fatal when offline. Scoped to
+/// the selected library like every other library read (ticket 38).
+#[tauri::command]
+pub async fn get_album_list_remote(
+    list_type: String,
+    size: u32,
+    auth_state: State<'_, AuthState>,
+    client: State<'_, SubsonicClient>,
+    rate_limit: State<'_, crate::commands::rate_limit::RateLimitState>,
+    db_state: State<'_, crate::db::DbState>,
+) -> AppResult<Vec<AlbumRow>> {
+    let auth = auth_state.get()?;
+    rate_limit.check(&auth.server_id(), &auth.username)?;
+    let music_folder = crate::commands::sync::read_music_folder(&db_state);
+    let albums = client
+        .get_album_list(&auth, &list_type, 0, size, music_folder)
+        .await?;
+    Ok(albums.iter().map(map_remote_album).collect())
+}
+
+#[derive(serde::Serialize, Debug)]
+pub struct ArtistInfoPayload {
+    pub bio: Option<String>,
+    pub image_url: Option<String>,
+}
+
+/// Strip HTML tags from server bio text (displayed as plain text — never `{@html}`).
+fn strip_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for c in input.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Artist bio/image via `getArtistInfo2`. Empty when server unsupported/offline.
+#[tauri::command]
+pub async fn get_artist_info(
+    artist_id: String,
+    auth_state: State<'_, AuthState>,
+    client: State<'_, SubsonicClient>,
+    rate_limit: State<'_, crate::commands::rate_limit::RateLimitState>,
+) -> AppResult<ArtistInfoPayload> {
+    let auth = auth_state.get()?;
+    rate_limit.check(&auth.server_id(), &auth.username)?;
+    let info = client.get_artist_info2(&auth, &artist_id).await?;
+    let bio = info
+        .bio
+        .as_deref()
+        .map(strip_html)
+        .filter(|s| !s.is_empty());
+    let image_url = info
+        .artist_image_url
+        .or(info.medium_image_url)
+        .or(info.large_image_url);
+    Ok(ArtistInfoPayload { bio, image_url })
+}
+
+#[derive(serde::Serialize, Debug)]
+pub struct AlbumFallbackPayload {
+    pub album: AlbumRow,
+    pub tracks: Vec<TrackRow>,
+}
+
+/// Server `getAlbum` when album is not in local DB (e.g. search3 result before sync).
+#[tauri::command]
+pub async fn get_album_fallback(
+    album_id: String,
+    auth_state: State<'_, AuthState>,
+    client: State<'_, SubsonicClient>,
+    rate_limit: State<'_, crate::commands::rate_limit::RateLimitState>,
+) -> AppResult<AlbumFallbackPayload> {
+    let auth = auth_state.get()?;
+    rate_limit.check(&auth.server_id(), &auth.username)?;
+    let detail = client.get_album(&auth, &album_id).await?;
+    let album = AlbumRow {
+        id: detail.id.clone().unwrap_or_else(|| album_id.clone()),
+        name: detail
+            .name
+            .clone()
+            .unwrap_or_else(|| "Unknown album".into()),
+        artist: detail.artist.clone().unwrap_or_default(),
+        artist_id: detail.artist_id.clone().unwrap_or_default(),
+        song_count: detail.song_count.or(Some(detail.song.len() as i32)),
+        duration: detail.duration,
+        created: detail.created.clone(),
+        cover_art: detail.cover_art.clone().or_else(|| detail.id.clone()),
+        year: detail.year,
+        genre: detail.genre.clone(),
+        starred: detail.starred.clone(),
+        // Transient (never written to the DB) — rating comes from local rows.
+        rating: None,
+    };
+    let tracks = detail.song.iter().map(map_remote_song).collect();
+    Ok(AlbumFallbackPayload { album, tracks })
 }
 
 #[cfg(test)]
@@ -113,6 +229,7 @@ mod tests {
             year: Some(1997),
             genre: Some("Alt Rock".into()),
             starred: Some("2024-01-01".into()),
+            user_rating: None,
         }
     }
 
@@ -134,6 +251,7 @@ mod tests {
             artist_id: Some("ar-1".into()),
             starred: None,
             replay_gain: None,
+            user_rating: None,
         }
     }
 
@@ -217,5 +335,69 @@ mod tests {
         assert!(data.artist.is_empty());
         assert!(data.album.is_empty());
         assert!(data.song.is_empty());
+    }
+
+    #[test]
+    fn strip_html_removes_tags_and_collapses_whitespace() {
+        assert_eq!(strip_html("<p>Hello <b>world</b></p>"), "Hello world");
+        assert_eq!(strip_html("plain text"), "plain text");
+        assert_eq!(strip_html("<a href='x'>link</a>"), "link");
+        assert_eq!(strip_html("  spaced   out  "), "spaced out");
+    }
+
+    #[test]
+    fn deserialize_artist_info2_happy_path() {
+        let json = r#"{
+            "subsonic-response": {
+                "status": "ok",
+                "artistInfo2": {
+                    "bio": "<p>English rock band</p>",
+                    "largeImageUrl": "https://img/large.jpg",
+                    "mediumImageUrl": "https://img/med.jpg",
+                    "artistImageUrl": "https://img/artist.jpg"
+                }
+            }
+        }"#;
+        let res: crate::subsonic_client::SubsonicResponse<crate::subsonic_client::ArtistInfo2Data> =
+            serde_json::from_str(json).unwrap();
+        let info = res.subsonic_response.data.unwrap().artist_info2.unwrap();
+        assert_eq!(info.bio.as_deref(), Some("<p>English rock band</p>"));
+        assert_eq!(
+            info.artist_image_url.as_deref(),
+            Some("https://img/artist.jpg")
+        );
+    }
+
+    #[test]
+    fn deserialize_artist_info2_empty() {
+        let json = r#"{ "subsonic-response": { "status": "ok" } }"#;
+        let res: crate::subsonic_client::SubsonicResponse<crate::subsonic_client::ArtistInfo2Data> =
+            serde_json::from_str(json).unwrap();
+        assert!(res
+            .subsonic_response
+            .data
+            .and_then(|d| d.artist_info2)
+            .is_none());
+    }
+
+    #[test]
+    fn deserialize_album_detail_includes_metadata_and_songs() {
+        let json = r#"{
+            "id": "al-1",
+            "name": "OK Computer",
+            "artist": "Radiohead",
+            "artistId": "ar-1",
+            "songCount": 12,
+            "coverArt": "al-1",
+            "year": 1997,
+            "song": [{
+                "id": "tr-1", "title": "Paranoid Android", "duration": 382
+            }]
+        }"#;
+        let detail: crate::subsonic_client::AlbumDetail = serde_json::from_str(json).unwrap();
+        assert_eq!(detail.name.as_deref(), Some("OK Computer"));
+        assert_eq!(detail.artist_id.as_deref(), Some("ar-1"));
+        assert_eq!(detail.song.len(), 1);
+        assert_eq!(detail.song[0].title, "Paranoid Android");
     }
 }

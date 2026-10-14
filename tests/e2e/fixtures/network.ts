@@ -128,6 +128,21 @@ export async function installNetworkPolicy(page: Page, blockedRequests: string[]
       return;
     }
 
+    // The credential-free `stream://` protocol (Rust: stream_protocol.rs) has
+    // no handler in a plain browser — the media element would fail with
+    // MEDIA_ERR_SRC_NOT_SUPPORTED. Stub it with the same silent WAV the
+    // 4533 endpoint serves, so playback genuinely reaches readyState 4.
+    if (url.startsWith('stream://')) {
+      wavCache ??= asciiWav();
+      await route.fulfill({
+        status: 200,
+        contentType: 'audio/wav',
+        headers: { 'cache-control': 'no-store', 'accept-ranges': 'bytes' },
+        body: wavCache,
+      });
+      return;
+    }
+
     let parsed: URL;
     try {
       parsed = new URL(url);

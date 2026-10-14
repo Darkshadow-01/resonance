@@ -41,10 +41,10 @@
       type="button"
       onclick={() => onchange(opt.id)}
       aria-pressed={value === opt.id}
-      class="inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-medium transition-all duration-150 btn-tactile touch-44 hover:scale-[1.02] focus-visible:scale-[1.02]"
+      class="inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-medium btn-tactile touch-44 hover:scale-[1.02] focus-visible:scale-[1.02]"
       style={value === opt.id
-        ? 'background: var(--color-surface-3); color: var(--text-primary); border: 1px solid var(--border);'
-        : 'background: var(--color-surface-1); color: var(--text-secondary); border: 1px solid transparent;'}
+        ? 'background: var(--color-surface-3); color: var(--text-primary); border: var(--border-w) solid var(--border);'
+        : 'background: var(--color-surface-1); color: var(--text-secondary); border: var(--border-w) solid transparent;'}
     >
       {opt.label}
       {#if opt.count !== undefined}

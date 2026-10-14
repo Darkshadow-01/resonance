@@ -18,6 +18,12 @@ export default defineConfig(async () => ({
   test: {
     include: ['src/**/*.{test,spec}.{js,ts}'],
     setupFiles: ['./vitest-setup.js'],
+    // jsdom component tests drive userEvent sequences, debounced effects and
+    // IntersectionObserver round trips; under a loaded machine the suite's wall
+    // time already swings from ~150s to ~225s, and Vitest's 5s default was
+    // tripped by tests that were still making progress. 15s still fails a
+    // genuinely hung test, it just stops punishing legitimate async work.
+    testTimeout: 15000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html', 'lcov'],

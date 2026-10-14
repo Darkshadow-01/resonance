@@ -101,53 +101,77 @@
       <p style="color: var(--text-muted); margin-top: -10px">
         Mapping the user journey for Resonance — a premium, local-first Navidrome experience.
       </p>
+      <p
+        style="
+          color: var(--text-muted);
+          background: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: 8px;
+          padding: 12px 16px;
+          font-size: 0.9rem;
+        "
+      >
+        <strong>Accuracy note (2026-10-05, ticket 41):</strong> this flow was originally written as
+        a design target. Every step below has been reconciled with the shipped build — where the
+        design and the product differ (no splash screen, no SSL bypass, no drag-and-drop reorder,
+        no "Show Downloaded Only" switch), the shipped behavior is what's written. See
+        <code>CHANGELOG.md</code> for the full shipped-feature list.
+      </p>
 
       <div class="flow-step">
         <h2>1. Onboarding & Login <span class="state-tag">Logged Out</span></h2>
         <ul>
-          <li><strong>Splash Screen:</strong> Minimal logo fade-in (< 500ms).</li>
+          <li>
+            <strong>No splash screen:</strong> the app boots straight into the login page (or Home
+            when already authenticated). First arrival at Home shows a once-only orientation card.
+          </li>
           <li>
             <strong>Server Configuration:</strong> Input fields for <code>Server URL</code>,
             <code>Username</code>, <code>Password</code>.
           </li>
           <li>
-            <strong>Advanced Settings (Collapsible):</strong> Bypass SSL verification (for local IP
-            self-hosters).
+            <strong>Transport policy:</strong> <em>Require HTTPS</em> (on by default) refuses public
+            hosts over plain <code>http://</code>. Loopback/LAN hosts instead take a typed-hostname
+            confirmation, acknowledged once per server (revocable in Settings → Security). There is
+            <strong>no SSL-bypass switch</strong>.
           </li>
           <li>
             <strong>Action:</strong> "Connect". Verifies via Subsonic API <code>/rest/ping</code>.
           </li>
           <li>
-            <strong>State:</strong> On success, generate auth token (<code
-              >md5(password + salt)</code
-            >), store token + salt + server URL securely via
-            <code>tauri-plugin-secure-storage</code>, discard plaintext password, proceed to Initial
-            Sync.
+            <strong>State:</strong> On success, the Subsonic token is derived
+            <strong>in Rust</strong> (<code>md5(password + salt)</code>, 16-char salt — no MD5 code
+            in the webview), stored token + salt + server URL securely via
+            <code>tauri-plugin-secure-storage</code>, plaintext password discarded, proceed to
+            Initial Sync.
           </li>
         </ul>
         <div class="error-states">
           <h4>Error States & Recovery</h4>
           <ul>
             <li>
-              <strong>Invalid credentials:</strong> Inline error beneath password field: "Invalid
-              username or password. Please try again."
+              <strong>Invalid credentials:</strong> toast "Invalid credentials — Please check your
+              username and password" + inline "Invalid credentials." (Subsonic code 40 maps to
+              "Wrong username or password." in Rust before it reaches the UI).
             </li>
             <li>
-              <strong>Server unreachable:</strong> Inline error beneath URL field: "Cannot reach
-              server. Check your URL and ensure Navidrome is running." + Retry button.
+              <strong>Server unreachable:</strong> toast "Unable to connect — Check server address
+              and try again" + inline "Connection refused. Is the server running."
             </li>
             <li>
-              <strong>Invalid SSL certificate:</strong> Warning dialog: "This server uses an
-              untrusted certificate. Proceed at your own risk?" with "Advanced Settings" link to
-              enable SSL bypass.
+              <strong>HTTP to a public host:</strong> blocked while Require HTTPS is on (default) —
+              no bypass dialog. LAN/loopback hosts get the typed-hostname confirmation described
+              above.
             </li>
             <li>
-              <strong>Network timeout (> 10s):</strong> Toast notification: "Connection timed out.
-              Your server may be slow or unreachable." + Retry button.
+              <strong>Network timeout:</strong> connection attempt times out after
+              <strong>10&nbsp;s</strong> (request timeout 30&nbsp;s); the UI shows the mapped
+              failure with a retry path.
             </li>
             <li>
-              <strong>Non-Subsonic server:</strong> Inline error: "This doesn't appear to be a
-              Navidrome/Subsonic server. Check the URL."
+              <strong>Non-Subsonic server:</strong> mapped error surfaced verbatim from the
+              Rust error table: "Failed to connect to server." / the spec-mapped message for the
+              returned code.
             </li>
           </ul>
         </div>
@@ -157,26 +181,28 @@
         <h2>2. Initial Sync & Home <span class="state-tag">Logged In</span></h2>
         <ul>
           <li>
-            <strong>Sync Overlay:</strong> Elegant progress ring showing metadata download (happens
-            once, fast). Shows "Syncing library... X artists, Y albums" with progress percentage.
+            <strong>Sync Overlay:</strong> Progress bar with status copy ("Syncing library…"),
+            per-phase counts and percentage; runs in Rust with bounded batches and can be cancelled
+            ("Sync cancelled") or resumed.
           </li>
           <li>
             <strong>OpenSubsonic Detection:</strong> On first connect, call
-            <code>getOpenSubsonicExtensions</code> to detect supported features (lyrics, API key
-            auth, etc.). Store results locally and adjust UI accordingly.
+            <code>getOpenSubsonicExtensions</code> to detect supported features (lyrics, ReplayGain,
+            smart playlists, etc.). Store results locally and adjust UI accordingly — a
+            <em>failed</em> probe is treated optimistically (features shown), a <em>completed</em>
+            probe without an extension gates the feature off.
           </li>
           <li>
-            <strong>Home View:</strong>
-            <ul>
-              <li>"Recently Added" horizontal scroll carousel.</li>
-              <li>"Most Played" grid.</li>
-              <li>"Random Albums" discovery row.</li>
-              <li>"Starred Albums" row (if user has favorites).</li>
-            </ul>
+            <strong>Home View:</strong> tabs <em>Home / Albums / Artists / Favorites</em>. The Home
+            tab stacks: Recently Added, Recently Played, Most Played, Top Songs (server), Random
+            From Your Library, a Favorites row, and a "Shuffle something" action — server-backed
+            shelves hide when the server can't provide them.
           </li>
           <li>
-            <strong>Navigation:</strong> Bottom tab bar (Mobile, glassmorphism blur) / Left Sidebar
-            (Desktop): Home, Search, Library, Settings.
+            <strong>Navigation:</strong> Left Sidebar (Desktop) / Bottom dock (Mobile): Home,
+            Search, Browse (genres), Playlists, Downloads — plus Settings. Solid token-based
+            surfaces (glassmorphism/blur is explicitly banned by the design-enforcement lint
+            rules), never a "Library" tab or segmented control.
           </li>
         </ul>
       </div>
@@ -186,16 +212,19 @@
         <ul>
           <li><strong>Entry:</strong> Tap Search tab. Keyboard auto-focuses.</li>
           <li>
-            <strong>Interaction:</strong> Instant as-you-type fuzzy filtering from local SQLite FTS5
-            cache.
+            <strong>Interaction:</strong> Instant as-you-type <strong>prefix AND</strong> filtering
+            from local SQLite FTS5 (all terms must match; no fuzzy edit-distance). Debounced,
+            generation-guarded so stale responses can't overwrite fresh results.
           </li>
           <li>
-            <strong>Results Layout:</strong> Top Result (Hero card), Tracks list, Albums grid,
-            Artists list.
+            <strong>Results Layout:</strong> Sectioned list — Artists, Albums, Tracks — each with a
+            per-section "Load more" pager. No "Top Result" hero card. Results are labeled
+            <em>From local library</em> / <em>From server</em>.
           </li>
           <li>
-            <strong>Empty State:</strong> "No local results found. Search server?" → Fallback to
-            <code>search3</code> network query.
+            <strong>Empty State:</strong> "No results for “query”" — remote <code>search3</code>
+            fallback runs automatically; when the server can't be reached the page shows
+            "Server unreachable — showing local results only." with a Retry path.
           </li>
         </ul>
       </div>
@@ -204,24 +233,27 @@
         <h2>4. Library & Detail Views</h2>
         <ul>
           <li>
-            <strong>Library Tab:</strong> Segmented control (Playlists, Artists, Albums, Songs,
-            Starred).
+            <strong>Home tabs (not a Library segmented control):</strong> the Home page carries
+            <em>Home / Albums / Artists / Favorites</em> tabs; dedicated routes exist for
+            Playlists, Search, Browse (genres), Downloads, and Settings.
           </li>
           <li>
             <strong>Album Detail:</strong> Hero artwork, Title, Artist, Year. "Play" / "Shuffle"
-            hero buttons. Tracklist. "Download" toggle icon. Star/Heart button on album header.
+            hero buttons. Tracklist with per-row actions. Album "Download" button (Rust download
+            manager). Star/Heart button on album header.
           </li>
           <li>
-            <strong>Artist Detail:</strong> Artist image, Bio (collapsible, from
-            <code>getArtistInfo2</code>), Top Tracks, Albums grid. Star/Heart button on artist
-            header.
+            <strong>Artist Detail:</strong> Artist image (fetched through the validated
+            <code>cover://</code> proxy, cover-art fallback), Bio (collapsible, plain text from
+            <code>getArtistInfo2</code> — never rendered as HTML), and an Albums grid with sort.
+            Star/Heart button on artist header. <strong>No "Top Tracks" section</strong> — Top
+            Songs is a Home shelf, not an artist-page block.
           </li>
           <li>
-            <strong>Starred View:</strong> Dedicated tab in Library showing all starred tracks,
-            albums, and artists. Tapping heart/star icon on any entity calls <code>star</code>/<code
-              >unstar</code
-            >
-            API and updates optimistically in the local DB.
+            <strong>Favorites View:</strong> the Home <em>Favorites</em> tab (and a Favorites
+            shelf) showing starred tracks, albums, and artists. Tapping heart/star on any entity
+            calls <code>star</code>/<code>unstar</code> and updates optimistically in the local DB
+            (offline failures queue in the outbox instead of reverting).
           </li>
         </ul>
       </div>
@@ -230,18 +262,22 @@
         <h2>5. Favorites / Starred Interaction <span class="state-tag">Cross-cutting</span></h2>
         <ul>
           <li>
-            <strong>Star Button Location:</strong> Heart icon appears on: track rows (inline), album
-            detail header, artist detail header, mini-player, and full-screen player.
+            <strong>Star Button Location:</strong> Heart icon appears on: track rows (in the
+            overflow menu + grid actions), album detail header, artist detail header, and the
+            full-screen player — <strong>not</strong> in the mini-player bar. The five-star
+            <em>rating</em> control lives in the track-row menu.
           </li>
           <li>
-            <strong>Tap Behavior:</strong> Optimistic update — UI toggles immediately. Subsonic
-            <code>star</code>/<code>unstar</code> API call fires in the background. If the API call
-            fails, revert the UI state and show a brief toast: "Couldn't update favorite. Try
-            again."
+            <strong>Tap Behavior:</strong> Optimistic update — UI toggles immediately. The
+            <code>star</code>/<code>unstar</code> call fires via the star queue; when offline the
+            mutation is <strong>persisted to the outbox</strong> (survives restart) and replayed on
+            reconnect with backoff. Local state is reconciled against
+            <code>getStarred2</code> on refresh — failures don't strand a wrong state.
           </li>
           <li>
-            <strong>Sync:</strong> On delta sync, <code>getStarred2</code> is called to reconcile
-            local starred state with server state.
+            <strong>Sync:</strong> Favorites reconcile via <code>getStarred2</code> on full sync,
+            delta sync, and light home load (<code>refresh_starred</code> command). Failure is
+            non-fatal: local stars kept as last known state.
           </li>
         </ul>
       </div>
@@ -251,26 +287,33 @@
         <ul>
           <li>
             <strong>Mini-Player:</strong> Persistent bar above navigation. Shows Album Art, Track
-            Title, Play/Pause, Next. Heart/Star icon for quick favoriting.
+            Title, Seek, Prev / Play-Pause / Next, Volume, and a tap-through to the full player.
+            <strong>No heart/star icon</strong> in the mini-player.
           </li>
           <li>
             <strong>Full Player (Swipe up / Click):</strong>
             <ul>
               <li>Large, beautifully shadowed album art with blurred background bleed.</li>
               <li>Scrubber/Seek bar with elapsed and remaining time.</li>
-              <li>Controls: Shuffle, Prev, Play/Pause, Next, Repeat.</li>
-              <li>Secondary Actions: Star/Heart, Add to Playlist, View Album, Download.</li>
+              <li>Controls: Shuffle, Prev, Play/Pause, Next, Repeat, playback speed.</li>
+              <li>
+                Secondary: Star/Heart + Lyrics + Queue. Playlist/album/download actions live on the
+                track row's menu (Add to queue, Add to playlist, More like this, View track
+                details, rating) rather than in the player.
+              </li>
               <li>
                 Lyrics Panel (if OpenSubsonic lyrics extension is supported): Tap lyrics icon to
-                overlay synced/unsynced lyrics from <code>getLyricsBySongId</code>. Scrolling lyrics
-                view with current line highlighted. Semi-transparent dark overlay behind text for
+                overlay synced/unsynced lyrics from <code>getLyricsBySongId</code> (legacy
+                <code>getLyrics</code> fallback). Timed lines highlight against playback position
+                with the server-provided offset; semi-transparent dark overlay behind text for
                 readability.
               </li>
             </ul>
           </li>
           <li>
-            <strong>Queue View:</strong> Swipe up from Full Player to reveal "Up Next".
-            Drag-and-drop to reorder.
+            <strong>Queue View:</strong> swipe/navigate to the Queue (full route at
+            <code>/queue</code> + "Up Next" panel). Reordering is <strong>Move up / Move
+            down buttons</strong> — no drag-and-drop.
           </li>
         </ul>
       </div>
@@ -280,15 +323,23 @@
         <ul>
           <li>
             <strong>Interaction:</strong> Tapping the "Download" cloud icon on an Album/Playlist
-            triggers background task via Rust download manager.
+            triggers background task via Rust download manager (parallel, resumable, throttled
+            progress).
           </li>
           <li>
-            <strong>Offline Toggle:</strong> Global switch in Library view: "Show Downloaded Only".
-            Instantly filters the local DB.
+            <strong>Retention & cap:</strong> downloads obey a configurable size cap (default
+            5&nbsp;GB, Settings → Storage) and retention TTL (default 30 days, swept at startup
+            and every 6&nbsp;h). LRU eviction trims to 90% of the cap when over.
           </li>
           <li>
-            <strong>Empty State (No Connection + Not Downloaded):</strong> Beautiful graphic stating
-            "You are offline. Showing downloaded music." with a "Browse Downloaded" action button.
+            <strong>No "Show Downloaded Only" switch:</strong> browsing downloads happens on the
+            dedicated <code>/downloads</code> route (per-track status + progress bar, dismiss
+            failed, delete) — there is no global library filter for it.
+          </li>
+          <li>
+            <strong>Empty State:</strong> "No downloads yet — Download albums or playlists to
+            listen offline." Offline playback works from <code>file://</code> paths for anything
+            downloaded.
           </li>
         </ul>
       </div>
@@ -297,18 +348,31 @@
         <h2>8. Settings & Account</h2>
         <ul>
           <li>
-            <strong>Storage:</strong> View cache usage (Visual bar chart), "Clear Cache" button.
+            <strong>Storage:</strong> View cache usage (visual bar), configurable size cap (GB),
+            retention TTL (days), manual sweep, "Clear Cache", "Delete All Data".
           </li>
           <li>
-            <strong>Playback:</strong> Toggle gapless playback, set max bitrates (Wi-Fi vs
-            Cellular), enable/disable ReplayGain volume normalization.
+            <strong>Playback:</strong> Max bitrate (single select — Original or N kbps; no
+            Wi-Fi-vs-Cellular split), Crossfade (desktop), ReplayGain (shown only when the server
+            advertises the extension), Vinyl mode, playback speed in the full player.
+            <strong>No gapless toggle</strong> — gapless playback is not implemented.
           </li>
-          <li><strong>Privacy:</strong> Opt-in/out of crash reporting.</li>
           <li>
-            <strong>Server:</strong> Connected server info, Re-sync metadata button, Log Out.
-            Display server version and OpenSubsonic extension support status.
+            <strong>Privacy:</strong> Scrobble plays (off by default), Require HTTPS + per-server
+            cleartext acknowledgement — no telemetry, analytics, or crash reporting of any kind;
+            everything stays on this device ("Delete All Data" wipes the local cache, queue,
+            outbox, and rate-limit state).
           </li>
-          <li><strong>About:</strong> App version, open-source licenses, link to GitHub repo.</li>
+          <li>
+            <strong>Server:</strong> Saved-server list (switch / remove), music-folder selector,
+            "Sync Library" (delta) and "Full Resync" buttons, Sign Out. Server version / OpenSubsonic
+            extension status is not displayed here — capability detection runs silently and gates
+            features.
+          </li>
+          <li>
+            <strong>About:</strong> App version and build target (no licenses panel or GitHub link
+            shipped yet).
+          </li>
         </ul>
       </div>
     </div>

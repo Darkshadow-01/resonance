@@ -1,0 +1,97 @@
+/*
+ * Self-hosted webfonts — latin subset only, served from the app origin.
+ *
+ * Replaces the Google Fonts `@import` this app used to carry: the CSP
+ * (`style-src 'self'`, `default-src 'self'` in src-tauri/tauri.conf.json)
+ * blocked that request, so all three families silently fell back to system
+ * fonts in production builds. These binaries live in `static/fonts/` and are
+ * fetched from the same origin, which `font-src 'self'` allows — no runtime
+ * third-party request, no npm font package.
+ *
+ * Files were downloaded once at authoring time from the Google Fonts CSS API
+ * (Chrome UA → woff2) and committed. Families and weights mirror exactly what
+ * the old import requested and what design-tokens.css references:
+ *
+ *   - Instrument Serif 400 normal/italic … --font-display, --font-heading
+ *   - DM Sans 300–700 (variable) + 400 italic … --font-sans
+ *   - JetBrains Mono 400 + 500 … --font-mono. The 500 face is a real
+ *     medium (the file is a wght 400–800 variable font), which is what
+ *     `.eyebrow` / `font-medium` `.meta` need — see the note at the top
+ *     of app.css. Dropping it brings back synthetic bold.
+ *
+ * `unicode-range` is Google's standard "latin" subset declaration; the files
+ * only contain those code points anyway, so glyphs outside it fall through to
+ * the stack's system fallbacks (design-tokens.css).
+ */
+
+/* Google Fonts "latin" unicode-range — same value on every face below. */
+
+@font-face {
+  font-family: 'Instrument Serif';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/instrument-serif-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Instrument Serif';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/instrument-serif-latin-400-italic.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'DM Sans';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url('/fonts/dm-sans-latin-300-700-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'DM Sans';
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/dm-sans-latin-400-italic.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* JetBrains Mono 400 and 500 are two faces over one wght 400–800 variable
+   file — exactly how Google's CSS served them, so weight 500 renders as a
+   true medium instance, not synthetic bold. */
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono-latin-400-500-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono-latin-400-500-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}

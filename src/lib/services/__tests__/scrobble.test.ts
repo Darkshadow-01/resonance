@@ -49,7 +49,13 @@ describe('scrobble service', () => {
     vi.clearAllMocks();
   });
 
-  it('notifyNowPlaying invokes when enabled (default)', async () => {
+  it('notifyNowPlaying skips on a fresh install — scrobbling is opt-in', async () => {
+    await notifyNowPlaying('t1');
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('notifyNowPlaying invokes once the user opts in', async () => {
+    localStorage.setItem('resonance.scrobble_enabled', 'true');
     await notifyNowPlaying('t1');
     expect(invoke).toHaveBeenCalledWith('now_playing', { trackId: 't1' });
   });
@@ -60,7 +66,13 @@ describe('scrobble service', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it('submitScrobble skips on a fresh install — scrobbling is opt-in', async () => {
+    await submitScrobble('t1', 1);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it('submitScrobble invokes when enabled', async () => {
+    localStorage.setItem('resonance.scrobble_enabled', 'true');
     await submitScrobble('t1', 1_700_000_000_000);
     expect(invoke).toHaveBeenCalledWith('submit_scrobble', {
       trackId: 't1',

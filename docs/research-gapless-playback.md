@@ -373,6 +373,70 @@ The plugin does **not mention gapless playback** anywhere in its documentation. 
 
 ---
 
+## Implementation Status (as of 2026-10-02)
+
+This section records what is actually implemented in Resonance today, so the
+recommendation above is not mistaken for shipped behavior.
+
+### Gapless playback: not implemented
+
+Resonance does **not** ship gapless playback. There is no Symphonia, cpal, or
+rodio dependency in `src-tauri/Cargo.toml`, and the `generate_handler!`
+registry in `src-tauri/src/lib.rs` has no `play`/`pause`/`seek`/`set_volume`
+audio commands. All playback runs through the webview via the HTML5 `<audio>`
+element (Approach A in this document) or the optional Tauri native-audio
+plugin (Approach C). The recommendation above — Approach B — remains future
+work.
+
+### What is implemented: controller abstraction
+
+Playback is behind the `AudioController` interface
+(`src/lib/stores/audio_controller.ts`), with two adapters and a capability
+flag on each so callers can gate UI and behavior on what a controller can
+actually do:
+
+| Capability                | `HtmlAudioController` | `NativeAudioController` |
+| ------------------------- | --------------------- | ----------------------- |
+| `supportsVolume`          | `true`                | `false` (no volume API in `tauri-plugin-native-audio` v1.0.5; requested volume is tracked but never applied) |
+| `supportsPlaybackRate`    | `true`                | `true` (`setRate`, fire-and-forget) |
+| `setSrc`/`play`/`pause`/`seek` | yes              | yes (errors surface via the controller's `error` event, redacted) |
+
+Controller selection happens once at startup in `src/routes/+layout.svelte`:
+a mobile user agent **or** a viewport narrower than 768px selects
+`NativeAudioController`; otherwise `HtmlAudioController`.
+
+The player store (`src/lib/stores/player.svelte.ts`) reads these flags into
+`supportsVolume` / `supportsPlaybackRate` state and skips (or warns on)
+volume and speed changes the active controller cannot honor.
+
+### Crossfade (Approach A approximation, not gapless)
+
+Resonance approximates seamless transitions with a second `<audio>` element
+and an equal-power volume ramp: when `crossfade_seconds` is set (2/5/10s) the
+next stream is resolved early and both elements ramp simultaneously. On
+failure — stream resolution rejected, ramp aborted, or handoff to the new
+element failed — the crossfade is aborted, the outgoing track's volume is
+restored, and playback continues on the original element with a warning
+toast; a handoff failure retries the current track once. This is a fade
+between two decoders, so a boundary gap is still possible; true gapless
+requires Approach B.
+
+### What Approach B would still require
+
+- New crates (`symphonia`, `cpal` or `rodio`) — intentionally avoided so far
+  (no new runtime dependencies were added for the controller/crossfade work).
+- Rust-side audio commands registered in `src-tauri/src/lib.rs`
+  (`play`/`pause`/`seek`/`set_volume`/`next`) plus frontend IPC wiring.
+- Pre-decoding the next track while the current one plays, sample-rate
+  handling, and AAC priming-sample trimming as described above.
+
+The `AudioController` seam is the intended integration point: a future
+`RustAudioController` implements the same interface and sets
+`supportsVolume = true`, so the player store and UI need no structural
+changes.
+
+---
+
 ## Sources
 
 | Source                             | URL                                                                               |

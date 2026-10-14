@@ -7,6 +7,11 @@ import {
   getStorageUsage,
   onDownloadProgress,
   wipeAllData,
+  getMaxCacheSize,
+  setMaxCacheSize,
+  getDownloadTtl,
+  setDownloadTtl,
+  cleanupDownloads,
   type DownloadedTrack,
   type StorageUsage,
 } from '../download';
@@ -86,6 +91,47 @@ describe('download service', () => {
       mockInvoke.mockResolvedValue(mockUsage);
       const result = await getStorageUsage();
       expect(result).toEqual(mockUsage);
+    });
+  });
+
+  // Ticket 15: cap/TTL/cleanup — the Settings fields are the only callers.
+  describe('getMaxCacheSize', () => {
+    it('calls invoke with get_max_cache_size and returns the bytes', async () => {
+      mockInvoke.mockResolvedValue(5368709120);
+      await expect(getMaxCacheSize()).resolves.toBe(5368709120);
+      expect(mockInvoke).toHaveBeenCalledWith('get_max_cache_size');
+    });
+  });
+
+  describe('setMaxCacheSize', () => {
+    it('calls invoke with set_max_cache_size and camelCase bytes', async () => {
+      mockInvoke.mockResolvedValue(undefined);
+      await setMaxCacheSize(8589934592);
+      expect(mockInvoke).toHaveBeenCalledWith('set_max_cache_size', { maxSizeBytes: 8589934592 });
+    });
+  });
+
+  describe('getDownloadTtl', () => {
+    it('calls invoke with get_download_ttl and returns the days', async () => {
+      mockInvoke.mockResolvedValue(30);
+      await expect(getDownloadTtl()).resolves.toBe(30);
+      expect(mockInvoke).toHaveBeenCalledWith('get_download_ttl');
+    });
+  });
+
+  describe('setDownloadTtl', () => {
+    it('calls invoke with set_download_ttl and camelCase days', async () => {
+      mockInvoke.mockResolvedValue(undefined);
+      await setDownloadTtl(45);
+      expect(mockInvoke).toHaveBeenCalledWith('set_download_ttl', { ttlDays: 45 });
+    });
+  });
+
+  describe('cleanupDownloads', () => {
+    it('calls invoke with cleanup_downloads and returns the removed count', async () => {
+      mockInvoke.mockResolvedValue(7);
+      await expect(cleanupDownloads()).resolves.toBe(7);
+      expect(mockInvoke).toHaveBeenCalledWith('cleanup_downloads');
     });
   });
 

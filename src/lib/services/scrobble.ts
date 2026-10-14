@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getScrobbleEnabled } from './prefs';
+import { sanitizeErrorMessage } from '$lib/utils/redact';
 
 /**
  * Last.fm rule: track > 30s, played ≥ half duration OR 4 minutes (whichever first).
@@ -27,7 +28,7 @@ export async function submitScrobble(trackId: string, timeMs: number): Promise<v
   try {
     await invoke('submit_scrobble', { trackId, timeMs });
   } catch (e) {
-    console.error('Scrobble enqueue failed:', e instanceof Error ? e.message : String(e));
+    console.error('Scrobble enqueue failed:', sanitizeErrorMessage(e));
   }
 }
 

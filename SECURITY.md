@@ -29,49 +29,47 @@ The raw password is **never** stored. Only the MD5 token, salt, username, and se
 - All Subsonic API calls go to the user-configured server URL only.
 - HTTP redirects are limited to **3 hops**, **same host only** (SSRF hardening in the Subsonic client, download manager, and cover cache).
 - No telemetry, analytics, or crash reporting.
-- Login rate limiting operates on the **Rust-side `ping_server` IPC command** (authoritative): 3 failed attempts trigger a 30-second lockout; resets when the application restarts. Rate limiting does not replace server-side rate limiting on the Navidrome server.
-- **HTTPS policy:** HTTP (cleartext) login requires explicit confirmation: a single confirm for private/local hosts (RFC1918, loopback, link-local, `.local`/`.lan`/`.internal`), and a **typed hostname confirmation** for public hosts. The choice is persisted as `allowInsecure` in secure storage. An opt-in **“Require HTTPS”** preference (Settings → Security, `localStorage`, default **off**) blocks HTTP login entirely when enabled.
+- Login rate limiting operates on the **Rust-side `ping_server` IPC command** (authoritative): 3 failed attempts trigger a lockout that starts at 30 seconds and backs off exponentially (60s, 120s, … capped at 15 minutes). The failure/lockout schedule is persisted in the local SQLite `rate_limit_state` table, so it **survives application restarts** (a temporary in-memory fallback is used only if that table cannot be opened). Rate limiting does not replace server-side rate limiting on the Navidrome server.
+- **HTTPS policy:** a **public** host over plain HTTP is refused at login. The **“Require HTTPS”** preference (Settings → Security, `localStorage`) is **on by default**; turning it off does not downgrade anything silently — a public `http://` login then requires typing the hostname on every attempt. Loopback and LAN hosts (RFC1918, loopback, link-local, ULA, `.local`/`.lan`/`.internal`/`.home.arpa`) are never blocked by the preference: they take a one-time cleartext confirmation before credentials are sent, persisted **per server** as `allowInsecure` in secure storage next to the credentials (survives restarts; withdrawable in Settings → Security without signing out). Host classification parses the URL and fails closed: anything unrecognised counts as public. While the active connection is cleartext, the persistent amber indicator in the shell stays visible.
 - **Android:** release builds use `network_security_config` with `cleartextTrafficPermitted="false"` (HTTPS only). Debug builds override with cleartext allowed for LAN testing. `android:allowBackup="false"` so keychain/app data are not included in Android auto-backup.
 - Auth-related probing (`pingServer`) goes through Rust IPC — the webview never constructs auth-bearing URLs for connectivity checks. Subsonic server error messages are mapped to fixed client-side strings by error code; the frontend never receives raw `server_msg`.
 - Persisted queue state (`QueuedTrackDto`) is **credential-free** — stream URLs with `u`/`t`/`s` are minted at play time and never written to disk. A one-shot migration strips legacy URLs on open.
-- Frontend error text is passed through `redactAuthInText` / `sanitizeErrorMessage` before toast or `console.error` (strips `u`/`t`/`s`/`token`/`password`/`salt` query-style params).
+- Frontend error text is passed through `redactAuthInText` / `sanitizeErrorMessage` before toast or `console.*` logging (strips `u`/`t`/`s` and `password`/`token`/`salt`/`auth` in query, comma/semicolon, JSON, and quoted forms; `Authorization`/`Proxy-Authorization`/`Cookie`/`Set-Cookie` header values; and URL userinfo).
 - Media streams are loaded by the webview `<audio>` element (or native audio plugin). Cover art uses the local `cover://` custom protocol in Tauri: the webview never holds Subsonic credentials for images; Rust mints the signed `getCoverArt` URL from `AuthState` and serves from an LRU disk cache (`app_cache_dir/covers/`, 100 MB cap).
 - Server-controlled IDs (`track_id`, `album_id`, `playlist_id`, `star` ids, `download` id) are **percent-encoded** when appended to Subsonic query strings so a malicious id cannot inject extra parameters (`&u=…`, `&f=…`).
-- Frontend `buildSubsonicUrl` still exists for HTML5 stream URLs (media element cannot go through IPC without a full streaming proxy). Those URLs live in memory / `<audio src>` only; they are not persisted. Non-Tauri test fallback for cover art also builds a credentialed URL.
+- Frontend `buildSubsonicUrl` still exists, but the direct server URLs it mints are **blocked by `media-src`** (see Content Security Policy): the webview cannot load `http(s)://` media at all. HTML5 playback goes through the credential-free `stream://` protocol instead; non-Tauri test fallback for cover art still builds a credentialed URL (tests only, outside the webview/CSP).
 
 ## Content Security Policy
 
-Source of truth: `src-tauri/tauri.conf.json` (`app.security.csp`):
+Source of truth: `src-tauri/tauri.conf.json` (`app.security.csp`), quoted byte-for-byte:
 
 ```
-default-src 'self';
-connect-src 'self' http: https:;
-media-src http: https: blob:;
-img-src 'self' http: https: data: cover:;
-style-src 'self' 'unsafe-inline';
-script-src 'self';
-frame-ancestors 'none';
-object-src 'none'
+default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; media-src 'self' blob: file: data: stream: cover:; img-src 'self' data: cover:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; object-src 'none'
 ```
 
-- `connect-src 'self' http: https:` — webview can make HTTP **and** HTTPS requests. HTTP is intentional for LAN Navidrome; login is gated by the confirmation flow above. Auth probing still goes through Rust IPC.
-- `media-src http: https: blob:` — audio streams require HTTP and HTTPS (same LAN-HTTP rationale).
+- `connect-src 'self' ipc: http://ipc.localhost` — same-origin fetches plus Tauri's IPC endpoints, nothing else. The webview makes **no server-origin `fetch()`** at all: every Subsonic call goes through Rust `invoke` (a regression test scans production sources for cross-origin `fetch()` and fails on any).
+- `media-src 'self' blob: file: data: stream: cover:` — **no arbitrary-host media egress.** Playback sources are local downloads (`file://`), the credential-free `stream://` protocol (Rust signs and proxies the server stream), `blob:`/`data:` in-memory sources, and same-origin assets. The legacy frontend path that mints direct `http(s)://…/rest/stream` URLs (`buildSubsonicUrl` → `<audio src>`) is deliberately **blocked by this directive** — it existed only because the media element could not go through IPC without a streaming proxy, which is exactly what `stream://` is.
+- `img-src 'self' data: cover:` — cover art loads exclusively through the credential-free `cover://` protocol in Tauri; `data:` covers inline artwork; `'self'` covers bundled assets (favicon, fallback art). Server-provided artist images on **arbitrary external hosts** (`getArtistInfo2` → `image_url`, typically a last.fm CDN URL) cannot be loaded as plain `http(s)` images — they are routed through the `cover://localhost/remote?url=…` proxy, where Rust validates the target (http/https only; the configured server's own host or a public IP — no SSRF into the local network), fetches it with redirects off, sniffs the bytes as an image, and caches it briefly; failures fall back to cover art or the letter/icon fallback.
 - `style-src` includes `'unsafe-inline'` — required by Tauri/SvelteKit; cannot use nonces in this setup.
 - `script-src 'self'` — no inline scripts, no `eval`.
+- `frame-ancestors 'none'`; `object-src 'none'`.
+
+**Why this is static:** Tauri's `app.security.csp` is a build-time constant — the config format has no placeholder or function for the user's server origin (feature request: tauri-apps/tauri#3533). Tauri 2 *does* support rewriting the CSP response header per webview at runtime (`WebviewBuilder::on_web_resource_request` mutating the `Content-Security-Policy` header, per the `WebviewBuilder` rustdoc), but that hook lives in Rust and is **not yet implemented** here. Until it is, the policy above names **no remote hosts at all**, so webview media/image egress is limited to Resonance's own custom protocols regardless of which server is configured — that is the trade: a static CSP cannot allow “only the configured server”, so it allows none. `src/lib/services/__tests__/csp.test.ts` pins the exact string above and fails if `SECURITY.md` drifts from `tauri.conf.json`.
 
 ## Data Storage
 
 - **Library metadata:** Local SQLite (artist/album/track/playlist data, sync state). No credentials. File mode `0600` on Unix (DB + WAL/SHM sidecars).
 - **Queue state:** SQLite `queue_state.track_json` — track id/metadata only; **no stream URLs or auth params**.
-- **Downloads:** OS cache directory (`~/.cache/resonance/downloads/`). Directory `0700`, files `0600` on Unix.
+- **Downloads:** OS cache directory (`~/.cache/resonance/downloads/`). Directory `0700`, files `0600` on Unix. Global size cap (default 5 GB, configurable in Settings → Storage) and retention TTL (default 30 days, configurable) are enforced by the Rust download manager; download records are scoped per server.
 - **Cover cache:** OS cache directory `covers/`. Path traversal rejected for cover ids (`CWE-22` guards).
-- **Preferences:** `localStorage` only (volume, speed, bitrate, crossfade, ReplayGain, require-HTTPS, scrobble toggle, restore-queue). No credentials.
+- **Preferences:** `localStorage` only (volume, speed, bitrate, crossfade, ReplayGain, require-HTTPS — **on** by default, scrobble toggle — **off** by default, restore-queue). No credentials.
+- **Multi-server isolation:** all row-scoped tables carry a `server_id` and every read/write filters on the active server (see `docs/adr/0003-server-id-column-scoping.md`). Pre-upgrade rows are adopted by the first server activated after the upgrade.
 
 ## Deletion
 
 Settings → Storage → **Delete All Data**:
 
-1. Rust `wipe_all_data`: clears downloads, `track_downloads`, `queue_state`, `scrobble_queue`, `playlist_tracks`, `playlists`, `tracks`, `albums`, `artists`, `sync_state`, cover cache.
+1. Rust `wipe_all_data`: clears downloads, `track_downloads`, `queue_state`, `scrobble_queue`, `offline_mutations`, `rate_limit_state`, `playlist_tracks`, `playlists`, `tracks`, `albums`, `artists`, `sync_state`, cover cache.
 2. Frontend `clearAllServers()`: removes keychain `servers` / `active_server_id` and legacy flat keys.
 3. `localStorage.clear()`.
 4. In-memory auth state cleared; Rust `AuthState` set to empty strings.
@@ -80,22 +78,25 @@ Settings → Storage → **Delete All Data**:
 
 ## Known Limitations
 
-- Rate limiter resets on application restart.
+- Login lockouts back off exponentially (30 s → 15 min cap) and persist across restarts in local SQLite; an attacker with local file access could clear that table.
 - `unsafe-inline` for styles in CSP (Tauri/SvelteKit constraint).
+- The CSP is **static** (`tauri.conf.json`): it cannot allow “only the configured server”, so it allows **no** remote media/image hosts at all. Direct server-origin `<audio>` playback and plain `http(s)` `<img>` sources are blocked by design; playback goes through `stream://`, and externally hosted artist images go through the validated `cover://localhost/remote` proxy (a runtime CSP hook via `WebviewBuilder::on_web_resource_request` remains unimplemented).
 - MD5 token auth is protocol-mandated; cannot be replaced client-side.
 - No certificate pinning — system CA store only (appropriate for self-hosted servers with custom CAs).
-- Media streams go through the webview, not Rust IPC; credential-bearing stream URLs exist in memory while playing.
-- HTTP login remains available after explicit confirmation unless “Require HTTPS” is enabled (default off for homelab UX).
+- The webview plays credential-free `stream://` URLs — `u`/`t`/`s` never appear in a media URL, the DOM, or the persisted queue — the salt/token pair itself lives in JS memory only for the session and in the OS keychain at rest — but the **native mobile player** (which cannot resolve custom protocols) asks Rust for a direct credentialed URL via `mint_stream_url`, so that URL exists in the native player process while playing.
+- HTTP login to a **public** host is refused while “Require HTTPS” is on (the default); loopback/LAN hosts stay reachable after the one-time per-server confirmation, and every cleartext session keeps the persistent indicator.
 - Rate limiting does not replace Navidrome’s own lockout.
+- Cover-art cache is shared across servers (not scoped by `server_id`): a rare ID collision between two servers can show wrong art until it is evicted or re-fetched — cosmetic only.
+- Databases migrated from single-server versions adopt their legacy rows into whichever server is activated first after the upgrade.
 
 ## Build Security
 
 - Devtools disabled in production (`devtools: false`).
 - Minimal Tauri capabilities: `core:default`, `opener:default`, `secure-storage:default`, `native-audio:default`.
-- Rust: `unsafe_code = "forbid"`, clippy warnings enforced in CI.
+- Rust: `unsafe_code = "forbid"`; `clippy -- -D warnings` is a CI job (`ci.yml`), which has never executed against a remote — no origin is configured, so treat local runs as the current gate.
 - TypeScript: strict mode with `noUncheckedIndexedAccess`.
-- Dependencies pinned via `Cargo.lock` and `package-lock.json`. CI runs `npm audit --audit-level=high` and `cargo audit`.
-- Release installers: publish `SHA256SUMS` next to artifacts (see `RELEASE.md`). Code signing via env-based secrets (not in repo).
+- Dependencies pinned via `Cargo.lock` and `package-lock.json`. `ci.yml` defines `npm audit --audit-level=high` and `cargo audit` jobs; as above, they are configured rather than observed on a remote.
+- Release artifacts: `.github/workflows/release.yml` emits `SHA256SUMS.txt` over the build artifacts on tag push / manual dispatch (checksums only — **no code signing or updater yet**; see `RELEASE.md`).
 
 ## Supported versions
 

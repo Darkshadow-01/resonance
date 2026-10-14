@@ -1,6 +1,6 @@
 # Resonance
 
-A premium, private Navidrome/Subsonic client for Linux. Built with SvelteKit + Tauri 2 (Rust).
+A private, offline-first Navidrome/Subsonic client for Linux. Built with SvelteKit + Tauri 2 (Rust).
 
 > **Resonance — a warm, private, Linux-first Navidrome client with offline-first design and no telemetry.**
 
@@ -10,8 +10,26 @@ A premium, private Navidrome/Subsonic client for Linux. Built with SvelteKit + T
 - **Playback** — HTML5 Audio with queue management, shuffle, repeat
 - **Search** — Full-text search via SQLite FTS5
 - **Offline downloads** — Cache tracks locally with LRU eviction
-- **Star/unstar** — Favorite items synced to server
-- **Keyboard shortcuts** — Space, arrows, M, and sequence shortcuts (g→l, g→q)
+- **Star/unstar** — Favorite items synced to server; offline toggles retry automatically
+- **Multi-server** — Several saved servers with fully isolated local data (library, queue, scrobbles, downloads per server)
+- **Offline mutation outbox** — Star toggles and playlist edits queue in SQLite (survive restart) and replay on reconnect with backoff (playlist conflicts are probed on the server, detected and discarded, never clobbered)
+- **Ratings** — 0–5 star ratings from the track-row menu, persisted locally and synced to the server (offline ratings queue in the same outbox)
+- **Smart playlists** — server-owned (smart) playlists are badged in the playlist list and degrade gracefully on servers that don't report them
+- **Discovery surfaces** — Top Songs, Recently Played / Most Played, Random From Your Library, and a "Shuffle something" action on Home
+- **Playback polish** — crossfade, ReplayGain, playback speed, bitrate cap, and an opt-in vinyl mode for the full player
+- **Lyrics** — OpenSubsonic `getLyricsBySongId` with a legacy `getLyrics` fallback, hidden when the server supports neither
+- **Privacy defaults** — scrobbling is off until you turn it on, public servers are refused over plain HTTP (Require HTTPS on), and a LAN/loopback server needs one per-server cleartext acknowledgement that Settings can revoke
+- **Keyboard shortcuts** — Space, arrows, M, sequence shortcuts (g→l, g→q), Ctrl/⌘K for the command palette, and a `?` overlay that lists them all
+- **Linux desktop integration** — MPRIS service (`org.mpris.MediaPlayer2.Resonance`) for GNOME/KDE/playerctl media keys; unit-tested, **manual desktop-session verification pending**
+- **Diagnostics** — a hidden `/diagnostics` page (command palette only) with local performance metrics, the sanitized webview error log, and a JSON export; process-local, nothing is uploaded
+
+## Server capability detection
+
+Resonance separates **assumed** from **detected** server behaviour:
+
+- **Detected (probed per server):** OpenSubsonic extensions via `getOpenSubsonicExtensions` — lyrics UI requires `songLyrics`, ReplayGain settings require `replayGain`. A completed probe that returns no extensions gates the features off; a failed probe keeps them optimistically available until the next successful probe.
+- **Assumed (Subsonic baseline):** token auth (`MD5(password+salt)`), streaming/download, `getAlbumList2`, `star`/`unstar`, playlists CRUD, `getStarred2`. Failures surface as errors rather than being hidden.
+- **Non-fatal by design:** artist bio (`getArtistInfo2`), server-side favorites refresh, home play-history shelves — any of these may be missing on older servers; Resonance degrades quietly.
 
 ## Tech Stack
 
@@ -38,8 +56,17 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for full setup instructions.
 npm run test          # Frontend (Vitest)
 cd src-tauri && cargo test  # Backend
 npm run check         # TypeScript
-rtk lint              # ESLint
+npm run lint          # ESLint
+npm run format:check  # Prettier
+npm run test:e2e      # Playwright (starts vite dev on :1420)
 ```
+
+## Platforms
+
+- **Linux** is the primary target (`deb`/`appimage` bundle targets; this is where development and CI run).
+- **Windows / macOS**: `nsis`/`app`/`dmg` bundle targets exist in `tauri.conf.json`, but builds are **not regularly tested** on this machine.
+- **Android / iOS**: `mobile.yml` produces advisory debug builds (the iOS job is `continue-on-error`); **no physical-device verification** has been performed.
+- Release artifacts are **unsigned** (signing and the Tauri updater are deferred — see [RELEASE.md](RELEASE.md)).
 
 ## Documentation
 

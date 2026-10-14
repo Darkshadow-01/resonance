@@ -1,11 +1,13 @@
 <script lang="ts">
   import { ArrowRight } from '@lucide/svelte';
+  import SourceBadge from './SourceBadge.svelte';
 
   let {
     title,
     count,
     action,
     onaction,
+    badge,
     class: className = '',
   }: {
     title: string;
@@ -14,6 +16,8 @@
     /** Trailing action label; renders a button when both `action` and `onaction` are set */
     action?: string;
     onaction?: () => void;
+    /** Provenance chip (ticket 34) — server vs local data, next to the title. */
+    badge?: 'server' | 'local';
     class?: string;
   } = $props();
 </script>
@@ -25,7 +29,10 @@
 -->
 <div class="flex items-end justify-between gap-4 mb-4 {className}">
   <div class="flex items-baseline gap-2.5 min-w-0">
-    <h2 class="heading heading-2 heading-serif truncate">{title}</h2>
+    <h2 class="heading heading-2 heading-serif truncate" title={title}>{title}</h2>
+    {#if badge}
+      <SourceBadge source={badge} />
+    {/if}
     {#if count !== undefined}
       <!-- Counts are meaningful content (Search announces its own equivalent);
            hiding them from AT left Home/Artist section counts sighted-only. -->

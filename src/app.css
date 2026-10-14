@@ -1,6 +1,9 @@
 /* `.eyebrow` (500) and inline `font-medium` on `.meta` need a real medium
-   weight — JetBrains Mono was loaded 400-only, so those rendered as fake bold. */
-@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap');
+   weight — JetBrains Mono must stay loaded at 400 AND 500 (self-hosted in
+   src/fonts.css, latin subset, no Google Fonts request: the CSP's
+   `style-src 'self'` would block it and those would fall back to fake bold
+   or a system mono). Keep both faces. */
+@import './fonts.css';
 @import 'tailwindcss';
 @import './design-tokens.css';
 
@@ -10,12 +13,6 @@
   --color-surface-2: #252220;
   --color-surface-3: #2e2a26;
   --color-surface-4: #373229;
-  --color-surface-5: #403a30;
-  --color-surface-6: #494238;
-  --color-amber-brand: #e8a43a;
-  --color-coral-brand: #e07a5f;
-  --color-teal-brand: #5b9a8b;
-  --color-zinc-850: #1e1e22;
 
   /* Shadow scale — must mirror design-tokens.css: Tailwind inlines @theme
      values into `shadow-*` utilities at build time, so the reference-backed
@@ -61,7 +58,7 @@ html {
    of them (Home's shelf header, Landing's nav) offset themselves with the
    same `env()`. */
 #main-content {
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: env(safe-area-inset-top, 0);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -153,7 +150,7 @@ input[type='range']::-webkit-slider-thumb {
 input[type='range']:hover::-webkit-slider-thumb {
   width: 12px;
   height: 12px;
-  background: var(--color-white);
+  background: var(--range-thumb);
   margin-top: -4.5px;
 }
 
@@ -177,17 +174,32 @@ input[type='range']::-moz-range-thumb {
 input[type='range']:hover::-moz-range-thumb {
   width: 12px;
   height: 12px;
-  background: var(--color-white);
+  background: var(--range-thumb);
 }
 
 input[type='search']::-webkit-search-cancel-button {
   -webkit-appearance: none;
 }
 
-/* Focus visible */
+/* Focus visible — THE ring (ticket 27): every focused control gets this one
+   amber outline; nothing else in src/ may draw a ring of its own. */
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* The one halo variant (DESIGN.md §4 "Search & Inputs"): for bordered
+   inputs/selects/kbds sitting in pill toolbars, where an offset outline
+   would collide with the toolbar around them — amber border + the shared
+   --focus-halo ring. One class replaces the five inline copies (hardcoded
+   3px amber-alpha shadow + `outline: none`) that used to live in SortControl
+   / FilterControl / search / ShortcutHelp
+   (the sixth, CommandPalette's, is :focus-within on its container — it now
+   reads the same --focus-halo token). */
+.focus-halo:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-halo);
 }
 
 /* Animations */
@@ -250,6 +262,87 @@ input[type='search']::-webkit-search-cancel-button {
   }
   50% {
     height: 14px;
+  }
+}
+
+/* ——— Vinyl mode (ticket 26) ———
+   Opt-in full-player treatment: the sleeve slides aside and a record sits
+   beside it. The disc only turns under `.vinyl-spinning` (playing + motion
+   allowed — the JS gate in FullPlayer), and the media rule below kills the
+   spin outright for prefers-reduced-motion. Purely decorative (aria-hidden),
+   so no contrast requirement on the record itself. */
+.vinyl-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.vinyl-sleeve {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  width: 65%;
+  aspect-ratio: 1;
+}
+
+.vinyl-disc {
+  position: relative;
+  z-index: 0;
+  flex: 0 0 auto;
+  width: 55%;
+  aspect-ratio: 1;
+  /* Overlaps the sleeve by 20% — 65 + 55 - 20 = 100% of the stage. */
+  margin-left: -20%;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at 50% 50%, #101010 0 2px, #1a1a1a 2px 4px);
+  box-shadow:
+    0 8px 24px rgb(0 0 0 / 0.45),
+    inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  animation: vinyl-spin 6s linear infinite;
+  animation-play-state: paused;
+}
+
+.vinyl-spinning .vinyl-disc {
+  animation-play-state: running;
+}
+
+.vinyl-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34%;
+  height: 34%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--color-surface-4);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.4);
+}
+
+.vinyl-hole {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6%;
+  height: 6%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+@keyframes vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vinyl-disc {
+    animation: none;
   }
 }
 
@@ -327,7 +420,7 @@ input[type='search']::-webkit-search-cancel-button {
      curated.design card captions) */
   .eyebrow {
     font-family: var(--font-mono);
-    font-size: 0.6875rem;
+    font-size: var(--text-2xs);
     font-weight: 500;
     line-height: 1;
     letter-spacing: 0.1em;
@@ -374,12 +467,18 @@ input[type='search']::-webkit-search-cancel-button {
      the old `.hover-lift` utility had zero call sites after the Landing lead
      block moved to the card tokens, so it was deleted rather than left dead. */
 
-  /* Tactile button push */
+  /* Tactile button push — the one transition set for interactive controls.
+     Covers every state `.btn-tactile` elements animate (transform press/hover,
+     opacity disabled/reveal, background + text hover). Callers used to stack a
+     utility `transition-all` on top, which won the cascade and negated this
+     rule; those are gone (ticket 27), so this is now the single source. */
   .btn-tactile {
     transition:
       transform var(--transition-fast),
       opacity var(--transition-fast),
-      background-color var(--transition-fast);
+      background-color var(--transition-fast),
+      color var(--transition-fast),
+      border-color var(--transition-fast);
     touch-action: manipulation;
   }
   .btn-tactile:active {
@@ -441,6 +540,30 @@ input[type='search']::-webkit-search-cancel-button {
     align-items: center;
   }
 
+  /* Compact mobile variant (P0-7) — defined AFTER the base literal in the
+     same layer so it wins by source order at equal specificity, and inside
+     a max-width query so the desktop contract above is untouched.
+
+     Why it exists: the playlist route pairs every row with a three-button
+     reorder cluster (3 × 32px boxes + two halo-safe 12px gaps = 120px, plus
+     an 8px container gap), leaving the row ~230px at a 390px viewport. The
+     desktop template's fixed tracks + gaps alone need 216px *before* the
+     row's own horizontal padding, so `minmax(0,1fr)` collapsed to ~0 and the
+     fixed columns overflowed underneath the buttons. The variant drops the
+     Duration column (the playlist row surfaces the duration in its subtitle
+     instead — see TrackRow's `.track-row-sub-duration`) and tightens the
+     gaps so the title column always resolves to real width:
+       390px → 24 + 12 + title + 12 + 76 inside a 206px track = ~82px title.
+     Only callers that pass `compact` get it — today that is the playlist
+     route alone; the album header row shares `.track-row-grid` but not this
+     modifier, so header/row alignment holds at every width. */
+  @media (max-width: 767.98px) {
+    .track-row-grid--compact {
+      grid-template-columns: 1.5rem minmax(0, 1fr) 4.75rem;
+      gap: 0.75rem;
+    }
+  }
+
   /* Current track row — amber tint (never a fill, §4). Lives here rather than
      in an inline style attribute because an inline `background` silently beat
      the row's own hover/focus tint, so non-current rows never highlighted. */
@@ -459,7 +582,7 @@ input[type='search']::-webkit-search-cancel-button {
     justify-content: center;
     gap: 0.5rem;
     font-weight: 500;
-    font-size: 0.875rem;
+    font-size: var(--text-sm);
     line-height: 1.25rem;
     border-radius: 9999px;
     padding: 0.625rem 1.25rem;
@@ -469,9 +592,15 @@ input[type='search']::-webkit-search-cancel-button {
        caller-placed absolute child). */
     position: relative;
     touch-action: manipulation;
+    /* The button transition set (ticket 27): transform (hover/active scale),
+       color + background (variant hovers), filter (.btn-primary brightness),
+       border/opacity/box-shadow (states). Utilities may still narrow this per
+       call site, but call sites may no longer widen it to `transition-all`. */
     transition:
       transform var(--transition-fast),
+      color var(--transition-fast),
       background-color var(--transition-fast),
+      filter var(--transition-fast),
       border-color var(--transition-fast),
       opacity var(--transition-fast),
       box-shadow var(--transition-fast);
@@ -497,6 +626,7 @@ input[type='search']::-webkit-search-cancel-button {
   .btn-primary {
     background: var(--button-primary-bg);
     color: var(--button-primary-text);
+    border-color: var(--button-primary-border);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
   }
 
@@ -505,48 +635,68 @@ input[type='search']::-webkit-search-cancel-button {
   }
 
   .btn-secondary {
-    background: transparent;
-    color: var(--text-secondary);
-    border-color: var(--border);
+    background: var(--button-secondary-bg);
+    color: var(--button-secondary-text);
+    border-color: var(--button-secondary-border);
   }
 
   .btn-secondary:hover:not(:disabled) {
-    background: var(--color-surface-3);
+    background: var(--button-secondary-bg-hover);
     color: var(--text-primary);
   }
 
   .btn-ghost {
-    background: transparent;
-    color: var(--text-secondary);
+    background: var(--button-ghost-bg);
+    color: var(--button-ghost-text);
     border-color: transparent;
     padding-inline: 0.75rem;
   }
 
   .btn-ghost:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--button-ghost-bg-hover);
     color: var(--text-primary);
   }
 
   .btn-danger {
-    background: rgba(239, 68, 68, 0.15);
-    color: var(--error-light, #f87171);
-    border-color: rgba(239, 68, 68, 0.3);
+    background: var(--button-danger-bg);
+    color: var(--button-danger-text);
+    border-color: var(--button-danger-border);
   }
 
   .btn-danger:hover:not(:disabled) {
-    background: rgba(239, 68, 68, 0.25);
+    background: var(--button-danger-bg-hover);
   }
+
+  /* Warning CTA (ticket 24) — solid deep-amber fill, white label: the same
+     treatment the login HTTP dialogs paint inline, so adopting this class
+     there is a no-op visually. Hover comes from the token; active/disabled
+     come from `.btn` above and the global `:focus-visible` ring. */
+  .btn-warning {
+    background: var(--button-warning-bg);
+    color: var(--button-warning-text);
+    border-color: var(--button-warning-border);
+  }
+
+  .btn-warning:hover:not(:disabled) {
+    background: var(--button-warning-bg-hover);
+  }
+
+  /* Ticket 24's attribute-selector bridge (`button[style*='--color-*-600']`)
+     is gone — its upgrade path shipped: the login HTTP dialogs attach
+     `.btn-warning` / `.btn-danger` (contrast.test.ts asserts both classes and
+     that no inline `var(--color-(yellow|red)-600)` fill remains), so hover /
+     active / disabled now come from those classes through `.btn`. */
 
   /* Small = tighter padding, not a smaller type size — decision 10 keeps a hard
      14px floor for actions (the old 0.8125rem was the last 13px tier left). */
   .btn-sm {
     padding: 0.375rem 0.875rem;
-    font-size: 0.875rem;
+    font-size: var(--text-sm);
   }
 
   .btn-lg {
     padding: 0.75rem 1.75rem;
-    font-size: 0.9375rem;
+    font-size: var(--text-base);
   }
 
   /* ——— 44px touch floor (DESIGN.md §5: "≥ 44px × 44px physical tap targets") ———
@@ -607,15 +757,43 @@ input[type='search']::-webkit-search-cancel-button {
   }
 
   .heading-3 {
-    font-size: 1.125rem;
+    font-size: var(--text-lg);
     letter-spacing: -0.01em;
   }
 
   .heading-4 {
-    font-size: 0.9375rem;
+    font-size: var(--text-base);
     letter-spacing: 0;
     font-weight: 600;
     color: var(--text-secondary);
+  }
+
+  /* ——— Loading spinner (ticket 27) ———
+     THE one spinner: a faint track with a single accent arc. Nine ad-hoc
+     variants (w-4…w-8, three track alphas, one inverted arc) collapsed into
+     this rule; the caller supplies only the box via its own width/height
+     utilities. `.spinner-inverse` is the amber-CTA variant (login) where an
+     accent arc would vanish into the button fill — it flips both the track
+     and the arc to white, which is what that button shipped with. Arc =
+     border-top-color; 700ms is an *animation* duration (spin), not part of
+     the transition scale. Under prefers-reduced-motion the global
+     Decision-12 rule freezes it after one frame, as before. */
+  .spinner {
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spinner-rotate 700ms linear infinite;
+  }
+
+  .spinner-inverse {
+    border-color: rgba(255, 255, 255, 0.3);
+    border-top-color: var(--color-white);
+  }
+
+  @keyframes spinner-rotate {
+    to {
+      transform: rotate(360deg);
+    }
   }
 
   /* ——— Skeleton shimmer (DoD §4) ——— */

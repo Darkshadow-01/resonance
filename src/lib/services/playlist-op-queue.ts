@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from '$lib/stores/toast.svelte';
+import { sanitizeErrorMessage } from '$lib/utils/redact';
 import {
   deletePlaylistSnapshot,
   enqueueMutation,
@@ -166,7 +167,7 @@ export async function runPlaylistMutation(op: PlaylistOp): Promise<boolean> {
         message: 'Playlist change queued — will sync when reconnected.',
       });
     } catch (e) {
-      console.error('[outbox] failed to enqueue playlist mutation', e);
+      console.error('[outbox] failed to enqueue playlist mutation', sanitizeErrorMessage(e));
       toast.showToast({
         type: 'error',
         title: 'Offline',

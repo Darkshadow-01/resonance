@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/svelte';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 vi.mock('$lib/stores/auth.svelte', () => ({
   auth: {
@@ -17,14 +19,9 @@ vi.mock('$lib/services/coverart', () => ({
   handleImageError: vi.fn(),
 }));
 
-vi.mock('$lib/services/download', () => ({
+vi.mock('$lib/services/download', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/services/download')>()),
   downloadAlbumTracks: vi.fn(),
-}));
-
-vi.mock('$lib/components/Common/StarButton.svelte', () => ({
-  default: function StubStarButton() {
-    return { $$render: () => '' };
-  },
 }));
 
 import AlbumCard from '../AlbumCard.svelte';
@@ -90,6 +87,34 @@ describe('AlbumCard', () => {
     const { container } = render(AlbumCard, { props: { album: makeAlbum() } });
     const starContainer = container.querySelector('[class*="rounded-full"]');
     expect(starContainer).toBeTruthy();
+  });
+
+  it('star sits outside the link, toggles, and names the album', () => {
+    render(AlbumCard, { props: { album: makeAlbum() } });
+    // A button inside an anchor is invalid, and the browser resolves the
+    // conflict by navigating: activating the star would open the album.
+    const star = screen.getByRole('button', { name: 'Add Test Album to favorites' });
+    expect(star.closest('a')).toBeNull();
+    expect(star).toHaveAttribute('aria-pressed', 'false');
+    expect(star).toHaveAttribute('type', 'button');
+  });
+
+  it('overlay controls are revealed on focus and without hover', () => {
+    // P0-8: opacity-0 controls were focusable but never became visible, and
+    // coarse pointers have no hover to reveal them at all.
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/lib/components/Library/AlbumCard.svelte'),
+      'utf8',
+    );
+    expect(source.match(/focus-within:opacity-100/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(source.match(/\[@media\(hover:none\)\]:opacity-100/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('truncated card text exposes its full text on hover', () => {
+    render(AlbumCard, { props: { album: makeAlbum({ artist: 'A'.repeat(200) }) } });
+    expect(screen.getByRole('heading', { level: 3 })).toHaveAttribute('title', 'Test Album');
+    // The line renders "<artist> · <year>", so the tooltip is the same string.
+    expect(screen.getByText(/A{200}/)).toHaveAttribute('title', `${'A'.repeat(200)} · 2024`);
   });
 
   it('handles long title with truncation class', () => {

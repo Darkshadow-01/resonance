@@ -21,12 +21,13 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' http: https:; media-src http: https: blob:; img-src 'self' http: https: data: cover:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; object-src 'none'"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; media-src 'self' blob: file: data: stream: cover:; img-src 'self' data: cover:; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; object-src 'none'"
     }
   },
   "bundle": {
     "active": true,
     "targets": ["deb", "appimage", "app", "dmg", "nsis"],
+    "publisher": "Resonance Contributors",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

@@ -4,7 +4,9 @@ pub mod sync_mocks {
     use crate::error::AppResult;
     use crate::subsonic_client::*;
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
+    use std::time::Duration;
 
     pub struct SyncMockApi {
         pub artists: Vec<Artist>,
@@ -15,6 +17,38 @@ pub mod sync_mocks {
         pub scanning: bool,
         pub indexes: Indexes,
         pub starred2: Starred2,
+        /// When true, get_starred2 returns Err (simulates server unreachable).
+        pub fail_starred2: bool,
+        /// Remaining failures per album id: each `get_album` call for that id
+        /// fails (network) until the count hits 0, then succeeds. Drives the
+        /// retry/backoff tests.
+        pub fail_get_album_times: Mutex<HashMap<String, usize>>,
+        /// Albums whose `get_album` always fails, regardless of attempts.
+        pub fail_get_album_forever: Vec<String>,
+        /// When true, `get_indexes` returns Err — drives the delta error
+        /// terminal-path test.
+        pub fail_get_indexes: bool,
+        /// Artificial latency per `get_album`, so concurrent fetches overlap
+        /// enough to observe the in-flight gauge.
+        pub get_album_delay: Duration,
+        /// Highest number of `get_album` calls observed in flight at once.
+        pub max_inflight: AtomicUsize,
+        /// Currently in-flight `get_album` calls.
+        pub inflight: AtomicUsize,
+        /// Total `get_album` calls per album id (attempt counting).
+        pub get_album_attempts: Mutex<HashMap<String, usize>>,
+        /// `if_modified_since` argument the last `get_indexes` received.
+        pub last_indexes_since: Mutex<Option<Option<i64>>>,
+        /// `musicFolderId` argument the last folder-scoped call received
+        /// (drives the ticket 38 scoping tests).
+        pub last_music_folder_id: Mutex<Option<Option<i32>>>,
+        /// Fixtures returned by `get_music_folders`.
+        pub music_folders: Vec<MusicFolder>,
+        /// Make `get_playlist` fail (ticket 36 offline-fallback tests).
+        pub fail_get_playlist: bool,
+        /// Optional hook fired at the start of every `get_album` (tests use it
+        /// to cancel a sync mid-flight deterministically).
+        pub on_get_album: Option<Box<dyn Fn() + Send + Sync>>,
     }
 
     impl SyncMockApi {
@@ -28,7 +62,30 @@ pub mod sync_mocks {
                 scanning: false,
                 indexes: Indexes::default(),
                 starred2: Starred2::default(),
+                fail_starred2: false,
+                fail_get_album_times: Mutex::new(HashMap::new()),
+                fail_get_album_forever: Vec::new(),
+                fail_get_indexes: false,
+                get_album_delay: Duration::ZERO,
+                max_inflight: AtomicUsize::new(0),
+                inflight: AtomicUsize::new(0),
+                get_album_attempts: Mutex::new(HashMap::new()),
+                last_indexes_since: Mutex::new(None),
+                last_music_folder_id: Mutex::new(None),
+                music_folders: vec![],
+                fail_get_playlist: false,
+                on_get_album: None,
             }
+        }
+
+        /// How many times `get_album` was called for this album id.
+        pub fn attempts_for(&self, album_id: &str) -> usize {
+            *self
+                .get_album_attempts
+                .lock()
+                .unwrap()
+                .get(album_id)
+                .unwrap_or(&0)
         }
     }
 
@@ -36,28 +93,83 @@ pub mod sync_mocks {
         async fn ping(&self, _auth: &AuthConfig) -> AppResult<()> {
             Ok(())
         }
-        async fn get_artists(&self, _auth: &AuthConfig) -> AppResult<Vec<Artist>> {
+        async fn get_artists(
+            &self,
+            _auth: &AuthConfig,
+            _music_folder_id: Option<i32>,
+        ) -> AppResult<Vec<Artist>> {
             Ok(self.artists.clone())
         }
         async fn get_album_list(
             &self,
             _auth: &AuthConfig,
-            _offset: u32,
-            _size: u32,
+            _list_type: &str,
+            offset: u32,
+            size: u32,
+            _music_folder_id: Option<i32>,
         ) -> AppResult<Vec<Album>> {
-            Ok(self.albums.clone())
+            // Real servers page: `sync_albums` stops only when a page comes
+            // back short, so returning the full clone for every offset would
+            // loop forever once a fixture exceeds one page (500).
+            let start = (offset as usize).min(self.albums.len());
+            let end = start.saturating_add(size as usize).min(self.albums.len());
+            Ok(self.albums[start..end].to_vec())
         }
         async fn get_album(&self, _auth: &AuthConfig, album_id: &str) -> AppResult<AlbumDetail> {
-            Ok(self
-                .album_details
-                .get(album_id)
-                .cloned()
-                .unwrap_or_default())
+            *self
+                .get_album_attempts
+                .lock()
+                .unwrap()
+                .entry(album_id.to_string())
+                .or_insert(0) += 1;
+            let now_inflight = self.inflight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_inflight.fetch_max(now_inflight, Ordering::SeqCst);
+
+            if let Some(hook) = &self.on_get_album {
+                hook();
+            }
+            if !self.get_album_delay.is_zero() {
+                tokio::time::sleep(self.get_album_delay).await;
+            }
+
+            let outcome = if self.fail_get_album_forever.iter().any(|id| id == album_id) {
+                Err(crate::error::AppError::Network(format!(
+                    "{album_id} unreachable"
+                )))
+            } else {
+                let should_fail = {
+                    let mut times = self.fail_get_album_times.lock().unwrap();
+                    match times.get_mut(album_id) {
+                        Some(remaining) if *remaining > 0 => {
+                            *remaining -= 1;
+                            true
+                        }
+                        _ => false,
+                    }
+                };
+                if should_fail {
+                    Err(crate::error::AppError::Network(format!(
+                        "{album_id} timed out"
+                    )))
+                } else {
+                    Ok(self
+                        .album_details
+                        .get(album_id)
+                        .cloned()
+                        .unwrap_or_default())
+                }
+            };
+
+            self.inflight.fetch_sub(1, Ordering::SeqCst);
+            outcome
         }
         async fn get_playlists(&self, _auth: &AuthConfig) -> AppResult<Vec<Playlist>> {
             Ok(self.playlists.clone())
         }
         async fn get_playlist(&self, _auth: &AuthConfig, pid: &str) -> AppResult<Vec<AlbumSong>> {
+            if self.fail_get_playlist {
+                return Err(crate::error::AppError::Network("Connection failed".into()));
+            }
             Ok(self.playlist_entries.get(pid).cloned().unwrap_or_default())
         }
         async fn get_scan_status(&self, _auth: &AuthConfig) -> AppResult<ScanStatus> {
@@ -69,12 +181,37 @@ pub mod sync_mocks {
         async fn get_indexes(
             &self,
             _auth: &AuthConfig,
-            _if_modified_since: Option<i64>,
+            if_modified_since: Option<i64>,
+            music_folder_id: Option<i32>,
         ) -> AppResult<Indexes> {
+            *self.last_indexes_since.lock().unwrap() = Some(if_modified_since);
+            *self.last_music_folder_id.lock().unwrap() = Some(music_folder_id);
+            if self.fail_get_indexes {
+                return Err(crate::error::AppError::Network(
+                    "getIndexes unreachable".into(),
+                ));
+            }
             Ok(self.indexes.clone())
         }
         async fn get_starred2(&self, _auth: &AuthConfig) -> AppResult<Starred2> {
+            if self.fail_starred2 {
+                return Err(crate::error::AppError::Network(
+                    "getStarred2 unavailable".into(),
+                ));
+            }
             Ok(self.starred2.clone())
+        }
+        async fn get_song(&self, _auth: &AuthConfig, song_id: &str) -> AppResult<AlbumSong> {
+            Ok(self
+                .playlist_entries
+                .values()
+                .flatten()
+                .find(|s| s.id == song_id)
+                .cloned()
+                .unwrap_or_default())
+        }
+        async fn get_music_folders(&self, _auth: &AuthConfig) -> AppResult<Vec<MusicFolder>> {
+            Ok(self.music_folders.clone())
         }
     }
 
@@ -90,6 +227,8 @@ pub mod sync_mocks {
                 duration: None,
                 created: None,
                 cover_art: None,
+                readonly: None,
+                valid_until: None,
             })
         }
         async fn rename_playlist(
@@ -132,6 +271,20 @@ pub mod sync_mocks {
                 .push((playlist_id.to_string(), index));
             Ok(())
         }
+        async fn reorder_playlist(
+            &self,
+            _auth: &AuthConfig,
+            playlist_id: &str,
+            current_count: u32,
+            track_ids: &[String],
+        ) -> AppResult<()> {
+            self.reordered.lock().unwrap().push((
+                playlist_id.to_string(),
+                current_count,
+                track_ids.to_vec(),
+            ));
+            Ok(())
+        }
     }
 
     pub struct PlaylistMockApi {
@@ -140,6 +293,7 @@ pub mod sync_mocks {
         pub deleted: Mutex<Vec<String>>,
         pub added: Mutex<Vec<(String, String)>>,
         pub removed: Mutex<Vec<(String, u32)>>,
+        pub reordered: Mutex<Vec<(String, u32, Vec<String>)>>,
     }
 
     impl Default for PlaylistMockApi {
@@ -156,6 +310,7 @@ pub mod sync_mocks {
                 deleted: Mutex::new(Vec::new()),
                 added: Mutex::new(Vec::new()),
                 removed: Mutex::new(Vec::new()),
+                reordered: Mutex::new(Vec::new()),
             }
         }
     }
@@ -179,6 +334,213 @@ pub mod star_mocks {
     }
 }
 
+/// Minimal Range-aware HTTP stub for the ticket 15 download tests. The crate
+/// has no test-only dependencies, so it speaks raw HTTP on std threads (the
+/// tokio runtime only ever acts as the client side).
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+pub mod http_mocks {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    /// Canned behaviour of the download stub server.
+    #[derive(Clone)]
+    pub struct DownloadBehavior {
+        /// Bytes served for the (remaining) body.
+        pub body: Vec<u8>,
+        /// Bytes written per `write` call — small values make the client see
+        /// many chunks (progress-throttling tests).
+        pub chunk_size: usize,
+        /// Sleep between body writes (keeps the response streaming over time).
+        pub chunk_delay: Duration,
+        /// Sleep before the first response byte: holds several requests in
+        /// flight at once so a concurrency bound is observable.
+        pub head_delay: Duration,
+        /// Honour `Range` with `206` + `Content-Range` (resume support).
+        /// `false` answers a plain `200` with the full body instead.
+        pub honor_range: bool,
+        /// Answer `416` to *any* `Range` request (stale-partial simulation).
+        pub reject_range: bool,
+    }
+
+    impl Default for DownloadBehavior {
+        fn default() -> Self {
+            Self {
+                body: vec![b'x'; 4096],
+                chunk_size: 4096,
+                chunk_delay: Duration::ZERO,
+                head_delay: Duration::ZERO,
+                honor_range: true,
+                reject_range: false,
+            }
+        }
+    }
+
+    pub struct DownloadServer {
+        pub addr: SocketAddr,
+        /// Raw request heads in arrival order (assert `Range` headers here).
+        pub hits: Arc<Mutex<Vec<String>>>,
+        /// Highest number of requests seen in flight at once.
+        pub max_in_flight: Arc<AtomicUsize>,
+    }
+
+    impl DownloadServer {
+        pub fn start(behavior: DownloadBehavior) -> Self {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind download stub");
+            let addr = listener.local_addr().expect("local addr of download stub");
+            let hits = Arc::new(Mutex::new(Vec::new()));
+            let max_in_flight = Arc::new(AtomicUsize::new(0));
+            let in_flight = Arc::new(AtomicUsize::new(0));
+            let shared = (hits.clone(), max_in_flight.clone(), in_flight);
+
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(stream) = stream else { break };
+                    let (hits, max_in_flight, in_flight) = shared.clone();
+                    let behavior = behavior.clone();
+                    std::thread::spawn(move || {
+                        serve(stream, behavior, hits, max_in_flight, in_flight)
+                    });
+                }
+            });
+
+            Self {
+                addr,
+                hits,
+                max_in_flight,
+            }
+        }
+
+        /// Base URL to point an `AuthConfig` at (`server_url`).
+        pub fn base_url(&self) -> String {
+            format!("http://{}", self.addr)
+        }
+
+        pub fn hits(&self) -> Vec<String> {
+            self.hits.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        }
+
+        pub fn hit_count(&self) -> usize {
+            self.hits.lock().unwrap_or_else(|e| e.into_inner()).len()
+        }
+
+        pub fn max_in_flight(&self) -> usize {
+            self.max_in_flight.load(Ordering::SeqCst)
+        }
+    }
+
+    fn serve(
+        mut stream: TcpStream,
+        behavior: DownloadBehavior,
+        hits: Arc<Mutex<Vec<String>>>,
+        max_in_flight: Arc<AtomicUsize>,
+        in_flight: Arc<AtomicUsize>,
+    ) {
+        let head = read_head(&mut stream);
+        let range = parse_range(&head);
+        hits.lock().unwrap_or_else(|e| e.into_inner()).push(head);
+        let _ = stream.set_nodelay(true);
+
+        // Stale or refused range: exactly what the client's 416 path expects.
+        if range.is_some() && behavior.reject_range {
+            let _ = stream.write_all(
+                b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            return;
+        }
+
+        let total = behavior.body.len();
+        let start = match range {
+            Some(offset) if behavior.honor_range => {
+                if offset as usize >= total {
+                    // Genuine out-of-range request: 416 per RFC 7233.
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    return;
+                }
+                offset as usize
+            }
+            _ => 0,
+        };
+        let payload = &behavior.body[start..];
+        let status = if start > 0 {
+            "206 Partial Content"
+        } else {
+            "200 OK"
+        };
+
+        // Counted from request arrival until the last body byte is written —
+        // the window a concurrency bound must be observable in.
+        in_flight.fetch_add(1, Ordering::SeqCst);
+        max_in_flight.fetch_max(in_flight.load(Ordering::SeqCst), Ordering::SeqCst);
+
+        if !behavior.head_delay.is_zero() {
+            std::thread::sleep(behavior.head_delay);
+        }
+
+        let mut response = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n",
+            payload.len()
+        );
+        if start > 0 {
+            response.push_str(&format!(
+                "Content-Range: bytes {}-{}/{}\r\n",
+                start,
+                total - 1,
+                total
+            ));
+        }
+        response.push_str("Connection: close\r\n\r\n");
+        let _ = stream.write_all(response.as_bytes());
+
+        for chunk in payload.chunks(behavior.chunk_size.max(1)) {
+            let _ = stream.write_all(chunk);
+            let _ = stream.flush();
+            if !behavior.chunk_delay.is_zero() {
+                std::thread::sleep(behavior.chunk_delay);
+            }
+        }
+        in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
+
+    /// Read until the header/body separator (max 64 KB).
+    fn read_head(stream: &mut TcpStream) -> String {
+        let mut head = Vec::new();
+        let mut tmp = [0u8; 1024];
+        while head.len() < 64 * 1024 {
+            match stream.read(&mut tmp) {
+                Ok(0) => break,
+                Ok(n) => {
+                    head.extend_from_slice(&tmp[..n]);
+                    if head.windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        String::from_utf8_lossy(&head).to_string()
+    }
+
+    /// `Range: bytes=<start>-` → `<start>` (case-insensitive header name).
+    fn parse_range(head: &str) -> Option<u64> {
+        head.lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.trim()
+                    .eq_ignore_ascii_case("range")
+                    .then_some(value.trim())
+            })
+            .and_then(|value| value.strip_prefix("bytes="))
+            .and_then(|range| range.split('-').next())
+            .and_then(|start| start.parse().ok())
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub mod shared {
@@ -196,7 +558,19 @@ pub mod shared {
         }
     }
 
+    /// Server id matching `test_auth()` — seed rows with this so scoped
+    /// queries issued under the test auth find them.
+    pub fn test_server_id() -> String {
+        test_auth().server_id()
+    }
+
     pub fn in_memory_db() -> Mutex<Connection> {
         Mutex::new(db::in_memory_db())
     }
+
+    /// Serialises tests that exercise the process-wide active-sync registry
+    /// (`begin_active_sync` / `request_active_cancel`). That registry is a
+    /// real global, so two tests asserting its state concurrently would read
+    /// each other's registrations. Hold it for the whole test body.
+    pub static ACTIVE_SYNC_TEST_LOCK: Mutex<()> = Mutex::new(());
 }

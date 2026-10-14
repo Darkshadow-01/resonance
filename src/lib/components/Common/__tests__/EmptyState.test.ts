@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/svelte';
+import { render, screen, cleanup, fireEvent } from '@testing-library/svelte';
 import EmptyState from '../EmptyState.svelte';
 
 function MockIcon() {
@@ -119,6 +119,51 @@ describe('EmptyState', () => {
     });
     const iconContainer = container.querySelector('[aria-hidden="true"]');
     expect(iconContainer).toBeInTheDocument();
+  });
+
+  it('fires the primary action callback when activated and renders a type=button (sub-item A)', () => {
+    const onclick = vi.fn();
+    render(EmptyState, {
+      props: {
+        title: 'Empty',
+        action: { label: 'Sync library', onclick },
+      },
+    });
+    const btn = screen.getByRole('button', { name: 'Sync library' });
+    // Never a stray form submit: standalone actions are type="button".
+    expect(btn).toHaveAttribute('type', 'button');
+
+    fireEvent.click(btn);
+
+    expect(onclick).toHaveBeenCalledTimes(1);
+  });
+
+  it('fires the secondary action callback when activated (sub-item A)', () => {
+    const onclick = vi.fn();
+    render(EmptyState, {
+      props: {
+        title: 'Empty',
+        secondaryAction: { label: 'Dismiss', onclick },
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(onclick).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders no control at all for a label-only action (runtime guard, sub-item A)', () => {
+    const { container } = render(EmptyState, {
+      props: {
+        title: 'Empty',
+        // The prop type forbids an action without href/onclick at compile time;
+        // cast it past the types to prove the runtime guard refuses to render
+        // a button that does nothing.
+        action: { label: 'Nothing to do' } as unknown as { label: string; href: string },
+      },
+    });
+    expect(container.querySelector('button')).toBeNull();
+    expect(container.querySelector('a[href]')).toBeNull();
+    // The empty-state content itself still renders — only the dead control is dropped.
+    expect(screen.getByRole('status')).toHaveTextContent('Empty');
   });
 
   it('renders both primary and secondary actions together', () => {

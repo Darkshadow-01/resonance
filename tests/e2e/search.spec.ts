@@ -34,18 +34,11 @@ test.describe('Search Page', () => {
     ).toBeVisible();
   });
 
-  // REAL PRODUCT BUG (assertion left intact — not weakened, not deleted).
-  // The search input carried `autofocus` from the initial commit (71dca38);
-  // commit e570eb5 "style: run Prettier across codebase / Ensures consistent
-  // formatting for all source files" removed the attribute, with no
-  // replacement anywhere in src/ (no `autofocus`, no `focus()` on this screen).
-  // A formatting-only commit silently dropped a behaviour, and this test is
-  // what caught it. `test.fail()` keeps the defect visible and tracked instead
-  // of red-blocking every run: it PASSES while the bug exists and turns into a
-  // FAILURE the moment autofocus is restored, forcing this marker to be removed.
-  // Fix belongs in src/routes/search/+page.svelte (restore `autofocus`), which
-  // is out of scope here.
-  test.fail('search input is focused on page load', async ({ page }) => {
+  // Was `test.fail` while the defect existed: commit e570eb5 (a formatting-only
+  // Prettier pass) stripped the `autofocus` attribute this assertion was
+  // written against. Repaired by focusing the field from an effect in
+  // src/routes/search/+page.svelte — code, so no formatter can drop it again.
+  test('search input is focused on page load', async ({ page }) => {
     const searchInput = page.getByLabel('Search library');
     await expect(searchInput).toBeFocused();
   });

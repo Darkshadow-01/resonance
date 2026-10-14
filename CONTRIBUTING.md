@@ -10,9 +10,9 @@
 ## Development Setup
 
 ```bash
-# Clone the repo
-git clone https://github.com/resonance/client.git
-cd client
+# Clone the repo (no public remote is configured yet — use your fork's URL)
+git clone <your-fork-url> resonance
+cd resonance
 
 # Install JS dependencies
 npm ci
@@ -53,11 +53,13 @@ worth knowing before you add a spec:
   global `afterEach` fails the test if the list is non-empty — that is what stops a missing
   fixture from silently rendering an empty page.
 
-All 13 routes are covered at two viewports (1280×720 and 390×844) with screenshots written
-to `test-results/screenshots/` (30 files, wiped at the start of each run). Network is
-allowlisted to the dev server and Google Fonts only; everything else — including the
-`cover://` artwork the Tauri path produces — is fulfilled locally, so no test reaches the
-internet.
+The suite walks 12 of the 15 routes (home, login, search, settings, playlists,
+playlist/album/artist/genre detail, downloads, genres, and the 404 boundary) at two
+viewports (1280×720 and 390×844), with screenshots written to
+`test-results/screenshots/` (wiped at the start of each run). Network is allowlisted to
+the dev server and the stubbed demo stream host `127.0.0.1:4533`; fonts are self-hosted.
+Everything else — including the `cover://` artwork the Tauri path produces — is fulfilled
+locally, so no test reaches the internet.
 
 ## Code Quality
 
@@ -172,7 +174,7 @@ await runSyncWithDeps({ auth, toast, syncProgress }, { onSuccess: () => {} });
 
 ## Mobile Builds (iOS / Android)
 
-Mobile builds are experimental. Mobile CI is not currently configured in this repository. Contributions affecting mobile targets should include the relevant local verification steps.
+Mobile builds are experimental. `.github/workflows/mobile.yml` builds Android debug artifacts (iOS is `continue-on-error`), but **no remote is configured, so it has never run**; nothing is verified on a device or emulator. Contributions affecting mobile targets must include the relevant local verification steps.
 
 ### Prerequisites
 
@@ -210,11 +212,11 @@ sideloadable; a `--debug` build also permits cleartext HTTP (see below).
 - iOS blocks cleartext HTTP by default. Use HTTPS or configure `NSAppTransportSecurity`.
 - Android 9+ blocks cleartext HTTP. Tauri allows it in debug builds only.
 - Background audio is handled by `tauri-plugin-native-audio` (iOS: AVPlayer, Android: ExoPlayer). Lock screen controls and media session integration are intentionally excluded.
-- Mobile CI is not currently configured. Local builds use `continue-on-error: true` behavior until the toolchain stabilizes.
+- `mobile.yml` exists but has never executed against a remote; the iOS job is `continue-on-error` until the toolchain stabilizes. No device/emulator evidence exists.
 
 ## Pull Requests
 
-1. Create a feature branch from `main`.
+1. Create a feature branch from `master`.
 2. Make your changes with tests.
-3. Ensure all checks pass locally: `npm run lint && npm run check && npm run test && npm run format:check && cd src-tauri && cargo fmt -- --check && cargo clippy -- -D warnings && cargo test`. CI will run these checks automatically on pull requests.
+3. Ensure all checks pass locally: `npm run lint && npm run check && npm run test && npm run format:check && cd src-tauri && cargo fmt -- --check && cargo clippy -- -D warnings && cargo test`. `ci.yml` is configured to run these checks on pull requests once a remote and branch protection exist — neither does today, so **local runs are the only gate right now**.
 4. Open a PR with a clear description of the change.

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import type { SortChoice } from './sort';
 
 export interface DownloadedTrack {
   track_id: string;
@@ -26,8 +27,12 @@ export async function downloadTrack(trackId: string): Promise<void> {
   await invoke('download_track', { trackId });
 }
 
-export async function getDownloadedTracks(): Promise<DownloadedTrack[]> {
-  return await invoke<DownloadedTrack[]>('get_downloaded_tracks');
+/** Sorted in SQL (ticket 31): `sort_by`/`sort_dir` are allowlisted server-side. */
+export async function getDownloadedTracks(sort?: SortChoice): Promise<DownloadedTrack[]> {
+  return await invoke<DownloadedTrack[]>('get_downloaded_tracks', {
+    sortBy: sort?.key ?? null,
+    sortDir: sort?.dir ?? null,
+  });
 }
 
 export async function deleteDownload(trackId: string): Promise<void> {
@@ -52,6 +57,33 @@ export function onDownloadProgress(
 
 export async function downloadAlbumTracks(albumId: string): Promise<string[]> {
   return await invoke<string[]>('download_album_tracks', { albumId });
+}
+
+// --- Ticket 15: persisted download settings (Settings → Storage) ----------
+
+/** Configured cache cap in bytes (backend default 5 GB). */
+export async function getMaxCacheSize(): Promise<number> {
+  return await invoke<number>('get_max_cache_size');
+}
+
+/** Persist the cache cap in bytes (> 0); the backend evicts down to it. */
+export async function setMaxCacheSize(maxSizeBytes: number): Promise<void> {
+  await invoke('set_max_cache_size', { maxSizeBytes });
+}
+
+/** Configured download TTL in days (backend default 30). */
+export async function getDownloadTtl(): Promise<number> {
+  return await invoke<number>('get_download_ttl');
+}
+
+/** Persist the TTL in days (1..=3650) and sweep expired downloads now. */
+export async function setDownloadTtl(ttlDays: number): Promise<void> {
+  await invoke('set_download_ttl', { ttlDays });
+}
+
+/** Manual TTL sweep — returns how many downloads were removed. */
+export async function cleanupDownloads(): Promise<number> {
+  return await invoke<number>('cleanup_downloads');
 }
 
 /** Wipe all local library/queue/cache data on the Rust side. */

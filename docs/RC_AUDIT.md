@@ -6,6 +6,36 @@
 
 Labels: **Verified in code** = read source · **Verified by test** = automated test green · **Inferred** = reasoned from code · **Not yet verified** = needs manual/runtime check.
 
+> **Accuracy note (2026-10-05, ticket 41):** this audit is a point-in-time
+> record of 2026-09-24. Everything below was true _on that date_; several
+> findings and follow-ups have since been closed — see [`CHANGELOG.md`](../CHANGELOG.md)
+> for current status. Superseded items:
+>
+> - **"media still loads credentialed stream URLs in webview memory"** → closed:
+>   playback now goes through the credential-free `stream://` protocol (webview
+>   never holds `u`/`t`/`s`); follow-up #7 is done.
+> - **"rate limiter restarts"** → closed: lockout state persists in SQLite with
+>   exponential backoff (30 s → 15 min cap).
+> - **"rate limiter resets on restart" (§ stale-claims table)** → closed as above.
+> - **"`getArtistInfo2` / `getSong` not wired; no track route"** → closed: artist
+>   bio renders (plain text) and `/track/[id]` exists (follow-up #2).
+> - **"MPRIS / OS media keys confirmed not wired"** → closed: `mpris.rs` +
+>   `mpris-server` shipped, unit-tested (follow-up #3); live desktop session still
+>   manually unverified.
+> - **"Log export UI not implemented"** → closed: JSON export lives on the hidden
+>   `/diagnostics` page (follow-up #4; location is `/diagnostics`, not Settings →
+>   Troubleshooting).
+> - **"Playwright not in CI"** → closed: `ci.yml` runs an `e2e` job and a
+>   `ci-success` aggregate required check (follow-up #1).
+> - **Counts (488 vitest / 170 Rust / 7 specs / "3 CI jobs")** → stale: suites are
+>   now 1,400+ vitest / 470+ cargo / 129 e2e tests; CI is 12 jobs + `ci-success`.
+> - Follow-up #5 (batch queue-restore URL resolution) is **moot** — persisted queue
+>   rows carry no URL at all (id + metadata only); the credential-free `stream://`
+>   URL is built at play time, so restore has nothing to mint.
+> - Follow-up #7 (IPC streaming proxy) → done (that _is_ the `stream://` protocol).
+> - Follow-up #6 (transitive `glib` RUSTSEC) and #8 (Android keychain smoke) remain
+>   open/accepted.
+
 ---
 
 ## 1. Security
@@ -40,7 +70,7 @@ Labels: **Verified in code** = read source · **Verified by test** = automated t
 - **P2 (was):** login toast/console could echo raw error strings containing `u`/`t`/`s`. → fixed via `sanitizeErrorMessage` / `redactAuthInText`.
 - **P2 (was):** crossfade used stored `next.url` without re-resolve. → fixed: resolve at fade start; finish uses element src.
 
-**Residual (accepted, documented):** media still loads credentialed stream URLs in webview memory (no streaming proxy); MD5 token replayable; HTTP allowed after explicit confirm unless Require HTTPS on; rate limiter restarts.
+**Residual (accepted, documented) — updated 2026-10-05:** media loads through the credential-free `stream://` protocol (the streaming-proxy follow-up **is** done); MD5 token replayable if captured; HTTP allowed after explicit confirm unless Require HTTPS on; rate-limiter state now persists in SQLite. Remaining: the salt/token pair lives in webview JS memory for the session, and the native mobile player receives a credentialed URL via `mint_stream_url`.
 
 ---
 
@@ -75,39 +105,41 @@ Labels: **Verified in code** = read source · **Verified by test** = automated t
 **Inferred residual risks (accepted for beta):**
 
 - Large queue restore is sequential `resolveSource` (N awaits) — fine for typical queues; could batch later.
-- Single shared SQLite `Mutex` — no per-server isolation; multi-server switch reuses same DB (by design for Phase 1).
+- ~~Single shared SQLite `Mutex` — no per-server isolation~~ **closed**: every row carries `server_id`, `queue_state` is keyed by `server_id`, and reads/writes/scrobble flush/downloads are scoped to the active server (legacy single-server DBs are migrated in place). The single `Mutex<Connection>` itself remains by design.
 
 ---
 
 ## 4. Test coverage
 
-| Suite                      | Count              | Status                     |
-| -------------------------- | ------------------ | -------------------------- |
-| Vitest                     | **488** (38 files) | green                      |
-| Rust                       | **170**            | green                      |
-| Playwright E2E             | 7 specs            | **not in CI** (documented) |
-| svelte-check               | 0 errors           | green                      |
-| ESLint                     | 0 errors           | green                      |
-| Prettier                   | all files          | green                      |
-| cargo fmt                  | clean              | green                      |
-| cargo clippy `-D warnings` | clean              | green                      |
+Counts re-measured **2026-10-05** (the 488/170/7 figures in the original audit are superseded):
+
+| Suite                      | Count                | Status                          |
+| -------------------------- | -------------------- | ------------------------------- |
+| Vitest                     | **1435** (100 files) | green                           |
+| Rust                       | **475**              | green                           |
+| Playwright E2E             | **129**              | green; runs in the CI `e2e` job |
+| svelte-check               | 0 errors, 0 warnings | green                           |
+| ESLint                     | 0 problems           | green                           |
+| Prettier                   | all files            | green                           |
+| cargo fmt                  | clean                | green                           |
+| cargo clippy `-D warnings` | clean                | green                           |
 
 **Coverage gaps (not RC-blocking):**
 
-- No integration test against live Navidrome (manual smoke recommended before release).
-- E2E exists but not wired into CI (`ci.yml` has no Playwright job).
-- No fuzzing of Subsonic JSON envelope (bounded by 20MB cap + serde).
+- No integration test against a **live** Navidrome server (manual smoke in §8 recommended before release).
+- No fuzzing of the Subsonic JSON envelope (bounded by 20MB cap + serde).
+- No device/emulator evidence for Android; no live GNOME/KDE session evidence for MPRIS.
 
 ---
 
 ## 5. Build / CI
 
-| Check             | Status                                                                     |
-| ----------------- | -------------------------------------------------------------------------- |
-| `npm run build`   | green (esbuild CSS warnings only — Tailwind `file:line` utility, cosmetic) |
-| CI `format:check` | **was red** (39 files) → **fixed** prettier pass                           |
-| CI jobs           | frontend, rust, security-audit (npm audit + cargo audit)                   |
-| cargo audit in CI | exit 0 with allowed warnings                                               |
+| Check             | Status                                                                                                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm run build`   | green (esbuild CSS warnings only — Tailwind `file:line` utility, cosmetic)                                                                                                                                   |
+| CI `format:check` | **was red** (39 files) → **fixed** prettier pass                                                                                                                                                             |
+| CI jobs           | 12 jobs + `ci-success` aggregate (format, clippy, ts-check, lint, vitest, cargo test, migration, e2e, cargo audit, npm audit, build, gitleaks) — **configured, never executed against a remote (no origin)** |
+| cargo audit in CI | exit 0 with allowed warnings                                                                                                                                                                                 |
 
 **Action taken:** repo-wide `prettier --write` (format-only diff, 27 files).
 
@@ -115,16 +147,19 @@ Labels: **Verified in code** = read source · **Verified by test** = automated t
 
 ## 6. Known limitations (re-verified)
 
-| Limitation                             | Status                                                    |
-| -------------------------------------- | --------------------------------------------------------- |
-| `getArtistInfo2` / `getSong` not wired | confirmed — artist page uses local albums; no track route |
-| No frontend `error.ts`                 | confirmed — Rust maps + UI `instanceof Error`             |
-| MPRIS / OS media keys                  | confirmed not wired (`media_session.ts` note)             |
-| Log export UI                          | not implemented                                           |
-| Playwright E2E not in CI               | confirmed                                                 |
-| Rate limiter resets on restart         | documented in SECURITY.md                                 |
-| No cert pinning                        | documented                                                |
-| MD5 token auth                         | protocol-mandated, documented                             |
+| Limitation                                 | Status (re-verified 2026-10-05)                                                     |
+| ------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `getArtistInfo2` / `getSong` / track route | **closed** — artist bio renders, `/track/[id]` exists                               |
+| Frontend error surface                     | **closed** — `src/routes/+error.svelte` + global error hooks (no `error.ts` loader) |
+| MPRIS / OS media keys                      | **implemented, unit-tested** — live GNOME/KDE session **still unverified**          |
+| Log export                                 | **closed** — JSON export on the hidden `/diagnostics` page                          |
+| Playwright in CI                           | **closed** — `e2e` job in `ci.yml`                                                  |
+| Rate limiter persistence                   | **closed** — SQLite `rate_limit_state`, exponential backoff                         |
+| No cert pinning                            | open, documented                                                                    |
+| MD5 token auth                             | open — protocol-mandated, documented                                                |
+| Release signing / updater                  | open — **deliberately deferred**, documented in `RELEASE.md`                        |
+| Android device verification                | open — builds exist, no device/emulator evidence                                    |
+| Live Navidrome integration test            | open — no such test in any suite                                                    |
 
 ---
 
@@ -149,11 +184,11 @@ SECURITY.md, PRIVACY.md, PRD, TRD, PHASE_1_SPEC, implementation-plan, `memory/ar
 
 ## 9. Verdict
 
-**Ship beta** (self-hosted Navidrome, latest beta only).
+**Conditional ship** (self-hosted Navidrome, latest beta only) — _conditional on running the §8 manual smoke against a live server first; no automated test exercises one._
 
 Plain answers to the deep-audit questions:
 
-1. **Primary credentials over HTTPS?** **Acceptable under these conditions:** keychain-only storage, no password at rest, queue credential-free, redirects same-host, CSP `script-src 'self'`, no telemetry, wipe path complete. Residual: MD5 token is protocol-mandated and replayable if captured; media element holds stream URL with `u`/`t`/`s` in memory while playing (not on disk).
+1. **Primary credentials over HTTPS?** **Acceptable under these conditions:** keychain-only storage, no password at rest, queue credential-free, stream URLs credential-free, redirects same-host, CSP `script-src 'self'`, no telemetry, wipe path complete. Residual: the MD5 token is protocol-mandated and replayable if captured; the salt/token pair sits in webview JS memory for the session; the native mobile player holds a credentialed URL while playing (not on disk).
 2. **Primary credentials over HTTP on LAN?** **Not acceptable for untrusted networks.** Cleartext captures the token triple. OK only on a network you trust after the explicit confirm flow. **Recommend Require HTTPS on** for anything beyond home LAN. Android release now blocks cleartext at the OS config level.
 3. **Android secure-storage path verified?** **Partially verified in code:** plugin is `tauri-plugin-secure-storage`; release cleartext off; `allowBackup=false`. **Not yet verified by runtime extraction test** (emulator/keychain dump) — list as release smoke item before Play public track.
 4. **Most likely real-world compromise?** (a) user pastes password into a fake “Navidrome” login over HTTP; (b) local malware reads keychain/OS session; (c) malicious Navidrome server (user-chosen) serves hostile content — client trusts server by design; (d) physical unlocked machine. XSS/script injection is low: no `{@html}`, CSP blocks remote scripts.

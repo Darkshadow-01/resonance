@@ -1,12 +1,36 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
 }));
 
+// The native player pulls the plugin in dynamically; replace it wholesale so
+// NativeAudioController can be constructed and observed in Node.
+vi.mock('tauri-plugin-native-audio-api', () => ({
+  initialize: vi.fn(async () => {}),
+  setSource: vi.fn(async () => {}),
+  addStateListener: vi.fn(async () => () => {}),
+  play: vi.fn(async () => {}),
+  pause: vi.fn(async () => {}),
+  seekTo: vi.fn(async () => {}),
+  setRate: vi.fn(async () => {}),
+}));
+
 const mockShowToast = vi.hoisted(() => vi.fn());
 vi.mock('./toast.svelte', () => ({
   toast: { showToast: mockShowToast },
+}));
+
+// Reauth hands off to the sign-in route (ticket 19); capture the funnel.
+const mockGoto = vi.hoisted(() => vi.fn());
+vi.mock('$app/navigation', () => ({ goto: mockGoto }));
+
+// MPRIS is IPC the runner has no opinion about: capture the funnel instead.
+const mockReportPlayback = vi.hoisted(() => vi.fn());
+const mockOnMediaCommand = vi.hoisted(() => vi.fn());
+vi.mock('../services/mpris', () => ({
+  reportPlayback: mockReportPlayback,
+  onMediaCommand: mockOnMediaCommand,
 }));
 
 const lsStore: Record<string, string> = {};
@@ -24,10 +48,13 @@ vi.stubGlobal('localStorage', {
 });
 
 import { PlayerStore, createDefaultRouter } from './player.svelte';
-import type { AudioController } from './audio_controller';
+import { NativeAudioController, type AudioController } from './audio_controller';
 import { QueueManager, type QueuedTrack } from './queue_manager';
 import type { TrackRow, QueueState } from '../services/types';
+import type { MediaCommand } from '../services/mpris';
 import { invoke } from '@tauri-apps/api/core';
+import * as nativeAudio from 'tauri-plugin-native-audio-api';
+import { auth } from './auth.svelte';
 
 function makeTrack(overrides: Partial<TrackRow> = {}): TrackRow {
   return {
@@ -77,27 +104,60 @@ class MockAudioController implements AudioController {
   src = '';
   lastVolume = 1;
   lastPlaybackRate = 1;
+  supportsVolume: boolean;
+  supportsPlaybackRate: boolean;
+  seekCalls: number[] = [];
+  volumeCalls: number[] = [];
+  playbackRateCalls: number[] = [];
+  private _failNextPlay = false;
+  private _failAllPlay = false;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private listeners: Record<string, ((...args: any[]) => void)[]> = {};
+
+  constructor(
+    opts: {
+      supportsVolume?: boolean;
+      supportsPlaybackRate?: boolean;
+      /** Every `play()` rejects — drives the retry-then-skip failure path. */
+      failAllPlay?: boolean;
+    } = {},
+  ) {
+    this.supportsVolume = opts.supportsVolume ?? true;
+    this.supportsPlaybackRate = opts.supportsPlaybackRate ?? true;
+    this._failAllPlay = opts.failAllPlay ?? false;
+  }
 
   setSrc(url: string) {
     this.src = url;
   }
 
-  async play() {}
+  async play() {
+    if (this._failNextPlay) {
+      this._failNextPlay = false;
+      throw new Error('play failed');
+    }
+    if (this._failAllPlay) throw new Error('play failed');
+  }
+
+  /** Make the next `play()` reject once (handoff-failure tests). */
+  failNextPlayOnce() {
+    this._failNextPlay = true;
+  }
 
   pause() {}
 
   seek(time: number) {
-    void time;
+    this.seekCalls.push(time);
   }
 
   setVolume(vol: number) {
     this.lastVolume = vol;
+    this.volumeCalls.push(vol);
   }
 
   setPlaybackRate(rate: number) {
     this.lastPlaybackRate = rate;
+    this.playbackRateCalls.push(rate);
   }
 
   onTimeUpdate(cb: (time: number) => void) {
@@ -174,6 +234,18 @@ class MockAudioController implements AudioController {
 
   emitStalled() {
     this.listeners.stalled?.forEach((cb) => cb());
+  }
+
+  emitTimeUpdate(time: number) {
+    this.listeners.timeUpdate?.forEach((cb) => cb(time));
+  }
+
+  emitLoadedMetadata(duration: number) {
+    this.listeners.loadedMetadata?.forEach((cb) => cb(duration));
+  }
+
+  emitPlay() {
+    this.listeners.play?.forEach((cb) => cb());
   }
 }
 
@@ -278,6 +350,119 @@ describe('createDefaultRouter', () => {
     const queued = router.toQueuedTrack(makeTrack({ id: 't1' }));
 
     expect(queued.url).toBe('');
+  });
+
+  // --- format/bitrate exclusivity (ticket 20): `format=raw` makes a Subsonic
+  // server ignore `maxBitRate`, so the fallback URL may carry one or the other,
+  // never both. (Inside Tauri only `maxBitRate` rides along — see below — and
+  // Rust writes the matching rule when it mints.)
+  it('fallback at original quality sends format=raw and no maxBitRate', async () => {
+    localStorage.clear();
+    const authStore = {
+      serverUrl: 'https://music.example.com',
+      username: 'user',
+      token: 'tok123',
+      salt: 'salt456',
+    };
+    const router = createDefaultRouter(authStore, { getFilePath: () => null });
+
+    const { url } = await router.resolveSource(makeTrack({ id: 't1' }));
+
+    expect(url).toContain('format=raw');
+    expect(url).not.toContain('maxBitRate');
+    expect(url).toContain('id=t1');
+  });
+
+  it('fallback at 320 kbps sends maxBitRate only — never with format=raw', async () => {
+    localStorage.clear();
+    localStorage.setItem('resonance.max_bitrate', '320');
+    const authStore = {
+      serverUrl: 'https://music.example.com',
+      username: 'user',
+      token: 'tok123',
+      salt: 'salt456',
+    };
+    const router = createDefaultRouter(authStore, { getFilePath: () => null });
+
+    const { url } = await router.resolveSource(makeTrack({ id: 't1' }));
+
+    expect(url).toContain('maxBitRate=320');
+    expect(url).not.toContain('format=raw');
+    localStorage.clear();
+  });
+
+  // --- credential-free protocol (ticket 01): inside Tauri the webview only
+  // ever holds `stream://localhost/<id>`; Rust re-parses it, takes the host
+  // from AuthState and signs the upstream request itself.
+  describe('stream:// protocol URLs (Tauri)', () => {
+    const authStore = {
+      serverUrl: 'https://music.example.com',
+      username: 'user',
+      token: 'tok123',
+      salt: 'salt456',
+    };
+    const downloadStore = { getFilePath: () => null };
+    const g = globalThis as unknown as { window?: unknown };
+    const originalWindow = g.window;
+
+    beforeEach(() => {
+      localStorage.clear();
+      g.window = { __TAURI_INTERNALS__: {} };
+    });
+
+    afterEach(() => {
+      if (originalWindow === undefined) delete g.window;
+      else g.window = originalWindow;
+    });
+
+    it('resolveSource returns a credential-free stream:// URL', async () => {
+      const router = createDefaultRouter(authStore, downloadStore);
+
+      const { url, isLocal } = await router.resolveSource(makeTrack({ id: 't1' }));
+
+      expect(isLocal).toBe(false);
+      expect(url).toBe('stream://localhost/t1');
+      // No Subsonic credentials anywhere in the URL the webview will load.
+      expect(url).not.toMatch(/[?&][uts]=/);
+      expect(url).not.toContain('tok123');
+      expect(url).not.toContain('salt456');
+    });
+
+    it('toQueuedTrack returns a credential-free stream:// URL', () => {
+      const router = createDefaultRouter(authStore, downloadStore);
+
+      const { url } = router.toQueuedTrack(makeTrack({ id: 't1' }));
+
+      expect(url).toBe('stream://localhost/t1');
+      expect(url).not.toMatch(/[?&][uts]=/);
+    });
+
+    it('carries maxBitRate alone when the preference is above zero', async () => {
+      localStorage.setItem('resonance.max_bitrate', '320');
+      const router = createDefaultRouter(authStore, downloadStore);
+
+      const { url } = await router.resolveSource(makeTrack({ id: 't1' }));
+
+      expect(url).toBe('stream://localhost/t1?maxBitRate=320');
+      expect(url).not.toContain('format');
+      expect(url).not.toMatch(/[?&][uts]=/);
+    });
+
+    it('carries no bitrate/format param at original quality (Rust adds format=raw)', async () => {
+      const router = createDefaultRouter(authStore, downloadStore);
+
+      const { url } = await router.resolveSource(makeTrack({ id: 't1' }));
+
+      expect(url).toBe('stream://localhost/t1');
+    });
+
+    it('percent-encodes hostile track ids', async () => {
+      const router = createDefaultRouter(authStore, downloadStore);
+
+      const { url } = await router.resolveSource(makeTrack({ id: 'a/b?c' }));
+
+      expect(url).toBe('stream://localhost/a%2Fb%3Fc');
+    });
   });
 });
 
@@ -419,8 +604,8 @@ describe('PlayerStore', () => {
       },
     ];
     await store.playQueuedTrack(tracks[0]!, tracks);
-    // First error: retries current track (async re-resolve)
-    audio.emitError('Media error 4');
+    // First error: a transient media failure retries the current track once.
+    audio.emitError('Media error 2');
     await Promise.resolve();
     await Promise.resolve();
     expect(store.currentTrack?.id).toBe('t1');
@@ -431,13 +616,17 @@ describe('PlayerStore', () => {
         message: expect.stringContaining('Retrying'),
       }),
     );
-    // Second error: skip to next
-    audio.emitError('Media error 4');
+    // Second error: fixed per-cause copy (never the raw text) + visible skip.
+    audio.emitError('Media error 2');
     await Promise.resolve();
     await Promise.resolve();
     expect(store.currentTrack?.id).toBe('t2');
+    expect(store.skippedTrackIds).toContain('t1');
     expect(mockShowToast).toHaveBeenCalledWith(
-      expect.objectContaining({ message: 'Media error 4' }),
+      expect.objectContaining({
+        type: 'error',
+        message: expect.stringContaining('Network hiccup — skipped for now — skipping A'),
+      }),
     );
   });
 
@@ -1062,6 +1251,784 @@ describe('PlayerStore', () => {
       expect(s.queue).toHaveLength(0);
       expect(consoleSpy).toHaveBeenCalled();
       consoleSpy.mockRestore();
+    });
+  });
+
+  describe('capability flags', () => {
+    it('mirrors an unsupported-volume controller after init', () => {
+      const s = new PlayerStore();
+      s.init(new MockAudioController({ supportsVolume: false, supportsPlaybackRate: false }));
+      expect(s.supportsVolume).toBe(false);
+      expect(s.supportsPlaybackRate).toBe(false);
+    });
+
+    it('mirrors a fully-capable controller after init', () => {
+      // `store` from the outer beforeEach was inited with the default mock.
+      expect(store.supportsVolume).toBe(true);
+      expect(store.supportsPlaybackRate).toBe(true);
+    });
+
+    it('setVolume updates state but never calls a controller that cannot apply it', () => {
+      const c = new MockAudioController({ supportsVolume: false });
+      const s = new PlayerStore();
+      s.init(c);
+
+      s.setVolume(0.5);
+
+      expect(s.volume).toBe(0.5);
+      expect(c.volumeCalls).toHaveLength(0);
+      expect(localStorage.getItem('resonance.volume')).toBe('0.5');
+    });
+
+    it('setPlaybackRate persists the preference without calling the controller', () => {
+      const c = new MockAudioController({ supportsPlaybackRate: false });
+      const s = new PlayerStore();
+      s.init(c);
+
+      s.setPlaybackRate(1.5);
+
+      expect(s.playbackRate).toBe(1.5);
+      expect(c.playbackRateCalls).toHaveLength(0);
+      expect(localStorage.getItem('resonance.playback_speed')).toBe('1.5');
+    });
+
+    it('seek goes straight to the controller with no volume ramp', () => {
+      const c = new MockAudioController({ supportsVolume: false });
+      const s = new PlayerStore();
+      s.init(c);
+
+      s.seek(30);
+
+      expect(c.seekCalls).toEqual([30]);
+      expect(c.volumeCalls).toHaveLength(0);
+    });
+  });
+
+  describe('crossfade failure handling', () => {
+    /** Minimal stand-in for the second HTMLAudioElement used by crossfade. */
+    class FakeCrossAudio {
+      static instances: FakeCrossAudio[] = [];
+      static failNextPlay = false;
+      static syncThrowOnPlay = false;
+      src = '';
+      currentSrc = '';
+      volume = 1;
+      preload = '';
+      currentTime = 0;
+      paused = true;
+
+      constructor() {
+        FakeCrossAudio.instances.push(this);
+      }
+
+      play(): Promise<void> {
+        if (FakeCrossAudio.syncThrowOnPlay) throw new Error('sync boom');
+        this.paused = false;
+        if (FakeCrossAudio.failNextPlay) {
+          FakeCrossAudio.failNextPlay = false;
+          return Promise.reject(new Error('play failed'));
+        }
+        return Promise.resolve();
+      }
+
+      pause() {
+        this.paused = true;
+      }
+
+      removeAttribute(name: string) {
+        if (name === 'src') this.src = '';
+      }
+    }
+
+    let rafCallbacks: Map<number, (t: number) => void>;
+    let rafId: number;
+    let storeX: PlayerStore;
+    let ctrl: MockAudioController;
+    // Saved so afterEach restores only these — vi.unstubAllGlobals() would also
+    // wipe the file-level localStorage stub.
+    const originalAudio = globalThis.Audio;
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCaf = globalThis.cancelAnimationFrame;
+
+    const flushMicrotasks = () => new Promise((r) => setTimeout(r, 0));
+    const flushRaf = (now = performance.now() + 1_000_000) => {
+      const cbs = [...rafCallbacks.values()];
+      rafCallbacks.clear();
+      cbs.forEach((cb) => cb(now));
+    };
+    const crossfadeToasts = () =>
+      vi
+        .mocked(mockShowToast)
+        .mock.calls.filter((c) => (c[0] as { title?: string })?.title === 'Crossfade failed');
+
+    beforeEach(() => {
+      mockShowToast.mockClear();
+      FakeCrossAudio.instances = [];
+      FakeCrossAudio.failNextPlay = false;
+      FakeCrossAudio.syncThrowOnPlay = false;
+      rafCallbacks = new Map();
+      rafId = 0;
+      // Assigned directly (not vi.stubGlobal) so afterEach can restore exactly
+      // these three without touching the file-level localStorage stub.
+      globalThis.Audio = FakeCrossAudio as unknown as typeof Audio;
+      globalThis.requestAnimationFrame = ((cb: (t: number) => void) => {
+        rafId += 1;
+        rafCallbacks.set(rafId, cb);
+        return rafId;
+      }) as typeof requestAnimationFrame;
+      globalThis.cancelAnimationFrame = ((id: number) => {
+        rafCallbacks.delete(id);
+      }) as typeof cancelAnimationFrame;
+      localStorage.setItem('resonance.crossfade_seconds', '5');
+      storeX = new PlayerStore();
+      ctrl = new MockAudioController();
+      storeX.init(ctrl);
+    });
+
+    afterEach(() => {
+      // Restore only what this block stubbed — vi.unstubAllGlobals() would also
+      // wipe the file-level localStorage stub.
+      globalThis.Audio = originalAudio;
+      globalThis.requestAnimationFrame = originalRaf;
+      globalThis.cancelAnimationFrame = originalCaf;
+    });
+
+    /** Queue t1+t2, report playing with 100s duration, move to 98s (2s left). */
+    const armNearTrackEnd = async () => {
+      await storeX.playQueuedTrack(tracks[0]!, tracks);
+      ctrl.emitPlay();
+      ctrl.emitLoadedMetadata(100);
+      ctrl.emitTimeUpdate(98);
+      await flushMicrotasks();
+    };
+
+    it('keeps the outgoing track and warns when the incoming element fails to start', async () => {
+      FakeCrossAudio.failNextPlay = true;
+
+      await armNearTrackEnd();
+
+      expect(crossfadeToasts()).toHaveLength(1);
+      expect(crossfadeToasts()[0]![0]).toEqual(
+        expect.objectContaining({
+          type: 'warning',
+          message: expect.stringContaining('Kept playing A'),
+        }),
+      );
+      expect(storeX.currentTrack?.id).toBe('t1');
+      expect(storeX.isPlaying).toBe(true);
+      // Outgoing volume restored after the aborted ramp.
+      expect(ctrl.lastVolume).toBe(1);
+    });
+
+    it('blocks retry spam after a failed crossfade (one warning per track)', async () => {
+      FakeCrossAudio.failNextPlay = true;
+
+      await armNearTrackEnd();
+      expect(crossfadeToasts()).toHaveLength(1);
+
+      // Further timeupdates near the end must not attempt another fade.
+      ctrl.emitTimeUpdate(97);
+      ctrl.emitTimeUpdate(96);
+      await flushMicrotasks();
+
+      expect(crossfadeToasts()).toHaveLength(1);
+      expect(FakeCrossAudio.instances).toHaveLength(1);
+    });
+
+    it('surfaces a synchronous failure during crossfade setup instead of dying silently', async () => {
+      FakeCrossAudio.syncThrowOnPlay = true;
+
+      await armNearTrackEnd();
+
+      expect(crossfadeToasts()).toHaveLength(1);
+      expect(crossfadeToasts()[0]![0]).toEqual(
+        expect.objectContaining({
+          type: 'warning',
+          message: expect.stringContaining('Kept playing A'),
+        }),
+      );
+      expect(storeX.currentTrack?.id).toBe('t1');
+    });
+
+    it('toasts and retries when the handoff play fails at the end of the ramp', async () => {
+      await armNearTrackEnd();
+      expect(FakeCrossAudio.instances).toHaveLength(1);
+
+      // Complete the volume ramp → finishCrossfade hands off to the controller.
+      flushRaf();
+      expect(storeX.currentTrack?.id).toBe('t2');
+
+      ctrl.failNextPlayOnce();
+      flushRaf(); // runs the deferred seek+play guard
+      await flushMicrotasks();
+
+      expect(mockShowToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'error',
+          message: expect.stringContaining('Could not continue B — retrying'),
+        }),
+      );
+      // The retry path re-resolved and restarted playback.
+      expect(ctrl.src).toBe('url2');
+      expect(storeX.currentTrack?.id).toBe('t2');
+    });
+
+    it('advances the queue on a successful crossfade handoff', async () => {
+      await armNearTrackEnd();
+
+      flushRaf(); // ramp completes → finishCrossfade
+      flushRaf(); // deferred seek + play (succeeds)
+      await flushMicrotasks();
+
+      expect(storeX.currentTrack?.id).toBe('t2');
+      expect(ctrl.src).toBe('url2');
+      expect(crossfadeToasts()).toHaveLength(0);
+    });
+
+    it('skips crossfade with a one-line log when the controller cannot fade volume', async () => {
+      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const c = new MockAudioController({ supportsVolume: false });
+      const s = new PlayerStore();
+      s.init(c);
+      await s.playQueuedTrack(tracks[0]!, tracks);
+      c.emitPlay();
+      c.emitLoadedMetadata(100);
+
+      c.emitTimeUpdate(98);
+      c.emitTimeUpdate(97);
+      await flushMicrotasks();
+
+      const skipMsg = 'Crossfade skipped: audio controller does not support volume fades';
+      expect(infoSpy.mock.calls.filter((a) => a[0] === skipMsg)).toHaveLength(1);
+      // The prefetcher (ticket 18) warms the shared shadow element for the
+      // hard cut — it must sit unused: no ramp, no play, no toast.
+      expect(FakeCrossAudio.instances).toHaveLength(1);
+      expect(FakeCrossAudio.instances[0]!.paused).toBe(true);
+      expect(crossfadeToasts()).toHaveLength(0);
+      infoSpy.mockRestore();
+    });
+
+    it('honors reduced motion: no ramp is scheduled, the boundary is a cut', async () => {
+      // This file runs in the node environment — prefersReducedMotion() only
+      // consults `window.matchMedia`, so provide a window that says "reduce".
+      const holder = globalThis as unknown as { window?: unknown };
+      const originalWindow = holder.window;
+      holder.window = {
+        matchMedia: (query: string) => ({
+          matches: query.includes('prefers-reduced-motion'),
+          media: query,
+          onchange: null,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          addListener: () => {},
+          removeListener: () => {},
+          dispatchEvent: () => false,
+        }),
+      };
+      try {
+        await armNearTrackEnd();
+
+        // The prefetcher may have warmed the shadow element, but the crossfade
+        // never started: no animation frame was scheduled, no toast, no handoff.
+        expect(rafCallbacks.size).toBe(0);
+        expect(crossfadeToasts()).toHaveLength(0);
+        expect(storeX.currentTrack?.id).toBe('t1');
+
+        flushRaf(); // would hand off only if a ramp had been armed
+        await flushMicrotasks();
+        expect(storeX.currentTrack?.id).toBe('t1');
+        expect(ctrl.src).toBe('url1'); // outgoing audio untouched
+      } finally {
+        holder.window = originalWindow;
+      }
+    });
+  });
+});
+
+/**
+ * Ticket 01 — the native audio plugin cannot resolve `stream://`, so the one
+ * `setSrc` funnel asks Rust to mint a direct URL (`mint_stream_url`). That
+ * mint is the only place a live credential leaves Rust; the desktop webview
+ * resolves `stream://` itself and must never invoke it.
+ */
+describe('native audio controller (stream:// minting)', () => {
+  /** A router that always resolves to the given URL, whatever auth says. */
+  const routerFor = (url: string) => ({
+    resolveSource: async () => ({ url, isLocal: false }),
+    toQueuedTrack: (t: TrackRow): QueuedTrack => ({
+      id: t.id,
+      url,
+      title: t.title,
+      artist: t.artist ?? '',
+      duration: t.duration,
+      cover_art: t.cover_art,
+      starred: t.starred,
+    }),
+  });
+
+  const MINTED =
+    'https://music.example.com/rest/stream?u=user&t=tok123&s=salt456' +
+    '&v=1.16.1&c=resonance&f=json&id=t1&format=raw';
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValue(null);
+    vi.mocked(nativeAudio.setSource).mockClear();
+    vi.mocked(nativeAudio.play).mockClear();
+    mockShowToast.mockClear();
+  });
+
+  /** Dynamic imports resolve after the awaited call — drain a macrotask. */
+  const settled = () => new Promise((r) => setTimeout(r, 0));
+
+  it('mints a direct URL for the native player instead of loading stream://', async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) =>
+      cmd === 'mint_stream_url' ? MINTED : null,
+    );
+    const store = new PlayerStore({ playbackRouter: routerFor('stream://localhost/t1') });
+    store.init(new NativeAudioController());
+
+    await store.playTrack(makeTrack({ id: 't1' }));
+    await settled();
+
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith('mint_stream_url', {
+      streamUrl: 'stream://localhost/t1',
+    });
+    // setSource/play reach the plugin through a dynamic import — poll rather
+    // than guess how many turns loading that module needs.
+    await vi.waitFor(() =>
+      expect(nativeAudio.setSource).toHaveBeenCalledWith(
+        expect.objectContaining({ src: MINTED }),
+      ),
+    );
+    await vi.waitFor(() => expect(nativeAudio.play).toHaveBeenCalled());
+  });
+
+  it('loads no source and plays nothing when the mint fails, and says why', async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === 'mint_stream_url') throw new Error('unauthenticated');
+      return null;
+    });
+    const store = new PlayerStore({ playbackRouter: routerFor('stream://localhost/t1') });
+    store.init(new NativeAudioController());
+
+    await store.playTrack(makeTrack({ id: 't1' }));
+    await settled();
+
+    // No stale source left behind for play() to run against.
+    expect(nativeAudio.setSource).not.toHaveBeenCalled();
+    await settled();
+    expect(nativeAudio.play).not.toHaveBeenCalled();
+    expect(mockShowToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'error',
+        message: expect.stringContaining('Could not prepare an authenticated stream'),
+      }),
+    );
+    expect(store.isPlaying).toBe(false);
+  });
+
+  it('never mints for the desktop HTML controller — stream:// is passed through', async () => {
+    const audio = new MockAudioController();
+    const store = new PlayerStore({ playbackRouter: routerFor('stream://localhost/t1') });
+    store.init(audio);
+
+    await store.playTrack(makeTrack({ id: 't1' }));
+    await settled();
+
+    expect(audio.src).toBe('stream://localhost/t1');
+    expect(vi.mocked(invoke)).not.toHaveBeenCalledWith('mint_stream_url', expect.anything());
+  });
+});
+
+describe('MPRIS bridge (desktop media keys)', () => {
+  const track: QueuedTrack = {
+    id: 't1',
+    url: 'http://example.com/stream?id=t1',
+    title: 'Slow Tide',
+    artist: 'The Tides',
+    duration: 180,
+    cover_art: null,
+    starred: null,
+  };
+
+  let store: PlayerStore;
+  let audio: MockAudioController;
+  let command: ((c: MediaCommand) => void) | undefined;
+  let cleanup: ReturnType<typeof vi.fn>;
+
+  const lastReport = () =>
+    vi.mocked(mockReportPlayback).mock.calls.at(-1)?.[0] as Record<string, unknown> | undefined;
+
+  beforeEach(() => {
+    localStorage.clear();
+    mockReportPlayback.mockClear();
+    mockOnMediaCommand.mockClear();
+    cleanup = vi.fn();
+    mockOnMediaCommand.mockReturnValue(cleanup);
+    store = new PlayerStore();
+    audio = new MockAudioController();
+    store.init(audio);
+    command = mockOnMediaCommand.mock.calls[0]?.[0] as
+      | ((c: MediaCommand) => void)
+      | undefined;
+  });
+
+  it('subscribes to media commands exactly once, and only on init', () => {
+    expect(mockOnMediaCommand).toHaveBeenCalledTimes(1);
+    expect(typeof command).toBe('function');
+  });
+
+  it('opens with a stopped snapshot and no position tick outside Tauri', () => {
+    expect(lastReport()).toMatchObject({ status: 'stopped', title: undefined, seeked: false });
+    // The 1s Position tick is desktop-only; a plain browser must not pay for it.
+    expect((store as unknown as { _mprisTimer: unknown })._mprisTimer).toBeNull();
+  });
+
+  it('reports the track as it loads, then playing once the controller starts', async () => {
+    await store.playQueuedTrack(track, [track]);
+
+    expect(lastReport()).toMatchObject({
+      status: 'paused',
+      title: 'Slow Tide',
+      artist: 'The Tides',
+      durationMs: 180_000,
+      positionMs: 0,
+      volume: 1,
+      shuffle: false,
+      repeat: 'off',
+      trackId: 't1',
+      // One track, repeat off: QueueManager.next() has nowhere to go.
+      hasNext: false,
+      hasPrevious: true,
+      seeked: false,
+    });
+
+    audio.emitPlay();
+    expect(lastReport()).toMatchObject({ status: 'playing' });
+  });
+
+  it('flags the next snapshot after a seek (MPRIS Seeked)', async () => {
+    await store.playQueuedTrack(track, [track]);
+    audio.emitPlay();
+
+    store.seek(30);
+
+    // The equal-power fade lands the real seek ~100ms later; wait for it.
+    await vi.waitFor(() => expect(lastReport()?.['seeked']).toBe(true));
+    expect(audio.seekCalls).toContain(30);
+    // …and the flag is spent, so ordinary reports do not re-announce a seek.
+    store.setVolume(0.5);
+    expect(lastReport()?.['seeked']).toBe(false);
+  });
+
+  it('reports volume, shuffle and repeat changes immediately', () => {
+    store.setVolume(0.42);
+    expect(lastReport()).toMatchObject({ volume: 0.42 });
+
+    store.toggleShuffle();
+    expect(lastReport()).toMatchObject({ shuffle: true });
+
+    store.toggleRepeat();
+    expect(lastReport()).toMatchObject({ repeat: 'all' });
+  });
+
+  it('applies desktop commands through the existing store methods', async () => {
+    await store.playQueuedTrack(track, [track]);
+    expect(command).toBeDefined();
+
+    command!({ action: 'setVolume', volume: 0.3 });
+    expect(store.volume).toBe(0.3);
+
+    command!({ action: 'setShuffle', shuffle: true });
+    expect(store.shuffle).toBe(true);
+
+    // off → all → one in a single command, not one toggle at a time.
+    command!({ action: 'setRepeat', repeat: 'one' });
+    expect(store.repeat).toBe('one');
+
+    command!({ action: 'setRepeat', repeat: 'off' });
+    expect(store.repeat).toBe('off');
+  });
+
+  it('unsubscribes and clears the tick on destroy', () => {
+    store.destroy();
+
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect((store as unknown as { _mprisTimer: unknown })._mprisTimer).toBeNull();
+  });
+});
+
+/** Tickets 17–19 — shared fixtures for the new player behaviours. */
+describe('playback failures, prefetch and local play counts (tickets 17–19)', () => {
+  const trackA: QueuedTrack = {
+    id: 't1',
+    url: 'url1',
+    title: 'A',
+    artist: 'X',
+    duration: 100,
+    cover_art: null,
+    starred: null,
+  };
+  const trackB: QueuedTrack = {
+    id: 't2',
+    url: 'url2',
+    title: 'B',
+    artist: 'Y',
+    duration: 200,
+    cover_art: null,
+    starred: null,
+  };
+
+  const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+  const playbackToasts = (title: string) =>
+    vi
+      .mocked(mockShowToast)
+      .mock.calls.map((c) => c[0] as { title?: string; message?: string; timeout?: number })
+      .filter((t) => t.title === title);
+  const recordCalls = () =>
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'record_playback');
+  const prefetchOf = (s: PlayerStore) =>
+    (s as unknown as { _prefetch: { id: string; url: string; server: string } | null })
+      ._prefetch;
+  const takePrefetch = (s: PlayerStore, t: QueuedTrack) =>
+    (s as unknown as { takePrefetch(track: QueuedTrack): string | null }).takePrefetch(t);
+
+  let store: PlayerStore;
+  let audio: MockAudioController;
+
+  beforeEach(() => {
+    mockShowToast.mockClear();
+    mockGoto.mockClear();
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValue(null);
+    // Crossfade is not the subject here — keep it off so track changes are
+    // plain cuts and only the assertions under test decide what happens.
+    localStorage.clear();
+    store = new PlayerStore();
+    audio = new MockAudioController();
+    store.init(audio);
+  });
+
+  describe('error classification reaches the user as fixed copy (ticket 19)', () => {
+    it.each([
+      ['Media error 3', "This format isn't supported"],
+      ['HTTP 404 for this id', 'Track unavailable on server'],
+      ['HTTP 403 forbidden', 'Not allowed on this server'],
+    ])('fails once with the fixed copy for %s (no retry, visible skip)', async (raw, copy) => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitError(raw);
+      await flush();
+
+      expect(store.currentTrack?.id).toBe('t2'); // advanced
+      expect(store.skippedTrackIds).toContain('t1'); // skip is visible
+      const msgs = playbackToasts('Playback failed');
+      expect(msgs.at(-1)?.message).toBe(`${copy} — skipping A`);
+    });
+
+    it('retries an unrecognised failure once, then skips with generic copy', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitError('something peculiar happened');
+      await flush();
+      expect(store.currentTrack?.id).toBe('t1');
+      expect(playbackToasts('Playback failed').at(-1)?.message).toBe('Retrying A');
+
+      audio.emitError('something peculiar happened');
+      await flush();
+      expect(store.currentTrack?.id).toBe('t2');
+      expect(store.skippedTrackIds).toContain('t1');
+      expect(playbackToasts('Playback failed').at(-1)?.message).toBe(
+        'Could not play this track — skipping A',
+      );
+    });
+
+    it('holds the queue instead of skipping when the server is unreachable', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitError('Connection failed'); // retryable → first attempt retries
+      await flush();
+      expect(store.currentTrack?.id).toBe('t1');
+      audio.emitError('Connection failed'); // second failure → hold, no skip
+      await flush();
+
+      expect(store.currentTrack?.id).toBe('t1');
+      expect(store.skippedTrackIds).toEqual([]);
+      expect(playbackToasts('Playback failed').at(-1)).toMatchObject({
+        message: 'Server unreachable — will retry when online',
+        timeout: 8000,
+      });
+    });
+
+    it('hands off to sign-in when credentials are rejected (never retries)', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitPlay();
+      const pauseSpy = vi.spyOn(audio, 'pause');
+      audio.emitError('Authentication error: token expired');
+      await flush();
+
+      expect(mockGoto).toHaveBeenCalledWith('/login');
+      expect(store.currentTrack?.id).toBe('t1');
+      expect(pauseSpy).toHaveBeenCalled(); // stopped, not left running
+      expect(store.skippedTrackIds).toEqual([]); // not "skipped" — signed out
+      expect(playbackToasts('Sign-in expired')).toHaveLength(1);
+      expect(playbackToasts('Sign-in expired')[0]?.timeout).toBe(8000);
+      // Never a retry toast — retrying a rejected token would loop forever.
+      expect(playbackToasts('Playback failed')).toHaveLength(0);
+      pauseSpy.mockRestore();
+    });
+
+    it('never lets the raw failure text reach a toast', async () => {
+      const raw = 'ECONNRESET while POSTing /rest/stream with token abc123';
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitError(raw);
+      await flush();
+      audio.emitError(raw);
+      await flush();
+
+      const seen = JSON.stringify(mockShowToast.mock.calls);
+      expect(seen).not.toContain('ECONNRESET');
+      expect(seen).not.toContain('abc123');
+    });
+
+    it('clears the skipped mark once the track plays again', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitError('Media error 3'); // unsupported → immediate skip + mark
+      await flush();
+      expect(store.skippedTrackIds).toContain('t1');
+
+      await store.playQueuedTrack(trackA, [trackA, trackB]); // user retries it
+      expect(store.skippedTrackIds).toEqual([]);
+    });
+  });
+
+  describe('next-track prefetch (ticket 18)', () => {
+    it('stays idle outside the window and resolves inside the last 20s', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitPlay();
+      audio.emitLoadedMetadata(100);
+
+      audio.emitTimeUpdate(50); // 50s left — well outside the window
+      await flush();
+      expect(prefetchOf(store)).toBeNull();
+
+      audio.emitTimeUpdate(81); // 19s left — inside it
+      await flush();
+      expect(prefetchOf(store)).toMatchObject({ id: 't2', url: 'url2' });
+      // (Warming the shadow element itself is guarded by `typeof Audio` —
+      // covered by the crossfade suite, which stubs `Audio`.)
+    });
+
+    it('serves the warm URL on the boundary instead of re-resolving', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitPlay();
+      audio.emitLoadedMetadata(100);
+      audio.emitTimeUpdate(81);
+      await flush();
+      expect(prefetchOf(store)?.id).toBe('t2');
+
+      const resolveSpy = vi.spyOn(store as never, 'resolvePlayUrl' as never);
+      await store.playNext(); // boundary advance → playAtCurrent
+      await flush();
+
+      expect(resolveSpy).not.toHaveBeenCalled();
+      expect(audio.src).toBe('url2');
+      resolveSpy.mockRestore();
+    });
+
+    it('only serves its own track — a queue change invalidates the entry', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitPlay();
+      audio.emitLoadedMetadata(100);
+      audio.emitTimeUpdate(81);
+      await flush();
+
+      expect(takePrefetch(store, trackB)).toBe('url2');
+      expect(takePrefetch(store, { ...trackB, id: 't3', url: 'url3' })).toBeNull();
+    });
+
+    it('never serves a warm URL after a server switch', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitPlay();
+      audio.emitLoadedMetadata(100);
+      audio.emitTimeUpdate(81);
+      await flush();
+      expect(takePrefetch(store, trackB)).toBe('url2');
+
+      const before = auth.serverUrl;
+      auth.serverUrl = 'https://other.example';
+      try {
+        expect(takePrefetch(store, trackB)).toBeNull();
+      } finally {
+        auth.serverUrl = before;
+      }
+    });
+
+    it('does not prefetch while repeat is one (there is no next track)', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitPlay();
+      audio.emitLoadedMetadata(100);
+      store.toggleRepeat(); // off → all
+      store.toggleRepeat(); // all → one
+
+      audio.emitTimeUpdate(81);
+      await flush();
+      expect(prefetchOf(store)).toBeNull();
+    });
+  });
+
+  describe('local play recording (ticket 17)', () => {
+    it('records once when the eligibility threshold is crossed', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitLoadedMetadata(100);
+
+      audio.emitTimeUpdate(40); // under half the duration — not yet a play
+      await flush();
+      expect(recordCalls()).toHaveLength(0);
+
+      audio.emitTimeUpdate(51); // crosses min(50, 240) → record
+      await flush();
+      expect(recordCalls()).toHaveLength(1);
+      expect(recordCalls()[0]?.[1]).toMatchObject({
+        trackId: 't1',
+        duration: 100,
+        position: 51,
+      });
+
+      audio.emitTimeUpdate(99); // later crossings never double-count
+      await flush();
+      expect(recordCalls()).toHaveLength(1);
+    });
+
+    it('records again when the same track is played again', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitLoadedMetadata(100);
+      audio.emitTimeUpdate(51);
+      await flush();
+      expect(recordCalls()).toHaveLength(1);
+
+      await store.playQueuedTrack(trackA, [trackA, trackB]); // new session
+      audio.emitLoadedMetadata(100);
+      audio.emitTimeUpdate(51);
+      await flush();
+      expect(recordCalls()).toHaveLength(2);
+    });
+
+    it('keeps a recording failure quiet — logged through redaction, no throw', async () => {
+      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitLoadedMetadata(100);
+
+      vi.mocked(invoke).mockRejectedValue(new Error('db is locked (secret detail)'));
+      audio.emitTimeUpdate(51);
+      await flush();
+
+      expect(errSpy).toHaveBeenCalledWith(
+        'record_playback failed:',
+        expect.stringContaining('db is locked'),
+      );
+      expect(recordCalls()).toHaveLength(1); // the attempt was made…
+      errSpy.mockRestore();
+      // …and playback carried on unaffected (queue still playable).
+      expect(store.currentTrack?.id).toBe('t1');
     });
   });
 });

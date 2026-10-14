@@ -7,12 +7,12 @@
     Keyboard,
     ListMusic,
     Lock,
-    Play,
     Server,
     Shield,
     Star,
     Waves,
   } from '@lucide/svelte';
+  import BrandMark from '$lib/components/Common/BrandMark.svelte';
 
   // Deterministic waveform — no Math.random (SSR-safe, stable between renders).
   const bars = Array.from({ length: 64 }, (_, i) => {
@@ -26,7 +26,7 @@
     {
       icon: HardDrive,
       title: 'Local-first metadata',
-      body: 'Artists, albums, tracks and playlists live in SQLite on your machine. Search, browse and star without waiting on the network.',
+      body: 'Artists, albums, tracks and playlists live in SQLite on your machine. Search, browse and save favorites without waiting on the network.',
     },
     {
       icon: Waves,
@@ -35,13 +35,13 @@
     },
     {
       icon: Lock,
-      title: 'Nothing leaves your machines',
-      body: 'Server credentials stay in the OS keychain. Scrobbles are opt-in, and only leave if you switch them on.',
+      title: 'No telemetry of any kind',
+      body: 'No analytics, no crash reporter, no update pings. Credentials stay in the OS keychain; scrobbles are opt-in and only leave if you switch them on.',
     },
     {
       icon: Keyboard,
       title: 'Built for the keyboard',
-      body: 'Queue, search, star and navigate without touching the mouse. The queue snapshot survives a restart.',
+      body: 'Queue, search, save favorites and navigate without touching the mouse. The queue snapshot survives a restart.',
     },
   ];
 
@@ -68,17 +68,12 @@
   <!-- ── Nav ─────────────────────────────────────────────── -->
   <header
     class="sticky top-0 z-40"
-    style="background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); top: env(safe-area-inset-top, 0px);"
+    style="background: var(--bg-surface); border-bottom: var(--border-w) solid var(--border-subtle); top: env(safe-area-inset-top, 0);"
   >
     <div class="mx-auto max-w-6xl px-5 sm:px-8 h-14 flex items-center justify-between">
       <a href="/" class="flex items-center gap-2.5 no-underline btn-tactile group touch-44">
-        <span
-          class="w-6 h-6 rounded-md flex items-center justify-center"
-          style="background: var(--accent);"
-        >
-          <Play size={12} style="color: var(--color-surface-0);" strokeWidth={3} />
-        </span>
-        <span class="text-[15px] font-semibold tracking-tight" style="color: var(--text-primary);">
+        <BrandMark size={24} />
+        <span class="text-base font-semibold tracking-tight" style="color: var(--text-primary);">
           Resonance
         </span>
       </a>
@@ -86,15 +81,15 @@
       <nav class="hidden sm:flex items-center gap-7" aria-label="Landing">
         <a
           href="#features"
-          class="text-sm no-underline transition-colors duration-150 touch-44 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)]"
+          class="text-sm no-underline transition-colors duration-fast touch-44 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)]"
         >
-          >Features</a
+          Features</a
         >
         <a
           href="#how"
-          class="text-sm no-underline transition-colors duration-150 touch-44 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)]"
+          class="text-sm no-underline transition-colors duration-fast touch-44 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)]"
         >
-          >How it works</a
+          How it works</a
         >
       </nav>
 
@@ -114,7 +109,7 @@
         </h1>
 
         <p
-          class="mt-6 max-w-[46ch] text-[15px] leading-relaxed"
+          class="mt-6 max-w-[46ch] text-base leading-relaxed"
           style="color: var(--text-secondary);"
         >
           Connects to your Navidrome server, caches the metadata locally, streams lossless audio. No
@@ -137,7 +132,7 @@
       <!-- Live UI fragment — real components, not a screenshot -->
       <div
         class="animate-fade-in-up rounded-2xl p-5 sm:p-6"
-        style="background: var(--bg-surface); border: 1px solid var(--border);"
+        style="background: var(--bg-surface); border: var(--border-w) solid var(--border);"
         aria-hidden="true"
       >
         <div class="flex items-center justify-between mb-5">
@@ -149,7 +144,7 @@
         <div class="flex items-end gap-[3px] h-24 mb-5">
           {#each bars as h, i (i)}
             <span
-              class="flex-1 rounded-[1px] transition-opacity duration-150"
+              class="flex-1 rounded-[1px] transition-opacity duration-fast"
               style="
                 height: {h}%;
                 background: {i / bars.length < playhead
@@ -167,19 +162,19 @@
         </div>
 
         <!-- Track rows — hairline list, active row marked -->
-        <div style="border-top: 1px solid var(--border-subtle);">
+        <div style="border-top: var(--border-w) solid var(--border-subtle);">
           {#each [{ t: 'Blue in Green', a: 'Miles Davis', on: false }, { t: 'Flamenco Sketches', a: 'Miles Davis', on: true }, { t: 'All Blues', a: 'Miles Davis', on: false }] as row (row.t)}
             <div
-              class="flex items-center gap-3 py-3 transition-colors duration-150"
-              style="border-bottom: 1px solid var(--border-subtle);"
+              class="flex items-center gap-3 py-3 transition-colors duration-fast"
+              style="border-bottom: var(--border-w) solid var(--border-subtle);"
             >
               <span class="w-4 shrink-0 text-center">
                 {#if row.on}
-                  <span class="now-playing-indicator justify-center" style="height: 12px;">
+                  <span class="now-playing-indicator justify-center">
                     <span></span><span></span><span></span>
                   </span>
                 {:else}
-                  <span class="font-mono-num text-[11px]" style="color: var(--text-muted);">3</span>
+                  <span class="font-mono-num text-2xs" style="color: var(--text-muted);">3</span>
                 {/if}
               </span>
               <span
@@ -201,7 +196,7 @@
   <!-- ── Trust strip ─────────────────────────────────────── -->
   <section
     class="py-5 overflow-hidden"
-    style="border-top: 1px solid var(--border-subtle); border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface);"
+    style="border-top: var(--border-w) solid var(--border-subtle); border-bottom: var(--border-w) solid var(--border-subtle); background: var(--bg-surface);"
   >
     <div class="mx-auto max-w-6xl px-5 sm:px-8 flex flex-wrap items-center gap-x-8 gap-y-3">
       <span class="eyebrow" style="color: var(--text-primary);">Built for Navidrome</span>
@@ -221,17 +216,17 @@
     <div class="grid gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:items-start">
       <!-- Lead block -->
       <div
-        class="rounded-[var(--album-card-radius)] p-6 sm:p-8 transition-colors duration-150"
-        style="background: var(--bg-surface); border: 1px solid var(--border);"
+        class="rounded-[var(--album-card-radius)] p-6 sm:p-8 transition-colors duration-fast"
+        style="background: var(--bg-surface); border: var(--border-w) solid var(--border);"
       >
         <div
           class="w-10 h-10 rounded-lg flex items-center justify-center mb-6"
-          style="background: var(--accent-muted); border: 1px solid rgba(232, 164, 58, 0.25);"
+          style="background: var(--accent-muted); border: var(--border-w) solid rgba(232, 164, 58, 0.25);"
         >
           <Database size={18} style="color: var(--accent);" />
         </div>
         <h3 class="heading heading-2 mb-3">Speed over spinners</h3>
-        <p class="text-[15px] leading-relaxed" style="color: var(--text-secondary);">
+        <p class="text-base leading-relaxed" style="color: var(--text-secondary);">
           After the first sync, every title, cover and playlist is a local read. Resonance draws
           skeletons only while the database warms — then stops asking you to wait.
         </p>
@@ -239,7 +234,7 @@
           {#each ['SQLite cache', 'Offline outbox', 'Opt-in scrobbling'] as chip (chip)}
             <span
               class="eyebrow px-2.5 py-1.5 rounded-full"
-              style="background: rgba(255,255,255,0.05); border: 1px solid var(--border); color: var(--text-secondary);"
+              style="background: rgba(255,255,255,0.05); border: var(--border-w) solid var(--border); color: var(--text-secondary);"
             >
               {chip}
             </span>
@@ -248,22 +243,22 @@
       </div>
 
       <!-- Hairline feature rows -->
-      <div style="border-top: 1px solid var(--border-subtle);">
+      <div style="border-top: var(--border-w) solid var(--border-subtle);">
         {#each features as f (f.title)}
           <div
-            class="group flex gap-4 py-5 px-3 -mx-3 rounded-lg transition-colors duration-150 hover:bg-white/[0.03]"
-            style="border-bottom: 1px solid var(--border-subtle);"
+            class="group flex gap-4 py-5 px-3 -mx-3 rounded-lg transition-colors duration-fast hover:bg-white/[0.03]"
+            style="border-bottom: var(--border-w) solid var(--border-subtle);"
           >
             <div class="shrink-0 pt-0.5">
               <f.icon
                 size={18}
                 strokeWidth={1.7}
-                class="text-[color:var(--text-tertiary)] transition-colors duration-150 group-hover:text-[color:var(--accent)]"
+                class="text-[color:var(--text-tertiary)] transition-colors duration-fast group-hover:text-[color:var(--accent)]"
               />
             </div>
             <div class="min-w-0">
               <h3
-                class="text-[15px] font-semibold tracking-tight mb-1.5"
+                class="text-base font-semibold tracking-tight mb-1.5"
                 style="color: var(--text-primary);"
               >
                 {f.title}
@@ -282,7 +277,7 @@
   <section
     id="how"
     class="py-16 sm:py-24"
-    style="background: var(--bg-surface); border-top: 1px solid var(--border-subtle);"
+    style="background: var(--bg-surface); border-top: var(--border-w) solid var(--border-subtle);"
   >
     <div class="mx-auto max-w-6xl px-5 sm:px-8">
       <p class="eyebrow mb-4">How it works</p>
@@ -292,16 +287,16 @@
 
       <ol
         class="grid gap-px sm:grid-cols-3"
-        style="background: var(--border-subtle); border: 1px solid var(--border-subtle); border-radius: 1rem; overflow: hidden;"
+        style="background: var(--border-subtle); border: var(--border-w) solid var(--border-subtle); border-radius: 1rem; overflow: hidden;"
       >
         {#each steps as step (step.n)}
           <li
-            class="p-6 sm:p-7 transition-colors duration-150"
+            class="p-6 sm:p-7 transition-colors duration-fast"
             style="background: var(--bg-surface);"
           >
             <span class="eyebrow block mb-5" style="color: var(--accent);">{step.n}</span>
             <h3
-              class="text-[16px] font-semibold tracking-tight mb-2"
+              class="text-base font-semibold tracking-tight mb-2"
               style="color: var(--text-primary);"
             >
               {step.title}
@@ -314,7 +309,7 @@
       </ol>
 
       <div class="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
-        {#each [{ icon: Server, label: 'Any Subsonic server' }, { icon: Shield, label: 'Credentials in the keychain' }, { icon: Headphones, label: 'Bit-depth preserved end to end' }, { icon: Star, label: 'Stars sync both ways' }, { icon: ListMusic, label: 'Playlists stay on the server' }] as item (item.label)}
+        {#each [{ icon: Server, label: 'Any Subsonic server' }, { icon: Shield, label: 'Credentials in the keychain' }, { icon: Headphones, label: 'Original file, no transcode' }, { icon: Star, label: 'Favorites sync both ways' }, { icon: ListMusic, label: 'Playlists stay on the server' }] as item (item.label)}
           <span class="flex items-center gap-2 text-sm" style="color: var(--text-tertiary);">
             <item.icon size={15} strokeWidth={1.7} />
             {item.label}
@@ -328,7 +323,7 @@
   <section class="mx-auto max-w-6xl px-5 sm:px-8 py-20 sm:py-28 text-center">
     <p class="eyebrow mb-5" style="color: var(--accent);">Ready when you are</p>
     <h2 class="display-sm">Open your own library.</h2>
-    <p class="mt-5 text-[15px] mx-auto max-w-[42ch]" style="color: var(--text-secondary);">
+    <p class="mt-5 text-base mx-auto max-w-[42ch]" style="color: var(--text-secondary);">
       One connection away from the collection you already host.
     </p>
     <div class="mt-8 flex flex-wrap justify-center gap-3">
@@ -340,7 +335,7 @@
   </section>
 
   <!-- ── Footer ──────────────────────────────────────────── -->
-  <footer style="border-top: 1px solid var(--border-subtle);">
+  <footer style="border-top: var(--border-w) solid var(--border-subtle);">
     <div
       class="mx-auto max-w-6xl px-5 sm:px-8 py-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
     >
@@ -350,17 +345,17 @@
       <div class="flex items-center gap-6">
         <a
           href="#features"
-          class="text-sm no-underline transition-colors duration-150 touch-44"
+          class="text-sm no-underline transition-colors duration-fast touch-44"
           style="color: var(--text-tertiary);">Features</a
         >
         <a
           href="#how"
-          class="text-sm no-underline transition-colors duration-150 touch-44"
+          class="text-sm no-underline transition-colors duration-fast touch-44"
           style="color: var(--text-tertiary);">How it works</a
         >
         <a
           href="/login"
-          class="text-sm no-underline transition-colors duration-150 touch-44"
+          class="text-sm no-underline transition-colors duration-fast touch-44"
           style="color: var(--text-tertiary);">Sign in</a
         >
       </div>

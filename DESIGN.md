@@ -21,7 +21,7 @@ Strict single-palette warm charcoal foundation. Zero pure black (`#000000`), zer
 - **Surface 1 (Sidebar / Bottom Nav / Player)**: `#1C1A17` — Elevated structural panels.
 - **Surface 2 (Cards / Inputs / Insets)**: `#252220` — Interactive containers and track row hover targets.
 - **Surface 3 (Elevated Floating Panels / Toasts)**: `#2E2A26` — Overlays, popovers, and active menu items.
-- **Surface 4 / 5 (Active / Pressed Highlight)**: `#373229` / `#403A30` — Tactile pressed depth.
+- **Surface 4 (Active / Pressed Highlight)**: `#373229` — Tactile pressed depth. (A fifth step, `#403A30`, existed as `--color-surface-5` and was removed unused by ticket 27; the ladder is 0–4.)
 
 ### Accents & Signatures
 
@@ -33,9 +33,18 @@ Strict single-palette warm charcoal foundation. Zero pure black (`#000000`), zer
 
 - **Linen Cream (`#F0EDE8`)** — Primary text, headings, track titles. High contrast against Surface 0 without glare.
 - **Muted Warm Gray (`#9A9490`)** — Secondary text: artist names, tab labels, time displays.
-- **Tertiary Gray (`#807A74`)** — Album titles in track rows, minor subtitles.
-- **Muted Border (`rgba(255, 255, 255, 0.08)`)** — 1px physical hairline boundaries.
-- **Subtle Border (`rgba(255, 255, 255, 0.04)`)** — Table row and divider lines.
+- **Tertiary Gray (`#95908B`)** — Album titles in track rows, minor subtitles.
+  Re-measured from the legacy `#807A74`: **5.9:1** on Canvas (`#141210`), **5.5:1** on
+  Surface 1, **5.0:1** on Surface 2, **4.5:1** on Surface 3 — AA (4.5:1) everywhere, and
+  still one clear step below secondary (`--text-secondary` is 6.8:1 on Canvas).
+- **Deep Muted (`#8F8A85`)** — Deepest text tier (`--text-muted`, timestamps/disabled
+  metadata). Legacy `#6B6560` measured 3.7:1 on Canvas (fails AA). `#8F8A85` measures
+  **5.5:1** on Canvas, **5.1:1** on Surface 1, **4.6:1** on Surface 2, and **4.2:1** on
+  Surface 3 — AA on Canvas/Surface 1/2, and ≥3:1 (AA-large / non-text threshold) on
+  Surface 3. That Surface 3 residual is the one documented gap: closing it would need
+  ~`#97918c`, which collapses the tertiary/muted step; flagged as accepted.
+- **Muted Border (`rgba(255, 255, 255, 0.08)`)** — 1px (`--border-w`) physical hairline boundaries.
+- **Subtle Border (`rgba(255, 255, 255, 0.05)`)** — Table row and divider lines.
 
 ---
 
@@ -90,13 +99,16 @@ Strict single-palette warm charcoal foundation. Zero pure black (`#000000`), zer
     `.heading-serif`. `.display-sm` exists so a caller never has to half-override `.display`
     with an inline `font-size` (which inherited the hero's `line-height: 0.95` and
     `-0.045em` tracking at the smaller size).
-- **Font loading**: `src/app.css` line 1 pulls the three families from Google Fonts
-  (`@import url('https://fonts.googleapis.com/css2?…')`), and JetBrains Mono is requested
-  at `wght@400;500` so `.eyebrow` (500) is a real weight rather than synthetic bold.
-  _Known pre-existing gap:_ the Tauri CSP (`style-src 'self' 'unsafe-inline'`) does not
-  whitelist `fonts.googleapis.com`, so the desktop webview most likely blocks this import
-  and falls back to Georgia/system faces — self-hosting the three WOFF2 files is the fix
-  and would also make `PRIVACY.md`'s "only your own server" claim literally true.
+- **Font loading**: the three families are **self-hosted**. `src/app.css` line 6 (after its leading comment)
+  imports `./fonts.css` ahead of Tailwind, and `src/fonts.css` `@font-face`-es
+  `static/fonts/*.woff2` (Instrument Serif, DM Sans 300–700, JetBrains Mono
+  400/500) with `font-display: swap` — JetBrains Mono is requested at
+  `wght@400;500` so `.eyebrow` (500) is a real weight rather than synthetic
+  bold. No request ever leaves the app for fonts (no Google Fonts / CDN), which
+  keeps `style-src 'self'` sufficient and makes `PRIVACY.md`'s "only your own
+  server" claim literally true. `src/lib/services/__tests__/csp.test.ts` pins
+  this: `app.css` may not import any remote stylesheet, and `fonts.css` may
+  only reference `/fonts/` files that exist in `static/`.
 
 ---
 
@@ -122,10 +134,16 @@ rgba(232,164,58,0.3)` + white) — at 30% alpha over the `#141210` canvas it com
   `rounded-full`, icon sizes). The inline copies this rule used to depend on (album &
   playlist Play, settings Switch, FullPlayer/NowPlaying transport, login submit, `+error`
   retry, skip link, `EmptyState` actions) were how sibling pages drifted apart; `login`
-  and `+error` were also `rounded-lg` while §4/brand-guidelines say full pill, and are
-  pill now. Do not re-introduce the triple inline.
-- **Tactile Feedback**: On `:active`, applies `transform: translateY(1px) scale(0.98)` with mechanical spring easing (`120ms`).
-- **Secondary Buttons**: Transparent background with 1px `var(--border-base)` border, transitioning to `var(--color-surface-3)` on hover.
+  submit and `+error`'s "Try Again" were also `rounded-lg` while §4/brand-guidelines say
+  full pill, and both are `rounded-full` now. **Accurate as of this pass:** `+error`'s
+  secondary "Go Home" link is still `rounded-lg` (secondary action, not a `.btn-primary`
+  CTA) — do not describe every `+error` action as a pill. Do not re-introduce the triple
+  inline.
+- **Tactile Feedback**: On `:active`, applies `transform: translateY(1px) scale(0.98)`, timed by
+  the shared `--transition-fast` (140ms, ease-out) — one motion scale, no per-button durations.
+- **Secondary Buttons**: Transparent background with a 1px `--border-w` hairline
+  (`--button-secondary-border` → `var(--border)`), transitioning to `--color-surface-3` on hover
+  (`--button-secondary-bg-hover`).
 - **Filter pills / chips**: active state is a surface step + hairline (`--color-surface-3` fill,
   `--border`, `--text-primary`) — never an amber fill. Amber stays for the one primary CTA and
   for navigation accents (Home tabs, active pill-nav item, currently-playing row).
@@ -167,10 +185,22 @@ rgba(232,164,58,0.3)` + white) — at 30% alpha over the `#141210` canvas it com
 - **Live State**: Actively playing track displays the 3-bar animated VU equalizer indicator in `--color-amber-400` with track title illuminated in amber.
 - **Hover State**: Highlights row background with `var(--color-surface-2)`, swapping track index for a quick-play arrow.
 
+### Large Lists (Virtualization)
+
+- **Component**: `VirtualList` (`src/lib/components/Library/`) windows any list past ~50 rows: only the visible slice plus a small overscan exists in the DOM, while top/bottom spacers preserve total scroll geometry — and `role="list"` + `aria-setsize`/`aria-posinset` keep announcing the full collection to assistive tech.
+- **Grids**: album/artist card grids pass `gridClass`/`columns`; the caller's responsive grid classes (columns + `row-gap`) live on the root, the window steps in whole grid lines, and spacers span `grid-column: 1 / -1`.
+- **Keyboard**: Arrow/Home/End move between rows across window boundaries (the next row is mounted before focus lands); focus and scroll position survive re-windowing. Used on Home (albums/artists tabs + starred sections), Search, Downloads, album tracks, playlist tracks, and the artist discography — never on shelves capped at render time (discover, listening-now).
+
+### Vinyl Mode (Full Player, opt-in)
+
+- **Default off** (Settings → Playback → "Vinyl mode", persisted as `resonance.vinyl_mode`; only `'true'` enables): the full player keeps the plain square artwork exactly as designed.
+- **When on**: the stage shows the sleeve at 65% width with the record beside it (55% disc, 20% overlap tucked behind the sleeve). The disc carries repeating-radial grooves, a centre label tinted from the extracted ambient cover colour, and a spindle hole — decorative only (`aria-hidden`), purely CSS.
+- **Motion**: the disc turns (6s linear loop) only while a track is actually playing _and_ the OS allows motion; paused or reduced = static. Reduced motion is cut twice: the JS gate (`prefersReducedMotion()`, shared with the crossfade) keeps the `.vinyl-spinning` class off, and `.vinyl-disc { animation: none }` under `@media (prefers-reduced-motion: reduce)` backs it up.
+
 ### Search & Inputs
 
-- **Container**: Fully rounded pill with `var(--color-surface-2)` background and 1px `var(--border-base)`.
-- **Focus**: Amber hairline border (`#E8A43A`) with a subtle 3px warm ring (`rgba(232, 164, 58, 0.2)`).
+- **Container**: Fully rounded pill with `var(--color-surface-2)` background and a 1px `--border-w` / `var(--border)` hairline.
+- **Focus**: Amber hairline border (`var(--accent)`) with a subtle 3px warm ring (`box-shadow: 0 0 0 3px var(--focus-halo)` → `rgba(232, 164, 58, 0.2)`) — the one `.focus-halo:focus-visible` treatment; nothing else may hand-roll a ring.
 - **Accessories**: Search icon left, keyboard chip (`⌘K`) and clear button right. No floating labels.
 
 ### Empty & Error States
@@ -194,24 +224,24 @@ rgba(232,164,58,0.3)` + white) — at 30% alpha over the `#141210` canvas it com
 viewport-fit=cover`, so the WebView draws _under_ the notch / gesture bar and the
   `env(safe-area-inset-*)` values the CSS reads are non-zero (without `cover` the page is
   letterboxed inside the insets and `env()` reports `0`).
-- **Safe-area rule**: every inset is `calc(<base> + env(safe-area-inset-<edge>, 0px))` **and**
-  keeps its class-level fallback (`bottom-3`, `left-3`, `right-3`, …). The `0px` fallback
+- **Safe-area rule**: every inset is `calc(<base> + env(safe-area-inset-<edge>, 0))` **and**
+  keeps its class-level fallback (`bottom-3`, `left-3`, `right-3`, …). The unitless `0` fallback
   makes an ignored/unsupported `env()` a no-op; the class-level fallback survives an invalid
   `calc()` (which drops the whole declaration), so the offset degrades to the base value
   rather than to nothing. Offsets are propagated to everything stacked above them:
   `main { padding-bottom: calc(11rem + env(…)) }` when a track plays (`5.5rem` when idle),
   the mini-player `bottom: calc(5.5rem + env(…))`, the sheet header
   `padding: env(top) env(right) 0 env(left)`, and the nav dock carries the side insets too.
-  **The top edge is mirrored**: `#main-content { padding-top: env(safe-area-inset-top, 0px) }`
-  (in `src/app.css`, `0px` on any window without an inset) reserves the status-bar band for
+  **The top edge is mirrored**: `#main-content { padding-top: env(safe-area-inset-top, 0) }`
+  (in `src/app.css`, `0` on any window without an inset) reserves the status-bar band for
   every route; a `sticky top-0` child sticks to the _scrollport_ edge — above the scroller's
   padding box — so Home's shelf header and Landing's nav offset themselves with the same
-  `env()`; `ToastContainer` uses `calc(1rem + env(top|right, 0px))` and `SyncProgressBar`
-  `env(top|left|right, 0px)`. Symmetric rule: **fixed or sticky chrome gets an explicit
+  `env()`; `ToastContainer` uses `calc(1rem + env(top|right, 0))` and `SyncProgressBar`
+  `env(top|left|right, 0)`. Symmetric rule: **fixed or sticky chrome gets an explicit
   `env()`; in-flow content inherits it from the scroller.**
 - **Floating Pill Navigation Dock**: pill-shaped bar inset `12px` from the side/bottom edges
-  (`left/right: calc(0.75rem + env(safe-area-inset-<side>, 0px))`,
-  `bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px))`), five focused destinations
+  (`left/right: calc(0.75rem + env(safe-area-inset-<side>, 0))`,
+  `bottom: calc(0.75rem + env(safe-area-inset-bottom, 0))`), five focused destinations
   (`Home`, `Search`, `Browse`, `Playlists`, `Downloads`) with an amber chip for the active
   item. Surface-1 fill + 1px hairline + soft `--shadow-lg` — no glassmorphism. _Evidence:
   floating pill navs on four of the ten reference sites (decision 11, confirmed 2026-09-27);
@@ -258,11 +288,20 @@ env(…))`), with tap-to-expand into the full-screen modal player sheet.
 
 ## 6. Motion Philosophy & Micro-Interactions
 
-- **Spring Default**: `stiffness: 140, damping: 20` for physical, weighted response.
+- **One motion scale (ticket 27)**: durations are `--transition-duration-fast` 140ms /
+  `-base` 180ms / `-slow` 260ms, declared in `@theme` so the `duration-fast|base|slow`
+  utilities inline them, and bundled as `--transition-fast` (duration + `--ease-out`) for
+  shorthand inside `<style>` blocks. Map old values: 100/120/150 → `fast`, 200 → `base`,
+  300/500/700 → `slow`. `transition-all` and `duration-<number>` are banned (enforced by
+  `design/no-transition-all` in ESLint and `design-enforcement.test.ts`); raw milliseconds
+  may appear only in `animation` / `@keyframes` declarations (the 700ms spin, 160ms
+  palette entry, 6s vinyl loop and the view-transition pair are deliberate animation
+  durations, outside the transition scale). `--transition-spring` was removed as an unused
+  fourth curve — press feedback uses `--ease-out` on `--transition-fast`.
 - **VU Equalizer Animation**: 3-bar staggered vertical bounce keyframes on the playing track.
 - **Star Toggle Pop**: Scale bounce `1.0 → 1.35 → 0.95 → 1.0` on toggle.
 - **Prefers-Reduced-Motion**: Mandatory suppression of all transform/height/scale animations for users requesting reduced motion — the global rule in `src/app.css` zeroes `animation-duration`, `animation-delay`, `transition-duration`, `transition-delay` and `animation-iteration-count`, so staggered reveals (`.stagger-1…8`) cannot hold their start frame before snapping.
-- **No autoplaying ambient motion**: there is no visualiser/`AudioContext` in the codebase; the only loops are the 3-bar VU indicator (runs while a track plays) and the ambient colour transition (runs on track change) — both are user-action gated (decision 12). View transitions and skeleton shimmer have their own reduced-motion overrides.
+- **No autoplaying ambient motion**: there is no visualiser/`AudioContext` in the codebase; the only loops are the 3-bar VU indicator (runs while a track plays), the ambient colour transition (runs on track change), and the vinyl-mode record spin (runs only while a track plays, and is killed outright under `prefers-reduced-motion`) — all user-action gated (decision 12). View transitions and skeleton shimmer have their own reduced-motion overrides.
 
 ---
 
@@ -275,3 +314,42 @@ env(…))`), with tap-to-expand into the full-screen modal player sheet.
 - **NO Symmetrical 3-Card Columns**: Vary visual rhythm with asymmetric featured tiles.
 - **NO Emojis as UI Icons**: Standardized Lucide audio icons with 1.8 to 2.2 stroke weight.
 - **NO Generic Copy**: "Elevate your audio", "Next-gen player" banned; use direct, clean audio terminology (Track, Album, Artist, Queue, Sync).
+
+---
+
+## 8. Enforcement (ticket 27)
+
+The rules above are executable, not prose. CI gate = `npm run lint` + `npm run test`.
+
+- **ESLint (`eslint.config.js`, local rules — no new dependency)**:
+  - `design/no-raw-hex` — components may not contain a raw hex colour; colour lives in
+    `src/design-tokens.css` (comments are exempt, so prose may still quote a hex).
+  - `design/no-transition-all` — no `transition-all` class or `transition: all`
+    declaration in `.svelte`; use `transition-colors` / `-opacity` / `-transform` with
+    `duration-fast|base|slow`.
+- **`src/lib/utils/__tests__/design-enforcement.test.ts`** closes what per-file lint
+  cannot see, repo-wide:
+  - no raw px in `style="…"` / `style={…}` inline styles (one allowlisted dynamic site:
+    `VirtualList`'s numeric `gap` prop) and the pre-ticket inline-style count (434) stays
+    beaten;
+  - every `var(--…)` reference resolves to a defined token (inline-set properties like
+    NowPlaying's `--vol` count as definitions);
+  - **zero orphan tokens**: every token in `design-tokens.css` / `app.css` is consumed
+    via `var()`, a utility (`text-*`, `rounded-*`, `shadow-*`, …), or a build-time theme
+    namespace (`duration-*`) — ticket 27 deleted 93 dead tokens (spacing scale, weight
+    scale, card/badge/toast/player families, unused palette steps); the motion pass had
+    already removed `--transition-spring`;
+  - no off-scale font sizes (`font-size: <rem|px>` literals and `text-[Npx]` classes;
+    `var(--text-*)`, `clamp()` display tiers and Artwork's relative `min()` are the scale);
+  - single definitions: one `.spinner`, one `.spinner-inverse`, one
+    `.focus-halo:focus-visible`, one definition per `.btn-*` variant, the dead
+    `button[style*=…]` bridge stays deleted, and no hand-rolled `0 0 0 3px rgba` rings;
+  - motion scale: the three theme durations hold 140/180/260ms, `duration-<number>` and
+    raw-ms transitions are gone (animation/keyframe durations excepted), `transition-all`
+    absent.
+- **`raw-error-audit.test.ts`** (ticket 05) + ESLint `redact/no-raw-error-text` cover the
+  "no raw error text" rule; **`contrast.test.ts`** pins the focus/outline system (one
+  drawn outline, no box-shadow rings on buttons, the login bridge's hex fills gone).
+- **Reported, not failed** (deliberate exemptions): dynamic two-state inline styles
+  (colour ternaries in `FilterPills`/`+page`/`genres`), `animate-spin` on decorative refresh icons
+  and `VirtualList`'s prop-derived margin.

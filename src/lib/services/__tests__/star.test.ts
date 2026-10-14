@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { starEntity, unstarEntity } from '../star';
+import { starEntity, unstarEntity, refreshStarred } from '../star';
 
 const mockInvoke = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({
@@ -61,5 +61,18 @@ describe('unstarEntity', () => {
   it('propagates invoke errors', async () => {
     mockInvoke.mockRejectedValue(new Error('IPC failed'));
     await expect(unstarEntity('tr-1', 'track')).rejects.toThrow('IPC failed');
+  });
+});
+
+describe('refreshStarred', () => {
+  it('invokes refresh_starred', async () => {
+    mockInvoke.mockResolvedValue(undefined);
+    await refreshStarred();
+    expect(mockInvoke).toHaveBeenCalledWith('refresh_starred');
+  });
+
+  it('propagates invoke errors', async () => {
+    mockInvoke.mockRejectedValue(new Error('offline'));
+    await expect(refreshStarred()).rejects.toThrow('offline');
   });
 });

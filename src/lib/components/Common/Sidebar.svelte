@@ -1,6 +1,7 @@
 <script lang="ts">
   import { page } from '$app/stores';
   import { Home, Search, ListMusic, CloudDownload, Settings, Music, Tag } from '@lucide/svelte';
+  import InsecureHttpWarning from '$lib/components/Common/InsecureHttpWarning.svelte';
 
   const navItems = [
     { href: '/', label: 'Home', icon: Home },
@@ -18,14 +19,14 @@
 
 <aside
   class="w-56 shrink-0 flex flex-col h-screen sticky top-0 select-none"
-  style="background: var(--sidebar-bg); border-right: 1px solid var(--sidebar-border);"
+  style="background: var(--sidebar-bg); border-right: var(--border-w) solid var(--sidebar-border);"
 >
   <!-- Logo -->
   <div class="px-5 pt-6 pb-5">
     <a href="/" class="flex items-center gap-2.5 no-underline group btn-tactile">
       <div
-        class="w-8 h-8 rounded-lg flex items-center justify-center transition-all duration-150"
-        style="background: linear-gradient(135deg, var(--color-amber-400), var(--color-coral-500)); box-shadow: 0 2px 10px rgba(232, 164, 58, 0.25);"
+        class="w-8 h-8 rounded-lg flex items-center justify-center transition-colors duration-fast"
+        style="background: linear-gradient(135deg, var(--color-amber-400), var(--color-coral-500)); box-shadow: var(--shadow-brand);"
       >
         <!-- Icon on the amber brand mark: reads --color-surface-0 (the amber-ink
              token, 8.8:1 contrast) instead of a literal hex value. -->
@@ -50,7 +51,7 @@
       <a
         href={item.href}
         aria-current={active ? 'page' : undefined}
-        class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150 no-underline btn-tactile hover:bg-white/[0.04]"
+        class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium no-underline btn-tactile hover:bg-[var(--sidebar-item-bg-hover)]"
         style={active
           ? 'background: var(--sidebar-item-bg-active); color: var(--sidebar-item-text-active); font-weight: 600;'
           : 'color: var(--sidebar-item-text);'}
@@ -64,13 +65,19 @@
   <!-- Spacer -->
   <div class="flex-1"></div>
 
+  <!-- Cleartext-HTTP security indicator (P0-4). Renders nothing for an
+       HTTPS server — zero visual change when the connection is secure. -->
+  <div class="px-3">
+    <InsecureHttpWarning variant="sidebar" />
+  </div>
+
   <!-- Settings & Version Footer -->
   <div class="px-3 pb-4">
-    <div class="mx-2 mb-2" style="border-top: 1px solid var(--sidebar-border);"></div>
+    <div class="mx-2 mb-2" style="border-top: var(--border-w) solid var(--sidebar-border);"></div>
     <a
       href="/settings"
       aria-current={$page.url.pathname.startsWith('/settings') ? 'page' : undefined}
-      class="flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-all duration-150 no-underline btn-tactile hover:bg-white/[0.04]"
+      class="flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium no-underline btn-tactile hover:bg-[var(--sidebar-item-bg-hover)]"
       style={$page.url.pathname.startsWith('/settings')
         ? 'background: var(--sidebar-item-bg-active); color: var(--sidebar-item-text-active); font-weight: 600;'
         : 'color: var(--sidebar-item-text);'}
