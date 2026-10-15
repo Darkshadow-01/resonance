@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { hexChannels, luminanceRGB, ratio, ratioL } from '../contrast';
 
 /**
  * Sub-item F contract: the tertiary/muted text tokens must clear WCAG AA
@@ -14,17 +15,6 @@ function token(name: string): string {
   const match = tokensCss.match(new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`));
   if (!match) throw new Error(`token ${name} not found in design-tokens.css`);
   return match[1];
-}
-
-function luminance(hex: string): number {
-  const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-  const linear = channels.map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
-}
-
-function ratio(fg: string, bg: string): number {
-  const [hi, lo] = [luminance(fg), luminance(bg)].sort((a, b) => b - a);
-  return (hi + 0.05) / (lo + 0.05);
 }
 
 const surfaces = {
@@ -102,27 +92,6 @@ function tokenValue(name: string): string {
   const match = tokensCss.match(new RegExp(`${name}:\\s*([^;]+);`));
   if (!match) throw new Error(`token ${name} not found in design-tokens.css`);
   return match[1].trim();
-}
-
-function hexChannels(hex: string): [number, number, number] {
-  return [
-    parseInt(hex.slice(1, 3), 16),
-    parseInt(hex.slice(3, 5), 16),
-    parseInt(hex.slice(5, 7), 16),
-  ];
-}
-
-function luminanceRGB(r: number, g: number, b: number): number {
-  const linear = [r, g, b].map((v) => {
-    const c = v / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
-}
-
-function ratioL(a: number, b: number): number {
-  const [hi, lo] = [a, b].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
 }
 
 describe('security CTA fills — white label at WCAG AA (every state)', () => {
