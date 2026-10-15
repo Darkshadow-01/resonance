@@ -113,6 +113,16 @@ Each row maps to a ticket file in `issues/`. Evidence column = what closes the t
 | [40](issues/40-diagnostics.md) | 46 | P2 | engineering-software-architect, product-manager | metrics, diagnostics panel | 23 | local metrics + export test |
 | [41](issues/41-docs-reconcile.md) | 41 (docs) | P0 | testing-reality-checker, product-manager | README, SECURITY, PRIVACY, DESIGN, CHANGELOG | all | claims match shipped behavior |
 
+Tickets 42–46 were opened and resolved inside slices 9–15 and live in the slice log
+below rather than in the table above. 47–50 are the gaps slices 18–19 surfaced:
+
+| Ticket | Brief items | P | Owner agent(s) | Files (primary) | Depends on | Evidence required |
+|---|---|---|---|---|---|---|
+| [47](issues/47-aac-mp4-gapless.md) | A2 | P1 | engineering-software-architect | audio/decode.rs | — | AAC fixture decodes to 11025 frames; onset matches WAV; no-metadata case stays untrimmed |
+| [48](issues/48-vitest-teardown-flake.md) | 45 | P1 | testing-test-automation-engineer | vitest-setup.js, vitest config | — | ≥10 runs: before/after exit code + failure rate; suite green *and* exit 0 |
+| [49](issues/49-android-secure-storage.md) | 35 | P0 | engineering-mobile-app-builder, security-secrets-credential-engineer | secure-storage plugin, auth.ts | — | logcat cause; force-stop → relaunch stays logged in; fail-closed test |
+| [50](issues/50-git-remote-release-pipeline.md) | 14, 45 | P0 | project-manager-senior | .github/workflows, CI_AND_RELEASE.md | — | remote pushed; green CI on a pushed commit; signing secrets named |
+
 ## Decisions so far
 
 - **2026-10-03** — Reconfirmed against working tree: `spark-md5` live at `auth.ts:48`; no `stream://`; `queue_state` still `id INTEGER PRIMARY KEY CHECK (id = 1)` at `db.rs:128`; error code 40 still mapped to "Session expired" at `subsonic_client.rs:67,87`; raw `syncProgress.error` at `SyncProgressBar.svelte:125` and `syncError` at `+page.svelte:509`; scrobble default ON (`prefs.ts:73-75`); requireHttps default OFF (`prefs.ts:130-133`); CSP `media-src http: https: blob:` + `img-src … http: https: …` unrestricted; rate limiter in-memory only (`rate_limit.rs`); `clear_cache` unscoped (`download.rs:33`); `format=raw` hardcoded with `maxBitRate` (`player.svelte.ts:85-86`); `isMobile` set once in `onMount` (`+layout.svelte:116`); no MPRIS crate; required composite indexes absent (`db.rs:164-181`).
