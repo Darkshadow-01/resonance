@@ -25,10 +25,15 @@
 //! land at the head of the track. The limit is recorded in ADR-0005 and fixed by
 //! a later slice that parses the MP4 boxes — not by loosening this one.
 //!
-//! **Not here yet:** seeking (lands with the ring buffer in the next slice) and
-//! Opus — symphonia has no Opus decoder, so an Opus transcode is the one format
-//! this engine cannot play, and that limit is recorded in ADR-0005 rather than
-//! implied away.
+//! **Seeking is a decoder operation, not a buffer trick.** [`TrackDecoder::seek_to_seconds`]
+//! asks the container to jump and then decodes and discards the frames between
+//! where the container landed and where the caller asked to be, so the position
+//! afterwards is measured rather than assumed. On a networked source the jump is
+//! what turns into an HTTP range request — see [`super::source`].
+//!
+//! **Not here yet:** Opus — symphonia has no Opus decoder, so an Opus transcode
+//! is the one format this engine cannot play, and that limit is recorded in
+//! ADR-0005 rather than implied away.
 
 use std::fmt;
 use std::path::Path;
@@ -36,10 +41,11 @@ use std::path::Path;
 use symphonia::core::audio::{AudioBufferRef, Channels, SampleBuffer, SignalSpec};
 use symphonia::core::codecs::{Decoder as SymphoniaDecoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::{FormatOptions, FormatReader};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
+use symphonia::core::units::TimeBase;
 
 /// Why decoding failed.
 ///
@@ -90,6 +96,14 @@ pub struct TrackDecoder {
     sample_rate: u32,
     channels: usize,
     total_frames: Option<u64>,
+    /// The track's frame→time scale, as the container declares it. `None` means
+    /// the container does not publish one, which makes a sample-accurate seek
+    /// impossible to *report* — see [`TrackDecoder::seek_to_seconds`].
+    time_base: Option<TimeBase>,
+    /// Frames decoded since the start of the track (or since the last seek).
+    /// Absolute, so the caller gets a real playback position rather than a count
+    /// of what it happened to read.
+    position_frames: u64,
     /// The current packet's interleaved samples, plus how far into them we are.
     buffer: SampleBuffer<f32>,
     buffer_frames: u64,
@@ -154,6 +168,8 @@ impl TrackDecoder {
             sample_rate: params.sample_rate.unwrap_or(0),
             channels: params.channels.map(|layout| layout.count()).unwrap_or(0),
             total_frames: params.n_frames,
+            time_base: params.time_base,
+            position_frames: 0,
             buffer: SampleBuffer::new(
                 0,
                 SignalSpec::new(
@@ -213,6 +229,106 @@ impl TrackDecoder {
         Some(frames / f64::from(self.sample_rate))
     }
 
+    /// Frames decoded so far — an absolute playback position, counted from the
+    /// start of the track and reset by [`TrackDecoder::seek_to_seconds`].
+    pub fn position_frames(&self) -> u64 {
+        self.position_frames
+    }
+
+    /// [`TrackDecoder::position_frames`] in seconds.
+    pub fn position_seconds(&self) -> f64 {
+        if self.sample_rate == 0 {
+            return 0.0;
+        }
+        self.position_frames as f64 / f64::from(self.sample_rate)
+    }
+
+    /// Seek to `seconds` from the start of the track, returning the frame the
+    /// decoder is now positioned at.
+    ///
+    /// The seek is **accurate**, not approximate: the container is asked to jump
+    /// (cheaply, to the enclosing packet) and the frames between that packet and
+    /// the requested time are then decoded and discarded. So the returned frame
+    /// is a measurement, and the caller can trust it for a progress bar or for
+    /// joining a crossfade at the right sample.
+    ///
+    /// A negative or NaN `seconds` means the start of the track, and a request
+    /// past the end lands at the end (where `decode_into` returns `Ok(0)`), which
+    /// is what lets a scrubber clamp without special-casing.
+    ///
+    /// Fails with [`DecodeError::Unsupported`] when the container publishes no
+    /// time base — without one there is no way to know where the seek landed, and
+    /// reporting the request instead of the position would make the progress bar
+    /// lie. No format this build can decode has hit that yet; the test below
+    /// pins the behaviour either way.
+    pub fn seek_to_seconds(&mut self, seconds: f64) -> Result<u64, DecodeError> {
+        let rate = self.sample_rate.max(1);
+        let seconds = if seconds.is_nan() || seconds < 0.0 {
+            0.0
+        } else {
+            seconds
+        };
+
+        // Ask the container in its own units when it declares a scale, so the
+        // reader can land as close as it can before we refine.
+        let mut target_frames = (seconds * f64::from(rate)).round() as u64;
+        if let Some(total) = self.total_frames {
+            target_frames = target_frames.min(total);
+        }
+
+        let actual_frames = match self.time_base {
+            Some(base) => {
+                // Ask for a frame that exists. Some containers (FLAC, MP4) refuse
+                // a seek to the frame *after* the last one, while others (WAV,
+                // MP3) accept it happily — so asking for `total` would make
+                // "seek past the end" work for two formats and fail for two.
+                // Asking for the last frame instead, then discarding the one
+                // frame between it and the target, lands everyone at the end.
+                let seek_frames = match self.total_frames {
+                    Some(total) if total > 0 && target_frames >= total => total - 1,
+                    _ => target_frames,
+                };
+                let ts = seconds_to_ts(seek_frames, base, rate);
+                let seeked = self.format.seek(
+                    SeekMode::Accurate,
+                    SeekTo::TimeStamp {
+                        ts,
+                        track_id: self.track_id,
+                    },
+                )?;
+                ts_to_frames(seeked.actual_ts, base, rate)
+            }
+            None => {
+                return Err(DecodeError::Unsupported(
+                    "the container declares no time base, so seeking is not available".to_string(),
+                ));
+            }
+        };
+
+        // Everything still in the packet buffer belongs to the old position.
+        // Marking it consumed (rather than zeroing the cursor) keeps `refill`
+        // from handing those samples back.
+        self.cursor = self.buffer.samples().len();
+        self.position_frames = actual_frames;
+
+        // Decode the gap between the container's landing point and the request.
+        // An accurate seek only guarantees the packet *containing* the target, so
+        // this loop is what makes the position a measurement.
+        let mut remaining = target_frames.saturating_sub(actual_frames);
+        let channels = self.channels.max(1);
+        let mut scratch = vec![0.0f32; 4096 * channels];
+        while remaining > 0 {
+            let want = remaining.min(4096) as usize;
+            let frames = self.decode_into(&mut scratch[..want * channels])?;
+            if frames == 0 {
+                break;
+            }
+            remaining -= frames as u64;
+        }
+
+        Ok(self.position_frames)
+    }
+
     /// Decode the next block into `out`, returning how many **frames** were
     /// written — `Ok(0)` means the stream ended.
     ///
@@ -249,6 +365,7 @@ impl TrackDecoder {
             }
         }
 
+        self.position_frames += written as u64;
         Ok(written)
     }
 
@@ -303,6 +420,25 @@ impl TrackDecoder {
             }
         }
     }
+}
+
+/// Convert an absolute frame index into the container's timestamp units.
+///
+/// `time_base` is "seconds per tick": `seconds = ts × numer / denom`. So
+/// `ts = frames / rate × denom / numer`, which for the common `1/rate` scale
+/// reduces to `ts == frames`.
+fn seconds_to_ts(frames: u64, time_base: TimeBase, rate: u32) -> u64 {
+    let numer = f64::from(time_base.numer.max(1));
+    let denom = f64::from(time_base.denom.max(1));
+    (frames as f64 * denom / (numer * f64::from(rate.max(1)))).round() as u64
+}
+
+/// The inverse of [`seconds_to_ts`]: the frame index a container timestamp
+/// corresponds to.
+fn ts_to_frames(ts: u64, time_base: TimeBase, rate: u32) -> u64 {
+    let numer = f64::from(time_base.numer.max(1));
+    let denom = f64::from(time_base.denom.max(1));
+    (ts as f64 * numer * f64::from(rate.max(1)) / denom).round() as u64
 }
 
 /// Interleave a decoded packet into the reusable buffer, growing it when a
@@ -561,5 +697,383 @@ mod tests {
             decoded > 0 && decoded < TONE_FRAMES,
             "decoded {decoded} frames from half a file"
         );
+    }
+    // -----------------------------------------------------------------------
+    // Seeking: the position the caller is told must be the position it gets
+    // -----------------------------------------------------------------------
+
+    /// A 16-bit mono WAV built here rather than committed, because the seek tests
+    /// need a signal whose alignment cannot be faked.
+    ///
+    /// The committed fixtures are a 440 Hz sine, and 2205 samples of it is
+    /// *exactly* 22 cycles — so a seek that is off by 2205 frames still compares
+    /// equal to the source, and a sloppy test would pass while the decoder was in
+    /// the wrong place. A monotonic ramp has no such coincidences: any
+    /// misalignment, however small, shows up as a different value.
+    fn ramp_wav_bytes(frames: u16) -> Vec<u8> {
+        let frames = frames as usize;
+        let mut out = Vec::with_capacity(44 + frames * 2);
+        let data_bytes = (frames * 2) as u32;
+
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+        out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        out.extend_from_slice(&1u16.to_le_bytes()); // mono
+        out.extend_from_slice(&44_100u32.to_le_bytes());
+        out.extend_from_slice(&88_200u32.to_le_bytes()); // byte rate
+        out.extend_from_slice(&2u16.to_le_bytes()); // block align
+        out.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_bytes.to_le_bytes());
+
+        // −16384..+16384 across the track: negative for the first half, positive
+        // for the second, one distinct value per frame.
+        for frame in 0..frames {
+            let sample = (frame as i32 * 2 - frames as i32 / 2) as i16;
+            out.extend_from_slice(&sample.to_le_bytes());
+        }
+        out
+    }
+
+    fn decode_from(bytes: Vec<u8>, extension: &str, chunk_frames: usize) -> Vec<f32> {
+        let mut decoder = TrackDecoder::open(bytes_source(bytes), Some(extension)).unwrap();
+        let channels = decoder.channels().max(1);
+        let mut out = vec![0.0f32; chunk_frames * channels];
+        let mut samples = Vec::new();
+        loop {
+            let frames = decoder.decode_into(&mut out).unwrap();
+            if frames == 0 {
+                break;
+            }
+            samples.extend_from_slice(&out[..frames * channels]);
+        }
+        samples
+    }
+
+    /// Decode the rest of a fixture after seeking, plus the frame it landed on.
+    fn decode_after_seek(name: &str, seconds: f64, chunk_frames: usize) -> (u64, Vec<f32>) {
+        let mut decoder = open(name);
+        let position = decoder
+            .seek_to_seconds(seconds)
+            .unwrap_or_else(|err| panic!("seek {name} to {seconds}: {err}"));
+        let channels = decoder.channels().max(1);
+        let mut out = vec![0.0f32; chunk_frames * channels];
+        let mut samples = Vec::new();
+        loop {
+            let frames = decoder.decode_into(&mut out).unwrap();
+            if frames == 0 {
+                break;
+            }
+            samples.extend_from_slice(&out[..frames * channels]);
+        }
+        (position, samples)
+    }
+
+    /// The same, for a WAV supplied as bytes (the ramp).
+    fn decode_after_seek_from(bytes: Vec<u8>, seconds: f64) -> (u64, Vec<f32>) {
+        let mut decoder = TrackDecoder::open(bytes_source(bytes), Some("wav")).unwrap();
+        let position = decoder
+            .seek_to_seconds(seconds)
+            .unwrap_or_else(|err| panic!("seek to {seconds}: {err}"));
+        let channels = decoder.channels().max(1);
+        let mut out = vec![0.0f32; 512 * channels];
+        let mut samples = Vec::new();
+        loop {
+            let frames = decoder.decode_into(&mut out).unwrap();
+            if frames == 0 {
+                break;
+            }
+            samples.extend_from_slice(&out[..frames * channels]);
+        }
+        (position, samples)
+    }
+
+    #[test]
+    fn every_format_reports_the_time_base_a_seek_needs() {
+        // Pinned because the seek path depends on it: no time base means no way to
+        // report where a seek landed (see `seek_to_seconds`). If a future symphonia
+        // drops this for a format, this test is the early warning, not a mystery
+        // `Unsupported` at runtime.
+        for name in ALL_FORMATS {
+            let decoder = open(name);
+            assert!(
+                decoder.time_base.is_some(),
+                "{name} must declare a time base to be seekable"
+            );
+            assert_eq!(decoder.time_base.unwrap().denom, TONE_RATE, "{name}");
+        }
+    }
+
+    #[test]
+    fn seeking_lands_on_the_exact_frame_in_every_format() {
+        // 0.05 s, 0.1 s and 0.2 s of a 44.1 kHz track are exactly these frames.
+        // Every format must agree: a progress bar that says 2.0 s while the audio
+        // is at 1.9 s is the bug this catches.
+        for name in ALL_FORMATS {
+            for (seconds, expected) in [(0.05, 2_205u64), (0.1, 4_410), (0.2, 8_820)] {
+                let mut decoder = open(name);
+                assert_eq!(
+                    decoder.seek_to_seconds(seconds).unwrap(),
+                    expected,
+                    "{name} at {seconds}s"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_seek_is_sample_exact_on_a_signal_that_cannot_fake_it() {
+        // The test the ramp exists for. A seek must not just *report* the right
+        // frame — everything decoded afterwards must be the source from that
+        // frame on, with nothing from before it and nothing skipped over it.
+        let bytes = ramp_wav_bytes(TONE_FRAMES as u16);
+        let linear = decode_from(bytes.clone(), "wav", 512);
+        assert_eq!(linear.len(), TONE_FRAMES);
+
+        for seconds in [0.0, 0.05, 0.1, 0.2, 0.249] {
+            let target = (seconds * f64::from(TONE_RATE)).round() as usize;
+            let (position, tail) = decode_after_seek_from(bytes.clone(), seconds);
+            assert_eq!(
+                position as usize, target,
+                "the reported position must be the requested frame ({seconds}s)"
+            );
+            assert_eq!(
+                tail,
+                &linear[target..],
+                "the samples after a seek must be the source from frame {target}"
+            );
+        }
+    }
+
+    #[test]
+    fn seeking_mid_track_discards_a_half_consumed_packet() {
+        // The packet buffer holds decoded samples that belong to the old
+        // position. Reading part of one and then seeking is the case that would
+        // leak them if the seek forgot to invalidate the buffer.
+        let bytes = ramp_wav_bytes(TONE_FRAMES as u16);
+        let linear = decode_from(bytes.clone(), "wav", 512);
+
+        let mut decoder = TrackDecoder::open(bytes_source(bytes), Some("wav")).unwrap();
+        let mut scratch = [0.0f32; 3];
+        assert_eq!(decoder.decode_into(&mut scratch).unwrap(), 3);
+
+        let position = decoder.seek_to_seconds(0.2).unwrap();
+        assert_eq!(position, 8_820);
+
+        let mut out = vec![0.0f32; 512];
+        let mut tail = Vec::new();
+        loop {
+            let frames = decoder.decode_into(&mut out).unwrap();
+            if frames == 0 {
+                break;
+            }
+            tail.extend_from_slice(&out[..frames]);
+        }
+        assert_eq!(tail, &linear[8_820..]);
+    }
+
+    #[test]
+    fn a_seek_leaves_exactly_the_rest_of_the_track() {
+        // The frame count after a seek must be the honest remainder, or the
+        // gapless rules downstream get a length that is a lie.
+        for name in ALL_FORMATS {
+            let total = decode_all(name, 1024).len();
+            let (position, tail) = decode_after_seek(name, 0.1, 512);
+            assert_eq!(position, 4_410, "{name}");
+            assert_eq!(
+                tail.len(),
+                total - 4_410,
+                "{name}: expected the remaining {} frames, got {}",
+                total - 4_410,
+                tail.len()
+            );
+        }
+    }
+
+    #[test]
+    fn seeking_past_the_end_lands_at_the_end_in_every_format() {
+        // A scrubber clamps to the duration and then seeks there. That must mean
+        // "the track is over" — the first cut of this code failed for FLAC and
+        // MP4, whose containers refuse to seek to the frame after the last one,
+        // while WAV and MP3 accept it. The fix asks for the last frame that
+        // exists and discards the gap, so the formats whose containers tell the
+        // truth now agree. (AAC/MP4 is the exception, and it is its own test.)
+        for name in TRIMMED {
+            let total = decode_all(name, 1024).len() as u64;
+            let mut decoder = open(name);
+            let position = decoder.seek_to_seconds(0.3).unwrap();
+            assert_eq!(position, total, "{name} declares {total} frames");
+
+            let mut out = vec![0.0f32; 1024];
+            assert_eq!(
+                decoder.decode_into(&mut out).unwrap(),
+                0,
+                "{name}: nothing is left after seeking to the end"
+            );
+        }
+    }
+
+    #[test]
+    fn seeking_past_the_end_of_aac_lands_on_the_containers_end_not_the_audios() {
+        // The same under-declaration as the priming test above, seen from the
+        // seek side: MP4 says this track is 12049 frames long while the decoder
+        // produces 12288 (the untrimmed priming and padding). So clamping to the
+        // container's idea of the end leaves 239 frames of real audio to play —
+        // "seek to the end" is honest about what MP4 declares and 5 ms short of
+        // the actual end. Pinned together with the priming limit because one
+        // slice (parsing the MP4 boxes) fixes both.
+        let linear = decode_all("tone.m4a", 1024);
+        assert_eq!(linear.len(), 12_288);
+
+        let mut decoder = open("tone.m4a");
+        assert_eq!(decoder.seek_to_seconds(0.3).unwrap(), 12_049);
+
+        let mut out = vec![0.0f32; 1024];
+        let mut remaining = 0usize;
+        loop {
+            let frames = decoder.decode_into(&mut out).unwrap();
+            if frames == 0 {
+                break;
+            }
+            remaining += frames;
+        }
+        assert_eq!(remaining, 12_288 - 12_049);
+    }
+
+    #[test]
+    fn a_negative_or_nan_seek_means_the_start() {
+        // Callers clamp, but a scrubber maths bug must not become a decoder
+        // error. Both spellings of "before the start" mean frame zero.
+        let bytes = ramp_wav_bytes(TONE_FRAMES as u16);
+        let linear = decode_from(bytes.clone(), "wav", 512);
+
+        for seconds in [-1.0, f64::NAN, 0.0] {
+            let (position, tail) = decode_after_seek_from(bytes.clone(), seconds);
+            assert_eq!(position, 0, "{seconds}");
+            assert_eq!(tail, linear, "{seconds}");
+        }
+    }
+
+    #[test]
+    fn seeking_backwards_is_not_a_one_way_trip() {
+        let bytes = ramp_wav_bytes(TONE_FRAMES as u16);
+        let linear = decode_from(bytes.clone(), "wav", 512);
+        let mut decoder = TrackDecoder::open(bytes_source(bytes), Some("wav")).unwrap();
+
+        // Forward, read, back, read: the second read must match the source at the
+        // earlier position, not continue from the later one.
+        let mut out = vec![0.0f32; 64];
+        assert_eq!(decoder.seek_to_seconds(0.2).unwrap(), 8_820);
+        assert_eq!(decoder.decode_into(&mut out).unwrap(), 64);
+        assert_eq!(decoder.seek_to_seconds(0.05).unwrap(), 2_205);
+        assert_eq!(decoder.decode_into(&mut out).unwrap(), 64);
+        assert_eq!(out, linear[2_205..2_269]);
+    }
+
+    #[test]
+    fn the_decoder_reports_where_it_actually_is() {
+        // Position is counted, not guessed: it must advance by exactly what was
+        // decoded, so a progress bar derived from it cannot drift.
+        let bytes = ramp_wav_bytes(TONE_FRAMES as u16);
+        let mut decoder = TrackDecoder::open(bytes_source(bytes), Some("wav")).unwrap();
+
+        assert_eq!(decoder.position_frames(), 0);
+        assert_eq!(decoder.position_seconds(), 0.0);
+
+        let mut out = vec![0.0f32; 1_000];
+        assert_eq!(decoder.decode_into(&mut out).unwrap(), 1_000);
+        assert_eq!(decoder.position_frames(), 1_000);
+        assert!((decoder.position_seconds() - 1_000.0 / f64::from(TONE_RATE)).abs() < 1e-12);
+
+        assert_eq!(decoder.seek_to_seconds(0.1).unwrap(), 4_410);
+        assert_eq!(decoder.position_frames(), 4_410);
+
+        // Decoding to the end lands on the total, not past it.
+        let mut rest = vec![0.0f32; 4_096];
+        while decoder.decode_into(&mut rest).unwrap() > 0 {}
+        assert_eq!(decoder.position_frames(), TONE_FRAMES as u64);
+    }
+
+    #[test]
+    fn a_lossy_seek_keeps_the_timeline_and_repairs_at_the_seam() {
+        // Lossy codecs reconstruct from overlapping frames, so a seek into the
+        // middle of a stream has no previous frame to overlap with. The honest
+        // statement is per codec, and both halves of it are pinned here.
+        //
+        // MP3: the timeline is exact and the seam is inaudible — the decoder's
+        // own warm-up brings the mismatch under a thousandth of full scale.
+        let total = decode_all("tone.mp3", 1024).len();
+        let (position, tail) = decode_after_seek("tone.mp3", 0.1, 512);
+        assert_eq!(position, 4_410);
+        assert_eq!(tail.len(), total - 4_410);
+        let linear = decode_all("tone.mp3", 1024);
+        let seam = tail[..200]
+            .iter()
+            .zip(&linear[4_410..4_610])
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            seam < 1e-3,
+            "the MP3 seam should be a rounding difference, measured {seam}"
+        );
+    }
+
+    #[test]
+    fn an_aac_seek_carries_one_warm_up_frame() {
+        // AAC's document here is a *measured limit*, like the priming frames above
+        // — the numbers come from this fixture and are pinned so they cannot drift
+        // silently.
+        //
+        // After seeking to 4410, the timeline is right (the tail is 7878 frames,
+        // the remainder of 12288) but the first ~768 samples are not the source's:
+        // the decoder has no previous frame to overlap-add with, so it rings, and
+        // the ringing *overshoots* the recording — peak 0.61 against the tone's
+        // 0.50, which is exactly the click risk a seek can cause on AAC.
+        //
+        // From one AAC frame in (1024 samples) the output is bit-exact. So the
+        // fix for a player is to discard that first frame after an AAC seek, not
+        // to distrust the position: this test is what a later slice will rewrite
+        // when it does.
+        let (position, tail) = decode_after_seek("tone.m4a", 0.1, 512);
+        assert_eq!(position, 4_410);
+
+        let linear = decode_all("tone.m4a", 1024);
+        assert_eq!(tail.len(), linear.len() - 4_410);
+
+        let transient = peak(&tail[..768]);
+        assert!(
+            transient > TONE_PEAK,
+            "the warm-up overshoots the source ({transient} vs {TONE_PEAK}); if it              no longer does, the limit changed and this test should say so"
+        );
+
+        let settled: Vec<f32> = tail[1_024..3_024].to_vec();
+        assert_eq!(
+            settled,
+            linear[4_410 + 1_024..4_410 + 3_024],
+            "an AAC seek must be bit-exact once the warm-up frame has passed"
+        );
+    }
+
+    #[test]
+    fn time_base_conversion_round_trips() {
+        // The two conversions the seek path is built on. `1/rate` is the scale
+        // every fixture declares (and the common case); the second is a scale
+        // with neither a unit numerator nor a rate denominator, which is what a
+        // container with its own clock would use.
+        let rate = 44_100u32;
+        let frames_per_second = TimeBase::new(1, rate);
+        assert_eq!(seconds_to_ts(4_410, frames_per_second, rate), 4_410);
+        assert_eq!(ts_to_frames(4_410, frames_per_second, rate), 4_410);
+
+        let milliseconds = TimeBase::new(1, 1_000);
+        assert_eq!(seconds_to_ts(4_410, milliseconds, rate), 100);
+        assert_eq!(ts_to_frames(100, milliseconds, rate), 4_410);
+
+        // A 90 kHz MPEG-style clock: 2 seconds is 180 000 ticks.
+        let mpeg_clock = TimeBase::new(1, 90_000);
+        assert_eq!(seconds_to_ts(2 * rate as u64, mpeg_clock, rate), 180_000);
+        assert_eq!(ts_to_frames(180_000, mpeg_clock, rate), 2 * rate as u64);
     }
 }

@@ -6,11 +6,11 @@
 //!
 //! | Module     | Role                                              | Status        |
 //! | ---------- | ------------------------------------------------- | ------------- |
-//! | `dsp`      | EQ, ReplayGain, crossfade, the gapless rule       | **this slice** |
-//! | `decode`   | symphonia — FLAC/ALAC/MP3/AAC/Vorbis/Opus/WAV     | later         |
-//! | `source`   | range requests, ring buffer, gapless prefetch     | later         |
-//! | `output`   | cpal — ALSA/PipeWire on Linux, AAudio on Android  | later         |
-//! | `resample` | rubato, device-rate matching                      | later         |
+//! | `dsp`      | EQ, ReplayGain, crossfade, the gapless rule       | **done (19a)** |
+//! | `decode`   | symphonia — FLAC/ALAC/MP3/AAC/Vorbis/WAV + seek    | **done (19b/c)** |
+//! | `source`   | range-fetch byte layer, block cache, ring buffer  | **19c**; HTTP fetch + prefetch in 19f |
+//! | `output`   | cpal — ALSA/PipeWire on Linux, AAudio on Android  | later (19d)   |
+//! | `resample` | rubato, device-rate matching                      | later (19e)   |
 //!
 //! **Why the DSP went first.** ADR-0005 names it as the part that is pure and
 //! unit-testable, and it is the only part that needs no device, no network, no
@@ -25,3 +25,4 @@
 
 pub mod decode;
 pub mod dsp;
+pub mod source;

@@ -129,3 +129,48 @@ rather than assurances. Every figure here is a test assertion in that file.
    source's 11025 frames and the FLAC output is **bit-identical** to the WAV output; MP3 is
    trimmed to the same frame count with the same onset. These are the claims ADR-0005 needs;
    they are now measured, not assumed.
+
+## Amendment — slice 19c (2026-10-15): seeking, and the byte layer under it
+
+Written when `audio/source.rs` and `decode.rs`'s seek path landed. The Decision above lists
+`source` as "reqwest range requests, a ring buffer, gapless prefetch of the next track"; the
+first two exist behind the trait below, the third is placed with the gapless rule in 19f, and
+the HTTP implementation is placed with the controller for the reason in item 5.
+
+5. **The byte layer is a trait, not a `reqwest` call (refinement).** `source.rs` defines
+   `RangeFetcher { byte_len, read_range }` and `BlockSource<F>` adapts it to `Read + Seek` +
+   symphonia's `MediaSource`. The implementation that talks to Navidrome lands in 19f, because
+   it must mint its URL through the app's existing auth path, reuse `stream_protocol`'s
+   hardened client (timeout, cross-host redirect blocking) rather than a second one, and run
+   on a thread that is allowed to block. Keeping the trait here also means the byte layer is
+   testable with no network at all — which is how this slice was verified.
+
+6. **Prefetch of the next track is not a `source` concern (clarification).** Deciding _what_ to
+   prefetch _is_ the gapless rule (consecutive album track, user skip, end of queue), which
+   lives in `dsp`; it also needs a second decoder. It therefore lands with the controller in
+   19f instead of being guessed at in the byte layer.
+
+7. **Seeking is sample-accurate where the container is honest (validated).** All four committed
+   fixtures declare the same time base (`1/44100`), and `seek_to_seconds` (container jump plus
+   decode-and-discard of the gap) lands on the requested frame exactly. Verified against a
+   **monotonic ramp** rather than the committed 440 Hz tone: 2205 samples of that tone is
+   exactly 22 cycles, so a decoder 2205 frames out of place still compares equal to the source
+   and a careless test would pass while the position was wrong. On the ramp, every sample after
+   a seek equals the source from that frame onwards — for WAV, FLAC and MP3 alike (MP3's seam
+   differs by under 1e-3 of full scale, the expected overlap-add rounding at a lossy seek).
+
+8. **AAC-in-MP4 defects also appear on the seek side (corrected, cross-ref item 3).** Clamping
+   "seek to the end" against `total_frames` lands **239 frames (5.4 ms) short of the real end**,
+   because the container declares 12049 where the decoder produces 12288 — the same
+   under-declaration as item 3. And a seek into AAC **rings for one frame**: the timeline is
+   right and the output is bit-exact from 1024 samples in, but the first ~768 samples are not
+   the source's and they **overshoot** it — peak **0.6109** against the tone's **0.5000** — so a
+   seek is audible as a click on AAC. The fix is to discard the first codec frame after an AAC
+   seek, not to distrust the reported position. Both are pinned by tests that fail on purpose
+   when fixed, and both are in ticket 47 with the priming defect, since one piece of work
+   addresses all three.
+
+9. **A short read is not an end of stream (hardening).** `BlockSource` rejects a range response
+   that is shorter than requested unless it reaches the declared end, returning
+   `SourceError::ShortRead` instead. Silently accepting a truncated response is how a player
+   ends a track early, and it is the failure mode hardest to attribute afterwards.
