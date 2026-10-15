@@ -125,6 +125,28 @@
       body: 'Browse and play at cache speed. Download albums when you want them offline.',
     },
   ];
+
+  // Scroll reveals for the below-fold sections (DESIGN §6). Arming is
+  // guarded: without IntersectionObserver (jsdom, or a browser that lost it)
+  // the sections are never hidden — content visibility never depends on the
+  // observer firing. One intersection reveals that section and stops.
+  function reveal(node: HTMLElement) {
+    if (typeof IntersectionObserver === 'undefined') return;
+    node.classList.add('scroll-reveal');
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          node.classList.add('is-visible');
+          io.disconnect();
+        }
+      },
+      // Start the reveal once the section is ~100px into the viewport, not
+      // from its first pixel (RECIPES: sections reveal as they enter).
+      { rootMargin: '0px 0px -100px 0px' },
+    );
+    io.observe(node);
+    return { destroy: () => io.disconnect() };
+  }
 </script>
 
 <div class="min-h-full bg-[var(--bg)]">
@@ -175,21 +197,25 @@
   <!-- ── Hero ────────────────────────────────────────────── -->
   <section class="mx-auto max-w-6xl px-5 sm:px-8 pt-16 sm:pt-24 pb-14">
     <div class="grid gap-12 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
-      <div class="animate-fade-in">
-        <p class="eyebrow mb-5" style="color: var(--accent);">For the music you already own</p>
+      <div>
+        <p class="eyebrow mb-5 animate-fade-in stagger-1" style="color: var(--accent);">
+          For the music you already own
+        </p>
 
-        <h1 class="display">
+        <h1 class="display animate-fade-in stagger-2">
           Your library.<br />
           Your server.
         </h1>
 
-        <p class="mt-6 max-w-[46ch] text-base leading-relaxed text-[color:var(--text-secondary)]">
+        <p
+          class="mt-6 max-w-[46ch] text-base leading-relaxed text-[color:var(--text-secondary)] animate-fade-in stagger-3"
+        >
           Resonance connects to the music server you already run, keeps the library on this machine,
           and plays your files as they are — or capped to your bandwidth, your choice. No cloud, no
           telemetry.
         </p>
 
-        <div class="mt-8 flex flex-wrap items-center gap-3">
+        <div class="mt-8 flex flex-wrap items-center gap-3 animate-fade-in stagger-4">
           <a href="/login" class="btn btn-primary btn-lg no-underline">
             Connect your server
             <ArrowRight size={16} />
@@ -197,16 +223,17 @@
           <a href="#how" class="btn btn-secondary btn-lg no-underline">See how it works</a>
         </div>
 
-        <p class="eyebrow mt-8" style="color: var(--text-muted);">
+        <p class="eyebrow mt-8 animate-fade-in stagger-5" style="color: var(--text-muted);">
           Linux desktop · Android in the works
         </p>
       </div>
 
       <!-- The crate + the record — the player's own object, seen dry.
            Real components (sleeve, disc, catalog strip, queue rows), static:
-           the disc never turns here, only on /now-playing while playing. -->
+           the disc never turns here, only on /now-playing while playing.
+           Lands after the copy on the 40ms stagger rhythm (stagger-6). -->
       <div
-        class="animate-fade-in-up rounded-2xl p-5 sm:p-6"
+        class="animate-fade-in-up stagger-6 rounded-2xl p-5 sm:p-6"
         style="background: var(--bg-surface); border: var(--border-w) solid var(--border);"
         aria-hidden="true"
       >
@@ -286,6 +313,7 @@
   <!-- ── Listening ritual ────────────────────────────────── -->
   <section
     id="ritual"
+    use:reveal
     class="py-16 sm:py-24"
     style="background: var(--bg-surface); border-top: var(--border-w) solid var(--border-subtle);"
   >
@@ -386,7 +414,7 @@
   </section>
 
   <!-- ── Product promises ────────────────────────────────── -->
-  <section id="features" class="mx-auto max-w-6xl px-5 sm:px-8 py-16 sm:py-24">
+  <section id="features" use:reveal class="mx-auto max-w-6xl px-5 sm:px-8 py-16 sm:py-24">
     <p class="eyebrow mb-4">What you get</p>
     <h2 class="heading heading-1 heading-serif max-w-[18ch] mb-12">
       A client that behaves like it owns the library.
@@ -454,6 +482,7 @@
   <!-- ── Product surfaces ────────────────────────────────── -->
   <section
     id="surfaces"
+    use:reveal
     class="py-16 sm:py-24"
     style="background: var(--bg-surface); border-top: var(--border-w) solid var(--border-subtle);"
   >
@@ -483,7 +512,7 @@
   </section>
 
   <!-- ── Trust & privacy ─────────────────────────────────── -->
-  <section id="trust" class="mx-auto max-w-6xl px-5 sm:px-8 py-16 sm:py-24">
+  <section id="trust" use:reveal class="mx-auto max-w-6xl px-5 sm:px-8 py-16 sm:py-24">
     <p class="eyebrow mb-4">Trust &amp; privacy</p>
     <h2 class="heading heading-1 heading-serif max-w-[20ch] mb-6">
       Nothing leaves this machine but the requests you allow.
@@ -526,6 +555,7 @@
   <!-- ── Connection flow ─────────────────────────────────── -->
   <section
     id="how"
+    use:reveal
     class="py-16 sm:py-24"
     style="background: var(--bg-surface); border-top: var(--border-w) solid var(--border-subtle);"
   >
@@ -569,7 +599,7 @@
   </section>
 
   <!-- ── Final CTA ───────────────────────────────────────── -->
-  <section class="mx-auto max-w-6xl px-5 sm:px-8 py-20 sm:py-28 text-center">
+  <section use:reveal class="mx-auto max-w-6xl px-5 sm:px-8 py-20 sm:py-28 text-center">
     <p class="eyebrow mb-5" style="color: var(--accent);">Ready when you are</p>
     <h2 class="display-sm">Open your own library.</h2>
     <p class="mt-5 text-base mx-auto max-w-[42ch] text-[color:var(--text-secondary)]">

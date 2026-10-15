@@ -389,6 +389,24 @@ input[type='search']::-webkit-search-cancel-button {
     animation-delay: 320ms;
   }
 
+  /* Scroll reveals — the landing's below-fold sections (Landing.svelte arms
+     them through its `reveal` action, which only runs when IntersectionObserver
+     exists: no JS / no IO leaves every section fully visible). The armed state
+     carries the transition; crossing `.is-visible` plays it once. Durations
+     come from the motion scale (DESIGN §6) — the global reduced-motion rule
+     above zeroes them, so this collapses to an instant state change. */
+  .scroll-reveal {
+    opacity: 0;
+    transform: translateY(12px);
+    transition:
+      opacity var(--transition-duration-slow) var(--ease-out),
+      transform var(--transition-duration-slow) var(--ease-out);
+  }
+  .scroll-reveal.is-visible {
+    opacity: 1;
+    transform: none;
+  }
+
   /* Display headline — large, tight leading, negative tracking (curated.design,
      skiper-ui, aicss.dev hero type). Note: this is the *sans* display tier
      (DM Sans 600) — `--font-display` (Instrument Serif) is a different voice,

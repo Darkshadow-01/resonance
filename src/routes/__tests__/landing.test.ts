@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen } from '@testing-library/svelte';
 import Landing from '$lib/views/Landing.svelte';
 
@@ -147,5 +147,89 @@ describe('Landing (ticket 43)', () => {
     expect(trust).not.toBeNull();
     expect(trust!.textContent).toMatch(/Subsonic protocol/);
     expect(trust!.textContent).toMatch(/Navidrome/);
+  });
+
+  // ── Slice 13: motion ────────────────────────────────────────
+  it('stages the hero entrance on the house 40ms rhythm (copy first, mock lands last)', () => {
+    renderLanding();
+
+    const h1 = screen.getByRole('heading', { level: 1 });
+    expect(h1.className).toContain('animate-fade-in');
+    expect(h1.className).toContain('stagger-2');
+
+    // Both "Connect your server" CTAs exist (hero + closing); the hero row is
+    // first in document order and carries its stagger step.
+    const [heroCta] = screen.getAllByRole('link', { name: /Connect your server/ });
+    expect(heroCta!.closest('div')!.className).toContain('stagger-4');
+
+    // The player mock arrives after the copy — same keyframe pair the home
+    // shelves use, one step further down the rhythm.
+    const mock = document.querySelector('[aria-hidden="true"].animate-fade-in-up')!;
+    expect(mock).not.toBeNull();
+    expect(mock.className).toContain('stagger-6');
+  });
+
+  it('leaves every section visible when IntersectionObserver is absent (no-JS contract)', () => {
+    // jsdom ships no IntersectionObserver — exactly the environment the action
+    // guards for. If arming leaked into markup, these sections would be hidden
+    // with no observer to reveal them.
+    expect(typeof IntersectionObserver).toBe('undefined');
+    renderLanding();
+
+    for (const id of ['ritual', 'features', 'surfaces', 'trust', 'how']) {
+      const section = document.getElementById(id)!;
+      expect(section.className, `${id} armed without an observer`).not.toContain('scroll-reveal');
+      expect(getComputedStyle(section).opacity).not.toBe('0');
+    }
+  });
+
+  it('arms the six below-fold sections once, reveals on intersection, then stops', () => {
+    // Real IntersectionObserver gives every instance its own callback — the
+    // stub must pair them per node, or firing the last-built callback would
+    // reveal the wrong section.
+    const observed: Array<{ node: Element; fire: (entry: IntersectionObserverEntry) => void }> = [];
+    let disconnects = 0;
+
+    class StubIntersectionObserver {
+      root = null;
+      rootMargin = '';
+      threshold = 0;
+      cb: IntersectionObserverCallback;
+      constructor(cb: IntersectionObserverCallback) {
+        this.cb = cb;
+      }
+      observe(node: Element) {
+        const cb = this.cb;
+        const self = this as unknown as IntersectionObserver;
+        observed.push({ node, fire: (entry) => cb([entry], self) });
+      }
+      disconnect() {
+        disconnects++;
+      }
+      unobserve() {}
+      takeRecords(): IntersectionObserverEntry[] {
+        return [];
+      }
+    }
+    vi.stubGlobal('IntersectionObserver', StubIntersectionObserver);
+
+    try {
+      renderLanding();
+
+      // Six below-fold sections: ritual, features, surfaces, trust, how, CTA.
+      expect(observed).toHaveLength(6);
+
+      const hit = observed.find((o) => o.node.id === 'ritual')!;
+      expect(hit).toBeDefined();
+      const ritual = hit.node;
+      expect(ritual.className).toContain('scroll-reveal');
+      expect(ritual.className).not.toContain('is-visible');
+
+      hit.fire({ isIntersecting: true, target: ritual } as IntersectionObserverEntry);
+      expect(ritual.className).toContain('is-visible');
+      expect(disconnects).toBeGreaterThanOrEqual(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

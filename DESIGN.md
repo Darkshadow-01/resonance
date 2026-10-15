@@ -312,6 +312,19 @@ env(…))`), with tap-to-expand into the full-screen modal player sheet.
   fourth curve — press feedback uses `--ease-out` on `--transition-fast`.
 - **VU Equalizer Animation**: 3-bar staggered vertical bounce keyframes on the playing track.
 - **Star Toggle Pop**: Scale bounce `1.0 → 1.35 → 0.95 → 1.0` on toggle.
+- **Landing motion (slice 13)**: the marketing page is the one surface allowed
+  scroll-triggered reveals — nothing loops (the no-ambient-motion rule still
+  holds). The hero stages its copy on the house 40ms `.stagger-N` rhythm via
+  `.animate-fade-in` (the same pair the home shelves use), with the player mock
+  landing last; the six below-fold sections reveal once on entry through
+  `.scroll-reveal` (app.css: slow-end 260ms `--ease-out` from the motion
+  scale). Reveals are progressive: the pre-hidden state is armed only by
+  `Landing.svelte`'s `reveal` action when IntersectionObserver exists — no JS
+  or no IO leaves every section visible, and the global reduced-motion rule
+  below collapses the transition to an instant step. CSS only by decision —
+  `motion-svelte` was evaluated and rejected (experimental v0.0.1, stale since
+  2024-11, wraps the full Motion runtime for fades; Motion itself is reserved
+  for springs/layout/gestures, none of which this page uses).
 - **Prefers-Reduced-Motion**: Mandatory suppression of all transform/height/scale animations for users requesting reduced motion — the global rule in `src/app.css` zeroes `animation-duration`, `animation-delay`, `transition-duration`, `transition-delay` and `animation-iteration-count`, so staggered reveals (`.stagger-1…8`) cannot hold their start frame before snapping.
 - **No autoplaying ambient motion**: there is no visualiser/`AudioContext` in the codebase; the only loops are the 3-bar VU indicator (runs while a track plays), the ambient colour transition (runs on track change), and the vinyl-mode record spin (runs only while a track plays, and is killed outright under `prefers-reduced-motion`) — all user-action gated (decision 12). View transitions and skeleton shimmer have their own reduced-motion overrides.
 
