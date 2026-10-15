@@ -52,7 +52,7 @@ describe('BottomNav (floating pill)', () => {
     expect(style).toContain('env(safe-area-inset-right, 0)');
     expect(style).toContain('box-shadow: var(--shadow-lg)');
     expect(style).toContain('background: var(--bg-surface)');
-    // No glassmorphism on the dock (DESIGN.md §7).
+    // No glass on the dock — explicitly off ADR-0008's allow-list (DESIGN.md §7).
     expect(style).not.toContain('backdrop-filter');
   });
 

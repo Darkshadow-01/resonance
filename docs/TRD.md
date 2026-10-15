@@ -18,7 +18,7 @@ We will use **Tauri v2** to deliver a single codebase across Desktop and Mobile.
 
 - **Core Logic / Backend (Rust):** Handles networking, SQLite database management, filesystem interactions, native audio playback, and download management.
 - **Frontend (SvelteKit + TypeScript):** Handles the UI, state management, and user interactions. Svelte 5 (with runes: `$state`, `$derived`, `$effect`) provides the high performance and minimal bundle size required for a fluid mobile experience.
-- **Styling:** TailwindCSS + custom CSS driven by the token system in `src/design-tokens.css`; `DESIGN.md` §7 bans glassmorphism.
+- **Styling:** TailwindCSS + custom CSS driven by the token system in `src/design-tokens.css`; `DESIGN.md` §2 + §7 bound blur to an overlay allow-list (ADR-0008) — never the content plane.
 
 ### 2.1 SvelteKit Configuration (Mandatory for Tauri)
 

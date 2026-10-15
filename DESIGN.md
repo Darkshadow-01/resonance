@@ -1,5 +1,25 @@
 # Design System: Resonance (Audiophile Client)
 
+> **v3 — 2026-10-15.** Canon revision for the new reference set (NaviBeat, AmpSonic,
+> MD Vinyl — `replica/*.md`), driven by [ADR-0007](docs/adr/0007-design-canon-v3.md)
+> and [ADR-0008](docs/adr/0008-bounded-glassmorphism.md). v2 built the warm-charcoal
+> foundation and the audited AA work; **v3 keeps all of it** and adds a **glass tier**,
+> plus four specifications the new references carry.
+>
+> **Status is marked per item and always means what it says:**
+>
+> - **Shipped** — in `src/` today, and a test fails if it stops being true.
+> - **Specified** — the canon has decided it; it is **not built**. Each lands as its
+>   own slice with a probe and a test (ADR-0007: "not as one large restyle"). Anything
+>   unmarked in §1–§8 is Shipped.
+> - Every number quoted here is **measured**, not chosen by eye — the audit or probe
+>   that produced it is named beside it.
+>
+> **v2 → v3, section by section:** §2 gains _Surface materials_ (glass tier + the ambient
+> backdrop and its scrims); §6 gains the vinyl motion vocabulary; §7's blanket
+> glassmorphism ban becomes a bounded rule instead of a prohibition; §8 gains the four
+> new ratchets; **§9 is new** (accent system, widget, copy honesty).
+
 ## 1. Visual Theme & Atmosphere
 
 A warm, tactile, analog-inspired listening sanctuary. Resonance eschews the sterile, cold blue-gray glass and purple neon of generic contemporary music apps in favor of an heirloom physical audio component aesthetic: the brushed dark charcoal faceplates of classic McIntosh and Marantz hi-fi amplifiers, the warm glow of vacuum tubes (`#E8A43A`), the physical texture of heavy vinyl gatefold sleeves, and the precision of analog VU meters.
@@ -45,6 +65,91 @@ Strict single-palette warm charcoal foundation. Zero pure black (`#000000`), zer
   ~`#97918c`, which collapses the tertiary/muted step; flagged as accepted.
 - **Muted Border (`rgba(255, 255, 255, 0.08)`)** — 1px (`--border-w`) physical hairline boundaries.
 - **Subtle Border (`rgba(255, 255, 255, 0.05)`)** — Table row and divider lines.
+
+### Surface Materials — the glass tier (Shipped)
+
+**Glass is an overlay material, never a surface colour.** Every surface above is defined by
+fill + hairline. Glass is the one exception, and only where a surface must sit _over live
+content and read as sitting over it_ — which is why it is bounded rather than banned.
+ADR-0008 reopened v2's prohibition in the open; this is the canon it produced.
+
+**The envelope is measured, not chosen.** `--glass-*` in `src/design-tokens.css`, the rules in
+`src/app.css`:
+
+| Token                        | Value                                           | Role                                                                 |
+| ---------------------------- | ----------------------------------------------- | -------------------------------------------------------------------- |
+| `--glass-bg`                 | `--color-surface-1` @ **0.82**                  | `.glass` fill (the darker _canvas_ step, deliberately not Surface 2) |
+| `--glass-bg-heavy`           | `--color-surface-1` @ **0.88**                  | `.glass-strong` fill (sheets)                                        |
+| `--glass-blur`               | `20px`                                          | blur radius                                                          |
+| `--glass-saturate`           | `180%`                                          | saturation, so colour behind the glass stays alive                   |
+| `--glass-bg-solid`           | `var(--player-bg)`                              | the opaque fallback — **the pre-tier look**, so degrading is a no-op |
+| `--glass-border` / `-strong` | `var(--player-border)` / `var(--border-strong)` | edges                                                                |
+
+Declared as both `backdrop-filter` and `-webkit-backdrop-filter`. Fill `--color-surface-1`
+beats `--color-surface-2` at **every** alpha (slice-18a sweep) — the darker step is what keeps
+primary text at **9.05:1** in the worst measured case.
+
+**Three classes, three jobs:**
+
+- `.glass` — **material only**: fill + blur. It draws no edge; the surface wearing it supplies
+  its own hairline (the now-playing bar and the full-player header both do).
+- `.glass-strong` — the sheet material: heavier fill **and** its own 1px border.
+- `.scrim` — the dimming layer under a modal (Apple's _"dim to focus"_). Shares the family so
+  **one file owns `backdrop-filter`** and the opt-outs cannot be forgotten for it; keeps its own
+  darker fill (`rgba(0,0,0,0.55)`) and a much smaller blur (2px), because a scrim separates
+  rather than carries content.
+
+**Allow-list — where `.glass*` may appear, and nowhere else:** the now-playing bar; the
+full-screen player's chrome (header + queue sheet); dialogs and their scrims; toasts.
+**Never** the content plane (lists, cards, tables, routes), never a scrollable list's
+background, never two blurred layers stacked in one region. The floating pill nav is
+**explicitly not on it** — it stays Surface 1 + hairline + `--shadow-lg` (§5, §7). The queue
+_sheet_ carries its glass on a wrapper in `FullPlayer.svelte`, not inside `QueuePanel.svelte`,
+because the `/queue` route reuses that component as a page — a content-plane use. This is
+enforced, not prose: see §8.
+
+**Contrast contract — and its stated limit.** Primary text clears AA over **any** artwork on
+the fill alone. **Secondary text cannot**: no alpha that still reads as glass can carry a
+secondary text _colour step_ over arbitrary art (slice 18a measured the whole sweep). So
+**hierarchy on glass comes from size and weight, never colour** — that is an accepted cost of
+the material, not an oversight.
+
+**The ambient backdrop, and why the scrim owns legibility.** Glass only reads as glass when
+there is colour behind it, so the full-screen player paints a full-bleed artwork wash — and
+puts every word that sits over it on a gradient that returns to `--bg`:
+
+- `.ambient-wash` — the cover, `blur(80px) saturate(150%) brightness(45%)` at **0.70**.
+  `brightness(45%)` is the load-bearing part: it caps _every_ channel at 45% of full, so a
+  pure-white cover genuinely bounds every cover.
+- The ambient tint is **ellipse-bounded** (explicit radii, not `farthest-corner`) so it cannot
+  reach the text band.
+- `.ambient-scrim-top` — `--bg` → transparent by **24%** of the viewport (the header band).
+- `.ambient-scrim-bottom` — solid `--bg` from the bottom edge to **50%** of the viewport, faded
+  out by **60%**. Text in the plateau therefore sits on `--bg` itself and keeps every audited
+  pair at its **recorded** ratio instead of a new, unproven one.
+
+The **50%** is measured, not round: the title's top edge sits at ~39% of the viewport from the
+bottom in the worst real case (a 600px-tall window, where the content overflows and
+`safe-center` stops centring). At the weakest guaranteed alpha inside that floor (0.90) all four
+audited text tokens still clear AA against the white-cover worst case. **Remove the scrim and
+secondary + muted fail** — asserted, so it cannot be mistaken for decoration. The geometry is
+checked against the **rendered** bounding box in the e2e suite (§8), because this player is a
+centred column with `vh`-sized art: a layout change can break the premise without touching any
+value a unit test reads.
+
+**Never load-bearing.** Every opt-out forces the opaque path, and **no component branches on
+it** — the stylesheet owns the decision:
+
+1. **"Reduce transparency"** (Settings → Playback, `resonance.reduce_transparency`) — default
+   **off**, so glass is on by default; flips `<html data-transparency>` at layout init _before
+   first paint_, so there is no frosted flash.
+2. **`prefers-reduced-transparency: reduce`** — honoured unconditionally.
+3. **`prefers-contrast: more`** — opaque fill plus a defined edge, applied as an inset shadow so
+   the surface does not reflow by 1px when the preference flips.
+
+**Not verified, and not claimed:** WebKitGTK paint cost (the probe runs in Chromium — a fair
+proxy for the Android WebView, not for WebKitGTK), Android WebView blur cost, and desktop
+show-through (the Tauri window is opaque). Owed as real-device checks before release.
 
 ---
 
@@ -191,11 +296,21 @@ rgba(232,164,58,0.3)` + white) — at 30% alpha over the `#141210` canvas it com
 - **Grids**: album/artist card grids pass `gridClass`/`columns`; the caller's responsive grid classes (columns + `row-gap`) live on the root, the window steps in whole grid lines, and spacers span `grid-column: 1 / -1`.
 - **Keyboard**: Arrow/Home/End move between rows across window boundaries (the next row is mounted before focus lands); focus and scroll position survive re-windowing. Used on Home (albums/artists tabs + starred sections), Search, Downloads, album tracks, playlist tracks, and the artist discography — never on shelves capped at render time (discover, listening-now).
 
-### Vinyl Mode (Full Player, opt-in)
+### Vinyl Mode (Full Player, on by default)
 
-- **Default off** (Settings → Playback → "Vinyl mode", persisted as `resonance.vinyl_mode`; only `'true'` enables): the full player keeps the plain square artwork exactly as designed.
-- **When on**: the stage shows the sleeve at 65% width with the record beside it (55% disc, 20% overlap tucked behind the sleeve). The disc carries repeating-radial grooves, a centre label tinted from the extracted ambient cover colour, and a spindle hole — decorative only (`aria-hidden`), purely CSS.
-- **Motion**: the disc turns (6s linear loop) only while a track is actually playing _and_ the OS allows motion; paused or reduced = static. Reduced motion is cut twice: the JS gate (`prefersReducedMotion()`, shared with the crossfade) keeps the `.vinyl-spinning` class off, and `.vinyl-disc { animation: none }` under `@media (prefers-reduced-motion: reduce)` backs it up.
+- **Three modes** — `full` / `simplified` / `off`, persisted as `resonance.vinyl_mode`,
+  **defaulting to `full`** (`DEFAULT_VINYL_MODE`; pre-ticket-42 `'true'`/`'false'` strings are
+  still read as `full`/`off`). `off` keeps the plain square artwork exactly as designed.
+- **When on**: the stage shows the sleeve at 65% width with the record beside it (55% disc, 20%
+  overlap tucked behind the sleeve). The disc carries repeating-radial grooves, a centre label
+  tinted from the extracted ambient cover colour, and a spindle hole — decorative only
+  (`aria-hidden`), purely CSS.
+- **Motion**: the disc turns — one fixed **6s linear** loop, the only speed that ships today
+  (the variable vocabulary is §9) — under `full` only, and only while a track is actually
+  playing _and_ the OS allows motion; `simplified` and paused both render it static. Reduced
+  motion is cut twice: the JS gate (`prefersReducedMotion()`, shared with the crossfade) keeps
+  the `.vinyl-spinning` class off, and `.vinyl-disc { animation: none }` under
+  `@media (prefers-reduced-motion: reduce)` backs it up.
 
 ### Search & Inputs
 
@@ -243,7 +358,8 @@ viewport-fit=cover`, so the WebView draws _under_ the notch / gesture bar and th
   (`left/right: calc(0.75rem + env(safe-area-inset-<side>, 0))`,
   `bottom: calc(0.75rem + env(safe-area-inset-bottom, 0))`), five focused destinations
   (`Home`, `Search`, `Browse`, `Playlists`, `Downloads`) with an amber chip for the active
-  item. Surface-1 fill + 1px hairline + soft `--shadow-lg` — no glassmorphism. _Evidence:
+  item. Surface-1 fill + 1px hairline + soft `--shadow-lg` — **no glass** (the dock is
+  explicitly off ADR-0008's allow-list; see §2). _Evidence:
   floating pill navs on four of the ten reference sites (decision 11, confirmed 2026-09-27);
   reserve content space with `main { padding-bottom: 5.5rem + env(…) }` and park the
   mini-player at `bottom: 5.5rem + env(…)`._
@@ -327,6 +443,12 @@ env(…))`), with tap-to-expand into the full-screen modal player sheet.
   for springs/layout/gestures, none of which this page uses).
 - **Prefers-Reduced-Motion**: Mandatory suppression of all transform/height/scale animations for users requesting reduced motion — the global rule in `src/app.css` zeroes `animation-duration`, `animation-delay`, `transition-duration`, `transition-delay` and `animation-iteration-count`, so staggered reveals (`.stagger-1…8`) cannot hold their start frame before snapping.
 - **No autoplaying ambient motion**: there is no visualiser/`AudioContext` in the codebase; the only loops are the 3-bar VU indicator (runs while a track plays), the ambient colour transition (runs on track change), and the vinyl-mode record spin (runs only while a track plays, and is killed outright under `prefers-reduced-motion`) — all user-action gated (decision 12). View transitions and skeleton shimmer have their own reduced-motion overrides.
+- **Vinyl motion vocabulary (Specified — §9)**: the disc's speed is one fixed `6s linear` loop
+  today, but the reference names rotation as a _set of speeds_ rather than a single loop, so the
+  canon adopts three CSS-only tokens — `spin-fast`, `spin-slow`, `wobble` — with values recorded
+  from the reference as numbers in evidence, never its code or art. Nothing here needs a runtime
+  (a rotation is a `@keyframes` and a duration), and all three stay gated by the reduced-motion
+  rule and the vinyl `full`/`simplified` preference.
 
 ---
 
@@ -334,7 +456,15 @@ env(…))`), with tap-to-expand into the full-screen modal player sheet.
 
 - **NO Pure Black (`#000000`)**: Use `#141210` charcoal to preserve OLED texture.
 - **NO AI Neon / Purple Gradients**: Strictly amber, coral, and studio teal on warm charcoal.
-- **NO Fake Glassmorphism**: Remove all `backdrop-filter` on opaque dark divs.
+- **NO Unbounded Glassmorphism**: blur is a material for **overlays**, never a surface colour.
+  The v2 form of this rule ("remove all `backdrop-filter`") is superseded in the open by
+  ADR-0008 — but what it was actually protecting is `§2 Surface Materials`, still banned:
+  glass is confined to the allow-list, `backdrop-filter` may be declared in **exactly one
+  file** (`src/app.css`), never on the content plane, never as a scrollable list's background,
+  and never two blurred layers stacked in one region. Frosting an opaque dark div to make it
+  look expensive is the anti-pattern; the allow-list is not a licence to do it.
+- **NO glass on the nav dock**: the floating pill nav stays Surface 1 + hairline + `--shadow-lg`
+  (§5). Floating is not the same as being on the allow-list.
 - **NO Inter Font**: Use `DM Sans` + `Instrument Serif` + `JetBrains Mono`.
 - **NO Symmetrical 3-Card Columns**: Vary visual rhythm with asymmetric featured tiles.
 - **NO Emojis as UI Icons**: Standardized Lucide audio icons with 1.8 to 2.2 stroke weight.
@@ -372,9 +502,117 @@ The rules above are executable, not prose. CI gate = `npm run lint` + `npm run t
   - motion scale: the three theme durations hold 140/180/260ms, `duration-<number>` and
     raw-ms transitions are gone (animation/keyframe durations excepted), `transition-all`
     absent.
+  - **glass allow-list (T28)**: `backdrop-filter` is _declared in exactly one file_
+    (`src/app.css`) and never in a component; every declaration in that file belongs to a
+    named material (`.glass`, `.glass-strong`, `.scrim`); and only the allow-listed surfaces
+    may consume it — asserted against an **exact list of files**, so putting glass on a card
+    fails a test instead of quietly shipping. **This ratchet caught a real bug on its first
+    run**: the command palette's dialog scrim blurred outside the material _and_ ignored
+    `prefers-reduced-transparency` entirely.
+  - **glass + ambient contrast**: `glass-contrast.test.ts` pins the shipped envelope over both
+    worst-case artworks, including the measured fact that secondary text _cannot_ clear AA on
+    the fill; `ambient-contrast.test.ts` pins the wash and scrim envelope — all four audited
+    text tokens clear AA on the plateau and at the weakest guaranteed alpha, and the scrim is
+    proven **load-bearing** (without it, secondary and muted fail). Both parse the values out of
+    the shipped CSS, so moving an alpha re-runs the maths rather than silently voiding it.
+  - **glass geometry (e2e)**: `tests/e2e/glass-surfaces.spec.ts` asserts the **rendered**
+    bounding boxes — text inside the scrim plateau, art top above the fade — at 390×844 and
+    1280×720. The unit tests can only prove the maths is safe _given_ the text sits in the
+    plateau; this is what proves the premise holds in the real layout.
 - **`raw-error-audit.test.ts`** (ticket 05) + ESLint `redact/no-raw-error-text` cover the
   "no raw error text" rule; **`contrast.test.ts`** pins the focus/outline system (one
   drawn outline, no box-shadow rings on buttons, the login bridge's hex fills gone).
 - **Reported, not failed** (deliberate exemptions): dynamic two-state inline styles
   (colour ternaries in `FilterPills`/`+page`/`genres`), `animate-spin` on decorative refresh icons
   and `VirtualList`'s prop-derived margin.
+
+---
+
+## 9. Canon v3 — Specifications (not yet built)
+
+Four items the new reference set carries. **None of these is in `src/` today** — the canon has
+decided them so their slices can be built against a settled target, and each lands as its own
+change with a probe and a test (ADR-0007). This section is deliberately status-labelled: do not
+describe these as shipped in PRs, release notes or the UI.
+
+### 9.1 Accent system (Specified)
+
+**Amber is the accent today and it is the default, not a placeholder.** `--accent` aliases
+`--color-amber-400`, with the tint/muted/light family (`--accent-tint`, `--accent-tint-quiet`,
+`--accent-tint-border`, `--accent-muted`, `--accent-light`) and the one-accent-per-view rule (§4)
+already enforced.
+
+**To add:** a small preset set plus a custom picker, so a listener can tune the room's glow.
+
+- **The foreground is derived, never chosen.** Whatever fills with the accent takes its
+  foreground from a computed contrast check: white on amber measures **2.1:1** (fails AA) while
+  `#141210` measures **8.8:1**. The flip is black/white _by measurement_ — the automatic
+  consequence of the AA rule in §4, not a second colour decision.
+- **An inaccessible accent is not shipped.** The picker must clamp to AA or state its own warning
+  in the UI. Tinting something unreadable would be an accessibility regression dressed as a
+  preference.
+- **Ratchet obligation:** a token assertion over **every palette the picker can produce** — the
+  contrast maths in `src/lib/utils/contrast.ts` is already extracted for exactly this, so the
+  check is a loop, not a new harness.
+
+### 9.2 Vinyl motion vocabulary (Specified)
+
+Three named CSS-only speed tokens — **`spin-fast`**, **`spin-slow`**, **`wobble`** — replacing
+the single fixed `6s linear` loop (§4, §6). The reference treats rotation as a state machine with
+speed variants; the values are recorded from it **as numbers in evidence** (never its code,
+animators or art — `replica/` is the record).
+
+Implemented with a `@keyframes` and a duration, no motion library (a rotation is not a reason to
+wrap a runtime — same rule that rejected `motion-svelte` in §6). All three stay gated twice: the
+`prefersReducedMotion()` JS gate that withholds `.vinyl-spinning`, and the
+`@media (prefers-reduced-motion: reduce)` override that kills the animation outright.
+
+### 9.3 Configurable surfaces (Specified)
+
+Home rows become pinnable/hidable and the full player's button set becomes configurable —
+**with opinionated defaults that ship**. This is the AmpSonic pattern: configuration is a way to
+adjust a good default, never a prerequisite for using the app.
+
+- The default layout must be the _recommended_ one out of the box; changing it is opt-in.
+- **Configuration must not become a settings wall.** Every control added needs a reason it cannot
+  be a good default, and the Settings page's existing shape (Playback / Appearance / Server
+  sections) is the budget.
+
+### 9.4 Android widget (Specified)
+
+**2–3 sizes × light/dark, drawn from the `DESIGN.md` token set** — explicitly **not** bespoke
+per-widget palettes. The reference ships a size matrix with per-size palettes; that multiplies the
+contrast-audit surface for no gain over light/dark plus the accent (§9.1), so it is rejected as
+part of the decision, not overlooked.
+
+Not built: no widget layout exists in `src-tauri/gen/android/` today. When it lands it inherits
+§2's surface ladder and the AA rules rather than re-deriving them.
+
+### 9.5 Honesty in the UI copy (Specified)
+
+Two rules, because an audiophile client's whole claim is that it tells you the truth about the
+audio:
+
+1. **The format badge shows what is _actually_ playing** — including when the server transcoded
+   the stream. A badge reading `FLAC 24-bit` over a file the server sent as 128 kbps MP3 is a lie
+   about the one thing this app claims to be precise about.
+2. **"State the limit."** Where the platform cannot do something — casting and equivalent
+   transports are the named case — say so plainly in the UI instead of shipping a dead control or
+   an optimistic one. This is a copy rule with teeth: it is why the competitive matrix
+   (`docs/competitive/README.md`) marks a missing capability instead of leaving a gap.
+
+Copy for both lives **in this spec**, not inline in components.
+
+---
+
+## 10. Version history
+
+- **v3 (2026-10-15)** — glass tier (§2 Surface materials) with the measured envelope, allow-list
+  and three opt-out axes; the ambient backdrop + scrim contrast contract; the vinyl motion
+  vocabulary (§6); the bounded glassmorphism rule replacing the blanket ban (§7); the T28
+  allow-list ratchet and the contrast/geometry pins (§8); §9 specifications. Fixes a v2 claim
+  that went stale: vinyl mode is **on by default** (`full`), not opt-in.
+- **v2** — warm-charcoal surface ladder 0–4, single amber accent, no glassmorphism, the audited
+  AA contrast rules including the documented Surface-3 residual, and the `design-enforcement`
+  ratchets.
+- **v1** — initial system.

@@ -264,8 +264,10 @@ Resonance is the music client for listeners who want full ownership of their lib
 
 ## 7. Surface & Elevation System
 
-_(Replaces v1.0's "Glassmorphic System" — glassmorphism is banned by DESIGN.md §7 and no
-`backdrop-filter` survives in the app.)_
+_(Replaces v1.0's "Glassmorphic System". **v3 note:** `DESIGN.md` §2 now carries a bounded
+glass tier for **overlay surfaces only** — the nav/sidebar/player surfaces in the table below are
+unchanged, and blur never touches the content plane. See `DESIGN.md` §2 "Surface materials" and
+ADR-0008.)_
 
 | Layer   | Treatment                                            | Usage                   |
 | ------- | ---------------------------------------------------- | ----------------------- |
@@ -360,7 +362,7 @@ observed on aicss.dev ("N components", 16/16) and 21st.dev/skiper-ui section row
 - [ ] Only palette colours used; amber reserved for state/primary action
 - [ ] Warm surface charcoals for backgrounds (no `#000000`, no cold grey)
 - [ ] Instrument Serif for display/headings, DM Sans for UI, JetBrains Mono for meta
-- [ ] No 700+ heading weights; no Inter; no glassmorphism / `backdrop-filter`
+- [ ] No 700+ heading weights; no Inter; no blur outside the `DESIGN.md` §2 allow-list (overlays only — never the content plane)
 - [ ] Cards: hairline + surface step, 12px radius, **no shadow, no hover-lift**
 - [ ] Body text ≥ 14px; meta 12px mono with `+0.06em` tracking
 - [ ] Album art unmodified (12px grid / 16px hero radius only)
@@ -411,7 +413,8 @@ docs/
 
 ## Changelog
 
-| Version | Date       | Changes                                                                                                                                                                                                                               |
-| ------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1.0     | 2026-09-15 | Initial brand guidelines — dark editorial, glassmorphic, gold/amber identity (superseded)                                                                                                                                             |
-| 2.0     | 2026-09-27 | Realigned to `DESIGN.md` + `src/design-tokens.css`: Instrument Serif/DM Sans/JetBrains Mono, amber `#e8a43a`, hairline elevation (glass removed), 12/16px art radii, evidence-backed card & type rules from `docs/design-references/` |
+| Version | Date       | Changes                                                                                                                                                                                                                                           |
+| ------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1.0     | 2026-09-15 | Initial brand guidelines — dark editorial, glassmorphic, gold/amber identity (superseded)                                                                                                                                                         |
+| 3.0     | 2026-10-15 | `DESIGN.md` **v3**: bounded glass tier for overlay surfaces (measured envelope, allow-list, three opt-out axes) + ambient backdrop/scrim; §7's blanket ban became the bounded rule. Brand surfaces below unchanged — no blur on the content plane |
+| 2.0     | 2026-09-27 | Realigned to `DESIGN.md` + `src/design-tokens.css`: Instrument Serif/DM Sans/JetBrains Mono, amber `#e8a43a`, hairline elevation (glass removed), 12/16px art radii, evidence-backed card & type rules from `docs/design-references/`             |

@@ -132,7 +132,7 @@ hover:shadow-md`._
 - **Rollout:** tokens + shared components first, then a screen pass. ✅ executed in that order.
 - **`docs/brand-guidelines.md`:** rewritten to match `DESIGN.md` (now v2.0). ✅
 - **Radius standardisation 8px → 12px** and **no light mode / no glassmorphism**: confirmed
-  implicitly by the approval; applied.
+  implicitly by the approval; applied. _(Glass superseded by ADR-0008 — `DESIGN.md` v3 §2.)_
 
 ### Implemented in this pass
 
@@ -273,6 +273,8 @@ TrackRow grid template and `--shadow-2xl: … #00000014, … #0000001a` all emit
 zero white-on-amber pairs and zero `backdrop-blur` in `src/`; remaining
 `backdrop-filter` matches in the bundle are Tailwind's unused utility definitions and
 `.transition`'s transition-property list, not applied surfaces.
+_(Historical: `backdrop-filter` returned to `src/` deliberately in slices 18c–18e, bounded to
+overlay surfaces — ADR-0008. This paragraph describes the state after the amber sweep.)_
 
 One run during this phase reported a suite-level `Errors 1` with 0 failed tests; every
 subsequent full run exited 0 (four in total). Cause not reproduced — likely

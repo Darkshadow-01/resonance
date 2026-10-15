@@ -13,11 +13,12 @@ import {
 /**
  * Glass probe — slice 18a. **Measure before the canon is written.**
  *
- * Slice 18 adds a glass tier to a design system that currently forbids it
- * (DESIGN.md v2; `docs/design-references/decisions.md` row "Rejected:
- * glassmorphism / backdrop blur"). That ban is being reopened because its
- * stated reason — "no sampled site uses `backdrop-filter` in its shell" — died
- * with the reference set: MD Vinyl ships real blur (the Haze library on
+ * Slice 18 added a glass tier to a design system that forbade it (DESIGN.md v2;
+ * `docs/design-references/decisions.md` row "Rejected: glassmorphism / backdrop
+ * blur"). That ban was reopened, and DESIGN.md is now **v3** — §2 "Surface
+ * materials" is the canon this probe calibrated. It was reopened because the
+ * ban's stated reason — "no sampled site uses `backdrop-filter` in its shell" —
+ * died with the reference set: MD Vinyl ships real blur (the Haze library on
  * Android, a translucent `backdrop-blur` 20–40px pill on iOS).
  *
  * Reopening it means re-answering two questions with numbers:

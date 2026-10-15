@@ -85,7 +85,8 @@ bundled with this project (system Chrome is absent on this machine).
 
 ## Related repo docs (context this package was measured against)
 
-- `DESIGN.md` + `src/design-tokens.css` — the actual source of truth (warm charcoal, amber, no glass)
+- `DESIGN.md` + `src/design-tokens.css` — the actual source of truth (warm charcoal, amber,
+  bounded glass **overlays** as of v3 — `DESIGN.md` §2 "Surface materials")
 - `.impeccable.md` — brand personality: confident, dark-first, quiet luxury, fast, technical
 - `docs/competitive-analysis.md` — product-level competitive context
 - `docs/ui-ux-brief.html` — earlier 7-section brief; this package supersedes its visual-direction
