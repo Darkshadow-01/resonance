@@ -11,6 +11,64 @@ fn lock_conn(conn: &Mutex<Connection>) -> AppResult<std::sync::MutexGuard<'_, Co
     conn.lock().map_err(|e| AppError::System(e.to_string()))
 }
 
+/// Whole-table set-diff delete for one server: rows of `table` whose
+/// `column` is absent from `keep` (artists, albums, playlists,
+/// playlist_tracks — slice 10). `table`/`column` are string literals at
+/// every call site — never user input. The id set rides as one JSON array
+/// (`json_each`), so library size never hits `SQLITE_MAX_VARIABLE_NUMBER`.
+/// Serialization failure aborts the caller's transaction (fail-safe: the
+/// alternative — an empty keep set — would delete every row). The
+/// parent-scoped variant (one album's tracks) is deliberately *not* this
+/// helper: it lives inline in `write_tracks`, where the `album_id`
+/// predicate is visible next to the statement it guards.
+fn delete_missing<S: serde::Serialize>(
+    tx: &rusqlite::Transaction<'_>,
+    sid: &str,
+    table: &str,
+    column: &str,
+    keep: &[S],
+) -> AppResult<usize> {
+    let keep_json = serde_json::to_string(keep)
+        .map_err(|e| AppError::System(format!("sync id set not serializable: {e}")))?;
+    let sql = format!(
+        "DELETE FROM {table} WHERE server_id = ?1 AND {column} NOT IN \
+         (SELECT value FROM json_each(?2))"
+    );
+    Ok(tx.execute(&sql, rusqlite::params![sid, keep_json])?)
+}
+
+/// Reconcile a phase that just fetched its COMPLETE id set (artists, albums
+/// — slice 10): delete local rows the server no longer reports; the FKs'
+/// `ON DELETE CASCADE` removes their child tracks/albums in the same
+/// transaction. Guard: an empty `keep` is far more likely a misbehaving
+/// server than a genuinely wiped library, and the local rows carry
+/// local-first play stats (`play_count`, `last_played_at`) — refuse the
+/// wipe and log loudly instead. Same philosophy as the delta's
+/// empty-index guard rail; emptying a library on purpose is the explicit
+/// *Delete All Data* action, not a side effect of a glitched fetch.
+fn reconcile_set(
+    tx: &rusqlite::Transaction<'_>,
+    sid: &str,
+    table: &str,
+    column: &str,
+    keep: &[String],
+) -> AppResult<usize> {
+    if keep.is_empty() {
+        let sql = format!("SELECT COUNT(*) FROM {table} WHERE server_id = ?1");
+        let local: i64 = tx.query_row(&sql, [sid], |row| row.get(0))?;
+        if local > 0 {
+            tracing::warn!(
+                target: "sync",
+                table,
+                local,
+                "complete fetch came back empty; refusing to delete local rows (set-diff skipped)"
+            );
+        }
+        return Ok(0);
+    }
+    delete_missing(tx, sid, table, column, keep)
+}
+
 /// Cancellation payload the frontend matches on (serialized as
 /// `System error: Sync cancelled`) to dismiss a run the user stopped without
 /// surfacing a failure.
@@ -36,6 +94,20 @@ const TRACK_WRITE_BATCH_FLOOR: Duration = Duration::from_millis(50);
 /// cursor, decides what gets fetched; the cursor exists so a resume can be
 /// logged and observed.
 const TRACKS_RESUME_CURSOR_KEY: &str = "tracks_resume_cursor";
+
+/// `sync_state` key for the unix timestamp of the last successful **full**
+/// sync. A delta's `ifModifiedSince` index only ever contains entries that
+/// *changed* — content deleted on the server is simply absent from every
+/// delta response, so nothing downstream can learn it from deltas alone
+/// (slice 10). This marker schedules the periodic full resync that does the
+/// deletion set-diff; an absent marker means a pre-marker install that has
+/// never had a reconciling full sync (i.e. also stale).
+const LAST_FULL_SYNC_KEY: &str = "last_full_sync_ts";
+
+/// Cadence for [`SyncEngine::delta_sync`]'s periodic delegation to the full
+/// pipeline: when the last reconciling full sync is older than this (or was
+/// never recorded), the "delta" run silently becomes a full sync.
+const FULL_RESYNC_AFTER_SECS: i64 = 7 * 24 * 60 * 60;
 
 /// Attempts per album (initial + retries) before the album is skipped.
 const ALBUM_FETCH_ATTEMPTS: u32 = 3;
@@ -350,6 +422,10 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                     );
                 }
                 self.store_baseline(conn, started_ts)?;
+                // This run held the complete index, so it is the run that
+                // reconciled deletions — stamp it as the delta path's
+                // periodic full-resync marker (slice 10).
+                self.store_last_full_sync(conn, started_ts)?;
                 tracing::info!(target: "sync", "Full library sync complete");
                 let mut done = SyncProgressEvent::complete("Sync Complete");
                 done.stamp(run_started);
@@ -440,6 +516,23 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             tracing::info!(
                 target: "sync",
                 "delta sync has no baseline; delegating to a full sync"
+            );
+            self.sync_all(conn, on_progress).await?;
+            return Ok(DeltaSyncResult::default());
+        }
+
+        // Deletion reconciliation (slice 10): a delta sees only entries that
+        // CHANGED — an album/artist the server deleted is absent from every
+        // `ifModifiedSince` response, so no amount of delta runs could ever
+        // remove its local rows. When the last *full* sync (the run that
+        // set-diffs the complete index) is stale or was never recorded, this
+        // "delta" becomes a full sync. Same delegation shape — and same
+        // "close the run exactly once" contract — as the guard above: the
+        // full pipeline emits its own terminal event.
+        if self.full_sync_is_stale(conn)? {
+            tracing::info!(
+                target: "sync",
+                "delta sync: last full resync is stale or missing; delegating to a full sync"
             );
             self.sync_all(conn, on_progress).await?;
             return Ok(DeltaSyncResult::default());
@@ -750,6 +843,46 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
         Ok(())
     }
 
+    /// Record this run as the last reconciling **full** sync (slice 10) —
+    /// the marker [`Self::full_sync_is_stale`] consults to schedule the
+    /// delta path's periodic delegation. Written only on the success path
+    /// of `sync_all`, right next to the delta baseline.
+    fn store_last_full_sync(&self, conn: &Mutex<Connection>, ts: i64) -> AppResult<()> {
+        let sid = self.sid();
+        let conn = lock_conn(conn)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_state (server_id, key, value) VALUES (?1, ?2, ?3)",
+            rusqlite::params![sid, LAST_FULL_SYNC_KEY, ts.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// True when no reconciling full sync has run within
+    /// [`FULL_RESYNC_AFTER_SECS`] — or ever (marker absent, i.e. an install
+    /// predating this key whose deltas have never set-diffed deletions).
+    fn full_sync_is_stale(&self, conn: &Mutex<Connection>) -> AppResult<bool> {
+        let sid = self.sid();
+        let conn = lock_conn(conn)?;
+        let last: Option<i64> = conn
+            .query_row(
+                "SELECT value FROM sync_state WHERE server_id = ?1 AND key = ?2",
+                rusqlite::params![sid, LAST_FULL_SYNC_KEY],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|v| v.parse::<i64>().ok());
+        Ok(match last {
+            None => true,
+            Some(ts) => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                now.saturating_sub(ts) > FULL_RESYNC_AFTER_SECS
+            }
+        })
+    }
+
     /// True when this server has no albums cached locally.
     fn library_is_empty(&self, conn: &Mutex<Connection>) -> AppResult<bool> {
         let sid = self.sid();
@@ -781,6 +914,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             LABEL_ARTISTS,
         ));
         let sid = self.sid();
+        let keep: Vec<String> = artists.iter().map(|a| a.id.clone()).collect();
         let mut conn = lock_conn(conn)?;
         let tx = conn.transaction()?;
         for a in &artists {
@@ -801,6 +935,12 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                 rusqlite::params![sid, a.id, a.name, a.album_count, a.cover_art, a.artist_image_url, a.starred],
             )?;
         }
+        // Reconcile inside the phase's own transaction: `get_artists`
+        // returned the complete set above, so anything missing no longer
+        // exists server-side (slice 10). Same transaction = the phase
+        // either both wrote and reconciled or neither ran — a later phase
+        // failing can't strand a half-reconciled library.
+        reconcile_set(&tx, &sid, "artists", "id", &keep)?;
         tx.commit()?;
         on_progress(SyncProgressEvent::new(
             SyncPhase::Artists,
@@ -838,6 +978,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             LABEL_ALBUMS,
         ));
         let mut fetched: u32 = 0;
+        let mut keep: Vec<String> = Vec::new();
         let mut offset = 0;
         let size = 500;
         let music_folder = self.music_folder(conn)?;
@@ -888,6 +1029,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                 tx.commit()?;
             }
 
+            keep.extend(albums.iter().map(|a| a.id.clone()));
             fetched = fetched.saturating_add(count as u32);
             // Never report more than the running count (the estimate can be
             // low); total 0 stays "unknown" rather than a fake 100%.
@@ -908,6 +1050,17 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             }
             offset += size;
         }
+        // Reconcile the album set now that every page committed — a page
+        // failure aborts above via `?`, so this only ever sees a complete
+        // set (slice 10). Deleting an album cascades its tracks; an
+        // unexpectedly empty fetch is refused by `reconcile_set`'s guard.
+        {
+            let sid = self.sid();
+            let mut conn = lock_conn(conn)?;
+            let tx = conn.transaction()?;
+            reconcile_set(&tx, &sid, "albums", "id", &keep)?;
+            tx.commit()?;
+        }
         // Phase closes on the exact count, correcting any up-front estimate.
         on_progress(SyncProgressEvent::new(
             SyncPhase::Albums,
@@ -918,17 +1071,22 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
         Ok(())
     }
 
-    /// Albums whose local tracks are missing or fewer than the server says.
+    /// Albums whose local track count disagrees with the server's — missing,
+    /// extra, or both.
     ///
     /// Selecting on the *missing data* — rather than remembering ids from an
     /// interrupted run — is what makes a killed run resumable: every batch
     /// commits its albums atomically, so whatever never landed is exactly
     /// what this query still finds. `song_count IS NULL` covers albums a
     /// delta just inserted (details not yet fetched) and albums whose count
-    /// the server never told us; `count < song_count` covers partial
-    /// libraries. A complete album and a genuinely empty one
-    /// (`song_count = 0`, zero rows) are both skipped — so a fully synced
-    /// library refetches nothing. Shared by full and delta sync.
+    /// the server never told us; `count <> song_count` covers partial
+    /// libraries **and shrunk albums** (slice 10: a server-side deletion
+    /// lowers the count, and the refetch is what lets `write_tracks`'s
+    /// set-diff see the album and drop its now-stale local rows — the old
+    /// `<` never looked at the extra side). A complete album and a
+    /// genuinely empty one (`song_count = 0`, zero rows) are both skipped —
+    /// so a fully synced library refetches nothing. Shared by full and
+    /// delta sync.
     fn track_candidates(&self, conn: &Mutex<Connection>) -> AppResult<Vec<String>> {
         let sid = self.sid();
         let conn = lock_conn(conn)?;
@@ -937,7 +1095,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
               WHERE a.server_id = ?1
                 AND (a.song_count IS NULL
                      OR (SELECT COUNT(*) FROM tracks t
-                          WHERE t.server_id = a.server_id AND t.album_id = a.id) < a.song_count)
+                          WHERE t.server_id = a.server_id AND t.album_id = a.id) <> a.song_count)
               ORDER BY a.id",
         )?;
         let rows = stmt.query_map([&sid], |row| row.get(0))?;
@@ -1222,6 +1380,23 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                     detail.created,
                     album_id
                 ])?;
+                // Set-diff (slice 10): `detail.song` is getAlbum's complete
+                // song list, and reaching write_tracks means the fetch
+                // SUCCEEDED — so a local track THIS album (album_id
+                // predicate — the scope is what keeps sibling albums in the
+                // same batch safe) no longer reports is a server-side
+                // deletion (shrunk album; an emptied one has `keep` = []
+                // and loses all of its local rows). An album whose fetch
+                // failed never gets here, so its cache is deliberately kept.
+                let keep: Vec<&str> = detail.song.iter().map(|s| s.id.as_str()).collect();
+                let keep_json = serde_json::to_string(&keep).map_err(|e| {
+                    AppError::System(format!("album track id set not serializable: {e}"))
+                })?;
+                tx.execute(
+                    "DELETE FROM tracks WHERE server_id = ?1 AND album_id = ?2
+                       AND id NOT IN (SELECT value FROM json_each(?3))",
+                    rusqlite::params![sid, album_id, keep_json],
+                )?;
             }
 
             // Resume cursor rides this batch's transaction: if the process
@@ -1246,6 +1421,14 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
         on_progress: &(dyn Fn(SyncProgressEvent) + Send + Sync),
     ) -> AppResult<()> {
         let playlists = self.client.get_playlists(self.auth).await?;
+        // Complete set for the set-diff below — includes playlists whose
+        // per-playlist fetch fails further down (they still exist
+        // server-side, so their cached rows must survive that failure).
+        let keep: Vec<String> = playlists
+            .iter()
+            .filter(|p| !p.id.is_empty())
+            .map(|p| p.id.clone())
+            .collect();
         let total = playlists.iter().filter(|p| !p.id.is_empty()).count() as u32;
         on_progress(SyncProgressEvent::new(
             SyncPhase::Finalizing,
@@ -1310,6 +1493,18 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                 // the track column list and rating handling can't drift.
                 crate::commands::playlists::replace_playlist_snapshot(&tx, &sid, &pl.id, entries)?;
             }
+
+            // Playlist set-diff (slice 10): getPlaylists is a complete list
+            // on every run — delta included — so a playlist the server no
+            // longer reports is deleted right here and the everyday "Sync"
+            // learns playlist deletions too. Entries first: playlist_tracks
+            // has no FK to playlists. Deliberately NOT empty-guarded like
+            // artists/albums — playlist rows are 100% server-owned (no
+            // local-only state rides them), so mirroring an empty set is
+            // correct and self-heals on the next sync if the empty
+            // response was a glitch.
+            delete_missing(&tx, &sid, "playlist_tracks", "playlist_id", &keep)?;
+            delete_missing(&tx, &sid, "playlists", "id", &keep)?;
         }
         tx.commit()?;
         // Failed per-playlist fetches above are non-fatal (skipped); the
@@ -1439,6 +1634,16 @@ mod tests {
             .unwrap()
             .execute(
                 "INSERT INTO sync_state (server_id, key, value) VALUES (?1, 'last_sync_ts', '1700000000')",
+                rusqlite::params![sid],
+            )
+            .unwrap();
+        // Far future = "a reconciling full sync just ran", so slice 10's
+        // staleness guard in `delta_sync` stays out of the way here; tests
+        // that want the delegation set this key old or remove it.
+        conn.lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_state (server_id, key, value) VALUES (?1, 'last_full_sync_ts', '4102444800')",
                 rusqlite::params![sid],
             )
             .unwrap();
@@ -3501,5 +3706,490 @@ mod tests {
             !request_active_cancel(),
             "nothing registered means nothing to cancel"
         );
+    }
+
+    // --- slice 10: deletion reconciliation --------------------------------
+
+    fn artist(id: &str) -> Artist {
+        Artist {
+            id: id.into(),
+            name: id.into(),
+            album_count: Some(1),
+            cover_art: None,
+            artist_image_url: None,
+            starred: None,
+        }
+    }
+
+    fn album(id: &str, artist_id: &str, song_count: Option<i32>) -> Album {
+        Album {
+            id: id.into(),
+            name: id.into(),
+            artist: artist_id.into(),
+            artist_id: artist_id.into(),
+            song_count,
+            duration: Some(3200),
+            created: Some("2024-01-01".into()),
+            cover_art: None,
+            year: Some(1997),
+            genre: None,
+            starred: None,
+            user_rating: None,
+        }
+    }
+
+    fn playlist(id: &str) -> Playlist {
+        Playlist {
+            id: id.into(),
+            name: id.into(),
+            comment: None,
+            owner: None,
+            song_count: Some(1),
+            duration: None,
+            created: None,
+            cover_art: None,
+            readonly: None,
+            valid_until: None,
+        }
+    }
+
+    /// A single-artist / single-album `getIndexes` payload (the subset a
+    /// delta legitimately receives).
+    fn indexes_for(artist_id: &str, album_id: &str) -> crate::subsonic_client::Indexes {
+        crate::subsonic_client::Indexes {
+            ignoredArticles: None,
+            child: vec![],
+            index: vec![crate::subsonic_client::Index {
+                name: "A".into(),
+                artist: vec![crate::subsonic_client::IndexArtist {
+                    id: artist_id.into(),
+                    name: artist_id.into(),
+                    albumCount: Some(1),
+                    album: vec![crate::subsonic_client::IndexChild {
+                        id: album_id.into(),
+                        title: album_id.into(),
+                        album: None,
+                        artist: Some(artist_id.into()),
+                        cover_art: None,
+                        starred: None,
+                        duration: Some(3200),
+                        created_at: Some("2024-01-01T00:00:00Z".into()),
+                    }],
+                }],
+            }],
+        }
+    }
+
+    fn seed_artist(conn: &Connection, id: &str) {
+        conn.execute(
+            "INSERT INTO artists (server_id, id, name, album_count) VALUES (?1, ?2, ?2, 1)",
+            rusqlite::params![test_auth().server_id(), id],
+        )
+        .unwrap();
+    }
+
+    fn seed_album(conn: &Connection, artist_id: &str, id: &str, song_count: Option<i32>) {
+        conn.execute(
+            "INSERT INTO albums (server_id, id, name, artist, artist_id, song_count)
+             VALUES (?1, ?2, ?2, ?3, ?3, ?4)",
+            rusqlite::params![test_auth().server_id(), id, artist_id, song_count],
+        )
+        .unwrap();
+    }
+
+    fn seed_track(conn: &Connection, artist_id: &str, album_id: &str, id: &str) {
+        conn.execute(
+            "INSERT INTO tracks (server_id, id, title, duration, album_id, artist_id)
+             VALUES (?1, ?2, ?2, 200, ?3, ?4)",
+            rusqlite::params![test_auth().server_id(), id, album_id, artist_id],
+        )
+        .unwrap();
+    }
+
+    fn library_counts(conn: &Connection) -> (i64, i64, i64) {
+        conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM artists),
+                    (SELECT COUNT(*) FROM albums),
+                    (SELECT COUNT(*) FROM tracks)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn full_sync_deletes_artists_and_albums_the_server_dropped() {
+        let conn = in_memory_db();
+        {
+            let c = conn.lock().unwrap();
+            seed_artist(&c, "ar-1");
+            seed_album(&c, "ar-1", "al-1", Some(1));
+            seed_track(&c, "ar-1", "al-1", "al-1-tr-1");
+            // Deleted on the server since the last sync:
+            seed_artist(&c, "ar-2");
+            seed_album(&c, "ar-2", "al-2", Some(1));
+            seed_track(&c, "ar-2", "al-2", "al-2-tr-1");
+        }
+        let mock = SyncMockApi {
+            artists: vec![artist("ar-1")],
+            albums: vec![album("al-1", "ar-1", Some(1))],
+            album_details: HashMap::from([("al-1".to_string(), detail_with_songs("al-1", 1))]),
+            ..SyncMockApi::empty()
+        };
+        let auth = test_auth();
+        let engine = SyncEngine::new(&mock, &auth);
+
+        engine.sync_all(&conn, &|_| {}).await.unwrap();
+
+        let c = conn.lock().unwrap();
+        assert_eq!(
+            library_counts(&c),
+            (1, 1, 1),
+            "server-deleted ar-2/al-2 and its track must be gone (FK cascade), ar-1's rows kept"
+        );
+        let kept: String = c
+            .query_row("SELECT id FROM tracks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kept, "al-1-tr-1");
+    }
+
+    #[tokio::test]
+    async fn full_sync_refuses_to_wipe_local_rows_when_the_fetch_comes_back_empty() {
+        let conn = in_memory_db();
+        {
+            let c = conn.lock().unwrap();
+            seed_artist(&c, "ar-1");
+            seed_album(&c, "ar-1", "al-1", Some(1));
+            seed_track(&c, "ar-1", "al-1", "al-1-tr-1");
+        }
+        // The server reports a *complete* but empty library — the guard must
+        // treat that as suspicious rather than mirror it (local play stats
+        // ride these rows; wiping is *Delete All Data*, not a glitch).
+        let mock = SyncMockApi::empty();
+        let auth = test_auth();
+        let engine = SyncEngine::new(&mock, &auth);
+
+        engine.sync_all(&conn, &|_| {}).await.unwrap();
+
+        let c = conn.lock().unwrap();
+        assert_eq!(
+            library_counts(&c),
+            (1, 1, 1),
+            "an empty complete fetch must never delete local rows"
+        );
+    }
+
+    #[tokio::test]
+    async fn full_sync_drops_local_tracks_a_shrunk_album_no_longer_reports() {
+        let conn = in_memory_db();
+        {
+            let c = conn.lock().unwrap();
+            seed_artist(&c, "ar-1");
+            seed_album(&c, "ar-1", "al-1", Some(12));
+            for i in 1..=12 {
+                seed_track(&c, "ar-1", "al-1", &format!("al-1-tr-{i}"));
+            }
+        }
+        let mock = SyncMockApi {
+            artists: vec![artist("ar-1")],
+            // The server dropped two tracks since the last sync (12 → 10).
+            albums: vec![album("al-1", "ar-1", Some(10))],
+            album_details: HashMap::from([("al-1".to_string(), detail_with_songs("al-1", 10))]),
+            ..SyncMockApi::empty()
+        };
+        let auth = test_auth();
+        let engine = SyncEngine::new(&mock, &auth);
+
+        engine.sync_all(&conn, &|_| {}).await.unwrap();
+
+        let c = conn.lock().unwrap();
+        let tracks: i64 = c
+            .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            tracks, 10,
+            "the refetch's set-diff must drop the two extras"
+        );
+        let extras: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM tracks WHERE id IN ('al-1-tr-11', 'al-1-tr-12')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(extras, 0);
+        let song_count: i64 = c
+            .query_row(
+                "SELECT song_count FROM albums WHERE id = 'al-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(song_count, 10);
+    }
+
+    #[tokio::test]
+    async fn full_sync_empties_a_local_album_the_server_emptied() {
+        let conn = in_memory_db();
+        {
+            let c = conn.lock().unwrap();
+            seed_artist(&c, "ar-1");
+            seed_album(&c, "ar-1", "al-1", Some(10));
+            for i in 1..=3 {
+                seed_track(&c, "ar-1", "al-1", &format!("al-1-tr-{i}"));
+            }
+        }
+        let mock = SyncMockApi {
+            artists: vec![artist("ar-1")],
+            // Every track was deleted server-side; the album itself remains.
+            albums: vec![album("al-1", "ar-1", Some(0))],
+            album_details: HashMap::from([("al-1".to_string(), detail_with_songs("al-1", 0))]),
+            ..SyncMockApi::empty()
+        };
+        let auth = test_auth();
+        let engine = SyncEngine::new(&mock, &auth);
+
+        engine.sync_all(&conn, &|_| {}).await.unwrap();
+
+        let c = conn.lock().unwrap();
+        let tracks: i64 = c
+            .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(tracks, 0, "an emptied album loses all its local tracks");
+        let albums: i64 = c
+            .query_row("SELECT COUNT(*) FROM albums", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(albums, 1, "the (still existing) album row itself stays");
+    }
+
+    #[tokio::test]
+    async fn delta_sync_never_deletes_rows_absent_from_a_subset_index() {
+        let conn = in_memory_db();
+        seed_baseline(&conn);
+        {
+            let c = conn.lock().unwrap();
+            seed_artist(&c, "ar-1");
+            seed_album(&c, "ar-1", "al-1", Some(1));
+            seed_track(&c, "ar-1", "al-1", "al-1-tr-1");
+            seed_artist(&c, "ar-2");
+            seed_album(&c, "ar-2", "al-2", Some(1));
+            seed_track(&c, "ar-2", "al-2", "al-2-tr-1");
+        }
+        // The delta index legitimately only carries ar-1 (ifModifiedSince
+        // subset semantics) — ar-2's absence proves nothing about deletion,
+        // so the delta must leave it alone.
+        let mock = SyncMockApi {
+            indexes: indexes_for("ar-1", "al-1"),
+            ..SyncMockApi::empty()
+        };
+        let auth = test_auth();
+        let engine = SyncEngine::new(&mock, &auth);
+
+        engine.delta_sync(&conn, &|_| {}).await.unwrap();
+
+        let c = conn.lock().unwrap();
+        assert_eq!(
+            library_counts(&c),
+            (2, 2, 2),
+            "a subset index has no authority to delete — rows it doesn't mention must survive"
+        );
+    }
+
+    #[tokio::test]
+    async fn delta_sync_delegates_to_a_full_sync_when_the_full_marker_is_missing() {
+        let conn = in_memory_db();
+        seed_baseline(&conn);
+        {
+            let c = conn.lock().unwrap();
+            // A pre-marker install: baseline exists, reconciling-full marker
+            // doesn't.
+            c.execute("DELETE FROM sync_state WHERE key = 'last_full_sync_ts'", [])
+                .unwrap();
+            seed_artist(&c, "ar-1");
+            seed_album(&c, "ar-1", "al-1", Some(1));
+            seed_track(&c, "ar-1", "al-1", "al-1-tr-1");
+        }
+        let mock = SyncMockApi {
+            // getIndexes reports nothing (a delta would change nothing)…
+            indexes: Default::default(),
+            // …while the full pipeline's endpoints carry a replacement
+            // library only a full run consults.
+            artists: vec![artist("ar-9")],
+            albums: vec![album("al-9", "ar-9", Some(0))],
+            ..SyncMockApi::empty()
+        };
+        let auth = test_auth();
+        let engine = SyncEngine::new(&mock, &auth);
+
+        engine.delta_sync(&conn, &|_| {}).await.unwrap();
+
+        let c = conn.lock().unwrap();
+        let ar9: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM artists WHERE id = 'ar-9'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            ar9, 1,
+            "the stale-marker delegation must run the full pipeline"
+        );
+        let ar1: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM artists WHERE id = 'ar-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(ar1, 0, "the full run's set-diff applies (mirror semantics)");
+        let marker: Option<String> = c
+            .query_row(
+                "SELECT value FROM sync_state WHERE server_id = ?1 AND key = 'last_full_sync_ts'",
+                [auth.server_id()],
+                |row| row.get(0),
+            )
+            .ok();
+        assert!(
+            marker.is_some_and(|v| v.parse::<i64>().is_ok_and(|ts| ts > 0)),
+            "the delegated full sync must stamp the marker for the next cadence"
+        );
+    }
+
+    #[tokio::test]
+    async fn delta_sync_stays_a_delta_when_the_full_marker_is_fresh() {
+        let conn = in_memory_db();
+        seed_baseline(&conn); // includes a far-future last_full_sync_ts
+        let mock = SyncMockApi {
+            // New content arriving over the everyday delta path…
+            indexes: indexes_for("ar-3", "al-3"),
+            // …while get_artists (full-only) reports nothing: if this run
+            // wrongly delegated to a full sync, ar-3 would never appear
+            // (empty artist fetch → guard refuses to touch the library).
+            artists: vec![],
+            ..SyncMockApi::empty()
+        };
+        let auth = test_auth();
+        let engine = SyncEngine::new(&mock, &auth);
+
+        engine.delta_sync(&conn, &|_| {}).await.unwrap();
+
+        let c = conn.lock().unwrap();
+        let ar3: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM artists WHERE id = 'ar-3'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(ar3, 1, "a fresh marker must keep the run on the delta path");
+        let marker: String = c
+            .query_row(
+                "SELECT value FROM sync_state WHERE server_id = ?1 AND key = 'last_full_sync_ts'",
+                [auth.server_id()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            marker, "4102444800",
+            "no full sync ran, so the marker must be untouched"
+        );
+    }
+
+    #[tokio::test]
+    async fn delta_sync_removes_playlists_the_server_dropped() {
+        let conn = in_memory_db();
+        seed_baseline(&conn);
+        {
+            let c = conn.lock().unwrap();
+            seed_artist(&c, "ar-1");
+            seed_album(&c, "ar-1", "al-1", Some(1));
+            seed_track(&c, "ar-1", "al-1", "al-1-tr-1");
+            let sid = test_auth().server_id();
+            for (id, name) in [("pl-1", "Keep me"), ("pl-2", "Deleted server-side")] {
+                c.execute(
+                    "INSERT INTO playlists (server_id, id, name) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![sid, id, name],
+                )
+                .unwrap();
+                c.execute(
+                    "INSERT INTO playlist_tracks (server_id, playlist_id, track_id, position)
+                     VALUES (?1, ?2, 'al-1-tr-1', 0)",
+                    rusqlite::params![sid, id],
+                )
+                .unwrap();
+            }
+        }
+        // getPlaylists is a complete list on every run — delta included —
+        // so the everyday "Sync" learns playlist deletions too.
+        let mock = SyncMockApi {
+            playlists: vec![playlist("pl-1")],
+            ..SyncMockApi::empty()
+        };
+        let auth = test_auth();
+        let engine = SyncEngine::new(&mock, &auth);
+
+        engine.delta_sync(&conn, &|_| {}).await.unwrap();
+
+        let c = conn.lock().unwrap();
+        let (kept, dropped, dropped_entries): (i64, i64, i64) = c
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM playlists WHERE id = 'pl-1'),
+                        (SELECT COUNT(*) FROM playlists WHERE id = 'pl-2'),
+                        (SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id = 'pl-2')",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, 1, "the surviving playlist stays");
+        assert_eq!(dropped, 0, "the server-deleted playlist is gone");
+        assert_eq!(dropped_entries, 0, "its entries go with it");
+    }
+
+    #[tokio::test]
+    async fn a_failed_playlist_fetch_keeps_the_cached_playlist() {
+        let conn = in_memory_db();
+        seed_baseline(&conn);
+        {
+            let c = conn.lock().unwrap();
+            seed_artist(&c, "ar-1");
+            seed_album(&c, "ar-1", "al-1", Some(1));
+            seed_track(&c, "ar-1", "al-1", "al-1-tr-1");
+            let sid = test_auth().server_id();
+            c.execute(
+                "INSERT INTO playlists (server_id, id, name) VALUES (?1, 'pl-1', 'Cached')",
+                [&sid],
+            )
+            .unwrap();
+            c.execute(
+                "INSERT INTO playlist_tracks (server_id, playlist_id, track_id, position)
+                 VALUES (?1, 'pl-1', 'al-1-tr-1', 0)",
+                [&sid],
+            )
+            .unwrap();
+        }
+        // The playlist exists in the complete getPlaylists set, but its
+        // per-playlist fetch fails: failure keeps cache (same philosophy as
+        // a failed album fetch) — the set-diff must NOT interpret the failed
+        // fetch as a deletion.
+        let mock = SyncMockApi {
+            playlists: vec![playlist("pl-1")],
+            fail_get_playlist: true,
+            ..SyncMockApi::empty()
+        };
+        let auth = test_auth();
+        let engine = SyncEngine::new(&mock, &auth);
+
+        engine.delta_sync(&conn, &|_| {}).await.unwrap();
+
+        let c = conn.lock().unwrap();
+        let kept: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM playlists WHERE id = 'pl-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1, "a failed fetch keeps the cached playlist");
     }
 }

@@ -478,10 +478,19 @@ mod tests {
         let conn = crate::test_helpers::shared::in_memory_db();
         // Baseline, so the run takes the delta path instead of bootstrapping
         // into a full sync (a different code path than the one under test).
+        // The far-future `last_full_sync_ts` keeps slice 10's staleness
+        // guard from delegating this run to a full sync for the same reason.
         conn.lock()
             .unwrap()
             .execute(
                 "INSERT INTO sync_state (server_id, key, value) VALUES (?1, 'last_sync_ts', '1700000000')",
+                rusqlite::params![crate::test_helpers::shared::test_server_id()],
+            )
+            .unwrap();
+        conn.lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_state (server_id, key, value) VALUES (?1, 'last_full_sync_ts', '4102444800')",
                 rusqlite::params![crate::test_helpers::shared::test_server_id()],
             )
             .unwrap();
