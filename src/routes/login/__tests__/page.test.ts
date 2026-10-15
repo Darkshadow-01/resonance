@@ -187,6 +187,32 @@ describe('Login page', () => {
     });
   });
 
+  it('trims keyboard-whitespace from URL and username but never from the password', async () => {
+    const user = userEvent.setup();
+    render(LoginPage);
+
+    // Mobile autocomplete leaves a trailing space; "admin " is a different
+    // Subsonic user than "admin" (error 40, seen on first device login).
+    await user.type(screen.getByLabelText('Server URL'), 'https://music.example.com ');
+    await user.type(screen.getByLabelText('Username'), ' admin ');
+    await user.type(screen.getByLabelText('Password'), 'secret ');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+
+    expect(mockPingServer).toHaveBeenCalledWith(
+      'https://music.example.com',
+      'admin',
+      'testtoken',
+      'testsalt',
+    );
+    // Password asymmetry is deliberate: spaces may be part of it.
+    expect(mockInvoke).toHaveBeenCalledWith('derive_subsonic_token', {
+      password: 'secret ',
+      salt: 'testsalt',
+    });
+    expect(auth.username).toBe('admin');
+    expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe('admin');
+  });
+
   it('shows keychain warning when saveCredentials fails but still logs in', async () => {
     mockSaveCredentials.mockRejectedValueOnce(new Error('keyring locked'));
     const user = userEvent.setup();

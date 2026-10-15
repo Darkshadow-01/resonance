@@ -176,6 +176,14 @@
 
   async function handleLogin(e: Event) {
     e.preventDefault();
+    // Mobile keyboards insert a trailing space on autocomplete; to the server
+    // "darkshadow " is a different user than "darkshadow" — Subsonic error 40,
+    // "Wrong username or password", which sent the first real device login
+    // attempt in circles. Normalize URL and username at the point of use so
+    // the fields visibly self-correct; the password is deliberately NOT
+    // trimmed (leading/trailing spaces may be part of it).
+    serverUrl = serverUrl.trim();
+    username = username.trim();
     if (!serverUrl || !username || !password) {
       errorMessage = 'Please fill in all fields.';
       return;

@@ -38,7 +38,10 @@ use mpris_server::{
     LoopStatus, Metadata, PlaybackRate, PlaybackStatus, PlayerInterface, Property, RootInterface,
     Server, Signal, Time, TrackId, Volume,
 };
-#[cfg(target_os = "linux")]
+// `RepeatMode` derives Serialize unconditionally (its round-trip test runs on
+// every OS), so this import must not be target-gated — gating it broke every
+// non-Linux build (Android first surfaced it: "cannot find derive macro
+// Serialize" at the RepeatMode derive).
 use serde::Serialize;
 #[cfg(target_os = "linux")]
 use std::sync::{Arc, PoisonError, RwLock};

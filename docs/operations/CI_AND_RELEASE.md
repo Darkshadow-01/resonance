@@ -193,11 +193,76 @@ are now **stale**; lint is clean and `+layout.svelte` is no longer in the list):
 
 ---
 
-## 7. Change log for this document / triggers
+## 7. On-device Android run (local USB)
 
-| Date       | Change                                                                                           |
-| ---------- | ------------------------------------------------------------------------------------------------ |
-| 2026-09-30 | `ci.yml`: `push.branches` `main` → `master`. `pull_request` left unfiltered (already effective). |
-| 2026-09-30 | `mobile.yml`: `push.branches` and `pull_request.branches` `main` → `master`.                     |
-| 2026-09-30 | `mobile.yml`: added `permissions: contents: read` (tightening from repository default).          |
-| 2026-09-30 | Document created (`docs/operations/` did not previously exist).                                  |
+Verified manually 2026-10-14 on a physical Samsung SM-M526B (API 33, serial
+`RFCR90X7R5Z`), app id `com.darkshadow.resonance`, activity `.MainActivity`.
+
+### Why dev mode does not work here
+
+- `tauri android dev` rewrites `devUrl` to the detected LAN IP on every run;
+  `TAURI_DEV_HOST` is an _output_ the CLI exports for child processes (verified
+  via `/proc/<pid>/environ`), not an input you can set.
+- The host firewall (firewalld) drops all inbound traffic from the phone
+  (`192.168.1.47` → `192.168.1.5`), including ICMP, so the webview can never
+  reach the vite server. Optional Wi-Fi fix (user-run, sudo):
+  `sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=192.168.1.47/32 port port="1420,1421,4533" protocol=tcp accept' && sudo firewall-cmd --reload`.
+
+The working path is the asset-bundled debug build (also the faithful
+production artifact — no network dependency):
+
+```bash
+export JAVA_HOME=$HOME/.sdkman/candidates/java/17.0.13-tem
+export ANDROID_HOME=$HOME/Android/Sdk
+npm run build                                   # frontend assets must exist
+npx tauri android build --debug -t universal    # or -t aarch64
+adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+adb shell am start -n com.darkshadow.resonance/.MainActivity
+```
+
+### The `custom-protocol` prerequisite (all build profiles)
+
+`src-tauri/Cargo.toml` must keep `[features] custom-protocol =
+["tauri/custom-protocol"]`. Without it `cfg(dev)` stays `true` in every
+profile: `tauri build` (desktop releases in `release.yml` included) emits
+binaries that load a dev server instead of bundled assets, and Android
+webviews fail with `ERR_CONNECTION_REFUSED` against `http://tauri.localhost/`.
+Proof lives in the cargo build dir: `output` shows `cargo:dev=false` with the
+feature checked in (`cargo:dev=true` without it).
+
+### Talking to a host Navidrome from the phone
+
+```bash
+adb reverse tcp:4533 tcp:4533   # tunnels die with the USB transport — re-run after every replug
+```
+
+Then use base URL `http://localhost:4533` in the app; the cleartext gate shows
+its one-time loopback acknowledgment by design. Device-side HTTP gotcha:
+`(printf 'GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'; sleep 2) |
+toybox nc -w 5 127.0.0.1 4533` — piping `</dev/null` gives an empty reply with
+exit 0.
+
+### Evidence and logs
+
+```bash
+adb exec-out screencap -p > evidence/screenshots/app-android-device.png
+adb logcat --pid=$(adb shell pidof com.darkshadow.resonance)   # Tauri/Console + RustStdoutStderr tags
+```
+
+Rust `tracing` output is filtered at INFO on device — auth failures are read
+from the server side instead (`podman logs --since 15m navidrome`). Mobile
+keyboards append a trailing space on autocomplete; the login form trims
+URL/username (never the password), so a stray space can no longer produce
+Subsonic error 40.
+
+---
+
+## 8. Change log for this document / triggers
+
+| Date       | Change                                                                                                                                                          |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-10-14 | New §7: on-device Android runbook (dev-mode blockers, `custom-protocol` prerequisite, `adb reverse` tunnel, evidence/log commands); former §7 renumbered to §8. |
+| 2026-09-30 | `ci.yml`: `push.branches` `main` → `master`. `pull_request` left unfiltered (already effective).                                                                |
+| 2026-09-30 | `mobile.yml`: `push.branches` and `pull_request.branches` `main` → `master`.                                                                                    |
+| 2026-09-30 | `mobile.yml`: added `permissions: contents: read` (tightening from repository default).                                                                         |
+| 2026-09-30 | Document created (`docs/operations/` did not previously exist).                                                                                                 |

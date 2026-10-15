@@ -9,6 +9,16 @@ edition = "2021"
 name = "resonance_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# `tauri build` (desktop and Android) passes `--features custom-protocol`;
+# tauri's build script then sets cfg(dev)=false so `get_app_url` serves the
+# bundled frontend from assets (tauri://localhost) instead of loading
+# build.dev_url. Without this feature every "release-style" build silently
+# stays in dev mode and tries to load a dev server that does not exist on a
+# user device (Android surfaced it as ERR_CONNECTION_REFUSED on
+# http://tauri.localhost/). `tauri dev` builds without it — unchanged.
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
