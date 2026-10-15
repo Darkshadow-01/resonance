@@ -920,3 +920,57 @@ input[type='search']::-webkit-search-cancel-button {
     animation: none;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Glass tier (ADR-0008) — OVERLAY SURFACES ONLY.
+
+   The allow-list is: the now-playing bar, the ambient art backdrop and the
+   full-screen player, the queue sheet, dialogs and their scrims, and toasts.
+   It is never a card, a list row, or a list/page background — a blurred overlay
+   measured +46–85% frame time in the slice-18a probe, which is a price worth
+   paying for transient chrome and not for the content plane.
+
+   Never load-bearing: the opaque fill is the *base* rule, and the blur is added
+   only where the engine proves it supports `backdrop-filter`. `backdrop-filter`
+   must not appear outside this file (ratcheted).
+   --------------------------------------------------------------------------- */
+.glass,
+.glass-strong {
+  background: var(--glass-bg-solid);
+  border: 1px solid var(--glass-border);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .glass {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  }
+
+  .glass-strong {
+    background: var(--glass-bg-heavy);
+    border-color: var(--glass-border-strong);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  }
+}
+
+/* Opt-out. The setting ("Reduce transparency") is off by default, so glass is
+   ON by default; the OS-level preference is honoured unconditionally. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .glass-strong {
+    background: var(--glass-bg-solid);
+    border-color: var(--glass-border);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+:root[data-transparency='reduced'] .glass,
+:root[data-transparency='reduced'] .glass-strong {
+  background: var(--glass-bg-solid);
+  border-color: var(--glass-border);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}

@@ -337,10 +337,28 @@
   --artwork-radius-hero: var(--radius-2xl);
 }
 
-/* Glass tokens removed — DESIGN.md §7 bans fake glassmorphism, and no
-   `--glass-*` value was referenced anywhere in src/ (only the stale
-   docs/brand-guidelines.md). Overlays use the surface ladder + softened
-   --shadow-* scale instead. */
+/* Glass tier (ADR-0008) — the token names are deliberately the ones deleted in
+   Phase 3c, so code archaeology reads the deletion as *superseded* rather than
+   accidental. The ban was reference-driven ("no sampled site uses
+   `backdrop-filter`"); the reference set changed, so it was reopened — and
+   re-measured (slice 18a) rather than re-guessed.
+
+   `--glass-bg` is `--color-surface-1` at alpha 0.82 — the darker *canvas* step,
+   because the probe showed the darker fill beats `surface-2` at every alpha in a
+   dark theme with light text, and 0.82 puts the worst-case primary-text contrast
+   at 9.05:1 against an arbitrary artwork backdrop. No alpha that still reads as
+   glass can carry a secondary *colour* step, which is why glass surfaces must
+   take hierarchy from size and weight instead. Blur stays at 20px: 30px costs
+   +58% frame time and 40px +85% over a solid bar, against +46% at 20px. */
+:root {
+  --glass-bg: rgba(28, 26, 23, 0.82);
+  --glass-bg-heavy: rgba(28, 26, 23, 0.88);
+  --glass-bg-solid: var(--color-surface-1);
+  --glass-blur: 20px;
+  --glass-saturate: 180%;
+  --glass-border: var(--border);
+  --glass-border-strong: var(--border-strong);
+}
 
 /* Scrollbar (global) */
 ::-webkit-scrollbar {

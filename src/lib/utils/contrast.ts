@@ -69,3 +69,26 @@ export function compositeOver(over: Rgb, alpha: number, under: Rgb): Rgb {
     ob * alpha + ub * (1 - alpha),
   ];
 }
+
+/**
+ * Parse a `#rrggbb` or `rgb()/rgba()` token value, so tests can assert on the
+ * *shipped* colour instead of a copy of it. Throws on anything else rather than
+ * guessing — a silently-wrong parse would make a contrast assertion meaningless.
+ */
+export function parseCssColor(value: string): { rgb: Rgb; alpha: number } {
+  const text = value.trim();
+  if (/^#[\da-fA-F]{6}$/.test(text)) return { rgb: hexChannels(text), alpha: 1 };
+
+  const functional = text.match(
+    /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/,
+  );
+  if (functional) {
+    const [, r, g, b, a] = functional;
+    if (r === undefined || g === undefined || b === undefined) {
+      throw new Error(`parseCssColor: unreadable channels in "${value}"`);
+    }
+    return { rgb: [Number(r), Number(g), Number(b)], alpha: a === undefined ? 1 : Number(a) };
+  }
+
+  throw new Error(`parseCssColor: unsupported colour "${value}"`);
+}
