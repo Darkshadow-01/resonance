@@ -61,7 +61,7 @@
   <div class="sh-overlay">
     <button
       type="button"
-      class="sh-backdrop"
+      class="sh-backdrop scrim"
       tabindex="-1"
       aria-label="Close keyboard shortcuts"
       onclick={() => commandPalette.closeHelp()}
@@ -121,8 +121,6 @@
     border: 0;
     padding: 0;
     cursor: default;
-    background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(2px);
   }
 
   .sh-panel {

@@ -943,6 +943,18 @@ input[type='search']::-webkit-search-cancel-button {
   border: 1px solid var(--glass-border-strong);
 }
 
+/* The dimming layer behind a modal task (Apple: "dim to focus" — a modal pairs
+   its surface with a scrim and pushes the background back). It belongs to the
+   same family so that **one file owns `backdrop-filter`** and the accessibility
+   opt-outs cannot be forgotten for it: before this, the command palette's scrim
+   blurred at its own radius and kept blurring under `prefers-reduced-
+   transparency`. Its fill is darker than `.glass`'s — a scrim separates rather
+   than carries content — and its blur is far smaller, because it only has to
+   push the background back rather than render a material. */
+.scrim {
+  background: rgba(0, 0, 0, 0.55);
+}
+
 @supports (backdrop-filter: blur(1px)) {
   .glass {
     background: var(--glass-bg);
@@ -955,6 +967,11 @@ input[type='search']::-webkit-search-cancel-button {
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
     backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   }
+
+  .scrim {
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+  }
 }
 
 /* Opt-out. The setting ("Reduce transparency") is off by default, so glass is
@@ -966,6 +983,13 @@ input[type='search']::-webkit-search-cancel-button {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+
+  /* The scrim keeps its fill — it is a dim layer, not a material — and only
+     drops the blur. */
+  .scrim {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 :root[data-transparency='reduced'] .glass,
@@ -973,4 +997,84 @@ input[type='search']::-webkit-search-cancel-button {
   background: var(--glass-bg-solid);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+:root[data-transparency='reduced'] .scrim {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* The third accessibility axis, straight from Apple's own description of the
+   material ("increased contrast makes elements predominantly black or white and
+   highlights them with a contrasting border"). An opaque fill with a defined
+   edge beats a prettier blur the user cannot read. The edge is an inset shadow
+   rather than a border so the surface does not reflow by 1px when the
+   preference flips. */
+@media (prefers-contrast: more) {
+  .glass,
+  .glass-strong {
+    background: var(--glass-bg-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .glass {
+    box-shadow: inset 0 0 0 var(--border-w) var(--border-strong);
+  }
+
+  .glass-strong {
+    border-color: var(--border-strong);
+  }
+
+  .scrim {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Ambient backdrop — the full-screen player's artwork wash (ADR-0008).
+
+   The glass chrome only reads as *glass* when there is colour behind it to
+   frost, so the wash is deliberately vivid: full-bleed cover art at `object-
+   cover`, blurred so no detail competes with the content, saturated to keep the
+   hue alive, and darkened so the wash never becomes a light surface that the
+   light text would have to fight.
+
+   The scrims are what carry text contrast, and they are exactly why a
+   still-glass fill alpha is not asked to do it: slice 18a measured that no
+   alpha which still reads as glass can carry a secondary text *colour step*
+   over arbitrary artwork. So the contrast guarantee moves here, to gradients
+   that return to `--bg` precisely where text lives. The bottom scrim is solid
+   `--bg` from the bottom edge to 50% of the viewport and has faded out by 60%,
+   so:
+
+     - text in the plateau sits on `--bg` itself, keeping every audited text
+       pair (primary/secondary/tertiary/muted on the canvas) at its recorded
+       ratio rather than at a new one, and
+     - the hero area above 60% stays vivid, because that is where the album art
+       and the ambient tint are.
+
+   The 50% plateau is not eyeballed: the title's top edge measures ~39% of the
+   viewport from the bottom in the worst real case (a 600px-tall window, where
+   the content overflows and `safe-center` stops centring), and the geometry is
+   asserted against the *rendered* bounding box in tests/e2e/glass-surfaces.spec
+   so a layout change that pushes text up into the wash fails a test rather than
+   shipping unreadable.
+
+   A vertical scrim is correct at every width: this player is a single centred
+   column on desktop too, not a side-by-side layout. Worst case for the wash is
+   a pure-white cover — brightness(45%) caps every channel at 45%, so no colour
+   can be brighter — and the maths is pinned in ambient-contrast.test.ts. */
+.ambient-wash {
+  filter: blur(80px) saturate(150%) brightness(45%);
+  opacity: 0.7;
+}
+
+.ambient-scrim-top {
+  background: linear-gradient(to bottom, var(--bg) 0%, transparent 24%);
+}
+
+.ambient-scrim-bottom {
+  background: linear-gradient(to top, var(--bg) 0%, var(--bg) 50%, transparent 60%);
 }

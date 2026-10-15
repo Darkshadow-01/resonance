@@ -245,25 +245,24 @@
   onpointerup={sheetPointerUp}
   onpointercancel={sheetPointerCancel}
 >
-  <!-- Background blur + ambient tint from cover color -->
+  <!-- Ambient backdrop (ADR-0008): a vivid artwork wash plus the two scrims
+       that carry text contrast. See `.ambient-*` in app.css for the envelope,
+       and the measured reason the scrim — not the glass fill alpha — owns
+       legibility over unknown artwork. -->
   <div class="absolute inset-0 overflow-hidden pointer-events-none">
+    {#if coverUrl}
+      <img src={coverUrl} alt="" class="ambient-wash w-full h-full object-cover scale-125" />
+    {/if}
     {#if ambient}
+      <!-- Ellipse-bounded so the tint stays in the hero: it must not reach the
+           text band, where the scrim's plateau is the contrast guarantee. -->
       <div
-        class="absolute inset-0 opacity-30 transition-colors duration-slow"
-        style="background: radial-gradient(ellipse at 50% 30%, {ambient} 0%, transparent 70%);"
+        class="absolute inset-0 opacity-35 transition-colors duration-slow"
+        style="background: radial-gradient(55% 32% at 50% 26%, {ambient} 0%, transparent 100%);"
       ></div>
     {/if}
-    {#if coverUrl}
-      <img
-        src={coverUrl}
-        alt=""
-        class="w-full h-full object-cover scale-125 blur-[80px] opacity-25"
-      />
-    {/if}
-    <div
-      class="absolute inset-0"
-      style="background: radial-gradient(ellipse at center, transparent 0%, var(--bg) 75%);"
-    ></div>
+    <div class="ambient-scrim-top absolute inset-0"></div>
+    <div class="ambient-scrim-bottom absolute inset-0"></div>
   </div>
 
   <!-- Header — glass (ADR-0008): a frosted bar over the ambient cover wash,

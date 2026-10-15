@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { DESKTOP_VIEWPORT, PHONE_VIEWPORT, expect, test } from './fixtures/test';
 
 /**
@@ -24,6 +26,34 @@ import { DESKTOP_VIEWPORT, PHONE_VIEWPORT, expect, test } from './fixtures/test'
 
 const GLASS_KEY = 'resonance.reduce_transparency';
 
+/**
+ * The scrim's geometry, read from the *shipped* CSS so this file and
+ * `ambient-contrast.test.ts` can never disagree about where the plateau ends.
+ * The unit test pins the contrast maths at the design floor; this spec pins the
+ * geometry of the real, rendered layout against the same rule.
+ */
+const { plateauPct: PLATEAU_PCT, fadeEndPct: FADE_END_PCT } = (() => {
+  const css = readFileSync(resolve(process.cwd(), 'src/app.css'), 'utf8');
+  const rule = css.match(/\.ambient-scrim-bottom\s*\{([^}]*)\}/);
+  if (!rule) throw new Error('.ambient-scrim-bottom not found in app.css');
+  const stops = [...rule[1]!.matchAll(/var\(--bg\)\s+([\d.]+)%/g)].map((m) => Number(m[1]));
+  return {
+    plateauPct: Math.max(...stops),
+    fadeEndPct: Number(/transparent\s+([\d.]+)%/.exec(rule[1]!)?.[1]),
+  };
+})();
+
+/** Resize and wait for the settled layout, so bounding boxes are not stale. */
+async function resizeTo(
+  page: import('@playwright/test').Page,
+  size: { width: number; height: number },
+) {
+  await page.setViewportSize(size);
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+}
+
 /** Computed backdrop-filter/background for every glass surface on screen. */
 async function glassSurfaces(page: import('@playwright/test').Page) {
   return page.evaluate(() => {
@@ -42,7 +72,12 @@ async function glassSurfaces(page: import('@playwright/test').Page) {
 /** Start playback from an album row so the dock renders with a live track. */
 async function startPlayback(page: import('@playwright/test').Page, path = '/album/al-tidal') {
   await page.goto(path);
-  await page.getByRole('button', { name: 'Play Slow Tide' }).click();
+  // Wait for the row rather than racing a fixed click timeout: the first test in
+  // this file pays the dev server's cold compile of the route, and the default
+  // 10s click budget is not a budget for that.
+  const play = page.getByRole('button', { name: 'Play Slow Tide' });
+  await expect(play.first()).toBeVisible({ timeout: 30_000 });
+  await play.first().click();
   await expect(page.locator('[aria-label="Open full player"]').first()).toBeVisible();
 }
 
@@ -99,6 +134,9 @@ test.describe('glass surfaces (slice 18d)', () => {
       'the full player chrome applies a real backdrop-filter',
     ).toBe(true);
     await captureScreenshot('glass-full-player', 'phone');
+    await resizeTo(page, DESKTOP_VIEWPORT);
+    await captureScreenshot('glass-full-player', 'desktop');
+    await resizeTo(page, PHONE_VIEWPORT);
 
     // --- 3. the queue sheet ---------------------------------------------
     await page.getByRole('button', { name: 'Show queue' }).click();
@@ -112,6 +150,53 @@ test.describe('glass surfaces (slice 18d)', () => {
 
     await page.setViewportSize(DESKTOP_VIEWPORT);
     await captureScreenshot('glass-queue-sheet', 'desktop');
+  });
+
+  /**
+   * The geometry half of the ambient contract. `ambient-contrast.test.ts`
+   * proves the scrim keeps text readable *given* the text is inside the
+   * plateau; this proves it actually is, in the rendered layout, at both
+   * viewports — because the player is a centred column whose art is sized in
+   * `vh`, so a layout change can move text into the wash without touching any
+   * CSS value the unit test reads.
+   */
+  test('the text band sits inside the scrim plateau, and the art above it stays vivid', async ({
+    page,
+  }) => {
+    await startPlayback(page);
+    await page.locator('[aria-label="Open full player"]').first().click();
+    const player = page.getByRole('dialog', { name: 'Full player' });
+    await expect(player).toBeVisible();
+
+    for (const [label, size] of [
+      ['phone', PHONE_VIEWPORT],
+      ['desktop', DESKTOP_VIEWPORT],
+    ] as const) {
+      await resizeTo(page, size);
+
+      // The topmost and bottom-most text that sits over the artwork: the title
+      // and the boundary readout row.
+      const anchors = [player.locator('h2').first(), player.getByText(/CROSSFADE/).first()];
+      for (const anchor of anchors) {
+        const box = await anchor.boundingBox();
+        expect(box, `${label}: anchor should be rendered`).not.toBeNull();
+        const fromBottom = ((size.height - box!.y) / size.height) * 100;
+        expect(
+          fromBottom,
+          `${label}: text at ${fromBottom.toFixed(1)}% from the bottom must sit inside the ${PLATEAU_PCT}% plateau`,
+        ).toBeLessThanOrEqual(PLATEAU_PCT);
+      }
+
+      // ...and the hero has to still be vivid, or the wash is doing nothing.
+      // `img` rather than `.vinyl-stage` so this holds in every vinyl mode.
+      const art = await player.locator('img').first().boundingBox();
+      expect(art, `${label}: album art should be rendered`).not.toBeNull();
+      const artTopFromBottom = ((size.height - art!.y) / size.height) * 100;
+      expect(
+        artTopFromBottom,
+        `${label}: art top at ${artTopFromBottom.toFixed(1)}% must be above the ${FADE_END_PCT}% scrim fade`,
+      ).toBeGreaterThan(FADE_END_PCT);
+    }
   });
 
   test('the opt-out renders the same layout with no blur at all', async ({

@@ -272,3 +272,60 @@ describe('T27: one motion scale', () => {
     expect(offenders.map(rel)).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// ADR-0008 — one home for the glass material
+// ---------------------------------------------------------------------------
+
+/**
+ * An allow-list is only as strong as the thing that enforces it. Three checks,
+ * each closing a different hole: the blur can only be *declared* in one file
+ * (otherwise a component can re-invent the envelope), every declaration in that
+ * file must belong to a named material (so nothing sneaks in as a bare
+ * `backdrop-filter`), and only the allow-listed surfaces may consume it — so
+ * putting glass on a card fails a test rather than quietly shipping.
+ */
+describe('T28: glass is an overlay material, not a surface colour', () => {
+  const nonTestFiles = allFiles.filter(
+    (f) => !f.includes('/__tests__/') && /\.(svelte|css|ts)$/.test(f),
+  );
+
+  /** The selector text of the rule that encloses `index` in `css`. */
+  function selectorFor(css: string, index: number): string {
+    const open = css.lastIndexOf('{', index);
+    const before = Math.max(css.lastIndexOf('}', open), css.lastIndexOf('{', open - 1));
+    return css.slice(before + 1, open).trim();
+  }
+
+  it('declares backdrop-filter in exactly one file', () => {
+    const offenders = nonTestFiles
+      .filter((f) => /backdrop-filter/.test(blankComments(read(f))))
+      .map(rel)
+      .filter((f) => f !== 'src/app.css');
+    expect(offenders).toEqual([]);
+  });
+
+  it('every blur in app.css belongs to a named material', () => {
+    const css = blankComments(appCss());
+    const offenders: string[] = [];
+    for (const match of css.matchAll(/-?backdrop-filter\s*:/g)) {
+      const selector = selectorFor(css, match.index ?? 0);
+      if (selector.startsWith('@')) continue; // the feature query itself
+      if (!/\.(?:glass|scrim)\b/.test(selector)) offenders.push(selector);
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('only allow-listed surfaces consume the material', () => {
+    // A third surface has to edit this list — and therefore ADR-0008 — to pass.
+    const consumers = svelteFiles
+      .filter((f) => /\bclass="[^"]*\b(?:glass|scrim)\b/.test(blankComments(read(f))))
+      .map(rel)
+      .sort();
+    expect(consumers).toEqual([
+      'src/lib/components/CommandPalette/ShortcutHelp.svelte',
+      'src/lib/components/Player/FullPlayer.svelte',
+      'src/lib/components/Player/NowPlaying.svelte',
+    ]);
+  });
+});
