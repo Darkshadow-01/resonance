@@ -270,3 +270,64 @@ describe('NativeAudioController', () => {
     });
   });
 });
+
+describe('HtmlAudioController media error probing (slice 14)', () => {
+  // WebKitGTK maps a stream fetch that never answered (server down, refused,
+  // timed out) onto MEDIA_ERR_SRC_NOT_SUPPORTED — code 4, the same as a real
+  // decode failure. The controller probes the URL so the player can hold the
+  // queue on an outage instead of skipping the track as "unsupported".
+  // Node env: fake element, no DOM (matches this file's harness).
+  function mediaEl(code: number, src = 'http://srv/stream') {
+    let errorCb: (() => void) | null = null;
+    const el = {
+      error: { code },
+      currentSrc: src,
+      addEventListener: (type: string, cb: () => void) => {
+        if (type === 'error') errorCb = cb;
+      },
+      removeEventListener: () => {},
+    } as unknown as HTMLAudioElement;
+    return { el, fire: () => errorCb?.() };
+  }
+
+  it('reports an unanswered stream URL as Stream unreachable (outage, not format)', async () => {
+    const { el, fire } = mediaEl(4);
+    const msgs: string[] = [];
+    new HtmlAudioController(el).onError((m) => msgs.push(m));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('refused'));
+
+    fire();
+
+    await vi.waitFor(() => expect(msgs).toEqual(['Stream unreachable']));
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'http://srv/stream',
+      expect.objectContaining({ method: 'HEAD', mode: 'no-cors' }),
+    );
+    fetchSpy.mockRestore();
+  });
+
+  it('keeps the honest unsupported reading when the server answers the probe', async () => {
+    const { el, fire } = mediaEl(4);
+    const msgs: string[] = [];
+    new HtmlAudioController(el).onError((m) => msgs.push(m));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({} as Response);
+
+    fire();
+
+    await vi.waitFor(() => expect(msgs).toEqual(['Media error 4']));
+    fetchSpy.mockRestore();
+  });
+
+  it('never probes deterministic decode failures (code 3)', () => {
+    const { el, fire } = mediaEl(3);
+    const msgs: string[] = [];
+    new HtmlAudioController(el).onError((m) => msgs.push(m));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    fire();
+
+    expect(msgs).toEqual(['Media error 3']);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+});

@@ -83,6 +83,15 @@ describe('classifyPlaybackError', () => {
     expect(classifyPlaybackError(new Error('Media error 2'))).toBe('transient'); // NETWORK online
   });
 
+  it("treats the controller's probed outage string as unreachable (slice 14)", () => {
+    // HtmlAudioController probes the stream URL on code 4 and reports
+    // "Stream unreachable" when nothing answered — WebKitGTK maps server
+    // outages onto the same code as a dead codec, and a format claim would
+    // wrongly skip the track instead of holding the queue.
+    expect(classifyPlaybackError('Stream unreachable')).toBe('unreachable');
+    expect(classifyPlaybackError(new Error('Stream unreachable'))).toBe('unreachable');
+  });
+
   it('treats a network media error as unreachable only while offline', () => {
     setOnline(false);
     expect(classifyPlaybackError('Media error 2')).toBe('unreachable');

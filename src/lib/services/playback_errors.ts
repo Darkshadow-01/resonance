@@ -75,8 +75,11 @@ function isOffline(): boolean {
  *
  * Recognition order:
  *   1. Structured `AppError.type === 'Authentication'` (best signal, no text).
- *   2. Media element codes — decode/source-not-supported are deterministic;
- *      a network media error is offline-aware (code 2 while offline ⇒ unreachable).
+ *   2. Media element codes — decode (3) is deterministic; source-not-
+ *      supported (4) was already refined at the source: HtmlAudioController
+ *      probes the stream URL first and only lets a code 4 through when an
+ *      HTTP answer actually arrived (probeStreamReachability). A network
+ *      media error is offline-aware (code 2 while offline ⇒ unreachable).
  *   3. Offline — any other failure while the machine has no network is
  *      unreachable, whatever text it carried.
  *   4. Fixed client-authored strings only: `check_status` rewrites every
@@ -124,6 +127,10 @@ export function classifyPlaybackError(raw: unknown): PlaybackCause {
   if (/timed? ?out\b|\btimeout\b/i.test(text)) return 'transient';
   // Bare "Network error: …" is deliberately NOT matched — without a more
   // specific inner cause it says nothing about recoverability.
+  // Fixed client-authored string from HtmlAudioController.onError: the stream
+  // URL answered nothing at all (probeStreamReachability) — an outage, not a
+  // format. Retryable, and the queue holds like any other outage.
+  if (/stream unreachable/i.test(text)) return 'unreachable';
   if (/connection failed|could not connect|econnrefused/i.test(text)) return 'unreachable';
   if (/unsupported (?:codec|format)|codec/i.test(text)) return 'unsupported';
 

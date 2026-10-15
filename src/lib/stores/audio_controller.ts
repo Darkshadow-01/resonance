@@ -46,6 +46,23 @@ export interface AudioController {
   readonly paused: boolean;
 }
 
+/**
+ * Did the stream URL answer at all? (slice 14)
+ *
+ * A no-cors HEAD cannot read the status — the response is opaque — but it
+ * cleanly splits "some HTTP response arrived" from "the connection never
+ * completed", which is exactly the ambiguity MEDIA_ERR_SRC_NOT_SUPPORTED
+ * carries on WebKitGTK (server outage and dead codec both surface as code 4).
+ */
+export async function probeStreamReachability(url: string): Promise<boolean> {
+  try {
+    await fetch(url, { method: 'HEAD', mode: 'no-cors', signal: AbortSignal.timeout(3_000) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class HtmlAudioController implements AudioController {
   private el: HTMLAudioElement;
 
@@ -140,6 +157,18 @@ export class HtmlAudioController implements AudioController {
   onError(cb: (message: string) => void): () => void {
     const handler = () => {
       const err = this.el.error;
+      if (err?.code === 4 && this.el.currentSrc) {
+        // WebKitGTK reports a stream fetch that never produced bytes (server
+        // down, connection refused, timed out) as MEDIA_ERR_SRC_NOT_SUPPORTED
+        // — the same code as a genuine decode failure. Ask the network which
+        // it was: no answer at all is an outage ("Stream unreachable", which
+        // the classifier keeps retryable and holds the queue for); any HTTP
+        // answer keeps the honest "unsupported" reading.
+        void probeStreamReachability(this.el.currentSrc).then((reachable) =>
+          cb(reachable ? `Media error ${err.code}` : 'Stream unreachable'),
+        );
+        return;
+      }
       cb(err ? `Media error ${err.code}` : 'Media error');
     };
     this.el.addEventListener('error', handler);
