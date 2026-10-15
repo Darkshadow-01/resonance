@@ -109,6 +109,7 @@ vi.mock('$app/navigation', () => ({
 }));
 
 import TrackRow from '../TrackRow.svelte';
+import TrackRowMenuHarness from './TrackRowMenuHarness.svelte';
 import { initKeyboardShortcuts } from '$lib/services/keyboardShortcuts';
 import { goto } from '$app/navigation';
 
@@ -345,44 +346,78 @@ describe('TrackRow touch overflow (P0-8)', () => {
   });
 });
 
-describe('TrackRow compact grid (P0-7)', () => {
+describe('TrackRow mobile row grid (P0-7 generalized)', () => {
   afterEach(() => {
     cleanup();
   });
 
-  it('applies the compact modifier only when asked (album header parity)', () => {
-    const plain = render(TrackRow, { props: { track: makeTrack(), index: 0, queue: [] } });
-    const plainRow = plain.container.querySelector('.track-row-grid');
-    expect(plainRow).not.toHaveClass('track-row-grid--compact');
-    cleanup();
-
-    const compact = render(TrackRow, {
-      props: { track: makeTrack(), index: 0, queue: [], compact: true },
-    });
-    expect(compact.container.querySelector('.track-row-grid--compact')).toBeInTheDocument();
+  it('always renders the base grid — the mobile template is CSS-only, no modifier class', () => {
+    render(TrackRow, { props: { track: makeTrack(), index: 0, queue: [] } });
+    const row = document.querySelector('.track-row-grid')!;
+    expect(row).toBeInTheDocument();
+    // The playlist-only opt-in is gone: below 768px EVERY row — and the
+    // album header, which shares the class — switches templates together.
+    expect(row.className).not.toContain('--compact');
   });
 
-  it('surfaces the duration in the subtitle for compact rows', () => {
-    render(TrackRow, {
-      props: { track: makeTrack(), index: 0, queue: [], compact: true },
-    });
-    // 180s → "3:00"; the sub-duration span is shown only below 768px by CSS.
+  it('surfaces the duration in the subtitle (the column it loses below 768px)', () => {
+    render(TrackRow, { props: { track: makeTrack(), index: 0, queue: [] } });
+    // 180s → "3:00"; shown only below 768px by CSS (source order pinned next).
     expect(screen.getByText('Test Artist')).toBeInTheDocument();
     expect(document.querySelector('.track-row-sub-duration')?.textContent).toContain('3:00');
   });
 
-  it('app.css keeps the desktop contract literal and adds a media-scoped variant', () => {
+  it('declares the sub-duration base rule BEFORE the media rule (source-order contract)', () => {
+    // jsdom applies no media queries, so computed style can't catch this
+    // class of bug — and textContent can't either: the span is in the DOM
+    // while CSS hides it. At ≤767.98px both rules match, so whichever
+    // comes later wins; a trailing base `display: none` silently hid the
+    // duration on every row (grid column hidden in app.css's mobile block
+    // + subtitle replacement losing the order tie = no duration anywhere).
+    const src = readFileSync(
+      resolve(process.cwd(), 'src/lib/components/Library/TrackRow.svelte'),
+      'utf8',
+    );
+    const rules = [...src.matchAll(/\.track-row-sub-duration\s*\{[^}]*\}/g)].map((m) => m[0]);
+    expect(rules).toHaveLength(2);
+    expect(rules[0]).toContain('display: none');
+    expect(rules[1]).toContain('display: inline');
+  });
+
+  it('app.css keeps the desktop literal and media-scopes the 3-column template onto the base class', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/app.css'), 'utf8');
     // Desktop literal untouched — the album header row depends on it.
     expect(css).toMatch(
       /\.track-row-grid\s*\{[^}]*grid-template-columns: 2rem minmax\(0, 1fr\) 3\.75rem 4\.75rem;/,
     );
-    const variant = css.match(/\.track-row-grid--compact\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(variant).toContain('grid-template-columns: 1.5rem minmax(0, 1fr) 4.75rem');
-    // The variant must live under the mobile breakpoint only.
-    const mediaBlock = css.match(/@media \(max-width: 767\.98px\)\s*\{[^}]*track-row-grid--compact[^@]*/)?.[0] ?? '';
-    expect(mediaBlock).toContain('track-row-grid--compact');
-    expect(mediaBlock).toContain('minmax(0, 1fr)');
+    // Mobile rule targets the BASE class (header + rows move together) with
+    // the 3-column template and the shared padding.
+    const mobile =
+      css.match(/@media \(max-width: 767\.98px\)\s*\{[\s\S]*?\.track-row-grid\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(mobile).toContain('grid-template-columns: 1.5rem minmax(0, 1fr) 4.75rem');
+    expect(mobile).toContain('padding-inline: 0.75rem');
+    // The dropped Duration column and the album header's Time + spacer cell
+    // drop together — otherwise the spacer re-flows into a phantom row.
+    expect(css).toMatch(/\.track-row-duration,\s*\.track-row-time\s*\{\s*display: none;/);
+    // Dead modifier fully removed from both files.
+    expect(css).not.toContain('track-row-grid--compact');
+    const src = readFileSync(
+      resolve(process.cwd(), 'src/lib/components/Library/TrackRow.svelte'),
+      'utf8',
+    );
+    expect(src).not.toContain('track-row-grid--compact');
+  });
+
+  it('below md the ⋯ is the one persistent action cluster (narrow-window reachability)', () => {
+    const src = readFileSync(
+      resolve(process.cwd(), 'src/lib/components/Library/TrackRow.svelte'),
+      'utf8',
+    );
+    // The fine-pointer hide must be overridden for grid rows below md, or a
+    // narrow desktop window loses every control that lives in the menu —
+    // including the playlist's reorder — while the side cluster is hidden.
+    expect(src).toContain('.track-row-grid .overflow-toggle');
+    expect(src).toContain('.track-row-grid .row-actions');
   });
 });
 
@@ -517,5 +552,49 @@ describe('TrackRow rating + deep link (tickets 35 / 36)', () => {
     // "No playlists yet" would claim the library is empty when it is not.
     expect(await screen.findByText('No editable playlists')).toBeInTheDocument();
     expect(screen.queryByText('No playlists yet')).toBeNull();
+  });
+});
+
+describe('TrackRow row-menu injection (playlist fold below md)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetPlaylists.mockResolvedValue([]);
+    currentTrackId = null;
+    isPlaying = false;
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('renders injected items in the overflow menu alongside the built-ins', async () => {
+    render(TrackRowMenuHarness, { props: { track: makeTrack(), onAction: vi.fn() } });
+    await fireEvent.click(screen.getByRole('button', { name: 'More actions for Test Song' }));
+
+    // Built-ins stay, caller's items append — one menu, one ⋯ button.
+    expect(screen.getByRole('menuitem', { name: 'View track details' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Move up' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Remove from playlist' })).toBeInTheDocument();
+  });
+
+  it('an injected item closes the menu before running its action', async () => {
+    const onAction = vi.fn();
+    render(TrackRowMenuHarness, { props: { track: makeTrack(), onAction } });
+    await fireEvent.click(screen.getByRole('button', { name: 'More actions for Test Song' }));
+
+    await fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' }));
+
+    expect(onAction).toHaveBeenCalledWith('move-up');
+    // The close callback ran first: no orphaned popup survives its command
+    // (the page's moveTrack is async — the menu must not wait for it).
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('without the snippet the menu stays exactly the built-ins', async () => {
+    render(TrackRow, { props: { track: makeTrack(), index: 0, queue: [] } });
+    await fireEvent.click(screen.getByRole('button', { name: 'More actions for Test Song' }));
+
+    // Add to queue · Add to playlist · More like this · View track details
+    expect(screen.getAllByRole('menuitem')).toHaveLength(4);
   });
 });

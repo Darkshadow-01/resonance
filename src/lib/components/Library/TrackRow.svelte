@@ -15,22 +15,28 @@
   import RatingStars from '$lib/components/Common/RatingStars.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import { goto } from '$app/navigation';
+  import type { Snippet } from 'svelte';
 
   let {
     track,
     index,
     queue = [],
-    compact = false,
     showYear = false,
+    menuActions,
   }: {
     track: TrackRow;
     index?: number;
     queue?: TrackRow[];
-    compact?: boolean;
     /** Append ` · year` to the subtitle (search results). Off by default so
      *  album/playlist rows — where the year is already in the header — stay
      *  as they are. */
     showYear?: boolean;
+    /** Extra items appended to the ⋯ overflow menu (playlist route folds
+     *  Move up / Move down / Remove in here below `md`, where the side
+     *  cluster is hidden — see the mobile row grid note in app.css). The
+     *  callback argument closes the menu; injected items call it before
+     *  running their action so the popup never outlives its own command. */
+    menuActions?: Snippet<[() => void]>;
   } = $props();
 
   const isCurrent = $derived(player.currentTrack?.id === track.id);
@@ -156,15 +162,17 @@
 </script>
 
 <!-- Grid columns are FIXED (2rem / 1fr / 3.5rem / 4.5rem) so header rows
-     (album detail) stay aligned with data rows. `compact` (playlist route)
-     swaps in `.track-row-grid--compact` — a sub-768px variant defined in
-     app.css next to the base literal; it only drops the Duration column
-     below 768px, and no caller other than the playlist route passes it, so
-     the album header row's template is untouched at every width. -->
+     (album detail) stay aligned with data rows — and below 768px BOTH
+     switch to the shared 3-column mobile template in app.css (index /
+     art+title / actions; duration moves to the subtitle, album header's
+     Time + spacer hide), so they keep agreeing at every width. The playlist
+     route additionally hides its side cluster below `md` and folds Move up
+     / Move down / Remove into this row's ⋯ menu (`menuActions`) — that is
+     what gives the title real width at 390px (the math is in app.css). -->
 <div
   class="group track-row-grid relative px-4 py-2.5 rounded-lg transition-colors duration-fast text-left w-full hover:bg-[var(--track-row-bg-hover)]{isCurrent
     ? ' track-current'
-    : ''}{compact ? ' track-row-grid--compact' : ''}"
+    : ''}"
 >
   <!-- Primary control.
 
@@ -245,12 +253,10 @@
       </p>
       <p class="text-xs truncate leading-snug mt-0.5" style="color: var(--text-tertiary);">
         {track.artist || ''}{showYear && track.year ? ` · ${track.year}` : ''}
-        {#if compact}
-          <!-- Compact rows drop the Duration grid column below 768px, so the
-               duration moves here (hidden again at ≥768px where the column
-               is present — see .track-row-sub-duration). -->
-          <span class="track-row-sub-duration"> · {formatDuration(track.duration)}</span>
-        {/if}
+        <!-- The duration column drops below 768px, so the duration moves
+             here (in the DOM always; `.track-row-sub-duration` shows it
+             below 768px only, where the column is hidden). -->
+        <span class="track-row-sub-duration"> · {formatDuration(track.duration)}</span>
       </p>
     </div>
     {#if isDownloaded}
@@ -376,6 +382,12 @@
         >
           View track details
         </button>
+        <!-- Caller-injected items (playlist reorder/remove). The close
+             callback runs first so the menu dismisses even when the item's
+             own handler is async or throws. -->
+        {#if menuActions}
+          {@render menuActions(() => (showOverflowMenu = false))}
+        {/if}
         <!-- Ticket 35: the row's five-star control lives here — the grid's
              action column has no room for five 44px targets, and this is the
              menu touch (P0-8) already owns. Renders nothing when the server
@@ -481,28 +493,10 @@
     }
   }
 
-  /* Shared popup styling — one source for the overflow and playlist menus
-     (they used to be two hand-copied Tailwind strings that could drift). */
-  .track-row-menu-item {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    text-align: left;
-    padding: 0.75rem;
-    font-size: var(--text-sm);
-    line-height: 1.25rem;
-    color: var(--text-primary);
-    border-radius: var(--radius-md);
-    transition: background-color var(--transition-fast);
-  }
-
-  .track-row-menu-item:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.1);
-  }
-
-  .track-row-menu-item:disabled {
-    opacity: 0.5;
-  }
+  /* Shared popup chrome (`.track-row-menu-item`) lives in app.css's
+     components layer — TrackRow's menu and the playlist route's injected
+     items must share one source, and a scoped class hash can't cross
+     components. Only what's local to THIS component stays here. */
 
   /* Ticket 35 — five-star block at the foot of the overflow menu, separated
      from the action items above it. The menu grows to fit the 5×44px strip;
@@ -515,26 +509,41 @@
     border-top: 1px solid var(--border-subtle);
   }
 
-  /* ——— Compact grid variant support (P0-7, see app.css) ———
-     The column math lives in app.css next to `.track-row-grid`; only the
-     pieces that would collide with Tailwind utilities (`px-4`) or with the
-     component's own markup live here. Unlayered, so they win over the
-     utilities layer without `!important`. */
+  /* ——— Mobile row support (app.css owns the grid template + column hides)
+     ——— What stays here is only what must be unlayered (to beat Tailwind
+     utilities without `!important`) or lives in this component's markup.
+
+     ORDER MATTERS: the base `.track-row-sub-duration` rule comes BEFORE
+     the media block deliberately. At ≤767.98px both rules match, so a
+     later base `display: none` would beat the media `display: inline` by
+     source order — which is exactly how rows ended up showing no duration
+     anywhere (the grid column is hidden in app.css's mobile block, and
+     the subtitle replacement never won the order tie). Base first, media
+     second: the media rule wins where it matches, the base rule is alone
+     above 768px. */
+  .track-row-sub-duration {
+    display: none;
+  }
+
   @media (max-width: 767.98px) {
-    .track-row-grid--compact {
-      padding-inline: 0.75rem;
+    /* Below md every row is a touch row, whatever the pointer: the ⋯ is the
+       ONE persistent control (it carries queue / playlist / more-like-this /
+       details / rating, and the playlist route injects move/remove into it),
+       so hover-revealed quick actions leave the layout entirely — otherwise
+       a narrow desktop window would show both clusters in a 4.75rem column
+       and overflow back over the title. This also lifts the old fine-pointer
+       dead end: below md, nothing hides the ⋯ any more, so reorder stays
+       reachable when the playlist's side cluster is hidden. */
+    .track-row-grid .overflow-toggle {
+      display: inline-flex;
     }
 
-    .track-row-grid--compact .track-row-duration {
+    .track-row-grid .row-actions {
       display: none;
     }
 
     .track-row-sub-duration {
       display: inline;
     }
-  }
-
-  .track-row-sub-duration {
-    display: none;
   }
 </style>

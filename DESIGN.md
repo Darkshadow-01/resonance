@@ -275,14 +275,26 @@ env(…))`), with tap-to-expand into the full-screen modal player sheet.
   `overscroll-none` on `<main>` stop chained-gesture / pull-to-refresh scrolling of the app
   shell; `-webkit-tap-highlight-color: var(--accent-tint)` replaces Android's grey flash and
   `-webkit-text-size-adjust: 100%` disables WebView font-boosting.
-- **Measured, not fixed (pre-existing)**: the mobile full-player sheet has no dismiss
-  control (decorative handle, `onClose` fires on Escape only); playlist detail's track list is broken
-  at 390px — its three 32px reorder buttons and their `gap-2`s leave the row **222px** while
-  `.track-row-grid` needs **248.8px**, so the `minmax(0,1fr)` title column resolves to 0 and
-  the fixed tracks overflow under the buttons (fix = a mobile grid variant, which would
-  rewrite the contract-pinned literal); `opacity-0` hover-gated buttons stay tappable on touch; the native
-  `input[type=search]` clear button is hidden with no custom replacement. Audit tables live in
-  `docs/design-references/design-brief.md` §11 (rows 41–51).
+- **Was "Measured, not fixed" — all four items closed (slice 12, 2026-10-15)**:
+  1. **Track rows at 390px** — the playlist's title column resolved to ~34px ("Bre…")
+     and album/artist/search rows to ~29px, with the playlist's fixed tracks overflowing
+     under its reorder buttons. Fixed by the **shared mobile row grid** (`app.css`: one
+     media-scoped 3-column template on the _base_ `.track-row-grid`, so the album header
+     and the rows it must align with move together; Duration drops into the subtitle;
+     the header's Time + spacer cells hide via `.track-row-time`). The playlist's side
+     cluster hides below `md` and folds Move up / Move down / Remove into the row's own
+     ⋯ menu (`TrackRow`'s `menuActions` snippet) — which also lifts the old fine-pointer
+     dead end: below `md` the ⋯ is the one persistent cluster on every pointer type.
+     Probed at 390×844: header and rows share `24px 178px 76px`, titles and durations
+     render in full (`evidence/screenshots/playlist-phone-rowgrid-fixed.png`,
+     `album-phone-rowgrid-fixed.png`).
+  2. **Search clear** — `Clear query` now swaps into the palette chip's slot while a
+     query is typed (the suppressed native cancel button had no replacement).
+  3. Two entries were **already stale at re-audit**: the mobile FullPlayer sheet does
+     have a dismiss (chevron-down button, header swipe-to-dismiss, Escape), and
+     hover-gated controls are `display`-gated per pointer capability (P0-8; downloads
+     and QueuePanel carry `[@media(hover:none)]:opacity-100`).
+     Original audit tables: `docs/design-references/design-brief.md` §11 (rows 41–51).
 
 ---
 

@@ -320,8 +320,13 @@
               >
                 <div class="eyebrow text-center">#</div>
                 <div class="eyebrow">Title</div>
-                <div class="eyebrow text-right">Time</div>
-                <div></div>
+                <!-- `track-row-time` (app.css): below 768px the Duration
+                     column drops from the rows, so the label and the spacer
+                     drop with it — otherwise the spacer re-flows into an
+                     empty second grid row and the header mis-aligns with the
+                     3-column mobile template the rows now use. -->
+                <div class="eyebrow text-right track-row-time">Time</div>
+                <div class="track-row-time"></div>
               </div>
 
               <!-- Tracks -->

@@ -292,3 +292,47 @@ describe('Search page paging (ticket 16)', () => {
     expect(screen.getByText('John Coltrane · 1960')).toBeInTheDocument();
   });
 });
+
+describe('Search field clear button (replaces the suppressed native cancel)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSearchLibrary.mockResolvedValue(emptyResults);
+    mockSearchLocal.mockResolvedValue(emptyResults);
+    mockGetRecentSearches.mockReturnValue([]);
+  });
+
+  afterEach(() => cleanup());
+
+  it('swaps the palette chip for Clear query while a query is typed', async () => {
+    const user = userEvent.setup();
+    render(SearchPage);
+    // Idle field advertises the palette…
+    expect(screen.getByRole('button', { name: 'Open command palette' })).toBeInTheDocument();
+
+    await typeQuery(user, 'blue');
+
+    // …and yields its slot to the clear button once there is something to
+    // clear (the native ::webkit-search-cancel-button is suppressed in
+    // app.css with no replacement — this is the replacement).
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Clear query' })).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole('button', { name: 'Open command palette' })).not.toBeInTheDocument();
+  });
+
+  it('clearing empties the field, restores the chip and keeps focus in the input', async () => {
+    const user = userEvent.setup();
+    render(SearchPage);
+    await typeQuery(user, 'blue');
+
+    const clear = await screen.findByRole('button', { name: 'Clear query' });
+    await user.click(clear);
+
+    const input = screen.getByRole('searchbox', { name: 'Search library' });
+    expect((input as HTMLInputElement).value).toBe('');
+    // Focus returns to the field so typing continues without another tap.
+    expect(input).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Open command palette' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear query' })).not.toBeInTheDocument();
+  });
+});

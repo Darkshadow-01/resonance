@@ -50,6 +50,9 @@ vi.mock('$lib/stores/downloads.svelte', () => ({
 vi.mock('$lib/stores/toast.svelte', () => ({ toast: { showToast: vi.fn() } }));
 
 import PlaylistPage from '../+page.svelte';
+// The module is vi.mock'd above; the namespace hands back the same mocks so
+// tests can assert calls and seed resolved values.
+import * as playlistsService from '$lib/services/playlists';
 
 const playlist = {
   id: 'pl-1',
@@ -204,5 +207,84 @@ describe('Smart playlist opens read-only (ticket 36)', () => {
     expect(screen.getByRole('button', { name: 'Rename playlist' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete playlist' })).toBeInTheDocument();
     expect(screen.queryByText('Smart')).toBeNull();
+  });
+});
+
+describe('Playlist row menu fold below md (P0-7 second pass)', () => {
+  const tracks = ['Breakwater', 'Sodium Light', 'Bloom'].map((title, i) => ({
+    id: `tr-${i + 1}`,
+    title,
+    album: 'Tidal Rooms',
+    artist: 'Aurora Vale',
+    track: i + 1,
+    year: 2024,
+    genre: 'Electronic',
+    cover_art: null,
+    size: 1024,
+    duration: 180 + i,
+    bit_rate: 320,
+    path: null,
+    album_id: 'alb-1',
+    artist_id: 'ar-1',
+    starred: null,
+  }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetPlaylists.mockResolvedValue([playlist]);
+    mockGetPlaylistTracks.mockResolvedValue(tracks);
+  });
+
+  afterEach(() => cleanup());
+
+  it('hides the side cluster below md and shows it from md up (class contract)', async () => {
+    render(PlaylistPage);
+    await screen.findByText('Breakwater');
+
+    // jsdom applies no media queries, so the responsive classes are the
+    // contract — the same pattern ticket 29.6 used for the hero stack.
+    // The classes sit on the cluster wrapper that owns all three buttons.
+    const up = screen.getByRole('button', { name: 'Move Breakwater up' });
+    const cluster = up.parentElement!;
+    expect(cluster.className).toContain('hidden');
+    expect(cluster.className).toContain('md:flex');
+  });
+
+  it('the row ⋯ menu carries Move up / Move down / Remove for an editable playlist', async () => {
+    render(PlaylistPage);
+    await screen.findByText('Breakwater');
+
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Breakwater' }));
+
+    // First row: Move up is present but disabled (already at the top).
+    expect(screen.getByRole('menuitem', { name: 'Move up' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Move down' })).toBeEnabled();
+    expect(screen.getByRole('menuitem', { name: 'Remove from playlist' })).toBeEnabled();
+  });
+
+  it('Move down from the row menu reorders through the same path as the buttons', async () => {
+    vi.mocked(playlistsService.reorderPlaylist).mockResolvedValue(true);
+    render(PlaylistPage);
+    await screen.findByText('Breakwater');
+
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Breakwater' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Move down' }));
+
+    expect(playlistsService.reorderPlaylist).toHaveBeenCalledWith('pl-1', ['tr-2', 'tr-1', 'tr-3']);
+    // The menu closes itself even though reorderPlaylist is async.
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('Remove from the row menu removes by index and drops the row', async () => {
+    vi.mocked(playlistsService.removeTrackFromPlaylist).mockResolvedValue(true);
+    render(PlaylistPage);
+    await screen.findByText('Breakwater');
+
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Breakwater' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Remove from playlist' }));
+
+    expect(playlistsService.removeTrackFromPlaylist).toHaveBeenCalledWith('pl-1', 0);
+    await screen.findByText('Sodium Light');
+    expect(screen.queryByText('Breakwater')).not.toBeInTheDocument();
   });
 });

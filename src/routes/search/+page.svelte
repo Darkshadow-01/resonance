@@ -38,6 +38,14 @@
 
   let searchField: HTMLInputElement | undefined = $state();
 
+  /** Replaces the suppressed native `::-webkit-search-cancel-button`
+   *  (app.css hides it and nothing filled its place — the keyboard's Del
+   *  was the only clear). Focus returns to the field so typing continues. */
+  function clearQuery(): void {
+    query = '';
+    searchField?.focus();
+  }
+
   // The search screen is a destination, so the caret lands in the box on
   // arrival. Written as code rather than the `autofocus` attribute because a
   // formatting pass stripped the attribute once and no test caught it.
@@ -217,16 +225,26 @@
       aria-label="Search library"
     />
     <!-- DESIGN §4 accessory: the keyboard chip advertised in "Search & Inputs"
-         — real button, opens the command palette it advertises. -->
-    <button
-      type="button"
-      class="search-kbd meta focus-halo"
-      aria-label="Open command palette"
-      title="Open command palette ({paletteShortcutLabel()})"
-      onclick={() => commandPalette.open()}
-    >
-      {paletteShortcutLabel()}
-    </button>
+         — real button, opens the command palette it advertises. While a query
+         is typed it yields the slot to the clear button: the native
+         ::webkit-search-cancel-button is suppressed in app.css and had no
+         replacement, so on touch there was no way to clear but select-all
+         and delete. The palette shortcut keeps working globally either way. -->
+    {#if query}
+      <button type="button" class="search-clear" aria-label="Clear query" onclick={clearQuery}>
+        <X size={16} aria-hidden="true" />
+      </button>
+    {:else}
+      <button
+        type="button"
+        class="search-kbd meta focus-halo"
+        aria-label="Open command palette"
+        title="Open command palette ({paletteShortcutLabel()})"
+        onclick={() => commandPalette.open()}
+      >
+        {paletteShortcutLabel()}
+      </button>
+    {/if}
     {#if isSearching}
       <div
         class="spinner absolute right-[4.25rem] top-1/2 -translate-y-1/2 w-4 h-4"
@@ -513,5 +531,26 @@
   .search-kbd:hover {
     color: var(--text-primary);
     border-color: var(--border-strong);
+  }
+
+  /* Clear button — the chip's slot while a query is typed. Same top/bottom
+     insets and right offset as .search-kbd, so the swap never shifts the
+     input's interior; a real 44px box (46px pill − 1px each border). */
+  .search-clear {
+    position: absolute;
+    top: 1px;
+    bottom: 1px;
+    right: 0.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    border-radius: var(--radius-full);
+    color: var(--text-tertiary);
+    transition: color var(--transition-fast);
+  }
+
+  .search-clear:hover {
+    color: var(--text-primary);
   }
 </style>

@@ -518,3 +518,37 @@ absent, `--button-primary-text: var(--color-surface-0)` present, `justify-conten
 center` emitted, `JetBrains Mono wght@400;500` in the import. (The only `13px` left in the
 bundle is a dead `.text-[13px]` utility Tailwind generates because these docs _mention_
 the string; no markup uses it.)
+
+### §11 "Reported, not fixed" — resolution addendum (slice 12, 2026-10-15)
+
+Every item in the _Reported, not fixed_ list above is now closed; the record stays
+untouched for provenance, with resolutions here:
+
+- **Playlist row collapse → fixed, and generalized.** The suggested "mobile grid variant"
+  shipped as a shared one: `app.css` media-scopes the 3-column template onto the **base**
+  `.track-row-grid` (so the album header and the rows move together — the pinned desktop
+  literal is untouched, just no longer the _only_ rule), Duration drops into the
+  subtitle, and the album header's Time + spacer cells hide via `.track-row-time` (no
+  phantom second row). The playlist's 3-button cluster hides below `md` and folds
+  Move up / Move down / Remove into the row's ⋯ menu (`TrackRow`'s `menuActions`
+  snippet); below `md` the ⋯ is the persistent cluster on _every_ pointer type, which
+  also removes the old fine-pointer dead end. The `px-8`/`~29px` truncation this section
+  measured for album/artist/search rows is fixed by the same rule (their pages have no
+  side cluster, so they get the full width). Probed at 390×844 with Playwright:
+  header/rows both `24px 178px 76px`, `titleWidth 94` (was ~29–34), cluster `display:none`,
+  ⋯ `display:flex`, subtitles `· 5:12` — evidence in `evidence/screenshots/*-rowgrid-fixed.png`
+  and pinned by `TrackRow.test.ts` ("mobile row grid (P0-7 generalized)").
+- **`input[type=search]` clear → fixed.** `Clear query` swaps into the palette chip's slot
+  while a query is typed, empties the field and refocuses it (named distinctly from the
+  no-results empty-state's "Clear search" CTA so both controls never share an accessible
+  name).
+- **`opacity-0` on touch → already fixed before this slice (stale entry).** TrackRow's
+  clusters are `display`-gated per pointer capability (P0-8), and downloads/QueuePanel
+  carry `[@media(hover:none)]:opacity-100`.
+- **Mobile FullPlayer dismiss → already fixed before this slice (stale entry).** The
+  chevron-down close button renders unconditionally, the header drags to dismiss, and
+  Escape still works.
+- **Halo contests / pointer-branch leftovers / seek bands → accepted as documented**
+  (unchanged; the reorder-cluster note that said widening the gap "would deepen the 390px
+  grid bug" no longer applies — the cluster is hidden below `md` now, but the halo math
+  at `≥md` is unchanged and still passes).

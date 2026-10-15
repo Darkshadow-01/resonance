@@ -184,21 +184,70 @@
 </script>
 
 {#snippet playlistRow(track: TrackRow, i: number)}
+  <!-- Below `md` the side cluster is hidden and the row's own ⋯ overflow
+       menu owns Move up / Move down / Remove (the P0-7 fix, second pass):
+       a 120px side cluster at 390px squeezed the title column to ~34px of
+       text — three truncated characters next to empty space. Folded into
+       the menu, the row takes the full content width and titles render in
+       full (app.css documents the column math). The `close` callback runs
+       before the action so the menu dismisses on the async paths too. -->
+  {#snippet rowMenu(close: () => void)}
+    <button
+      type="button"
+      role="menuitem"
+      class="track-row-menu-item"
+      disabled={i === 0 || isReordering}
+      onclick={() => {
+        close();
+        void moveTrack(i, i - 1);
+      }}
+    >
+      Move up
+    </button>
+    <button
+      type="button"
+      role="menuitem"
+      class="track-row-menu-item"
+      disabled={i === tracks.length - 1 || isReordering}
+      onclick={() => {
+        close();
+        void moveTrack(i, i + 1);
+      }}
+    >
+      Move down
+    </button>
+    <button
+      type="button"
+      role="menuitem"
+      class="track-row-menu-item"
+      onclick={() => {
+        close();
+        void removeAt(i);
+      }}
+    >
+      Remove from playlist
+    </button>
+  {/snippet}
   <div class="flex items-stretch gap-2">
-    <!-- `compact` swaps in `.track-row-grid--compact` (app.css): below 768px
-         the row drops its Duration column and tightens gaps so the three
-         reorder buttons can no longer squeeze the title column to 0
-         (P0-7 — the row used to be 222px wide against a 248.8px minimum). -->
+    <!-- Grid/column behavior is app.css's mobile row grid note; the side
+         cluster hides below md and the row menu above owns reorder there. -->
     <div class="flex-1 min-w-0">
-      <TrackRowComponent {track} index={i} queue={tracks} compact />
+      <TrackRowComponent
+        {track}
+        index={i}
+        queue={tracks}
+        menuActions={canEdit ? rowMenu : undefined}
+      />
     </div>
     {#if canEdit}
       <!-- Own cluster with gap-3: each 32px button carries a 44px touch
            halo reaching 6px past its box, so two halos need 12px between
            boxes to meet at equality instead of stealing taps (DESIGN.md §5
            "sum the reaches"). The row↔cluster gap stays gap-2 (8px ≥ 1+6):
-           the star's halo reaches ~1px past the row's padding edge. -->
-      <div class="flex items-center gap-3 self-center shrink-0">
+           the star's halo reaches ~1px past the row's padding edge.
+           Hidden below md (768px — the shared mobile-row breakpoint): the
+           row menu above owns reorder/remove at phone widths. -->
+      <div class="hidden md:flex items-center gap-3 self-center shrink-0">
         <button
           onclick={() => moveTrack(i, i - 1)}
           disabled={i === 0 || isReordering}
