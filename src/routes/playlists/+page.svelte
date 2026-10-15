@@ -198,19 +198,27 @@
                 <SmartBadge />
               {/if}
             </div>
+            <!-- Flex row, single line: every fixed fragment is `shrink-0`
+                 and only the comment may give. Without that, the comment's
+                 `truncate` (white-space: nowrap) keeps min-width:auto at its
+                 FULL text width as a flex item, so it outbids the count for
+                 space — the count span collapses to its min-content ("3" /
+                 "tracks" on separate lines), which is exactly how the meta
+                 line used to orphan its number at 390px. `min-w-0` on the
+                 comment is the counterpart: it lets truncate do its job. -->
             <div class="flex items-center gap-2 meta" style="color: var(--text-tertiary);">
               {#if playlist.song_count}
-                <span>{playlist.song_count} tracks</span>
+                <span class="shrink-0 whitespace-nowrap">{playlist.song_count} tracks</span>
               {/if}
               {#if playlist.duration}
-                <span>·</span>
-                <span class="flex items-center gap-1"
+                <span class="shrink-0">·</span>
+                <span class="flex items-center gap-1 shrink-0 whitespace-nowrap"
                   ><Clock size={10} />{formatDuration(playlist.duration, 'long')}</span
                 >
               {/if}
               {#if playlist.comment}
-                <span>·</span>
-                <span class="truncate">{playlist.comment}</span>
+                <span class="shrink-0">·</span>
+                <span class="truncate min-w-0">{playlist.comment}</span>
               {/if}
             </div>
           </div>

@@ -116,6 +116,49 @@ describe('Playlists page', () => {
     expect(await screen.findByText('Focus')).toBeInTheDocument();
     expect(screen.getByText('5 tracks')).toBeInTheDocument();
   });
+
+  it('pins the meta-line flex contract: only the comment may shrink (no orphan wraps)', async () => {
+    mockGetPlaylists.mockResolvedValue([
+      playlist({
+        id: 'p4',
+        name: 'Road Trip',
+        song_count: 3,
+        duration: 900,
+        comment: 'Windows down.',
+      }),
+    ]);
+
+    const { container } = render(PlaylistsPage);
+    await screen.findByText('Road Trip');
+
+    // jsdom applies no layout, so the classes are the contract (Playwright at
+    // 390×844 measured the fix: count 62×18 at an 18px line-height = one line).
+    // The comment's `truncate` keeps min-width:auto at its full text width as
+    // a flex item — it outbid the count span for space and the count collapsed
+    // to min-content, rendering "3" and "tracks" on separate lines, until every
+    // fixed fragment was `shrink-0` and the comment got `min-w-0`.
+    const meta = [...container.querySelectorAll('.meta')].find((m) =>
+      (m.textContent ?? '').includes('tracks'),
+    )!;
+    expect(meta).toBeTruthy();
+    const spans = [...meta.querySelectorAll('span')];
+
+    const count = spans.find((s) => (s.textContent ?? '').trim() === '3 tracks')!;
+    expect(count.className).toContain('shrink-0');
+    expect(count.className).toContain('whitespace-nowrap');
+
+    const comment = spans.find((s) => s.className.includes('truncate'))!;
+    expect(comment.className).toContain('min-w-0'); // let truncate do its job
+    expect(comment.className).not.toContain('shrink-0'); // the one that gives
+
+    const duration = spans.find((s) => (s.textContent ?? '').includes('15m'))!;
+    expect(duration.className).toContain('shrink-0');
+    expect(duration.className).toContain('whitespace-nowrap');
+
+    for (const sep of spans.filter((s) => (s.textContent ?? '').trim() === '·')) {
+      expect(sep.className).toContain('shrink-0');
+    }
+  });
 });
 
 describe('Smart playlist badge (ticket 36)', () => {
