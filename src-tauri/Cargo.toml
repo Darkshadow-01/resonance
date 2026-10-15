@@ -41,6 +41,17 @@ md5 = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+# Native audio decode (ADR-0005). MPL-2.0, not MIT/Apache — see the licence note
+# in docs/adr/0005-native-rust-audio-core.md. Pure Rust, so Android cross-compiles
+# with no C toolchain work, and it is what makes codec support ours instead of the
+# user's GStreamer install. `all-codecs`/`all-formats` covers FLAC, ALAC, MP3,
+# AAC, Vorbis, WAV/AIFF/PCM and ADPCM across MP4, Ogg, MKV, CAF and RIFF; Opus is
+# deliberately absent because symphonia has no Opus decoder.
+symphonia = { version = "0.5.5", default-features = false, features = [
+  "all-codecs",
+  "all-formats",
+] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # MPRIS (org.mpris.MediaPlayer2) service. Pure Rust over zbus; Linux-only so
 # Windows/macOS builds never pull in a D-Bus stack.

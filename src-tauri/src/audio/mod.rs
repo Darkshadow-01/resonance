@@ -23,4 +23,5 @@
 //! a device, a file or an HTTP response is: it takes samples and settings, and
 //! returns samples.
 
+pub mod decode;
 pub mod dsp;

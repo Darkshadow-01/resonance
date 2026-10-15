@@ -4,6 +4,12 @@
 
 Accepted (2026-10-15) — direction chosen by the project owner during Track A planning.
 
+**Amended 2026-10-15 (slice 19b): three claims in this ADR were wrong and are corrected in
+the open, below.** The dependencies are not all MIT/Apache-2.0; the decoder does not ship
+Opus; and "gapless" is true for MP3/FLAC/WAV but not for AAC-in-MP4. The direction is
+unchanged — none of the three is a reason to pick a different core — but the licence line,
+the codec list and the gapless claim must read what the build actually contains.
+
 ## Context
 
 Playback today:
@@ -48,13 +54,16 @@ Options considered:
    behaviours, two bug surfaces. Defeats "one core".
 4. **A single Rust audio core** used on desktop and Android behind the existing
    `AudioController` seam. Decode `symphonia`, output `cpal`, DSP our own, resample
-   `rubato`, source `reqwest`. Every dependency is MIT/Apache-2.0 → F-Droid-clean.
+   `rubato`, source `reqwest`. Every dependency is an OSI/FSF-approved free-software
+   licence → F-Droid-clean. _(Corrected in slice 19b — the licences are **not** all
+   MIT/Apache-2.0: symphonia is MPL-2.0, cpal Apache-2.0, rubato MIT. See the amendment.)_
 
 ## Decision
 
 Adopt option 4. New module `src-tauri/src/audio/`:
 
-- `decode.rs` — symphonia: FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, AIFF.
+- `decode.rs` — symphonia: FLAC, ALAC, MP3, AAC, Vorbis, ADPCM and PCM (WAV/AIFF), in
+  Ogg, MP4, Matroska, RIFF and CAF containers. **Not Opus** — see the amendment.
 - `source.rs` — reqwest range requests, a ring buffer, and **gapless prefetch** of the
   next track; reuses the existing credential-free URL builder.
 - `dsp.rs` — 10-band biquad EQ (31 Hz–16 kHz, ±12 dB); ReplayGain (track/album, preamp,
@@ -84,3 +93,39 @@ untouched.
   256-band EQ (Symfonium's depth), DSD.
 - **Cleanup** — slice 14's `probeStreamReachability` becomes unnecessary on desktop (the
   Rust source knows the status); remove it when the core lands, keep the classifier rules.
+
+## Amendment — slice 19b (2026-10-15): what the decoder actually does
+
+Written when `audio/decode.rs` landed with its fixtures, so the corrections carry numbers
+rather than assurances. Every figure here is a test assertion in that file.
+
+1. **Licences (corrected).** This ADR claimed every dependency was MIT/Apache-2.0. It is
+   not: **symphonia is MPL-2.0**, cpal is Apache-2.0, rubato is MIT. This does not break
+   F-Droid: all three are OSI-approved and FSF-listed free-software licences, and MPL-2.0's
+   file-level copyleft obligations attach only if we modify symphonia's files — we depend on
+   it unmodified. Recording it here rather than leaving the tidy-but-false claim standing.
+
+2. **No Opus (corrected).** `decode.rs` cannot decode Opus, and neither symphonia 0.5.5
+   (pinned) nor 0.6.1 ships a `symphonia-codec-opus`. The concrete consequence: a Navidrome
+   `format=opus` transcode is **unplayable** by this engine, so Opus must not be offered as a
+   transcode target on a client that uses it. Adding Opus means a different decoder
+   (`libopus`/`opus` bindings) or a future symphonia release; it is its own decision, not a
+   feature flag. The previously listed "Opus, AIFF" set was aspirational and is corrected
+   above to the codecs the build actually contains.
+
+3. **AAC-in-MP4 is not gapless (corrected).** `enable_gapless: true` is set on the format
+   options and it works: the MP3 fixture's 1105 samples of encoder delay and 542 of padding
+   are trimmed, yielding the source's 11025 frames exactly. But AAC in an MP4 container
+   reports `delay: None, padding: None`, so there is nothing to trim and the decoder emits
+   the encoder's whole output — 12288 frames for a 11025-frame source (measured), with the
+   tone not starting until about frame 1025. That is roughly **23 ms of priming samples at
+   the head of every AAC track**: consecutive AAC tracks do not join sample-exactly, and the
+   UI overstates the duration (made worse by the container declaring 12049 frames, itself
+   short of the 12288 decoded). Fixing it requires parsing the MP4 gapless/priming boxes,
+   which is its own slice; the current behaviour is pinned by a test that names it a
+   documented limit so it cannot drift silently.
+
+4. **Gapless trimming validated on the formats that support it.** WAV and FLAC decode to the
+   source's 11025 frames and the FLAC output is **bit-identical** to the WAV output; MP3 is
+   trimmed to the same frame count with the same onset. These are the claims ADR-0005 needs;
+   they are now measured, not assumed.
