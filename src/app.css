@@ -937,7 +937,10 @@ input[type='search']::-webkit-search-cancel-button {
 .glass,
 .glass-strong {
   background: var(--glass-bg-solid);
-  border: 1px solid var(--glass-border);
+}
+
+.glass-strong {
+  border: 1px solid var(--glass-border-strong);
 }
 
 @supports (backdrop-filter: blur(1px)) {
@@ -949,7 +952,6 @@ input[type='search']::-webkit-search-cancel-button {
 
   .glass-strong {
     background: var(--glass-bg-heavy);
-    border-color: var(--glass-border-strong);
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
     backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   }
@@ -961,7 +963,6 @@ input[type='search']::-webkit-search-cancel-button {
   .glass,
   .glass-strong {
     background: var(--glass-bg-solid);
-    border-color: var(--glass-border);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -970,7 +971,6 @@ input[type='search']::-webkit-search-cancel-button {
 :root[data-transparency='reduced'] .glass,
 :root[data-transparency='reduced'] .glass-strong {
   background: var(--glass-bg-solid);
-  border-color: var(--glass-border);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }

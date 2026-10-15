@@ -42,6 +42,9 @@
     setVinylMode,
     VALID_VINYL_MODES,
     type VinylMode,
+    getReduceTransparency,
+    setReduceTransparency,
+    applyTransparencyPreference,
   } from '$lib/services/prefs';
   import { player } from '$lib/stores/player.svelte';
   import {
@@ -75,6 +78,7 @@
   let restoreQueue = $state(getRestoreQueueOnStartup());
   let scrobbleEnabled = $state(getScrobbleEnabled());
   let vinylMode = $state<VinylMode>(getVinylMode());
+  let reduceTransparency = $state(getReduceTransparency());
   let maxBitRate = $state<MaxBitRate>(getMaxBitRate());
   let crossfade = $state(getCrossfadeSeconds());
   let replayGain = $state<ReplayGainMode>(getReplayGainMode());
@@ -680,6 +684,32 @@
               </option>
             {/each}
           </select>
+        </div>
+      </label>
+      <!-- Glass tier opt-out (ADR-0008) — the treatment ships ON; this is the
+           switch off. `applyTransparencyPreference` flips `<html
+           data-transparency>` so the stylesheet decides, never the component. -->
+      <label class="flex items-start gap-3 cursor-pointer mt-4">
+        <input
+          type="checkbox"
+          checked={reduceTransparency}
+          onchange={(e) => {
+            const val = (e.target as HTMLInputElement).checked;
+            reduceTransparency = val;
+            setReduceTransparency(val);
+            applyTransparencyPreference();
+          }}
+          class="mt-0.5 h-4 w-4 rounded"
+          style="accent-color: var(--accent);"
+        />
+        <div>
+          <span class="text-sm font-medium" style="color: var(--text-primary);">
+            Reduce transparency
+          </span>
+          <p class="text-sm mt-1" style="color: var(--text-tertiary);">
+            Draw the player and sheets as solid surfaces instead of frosted glass. Turn this on if
+            the blur reads badly over artwork, or if it costs frames on a slow device.
+          </p>
         </div>
       </label>
       <label class="flex items-start gap-3 cursor-pointer mt-4">

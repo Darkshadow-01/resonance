@@ -266,11 +266,14 @@
     ></div>
   </div>
 
-  <!-- Header -->
+  <!-- Header — glass (ADR-0008): a frosted bar over the ambient cover wash,
+       with a hairline instead of a hard edge. -->
   <div
     bind:this={headerRef}
-    class="relative flex items-center justify-between px-6 py-4"
-    style={isMobile ? 'touch-action: none;' : ''}
+    class="glass relative flex items-center justify-between px-6 py-4"
+    style="border-bottom: var(--border-w) solid var(--glass-border); {isMobile
+      ? 'touch-action: none;'
+      : ''}"
   >
     {#if isMobile}
       <!-- Drag handle: decorative cue for the swipe-to-dismiss gesture wired
@@ -330,7 +333,12 @@
   >
     {#if player.currentTrack}
       {#if showQueue}
-        <QueuePanel />
+        <!-- The queue *sheet* is on ADR-0008's allow-list; the `/queue` route
+             reuses the same component as a page, which is NOT — so the glass
+             lives on this wrapper, not inside QueuePanel. -->
+        <div class="glass-strong rounded-2xl p-4 w-full max-w-md mx-auto h-full">
+          <QueuePanel />
+        </div>
       {:else if showLyrics}
         <div
           class="lyrics-scroll w-full max-w-lg mx-auto overflow-y-auto scrollbar-hide animate-fade-in"

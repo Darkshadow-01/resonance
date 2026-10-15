@@ -14,7 +14,7 @@
   import SyncProgressBar from '$lib/components/Common/SyncProgressBar.svelte';
   import { initKeyboardShortcuts } from '$lib/services/keyboardShortcuts';
   import { installGlobalErrorHandlers } from '$lib/services/errorLog';
-  import { migrateLegacyKeys } from '$lib/services/prefs';
+  import { applyTransparencyPreference, migrateLegacyKeys } from '$lib/services/prefs';
   import { flushScrobbles } from '$lib/services/scrobble';
   import { flushOfflineMutations } from '$lib/services/offline-outbox';
   import { applySyncProgress, onSyncProgress } from '$lib/services/sync';
@@ -24,6 +24,10 @@
   import { openNowPlaying } from '$lib/navigation/full_player';
 
   migrateLegacyKeys();
+  // ADR-0008 — reflect the "Reduce transparency" opt-out onto
+  // `<html data-transparency>` before first paint of any glass surface, so the
+  // tier never flashes frosted on a reload where the user opted out.
+  applyTransparencyPreference();
   // Ticket 23F: global unhandledrejection/error handlers — installed here
   // because the root layout's script is the earliest client-side code that
   // can import modules (before onMount/effects). Idempotent + SSR-guarded.

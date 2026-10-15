@@ -215,6 +215,41 @@ export function setRequireHttps(value: boolean): void {
   localStorage.setItem(PREF_REQUIRE_HTTPS, String(value));
 }
 
+const PREF_REDUCE_TRANSPARENCY = STORAGE_PREFIX + 'reduce_transparency';
+
+/**
+ * ADR-0008 — the glass tier is **on by default**; this is the opt-out.
+ *
+ * "Reduce transparency" forces every glass overlay to its opaque fallback
+ * (`.glass` / `.glass-strong` → `--glass-bg-solid`) and drops the
+ * `backdrop-filter`. Only an explicit `'true'` turns it on, so a fresh install
+ * — and any value we did not write — keeps the treatment.
+ *
+ * The OS-level `prefers-reduced-transparency: reduce` is honoured in CSS
+ * independent of this setting; the two are additive, not alternatives.
+ */
+export function getReduceTransparency(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  return localStorage.getItem(PREF_REDUCE_TRANSPARENCY) === 'true';
+}
+
+export function setReduceTransparency(value: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(PREF_REDUCE_TRANSPARENCY, String(value));
+}
+
+/**
+ * Reflect the preference onto `<html data-transparency>` so the CSS opt-out
+ * (and nothing else) decides. Called on mount and whenever the setting
+ * changes — idempotent by design, so calling it twice is free.
+ *
+ * Guarded on `document` because the settings page is reachable during SSR.
+ */
+export function applyTransparencyPreference(): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.dataset.transparency = getReduceTransparency() ? 'reduced' : 'full';
+}
+
 export function getReplayGainMode(): ReplayGainMode {
   if (typeof localStorage === 'undefined') return 'track';
   const raw = localStorage.getItem(STORAGE_PREFIX + 'replaygain_mode');

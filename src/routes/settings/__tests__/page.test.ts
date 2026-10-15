@@ -98,6 +98,10 @@ const mockGetRequireHttps = vi.fn(() => false);
 const mockSetRequireHttps = vi.fn();
 const mockGetVinyl = vi.fn(() => 'full');
 const mockSetVinyl = vi.fn();
+/** ADR-0008 opt-out (slice 18d) — the glass tier ships on; this is the switch off. */
+const mockGetReduceTransparency = vi.fn(() => false);
+const mockSetReduceTransparency = vi.fn();
+const mockApplyTransparency = vi.fn();
 
 vi.mock('$lib/services/prefs', () => ({
   get getRestoreQueueOnStartup() {
@@ -141,6 +145,15 @@ vi.mock('$lib/services/prefs', () => ({
   },
   get setVinylMode() {
     return mockSetVinyl;
+  },
+  get getReduceTransparency() {
+    return mockGetReduceTransparency;
+  },
+  get setReduceTransparency() {
+    return mockSetReduceTransparency;
+  },
+  get applyTransparencyPreference() {
+    return mockApplyTransparency;
   },
   VALID_BITRATES: [0, 128, 192, 256, 320],
   VALID_CROSSFADE_SECONDS: [0, 2, 5, 10],
@@ -616,5 +629,44 @@ describe('Settings page — music folder picker (ticket 38)', () => {
     // Re-query: the select is rebuilt from `selectedFolderId` on failure, so
     // the pre-change node the test held is detached.
     expect((screen.getByLabelText('Music folder') as HTMLSelectElement).value).toBe('1');
+  });
+});
+
+/**
+ * ADR-0008 (slice 18d) — the glass tier ships ON, so the control is an
+ * *opt-out*: unchecked means frosted. The preference is applied by flipping
+ * `<html data-transparency>`, so the test asserts the write + the re-apply
+ * rather than a component-local flag — the stylesheet owns the decision.
+ */
+describe('Settings page — reduce transparency (ADR-0008)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetScrobble.mockReturnValue(true);
+    mockGetReduceTransparency.mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('renders unchecked by default, because glass is on by default', () => {
+    render(SettingsPage);
+    expect(screen.getByRole('checkbox', { name: /Reduce transparency/i })).not.toBeChecked();
+  });
+
+  it('reflects a stored opt-out', () => {
+    mockGetReduceTransparency.mockReturnValue(true);
+    render(SettingsPage);
+    expect(screen.getByRole('checkbox', { name: /Reduce transparency/i })).toBeChecked();
+  });
+
+  it('persists the opt-out and re-applies it to the document root', async () => {
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    await user.click(screen.getByRole('checkbox', { name: /Reduce transparency/i }));
+
+    expect(mockSetReduceTransparency).toHaveBeenCalledWith(true);
+    expect(mockApplyTransparency).toHaveBeenCalled();
   });
 });

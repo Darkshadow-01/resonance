@@ -349,14 +349,19 @@
    at 9.05:1 against an arbitrary artwork backdrop. No alpha that still reads as
    glass can carry a secondary *colour* step, which is why glass surfaces must
    take hierarchy from size and weight instead. Blur stays at 20px: 30px costs
-   +58% frame time and 40px +85% over a solid bar, against +46% at 20px. */
+   +58% frame time and 40px +85% over a solid bar, against +46% at 20px.
+
+   The opaque fallback *is* the player chrome surface (`--player-bg` /
+   `--player-border`), so an engine without `backdrop-filter` renders exactly
+   what shipped before the tier existed — the degradation is a no-op, not a
+   different look. */
 :root {
   --glass-bg: rgba(28, 26, 23, 0.82);
   --glass-bg-heavy: rgba(28, 26, 23, 0.88);
-  --glass-bg-solid: var(--color-surface-1);
+  --glass-bg-solid: var(--player-bg);
   --glass-blur: 20px;
   --glass-saturate: 180%;
-  --glass-border: var(--border);
+  --glass-border: var(--player-border);
   --glass-border-strong: var(--border-strong);
 }
 

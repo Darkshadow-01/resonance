@@ -36,11 +36,12 @@ function token(name: string): string {
   return match[1].trim();
 }
 
-/** Resolve one level of `var(--…)` so an aliased token can be measured. */
-function resolveToken(name: string): string {
+/** Resolve `var(--…)` aliases until a literal is reached (cycle-guarded). */
+function resolveToken(name: string, depth = 0): string {
   const value = token(name);
   const alias = value.match(/^var\(\s*(--[\w-]+)\s*\)$/);
-  return alias?.[1] === undefined ? value : token(alias[1]);
+  if (alias?.[1] === undefined || depth > 5) return value;
+  return resolveToken(alias[1], depth + 1);
 }
 
 const fill = parseCssColor(token('--glass-bg'));
