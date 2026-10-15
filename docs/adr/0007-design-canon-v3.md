@@ -4,6 +4,11 @@
 
 Accepted (2026-10-15) — direction chosen by the project owner during Track A planning.
 
+**Amended 2026-10-15 by [ADR-0008](0008-bounded-glassmorphism.md): the glassmorphism ban in
+this ADR is lifted for a bounded set of overlay surfaces, with a measured envelope.
+Everything else here stands — and this ADR's contrast and paint-cost concerns are precisely
+why ADR-0008 was calibrated by probe instead of by taste.**
+
 ## Context
 
 - `DESIGN.md` is at v2: a warm charcoal surface ladder 0–4, a single amber accent, no
@@ -42,8 +47,10 @@ Adopt option 3.
 
 **Keep, unchanged and still enforced:** amber as the single accent; the warm charcoal
 surface ladder 0–4; no pure black, no cold slate, **no glassmorphism** (NaviBeat's frosted
-glass is explicitly not adopted); the AA contrast rules including the documented Surface-3
-residual; the `design-enforcement` ratchets; the 14px body floor; one accent per screen.
+glass is explicitly not adopted; **amended by ADR-0008** — the ban is lifted for a bounded
+set of overlay surfaces, on a measured envelope, and only there); the AA contrast rules
+including the documented Surface-3 residual; the `design-enforcement` ratchets; the 14px
+body floor; one accent per screen.
 
 **Add in v3:**
 
