@@ -9,6 +9,12 @@ this ADR is lifted for a bounded set of overlay surfaces, with a measured envelo
 Everything else here stands — and this ADR's contrast and paint-cost concerns are precisely
 why ADR-0008 was calibrated by probe instead of by taste.**
 
+**Executed 2026-10-15 (slice 18g): the reference-doc rewrite this ADR's decision item 6 called
+for is done** — `docs/design-references/` is re-anchored to the app-reference set (NaviBeat /
+AmpSonic / MD Vinyl / Apple Music Web) as its canon, with the 2026-09 web-gallery evidence kept
+as the archived measured record behind `decisions.md` rows 1–15. The context below is left as it
+was written, when the ten-site base still was the canon.
+
 ## Context
 
 - `DESIGN.md` is at v2: a warm charcoal surface ladder 0–4, a single amber accent, no

@@ -9,8 +9,9 @@
 >
 > v2.0 rewrites v1.0 (2026-09-15), which had drifted: it specified Playfair Display /
 > Inter / gold `#c9982e` / a glassmorphic surface system — none of which exist in the
-> codebase. Values below were verified against `src/design-tokens.css` and the 10-site
-> evidence review in `docs/design-references/`.
+> codebase. Values below were verified against `src/design-tokens.css` and the evidence
+> review in `docs/design-references/` — the 2026-09 web-gallery census, now archived under
+> `extracted/web-galleries/` (see `decisions.md` rows 1–15).
 
 ## Quick Reference
 
@@ -78,8 +79,8 @@ solid-pill/text-link pairing on aicss.dev (16/16).
 | `--album-card-border`      | `rgba(255,255,255,0.06)` | Card rest state (hover: 0.12) |
 | `:focus-visible` (outline) | 2px amber, 2px offset    | Focus ring on everything      |
 
-Focus is never removed. Three of the ten reference sites ship `outline: none` or a
-transparent ring (21st.dev, godly.design, undraw.co); Resonance does not.
+Focus is never removed. Three of the ten sites in the 2026-09 gallery sample ship `outline: none`
+or a transparent ring (21st.dev, godly.design, undraw.co); Resonance does not.
 
 ### Semantic (supporting)
 
@@ -126,7 +127,7 @@ Rules:
 
 - **Normal weights carry the hierarchy.** No 700+ headings; 600 only for interactive
   labels. Evidence: curated.design ships its h1 as serif 36px/w100 (100/100 sampled
-  pages); bold display type appeared on exactly one of ten reference sites.
+  pages); bold display type appeared on exactly one of the ten sampled gallery sites.
 - Uppercase micro-labels get **positive** tracking (`0.06–0.09em`) — mono metadata and
   eyebrow labels.
 - `font-variant-numeric: tabular-nums` on every numeric readout (`.meta`, `.font-mono-num`).
@@ -397,7 +398,7 @@ src/
 
 docs/
 ├── brand-guidelines.md           # This file (human summary)
-├── design-references/            # 10-site evidence package + decisions
+├── design-references/            # Evidence package + decisions (set B canon; set A archived)
 ├── adr/                          # Architecture decision records
 └── agents/                       # Agent documentation
 ```

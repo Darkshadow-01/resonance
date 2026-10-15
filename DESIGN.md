@@ -1,7 +1,8 @@
 # Design System: Resonance (Audiophile Client)
 
 > **v3 — 2026-10-15.** Canon revision for the new reference set (NaviBeat, AmpSonic,
-> MD Vinyl — `replica/*.md`), driven by [ADR-0007](docs/adr/0007-design-canon-v3.md)
+> MD Vinyl, Apple Music Web — feature recon in `replica/*.md`, design extraction in
+> `docs/design-references/`), driven by [ADR-0007](docs/adr/0007-design-canon-v3.md)
 > and [ADR-0008](docs/adr/0008-bounded-glassmorphism.md). v2 built the warm-charcoal
 > foundation and the audited AA work; **v3 keeps all of it** and adds a **glass tier**,
 > plus four specifications the new references carry.
@@ -360,7 +361,8 @@ viewport-fit=cover`, so the WebView draws _under_ the notch / gesture bar and th
   (`Home`, `Search`, `Browse`, `Playlists`, `Downloads`) with an amber chip for the active
   item. Surface-1 fill + 1px hairline + soft `--shadow-lg` — **no glass** (the dock is
   explicitly off ADR-0008's allow-list; see §2). _Evidence:
-  floating pill navs on four of the ten reference sites (decision 11, confirmed 2026-09-27);
+  floating pill navs on four of the ten sites in the 2026-09 gallery sample (decision 11,
+  confirmed 2026-09-27);
   reserve content space with `main { padding-bottom: 5.5rem + env(…) }` and park the
   mini-player at `bottom: 5.5rem + env(…)`._
 - **Floating Mini-Player**: Pinned directly above the pill nav (`bottom: calc(5.5rem +

@@ -1,5 +1,11 @@
 # extracted — recent.design
 
+> **Archived pack — 2026-09 web-gallery crawl.** This extraction belongs to the
+> first evidence set: ten design/component galleries, machine-censused with
+> computed styles. It is kept as the measured record behind `decisions.md` rows
+> 1–15, and it is **not** the reference set the current canon rests on. See
+> [`../../README.md`](../../README.md) and [`../../sites.md`](../../sites.md).
+
 ## 1. Identity
 
 Design gallery whose detail pages read as engineering spec sheets: metadata left, artefact right.

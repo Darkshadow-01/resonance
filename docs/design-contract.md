@@ -3,8 +3,9 @@
 Phase 1 output. This contract is the single source of truth for every visual change in
 Phases 5–7. Components implement it; they do not re-interpret it.
 
-Grounding: `docs/design-references/decisions.md` (15 measured decisions across the 10 sources
-the brief lists) and `src/design-tokens.css` (the token layer that already exists). This
+Grounding: `docs/design-references/decisions.md` — rows 1–15, the measured decisions from the
+2026-09 web-gallery census (archived in `extracted/web-galleries/`), now joined by rows 16+ from
+the app-reference set — and `src/design-tokens.css` (the token layer that already exists). This
 contract does not replace `DESIGN.md` — it selects _which_ of the existing tokens and rules
 carry the new direction, and adds the physical-music grammar `DESIGN.md` §4 only sketches.
 

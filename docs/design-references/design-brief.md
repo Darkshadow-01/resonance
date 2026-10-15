@@ -1,16 +1,24 @@
-# Design Brief — Resonance UI pass, grounded in 10 reference sites
+# Design Brief — Resonance UI pass
 
-Status: **all six requested phases implemented and verified** — phase 1 (tokens + shared
-components + brand doc), phase 2 (screen = Home, floating pill nav), phases 3a–3c
-(album detail → search → player), phase 3d (amber foreground AA sweep) and phase 3e
-(14px body floor, Browse filter pills, motion audit). Phase logs and verification blocks
-sit in §11; the checkpoint's open questions are all closed there.
-Requester decisions: (1) _tokens + shared components first_, then a screen pass;
+**v2, 2026-10-15 — re-anchored to the app-reference set.** §1–§11 are the **v1 record**: the pass
+grounded in set A (the 2026-09 web-gallery census), executed and verified — phase 1 (tokens +
+shared components + brand doc), phase 2 (screen = Home, floating pill nav), phases 3a–3c (album
+detail → search → player), phase 3d (amber foreground AA sweep), phase 3e (14px body floor, Browse
+filter pills, motion audit) and the mobile polish pass. Those phase logs and verification blocks
+sit in §11 and are left as written: they are what happened.
+
+**§12 is the v2 delta** — the direction the app-reference set (`sites.md`, `extracted/*`) added,
+with the status of each item. Everything in §12 is either **shipped** with a test that fails if it
+stops being true, or **specified** in `DESIGN.md` §9 and not built.
+
+Requester decisions (v1): (1) _tokens + shared components first_, then a screen pass;
 (2) rewrite `docs/brand-guidelines.md` to match `DESIGN.md` — done, now v2.0;
 (3) phase 2 screen = **Home**, nav = **floating pill** (decision 11 confirmed over the
 `DESIGN.md` §5 dock wording, which was updated).
-Evidence base: `sites.md`, `extracted/*.md`, `decisions.md` (559 item audits, 557 item screenshots,
-1,239 gallery tiles, 10 accessibility probes).
+
+Evidence base: **set B** (current canon) — `sites.md`, `extracted/{navibeat,ampsonic,mdvinyl-stage,
+mdvinyl-android,applemusic-web}.md`; **set A** (archived measurement, still the basis of rows 1–15)
+— `extracted/web-galleries/*`. Decisions: `decisions.md` (rows 1–15 on set A, rows 16+ on set B).
 
 ---
 
@@ -554,3 +562,88 @@ untouched for provenance, with resolutions here:
   (unchanged; the reorder-cluster note that said widening the gap "would deepen the 390px
   grid bug" no longer applies — the cluster is hidden below `md` now, but the halo math
   at `≥md` is unchanged and still passes).
+
+---
+
+## 12. Direction v2 — the app-reference set (2026-10-15)
+
+v1 grounded the app in **web component galleries** and produced the shell that ships: warm
+charcoal, hairline cards, soft elevation, serif display type, mono metadata, the floating pill.
+It could not speak to the now-playing experience, because none of the ten sites was a music
+player. Set B is five that are (`sites.md`), and this section is what it changed. Each item is
+either **Shipped** (in `src/` with a test that fails if it stops being true) or **Specified**
+(decided in `DESIGN.md` §9, lands as its own slice — never as a silent restyle).
+
+### 12.1 Shipped
+
+1. **The player is a stage, not a card.** The now-playing surface carries a full-bleed ambient
+   wash of the cover — `blur(80px) saturate(150%) brightness(45%)` at 70 % opacity, ellipse-bounded
+   so the tint cannot reach the text band — with the artwork as the only colour on the chrome.
+   _Status: **Shipped** (slice 18e). Tests: `ambient-contrast.test.ts`, `glass-surfaces.spec.ts`._
+
+2. **Glass is an overlay material with a measured envelope, and it is on by default.** Fill
+   `--color-surface-1` at alpha **0.82**, `blur(20px)`, `saturate(180%)`, both prefixed and
+   unprefixed, opaque `@supports` fallback, allow-list of overlay surfaces only (now-playing bar,
+   ambient backdrop + full player, queue sheet, dialogs + scrims, toasts — the dock is explicitly
+   off it), with a "Reduce transparency" opt-out that defaults to off.
+   _Status: **Shipped** (18c–18e, [ADR-0008](../../adr/0008-bounded-glassmorphism.md)). Ratchet:
+   `T28` in `design-enforcement.test.ts` allows `backdrop-filter` in exactly one file._
+
+3. **Contrast is guaranteed by the scrim, not by the fill.** The bottom scrim returns to solid
+   `--bg` from the edge to **50 % of the viewport** and fades out by 60 %, so text sits on the
+   canvas and keeps its audited ratios. Measured, not asserted: a pure-white cover is the worst
+   case, and **removing the scrim makes secondary and muted text fail**.
+   _Status: **Shipped** (18e). Apple's third axis — `prefers-contrast: more` forcing an opaque
+   fill with a defined edge — also lands here._
+
+4. **Speed is measured.** "Opens fast, scrolls large libraries smoothly" stopped being an
+   adjective: `npm run eval` measures seed cost, store size, a 50k-track albums page, an artists
+   page and FTS search against a committed baseline, and fails a run that regresses past its
+   threshold. _Status: **Shipped** (slice 17). `docs/eval.md` declares the metrics that are not yet
+   implemented, and the slice that makes each meaningful._
+
+### 12.2 Specified in `DESIGN.md` §9 — not built
+
+5. **Vinyl motion vocabulary.** Named tokens `spin-fast` / `spin-slow` / `wobble`, mirroring the
+   _shape_ of MD Vinyl's rotation state machine (speed variants plus an eccentric variant, easing
+   in named resources), implemented in CSS, inheriting the `prefers-reduced-motion` rule and the
+   `full`/`simplified` preference. **One metaphor, restraint elsewhere** — a second animation must
+   justify itself. Exact durations are ours; the reference's values are not read out or copied.
+
+6. **Accent system.** Six presets + picker + hex, with the **foreground derived and
+   contrast-checked** rather than hard-coded — amber stays the default. ADR-0007's consequence is
+   binding: the contrast ratchet is re-run for **every** palette the picker can produce, and the
+   token set is ratcheted (the orphan-token rule applies to any accent token).
+
+7. **Configurable surfaces.** Pin/hide Home rows and choose the player's buttons, with
+   **opinionated defaults that ship** and configuration that does not become a settings wall —
+   the AmpSonic pattern.
+
+8. **Android widget.** 2–3 sizes (small: art + play; medium: art + transport + title; large:
+   - queue) drawn from the token set against **one accent**, never MD Vinyl's five hard-coded
+     theme colourways, and never a per-size locked-state upsell layout.
+
+9. **Copy honesty.** A quality badge stating what is actually playing (including when the server
+   transcoded), and a "state the limit" rule for platform caveats. **A live case exists already:**
+   the engine cannot decode Opus, so a `format=opus` transcode must not be offered — recorded in
+   ADR-0005's amendment rather than implied away.
+
+10. **The audio settings surface** (the credibility bar set B set): gapless; crossfade 1–12 s
+    equal-power with the album exception and no crossfade on skips or radio; ReplayGain
+    track/album + preamp + clip prevention read from the server; a 10-band EQ 31 Hz–16 kHz ±12 dB
+    with a draggable curve and named presets; a per-network quality ladder.
+    _Status: the rules are **built** (`audio/dsp.rs`, 19a) and so is the decoder (19b); the
+    source/ring buffer, output, resample and the controller are **19c–19f** behind the unchanged
+    `AudioController` seam._
+
+### 12.3 What v2 deliberately does **not** do
+
+- **No re-anchor of rows 1–15.** The set-A decisions still ship and their measurements still hold;
+  v2 adds, it does not relitigate.
+- **No new palette, and no light mode.** Set B is native iOS/Android; Resonance keeps the warm
+  charcoal ladder and the audited contrast rules (`DESIGN.md` §2/§4).
+- **No 3D, no WebGL stage, no skeuomorphic rebuild.** The metaphor grows through surface, motion
+  and tokens — not a renderer.
+- **No reference assets, copy, or code.** Clean-room throughout: patterns, proportions and counts
+  only. Set B's own guardrail file records that MD Vinyl's drawables, layouts, strings and code are
+  never extracted, committed or shipped.
