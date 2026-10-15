@@ -17,6 +17,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "eval": "node scripts/eval/run.mjs",
+    "eval:update": "node scripts/eval/run.mjs --update",
     "tauri": "tauri"
   },
   "license": "MIT",

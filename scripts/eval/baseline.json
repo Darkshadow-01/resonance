@@ -1,0 +1,25 @@
+{
+  "generatedAt": "2026-10-15T14:14:56.525Z",
+  "metrics": {
+    "library.seed_50k_ms": {
+      "unit": "ms",
+      "value": 3417.138
+    },
+    "library.db_bytes": {
+      "unit": "bytes",
+      "value": 33677312
+    },
+    "library.albums_page_ms": {
+      "unit": "ms",
+      "value": 0.503
+    },
+    "library.artists_page_ms": {
+      "unit": "ms",
+      "value": 0.055
+    },
+    "library.search_top_ms": {
+      "unit": "ms",
+      "value": 16.082
+    }
+  }
+}

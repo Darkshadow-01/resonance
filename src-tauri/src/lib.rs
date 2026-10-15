@@ -16,6 +16,9 @@ pub mod sync_engine;
 #[cfg(test)]
 pub mod test_helpers;
 
+#[cfg(test)]
+pub mod eval;
+
 use auth::AuthState;
 use commands::download as download_cmds;
 use commands::queue as queue_cmds;
