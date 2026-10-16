@@ -100,16 +100,19 @@ new capability: engine controller → `queue_next`; otherwise → the existing
 **Implemented in two commits**, because the second is the one that can be heard
 and the first is worth isolating:
 
-- **19f-d-3a — the player is engine-aware** (invisible: nothing selects the
+- **19f-d-3a — the player is engine-aware ✅** (invisible: nothing selects the
   controller yet). The capability branches in `player.svelte.ts` (gain, the
   transition hand-off, the track-change advance, `clearNext` on queue edits), the
   disabled speed chip, and tests driven by a controller double that advertises
   the engine's capabilities. Shippable and green while desktop still plays
   through the element.
-- **19f-d-3b — the selection and the fallback**: the layout constructs the engine
-  controller on desktop, `start()`'s rejection (a device that cannot be opened)
-  falls back to `HtmlAudioController` with a toast that says so, and the crossing
-  at 768px still swaps controllers.
+- **19f-d-3b — the selection and the fallback ✅**: the layout constructs the
+  engine controller on desktop, `start()`'s rejection (a device that cannot be
+  opened) falls back to `HtmlAudioController` with a toast that says so, and the
+  crossing at 768px still swaps controllers. Because `start()` is awaited the
+  selection is now **sequenced**: a crossing that supersedes an in-flight attempt
+  disposes the controller it prepared instead of binding it, so a device opened
+  by a run the viewport has already left is released rather than held.
 
 ## Acceptance criteria
 

@@ -6,7 +6,14 @@
   import { player } from '$lib/stores/player.svelte';
   import { auth } from '$lib/stores/auth.svelte';
   import { capabilities } from '$lib/stores/capabilities.svelte';
-  import { HtmlAudioController, NativeAudioController } from '$lib/stores/audio_controller';
+  import {
+    HtmlAudioController,
+    NativeAudioController,
+    RustAudioController,
+    type AudioController,
+  } from '$lib/stores/audio_controller';
+  import { toast } from '$lib/stores/toast.svelte';
+  import { sanitizeErrorMessage } from '$lib/utils/redact';
   import NowPlaying from '$lib/components/Player/NowPlaying.svelte';
   import Sidebar from '$lib/components/Common/Sidebar.svelte';
   import BottomNav from '$lib/components/Common/BottomNav.svelte';
@@ -102,23 +109,71 @@
     void flushOfflineMutations();
   });
 
-  // Controller follows the viewport: native plugin on mobile, <audio> on
-  // desktop — init once auth has pushed the active server id to the backend
-  // (restoreQueue would otherwise read the previous server's queue during the
-  // auth.init() race) AND the media query is known, then swap on every
+  // Controller follows the viewport: native plugin on mobile, the native Rust
+  // **engine** on desktop — falling back to the `<audio>` element when the engine
+  // cannot open a device — init once auth has pushed the active server id to the
+  // backend (restoreQueue would otherwise read the previous server's queue during
+  // the auth.init() race) AND the media query is known, then swap on every
   // crossing of 768px in either direction (continuity lives in
-  // player.setController). The plain — non-reactive — `controllerKind` is the
-  // re-entrancy guard: the effect only acts when the kind actually changes.
-  let controllerKind: 'native' | 'html' | null = null;
+  // player.setController). `controllerViewport` is the plain — non-reactive —
+  // re-entrancy guard: the effect only acts when the viewport kind actually
+  // changes, which also matters because the engine path below is asynchronous.
+  let controllerViewport: 'mobile' | 'desktop' | null = null;
+  let controllerSeq = 0;
+  let playerBound = false;
   $effect(() => {
     if (!auth.isInitialized || !viewport.isReady) return;
-    const kind = isMobile ? 'native' : 'html';
-    if (kind === controllerKind) return;
-    const controller =
-      kind === 'native' ? new NativeAudioController() : new HtmlAudioController(audioRef);
-    if (controllerKind === null) player.init(controller);
-    else player.setController(controller);
-    controllerKind = kind;
+    const kind = isMobile ? 'mobile' : 'desktop';
+    if (kind === controllerViewport) return;
+    controllerViewport = kind;
+    const seq = ++controllerSeq;
+
+    const bind = (controller: AudioController) => {
+      // A crossing that superseded this one owns the player now: the controller
+      // prepared here never went live, so it must not keep a device either.
+      if (seq !== controllerSeq) {
+        controller.dispose?.();
+        return;
+      }
+      if (playerBound) player.setController(controller);
+      else {
+        player.init(controller);
+        playerBound = true;
+      }
+    };
+
+    if (kind === 'mobile') {
+      bind(new NativeAudioController());
+      return;
+    }
+
+    // Desktop: the native engine first, the element only if it will not start.
+    // `start()` is the one thing that can tell us the device is unusable, and a
+    // rejection here is exactly what this fallback is made of — an engine that
+    // played silence would be worse than the browser player it replaced, which
+    // is the failure mode the engine was built to return rather than hide.
+    const engine = new RustAudioController();
+    void engine.start().then(
+      () => bind(engine),
+      (error) => {
+        if (seq !== controllerSeq) {
+          engine.dispose?.();
+          return;
+        }
+        console.warn('Native audio engine could not start:', sanitizeErrorMessage(error));
+        // A failed `start()` already released its own subscriptions (the
+        // controller does that before throwing); disposing here is the same rule
+        // the superseded path follows — a controller that never went live must
+        // not be holding anything.
+        engine.dispose();
+        toast.showToast({
+          type: 'warning',
+          title: 'Audio engine unavailable',
+          message: 'Playing through the browser player instead.',
+        });
+        bind(new HtmlAudioController(audioRef));
+      },
+    );
   });
 
   onMount(() => {

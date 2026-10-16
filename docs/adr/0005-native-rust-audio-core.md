@@ -804,3 +804,42 @@ under the HTML controller, and the correct behaviour waiting for the engine.
     on the engine path — it never sees `prefers-reduced-motion`, so the caller folds it into the
     transition it asks for (a crossfade becomes a gapless seam) instead of bailing out as the element
     path does.
+
+## Amendment — slice 19f-d-3b (2026-10-16): desktop selects the engine
+
+The audible half. Everything below is about the one moment that can go wrong quietly: choosing a
+controller before knowing whether it can make a sound.
+
+70. **The fallback is a rejection, not a guess.** `RustAudioController.start()` is the only thing that
+    can tell us the device is unusable — the engine _returns_ a device-open failure rather than playing
+    silence (19f-c1's rule) — so the selection **awaits** it and binds the engine only if it resolves.
+    The player therefore never holds a controller that cannot play, and until the device opens it holds
+    no controller at all: the store, the queue, the position and the scrobble session all survive that
+    window (they are the player's state, not the controller's), so the cost is a few milliseconds of
+    "paused", not lost state. When it does fail, the fallback is the **same `<audio>` element that
+    shipped before this slice**, plus a warning toast naming the failure and the player now in use —
+    silently sounding different from yesterday would be worse than either. The failed controller is
+    disposed on the way out: a failed `start()` already releases its own subscriptions, and the dispose
+    keeps the rule uniform with 71. The `<audio>` element stays in the layout and stays inert under the
+    engine; it is what the fallback binds to.
+
+71. **The selection became asynchronous, so it is sequenced rather than merely guarded.** The old guard
+    was one variable (`controllerKind`) because choosing a controller was synchronous. With
+    `start()` awaited, a crossing can land while a controller is being prepared: 768px back and forth
+    during a device open would otherwise bind a controller the viewport has already left — and, for
+    the engine, one that has just taken the output device while the mobile plugin plays into it. A
+    monotonic `seq` is captured by each attempt and checked at bind time; a superseded controller is
+    **disposed, never bound**. `player.init` still happens exactly once (a `playerBound` flag), because
+    `init` is what installs the document/window listeners and the queue hooks — the swap path must not
+    re-run it. There is a real overlap window (a superseded engine that finishes opening the device
+    holds it until the disposal, one microtask later); it is accepted and documented rather than
+    hidden, because the alternative — not disposing — would hold the device for the session.
+
+72. **What the fallback deliberately does not do.** It does not retry in a loop: the guard means one
+    attempt per _viewport crossing_, so crossing back to desktop retries with a fresh controller and a
+    failed start is never cached (d-2's rule, inherited untouched) — the granularity is a user action,
+    not a timer. It does not try the engine again after falling back on the same viewport, so a
+    machine that cannot open a device pays one failed attempt per crossing, not a background poll. And
+    it does not change the element path: on the `<audio>` controller every branch added in 19f-d-3a is
+    inert (`appliesReplayGain`, `handlesTransitions`, the rate flag are all absent), so what plays on a
+    fallback machine is behaviour-identical to the release before this slice.

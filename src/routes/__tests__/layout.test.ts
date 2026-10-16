@@ -107,12 +107,42 @@ vi.mock('$lib/stores/auth.svelte', () => ({ auth: mockAuth }));
 vi.mock('$lib/stores/capabilities.svelte', () => ({ capabilities: mockCapabilities }));
 vi.mock('$lib/stores/downloads.svelte', () => ({ downloads: mockDownloads }));
 // Tagged classes: the test asserts WHICH controller kind the store received.
+// The engine's `start()` is the fallback's signal (19f-d-3b), so the mock can
+// refuse to open a device as a real one would.
+const mockEngine = vi.hoisted(() => ({
+  startFails: false,
+  /** Hold `start()` open, so a crossing can supersede it mid-flight. */
+  manualStart: false,
+  starts: 0,
+  disposes: 0,
+  pending: [] as Array<() => void>,
+}));
+const mockToast = vi.hoisted(() => ({ showToast: vi.fn() }));
+vi.mock('$lib/stores/toast.svelte', () => ({ toast: mockToast }));
 vi.mock('$lib/stores/audio_controller', () => ({
   HtmlAudioController: class {
     readonly kind = 'html';
+    dispose() {}
   },
   NativeAudioController: class {
     readonly kind = 'native';
+    dispose() {}
+  },
+  RustAudioController: class {
+    readonly kind = 'engine';
+    dispose() {
+      mockEngine.disposes += 1;
+    }
+    start() {
+      mockEngine.starts += 1;
+      if (mockEngine.startFails) {
+        return Promise.reject({ type: 'System', message: 'no output device' });
+      }
+      if (mockEngine.manualStart) {
+        return new Promise<void>((resolve) => mockEngine.pending.push(resolve));
+      }
+      return Promise.resolve();
+    }
   },
 }));
 vi.mock('$lib/services/scrobble', () => ({ flushScrobbles: vi.fn(() => Promise.resolve()) }));
@@ -154,10 +184,18 @@ function lastControllerKind(store: 'init' | 'setController') {
   return calls.length ? (calls[calls.length - 1][0] as { kind: string }).kind : null;
 }
 
+/** The engine path settles on a microtask (its `start()` is awaited). */
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 beforeEach(() => {
   vi.clearAllMocks();
   mq.listeners.clear();
   mq.state.matches = false; // desktop by default
+  mockEngine.startFails = false;
+  mockEngine.manualStart = false;
+  mockEngine.starts = 0;
+  mockEngine.disposes = 0;
+  mockEngine.pending = [];
 });
 
 afterEach(() => {
@@ -200,20 +238,24 @@ describe('layout shell (ticket 29.1)', () => {
 });
 
 describe('audio controller follows the viewport (ticket 29.1)', () => {
-  it('inits once with <audio> on desktop, then swaps native ↔ html across 768px', async () => {
+  it('inits once with the native engine on desktop, then swaps native ↔ engine across 768px', async () => {
     await mount();
+    await flush();
 
     expect(mockPlayer.init).toHaveBeenCalledTimes(1);
-    expect(lastControllerKind('init')).toBe('html');
+    expect(lastControllerKind('init')).toBe('engine');
+    // Started before it is bound: that rejection is what the fallback is made of.
+    expect(mockEngine.starts).toBe(1);
     expect(mockPlayer.setController).not.toHaveBeenCalled();
 
     mq.set(true); // → mobile: native plugin
     await tick();
     expect(lastControllerKind('setController')).toBe('native');
 
-    mq.set(false); // → desktop: back to <audio>
+    mq.set(false); // → desktop: back to the engine
     await tick();
-    expect(lastControllerKind('setController')).toBe('html');
+    await flush();
+    expect(lastControllerKind('setController')).toBe('engine');
 
     // Re-entrant same-kind runs must not re-init or re-swap.
     expect(mockPlayer.init).toHaveBeenCalledTimes(1);
@@ -223,14 +265,71 @@ describe('audio controller follows the viewport (ticket 29.1)', () => {
   it('inits with the NATIVE controller first when the viewport starts mobile', async () => {
     mq.state.matches = true; // boot on a phone: ≤767px before first paint
     await mount();
+    await flush();
 
     expect(mockPlayer.init).toHaveBeenCalledTimes(1);
     expect(lastControllerKind('init')).toBe('native');
     expect(mockPlayer.setController).not.toHaveBeenCalled();
+    // The engine is the desktop target: a phone never opens the device for it.
+    expect(mockEngine.starts).toBe(0);
 
-    mq.set(false); // grow past 768px → <audio>
+    mq.set(false); // grow past 768px → the engine
     await tick();
-    expect(lastControllerKind('setController')).toBe('html');
+    await flush();
+    expect(lastControllerKind('setController')).toBe('engine');
+  });
+
+  /**
+   * 19f-d-3b — the fallback earns its keep. `RustAudioController.start()` rejects
+   * when the device cannot be opened (the engine returns that failure rather than
+   * hiding it), and a controller that will never make a sound must not be the one
+   * the player is holding.
+   */
+  it('falls back to the <audio> element when the engine cannot open a device', async () => {
+    mockEngine.startFails = true;
+    await mount();
+    await flush();
+
+    expect(lastControllerKind('init')).toBe('html');
+    // Nothing left listening behind the device that failed to open.
+    expect(mockEngine.disposes).toBeGreaterThan(0);
+    // …and it says so, rather than quietly sounding different from yesterday.
+    expect(mockToast.showToast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'warning', title: 'Audio engine unavailable' }),
+    );
+  });
+
+  it('never binds a superseded controller it prepared for a crossing', async () => {
+    // Hold the device open so a crossing can land while it is still in flight.
+    mockEngine.manualStart = true;
+    await mount();
+    await tick();
+
+    // Nothing is bound while the engine is opening the device: the player waits
+    // for a controller that can actually make a sound, rather than holding an
+    // engine that may be about to report it cannot.
+    expect(mockPlayer.init).not.toHaveBeenCalled();
+    expect(mockEngine.starts).toBe(1);
+
+    mq.set(true); // → mobile, superseding the desktop engine
+    await tick();
+    expect(lastControllerKind('init')).toBe('native');
+
+    mq.set(false); // → desktop again: a second engine, also held open
+    await tick();
+    mq.set(true); // → mobile again, before either start resolves
+    await tick();
+    expect(mockEngine.starts).toBe(2);
+
+    // Let both starts succeed — too late: neither controller may take the player,
+    // and both must be released instead of keeping the device they opened.
+    for (const resolve of mockEngine.pending) resolve();
+    await flush();
+
+    expect(lastControllerKind('init')).toBe('native');
+    expect(lastControllerKind('setController')).toBe('native');
+    expect(mockPlayer.setController).toHaveBeenCalledTimes(1);
+    expect(mockEngine.disposes).toBe(2);
   });
 });
 

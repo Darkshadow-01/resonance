@@ -2,9 +2,10 @@
  * Reactive viewport shell flag (ticket 29).
  *
  * ONE query — `(max-width: 767px)` — decides both the shell (bottom nav vs
- * sidebar) and the audio controller (native plugin vs `<audio>`), so crossing
- * 768px in either direction swaps them together. The root layout reacts to
- * `isMobile`; nothing else reads the media query directly.
+ * sidebar) and the audio controller (native plugin on mobile, the native Rust
+ * engine on desktop — ticket 56), so crossing 768px in either direction swaps
+ * them together. The root layout reacts to `isMobile`; nothing else reads the
+ * media query directly.
  *
  * `ssr = false` (+layout.ts): this module only ever evaluates in a browser,
  * but the guards keep it import-safe in plain-Node test environments.
