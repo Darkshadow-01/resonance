@@ -271,3 +271,50 @@ correction below.
     channel count; it does not map a mono track onto a stereo device or downmix 5.1 to stereo.
     That is a policy rather than arithmetic — a downmix is lossy and a duplication changes level
     — so it belongs to the engine that knows the track from the device, and is ticket 52.
+
+## Amendment — slice 19f-a (2026-10-16): channel mapping, and the levels it is allowed to change
+
+Written when `audio/mix.rs` landed. 19e exempted channel conversion from the resampler and named
+ticket 52 as where it would go; this is that ticket, and the first sub-slice of the 19f engine
+(which is not one commit's work — see the staging note below).
+
+21. **It is a module of its own because it is policy, not arithmetic.** `resample` has one right
+    answer per input: the sampling theorem decides what the samples between two rates are, so it
+    can be judged by "is the signal the same signal". Channel conversion has no such answer. A
+    mono track on a stereo device could be duplicated at unity, halved, or panned; a 5.1 file
+    could lose its centre at −3 dB or its LFE entirely. Putting those choices inside a resampler
+    would be the hidden decision this ADR exists to prevent, so `mix.rs` applies a policy it is
+    _given_ and refuses to guess — the same reason 19a (`dsp`) is a separate module. It stays out
+    of the app for the same reason as its siblings: no `AppError`, no toast strings, no device.
+
+22. **Two rules, and both are about not inventing level (measured).** mono → stereo **duplicates
+    at unity**, not at 0.5 — a mono file must not arrive 6 dB below the same music in a stereo
+    file — and the measured level change is **0.00 dB exactly**, because the output samples are
+    the input samples. stereo → mono **averages**, `(L + R) / 2`, and the measurement separates
+    the two cases that matter: a correlated pair (L == R, i.e. anything centred) comes back
+    **bit-identical to the mono source, 0.00 dB exactly** — `(s + s) * 0.5` is `s` in binary
+    floating point — while a hard-panned signal (one channel silent) drops to **−6.02 dB**. That
+    −6 dB is not a defect to tune away: the alternative, summing at unity or weighting by 1/√2 to
+    preserve power, boosts the correlated case 3 dB into the clipper. An out-of-phase pair
+    cancels to silence under _any_ of these rules, so it is pinned as a property of the material
+    (peak < 1e-7) rather than left to be rediscovered as a bug report.
+
+23. **Anything that is not 1↔2 is refused, not truncated (ticket 53).** A surround downmix needs
+    the channel _layout_ — which of six channels is the centre, whether the LFE belongs in a music
+    mix, and what a device wanting more channels than the track has should receive — and
+    `symphonia` reports a layout, not just a count. Truncating 5.1 to its first two channels would
+    be wrong audio delivered confidently, so `MixError::Unsupported { from, to }` names both counts
+    and stops. That refusal is also the useful signal: an engine holding it can ask the server for
+    a stereo transcode of the one file in a library that needs it. Matching counts remain a plain
+    copy ([`is_passthrough`]) with no arithmetic at all, the same rule 19e follows for matching
+    rates.
+
+24. **19f is staged, because it is the engine and not a module.** In the same way slice 19 was
+    split into 19a–19f, the remaining work is 19f-a (this: channel mapping, pure and device-free)
+    → 19f-b (the real HTTP `RangeFetcher` over `stream_protocol`'s hardened client, which 19c
+    deferred here) → 19f-c (the engine: decode → resample → mix → ring → device, with seeking,
+    EQ/ReplayGain, prefetch and ticket 51's ring sizing) → 19f-d (the Tauri command surface and
+    the TypeScript `RustAudioController`, desktop first so it can be heard) → 19f-e (the Android
+    service and MediaSession of ADR-0006, retiring `NativeAudioController` and the native-audio
+    plugin). Each step leaves the app shippable on its own, which is the property the staging
+    exists to preserve.

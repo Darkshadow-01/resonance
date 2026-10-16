@@ -11,6 +11,7 @@
 //! | `source`   | range-fetch byte layer, block cache, ring buffer  | **19c**; HTTP fetch + prefetch in 19f |
 //! | `output`   | cpal — ALSA/PipeWire on Linux, AAudio on Android  | **done (19d)** |
 //! | `resample` | rubato, device-rate matching                      | **done (19e)** |
+//! | `mix`      | channel-count policy — mono/stereo, surround refused | **done (19f-a)** |
 //!
 //! **Why the DSP went first.** ADR-0005 names it as the part that is pure and
 //! unit-testable, and it is the only part that needs no device, no network, no
@@ -19,18 +20,19 @@
 //! (`docs/competitive/README.md` A2: every serious Navidrome client ships EQ and
 //! ReplayGain, and that is the axis we are measured on).
 //!
-//! **What is in here now.** Six modules, layered so that only the outside two
+//! **What is in here now.** Seven modules, layered so that only the outside two
 //! touch the world: `dsp` is arithmetic on samples, `resample` changes their rate,
-//! `decode` turns bytes into samples, `source` gets bytes from a transport,
-//! `output` puts samples on a device. They do not know about the app — no
-//! `AppError`, no toast strings, no Subsonic URLs — because the engine that owns
-//! them (ADR-0005's `RustAudioController`, 19f) is what knows a track from a queue
-//! and a credential from a device. That boundary is also why the module list is
-//! short: anything that wanted a `reqwest::Client` or a Tauri handle was left out
-//! on purpose and named here instead.
+//! `mix` changes how many there are, `decode` turns bytes into samples, `source`
+//! gets bytes from a transport, `output` puts samples on a device. They do not know
+//! about the app — no `AppError`, no toast strings, no Subsonic URLs — because the
+//! engine that owns them (ADR-0005's `RustAudioController`, 19f) is what knows a
+//! track from a queue and a credential from a device. That boundary is also why the
+//! module list is short: anything that wanted a `reqwest::Client` or a Tauri handle
+//! was left out on purpose and named here instead.
 
 pub mod decode;
 pub mod dsp;
+pub mod mix;
 pub mod output;
 pub mod resample;
 pub mod source;

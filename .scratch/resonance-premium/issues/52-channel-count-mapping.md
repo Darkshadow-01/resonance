@@ -1,10 +1,21 @@
 # 52 — Nothing maps a track's channel count onto the device's
 
 Type: task
-Status: ready-for-agent
+Status: resolved
 Priority: P2
 Owner: engineering-senior-developer
 Blocked by: -
+
+**Resolved in slice 19f-a** (`src-tauri/src/audio/mix.rs`, ADR-0005 amendment
+items 21–24). The policy is implemented and measured: mono → stereo duplicates at
+unity (measured 0.00 dB), stereo → mono averages (measured 0.00 dB for a
+correlated pair — bit-identical to the source — and −6.02 dB for a hard-panned
+one), an out-of-phase pair cancelling to silence is pinned as a property of the
+material, and anything outside 1↔2 is a stated `MixError::Unsupported { from, to }`
+rather than a truncation. The gap between the ticket's wording and what shipped is
+step 1's ">2 channels handled by a named downmix matrix": a named matrix needs the
+channel *layout* rather than the count, so it moved to **ticket 53** instead of
+being guessed at here. Twelve device-free tests; 588 Rust tests total.
 
 ## Problem
 
