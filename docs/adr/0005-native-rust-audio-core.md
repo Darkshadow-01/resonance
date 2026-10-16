@@ -628,3 +628,59 @@ join earlier, which is the whole difference between a fade and a cut.
     two chains that each hold a block back and hand back nothing at all, the fill loop can no longer
     be `while pending.is_empty()` — it is bounded by **`MAX_FILL_PASSES = 4`**, so "produced
     nothing" becomes the caller's back-off instead of a spin.
+
+## Amendment — slice 19f-d-1 (2026-10-16): the app can ask the engine to play
+
+Written when the Tauri commands and events landed, which is the first half of 19f-d: the engine was
+complete and **invisible**, so this is the surface that makes 19a–19f-c2 reachable from the app.
+Rust-only; the TypeScript controller and the selection are 19f-d-2 and 19f-d-3.
+
+56. **A Tauri command body runs on the async runtime even when the function is not `async`.** This is
+    the fact the module is built around, and it is not obvious: `tauri-macros` labels a non-`async`
+    command `sync_threadpool`, which reads like a thread pool, but that string is only a _tracing_
+    label — `body_async` wraps the call in `async move { … }`, and the IPC resolver hands that future
+    to `crate::async_runtime::spawn` (read in tauri 2.11.5's `ipc/mod.rs`). So a synchronous
+    command body **blocks an async worker for as long as it runs**. The blocking verbs therefore go
+    through `spawn_blocking` — `start` (a device open), `load` and `queue_next` (a network round trip
+    plus a container probe each) — while the cheap ones (a channel send, an atomic store) do not pay
+    for the hop. Two facts make that safe: the engine thread is a plain `std::thread`, so
+    `Handle::block_on` inside `SubsonicRangeFetcher` is legal there (on an async worker it would
+    panic), and every `Engine` method takes `&self`, so the `Arc<Engine>` the state holds is cloned
+    **into** the blocking task rather than borrowed across it.
+
+57. **The reporter polls, because the engine already publishes in atomics.** `Snapshot::read` is five
+    relaxed loads — a lock would be a cost the design already avoided when it put the status in
+    atomics — and it runs every **200 ms**, five times a second, which is the cadence the `<audio>`
+    element's own `timeupdate` runs at, so a progress bar built for the webview path already looks
+    right. The decisions are **pure** (`reports(&prev, &now) -> Vec<Report>`), so the interesting
+    parts are tested without a device, an app handle or a sleeping thread: a tick that changed
+    nothing sends nothing; **a track change is the generation moving**, and a gapless seam and the end
+    of a crossfade are the _same event from outside_ because the state stays `playing` across both;
+    `ended` fires on arrival and never twice, or a subscriber that advances the queue would advance
+    it twice; `state` carries the whole status so a subscriber that missed the load still learns what
+    is playing. The loop itself is fifteen lines — emit, ignore a dead listener, sleep — and the
+    emission is deliberately non-fatal, exactly as `sync-progress` treats it: audio is not a response
+    to the webview.
+
+58. **The device-open failure is what the fallback is made of.** `audio_engine_start` waits for the
+    open and returns its error, so nothing starts an engine that plays silence; 19f-d-3 turns that
+    error into a fall back to the HTML controller. The engine's stages survive the crossing, too:
+    `AppError` gains **`Playback`**, because a fetch failure is retryable (the queue holds) and a
+    format failure is terminal for that track — the split slice 14 introduced for the webview path —
+    and collapsing both into `System` would lose it on the way to the UI. An unknown transition name
+    is an error rather than a default, for the same reason the engine refuses a hard cut at a seam:
+    a typo'd `crossfade` that silently became a gapless seam is a wrong-sounding transition nobody
+    can see.
+
+59. **The engine is optional state, and every command says so.** `AudioEngineState` holds
+    `Mutex<Option<Running>>`: started lazily by the controller, **replaced rather than refused** on a
+    second `start` (a race gets one engine instead of two devices), and its lock's poison is
+    unwrapped into the inner value — a panic elsewhere must not turn "no engine" into "no audio at
+    all". A command that arrives before the start is answered with "the audio engine is not running"
+    rather than a panic. The reporter thread is **detached**, not joined: a shutdown signals it and
+    returns, because joining would block the caller for up to one interval to reclaim a thread that
+    was about to exit anyway; what the delay costs instead is the device — the engine thread ends when
+    its command sender drops, which happens when the reporter's `Arc<Engine>` goes with it. Event
+    names are kebab-case, like `sync-progress` and `download-progress`, and they are **constants**
+    (`EVENT_PROGRESS`, `EVENT_STATE`, `EVENT_TRACK_CHANGE`, `EVENT_ENDED`) so the TypeScript side of
+    19f-d-2 has one spelling to match rather than a literal in two languages.

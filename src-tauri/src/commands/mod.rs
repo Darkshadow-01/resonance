@@ -1,3 +1,4 @@
+pub mod audio_engine;
 pub mod cover;
 pub mod discovery;
 pub mod download;

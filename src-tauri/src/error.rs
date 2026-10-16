@@ -8,6 +8,12 @@ pub enum AppError {
     Network(String),
     Authentication(String),
     Storage(String),
+    /// The audio engine could not play what it was asked to: a format this build
+    /// cannot decode, or two formats it cannot join. Distinct from `Network`
+    /// because the frontend treats the two differently — a fetch failure is
+    /// retryable and the queue holds, a format failure is terminal for that track
+    /// (the same split slice 14 introduced for the webview path).
+    Playback(String),
     System(String),
 }
 
@@ -18,6 +24,7 @@ impl fmt::Display for AppError {
             AppError::Network(msg) => write!(f, "Network error: {}", msg),
             AppError::Authentication(msg) => write!(f, "Authentication error: {}", msg),
             AppError::Storage(msg) => write!(f, "Storage error: {}", msg),
+            AppError::Playback(msg) => write!(f, "Playback error: {}", msg),
             AppError::System(msg) => write!(f, "System error: {}", msg),
         }
     }

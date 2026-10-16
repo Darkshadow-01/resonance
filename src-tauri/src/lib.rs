@@ -61,6 +61,10 @@ pub fn run() {
                 app.handle(),
             ));
             app.manage(SubsonicClient::new());
+            // The native audio engine (ADR-0005) starts lazily, when the
+            // controller first needs it, so an app with no output device still
+            // opens and can fall back to the webview element.
+            app.manage(crate::commands::audio_engine::AudioEngineState::new());
 
             let cover_cache = CoverCache::new(app.handle());
             cover_cache
@@ -287,6 +291,18 @@ pub fn run() {
             crate::commands::token::derive_subsonic_token,
             mpris::report_playback_state,
             stream_protocol::mint_stream_url,
+            crate::commands::audio_engine::audio_engine_start,
+            crate::commands::audio_engine::audio_engine_shutdown,
+            crate::commands::audio_engine::audio_engine_load,
+            crate::commands::audio_engine::audio_engine_play,
+            crate::commands::audio_engine::audio_engine_pause,
+            crate::commands::audio_engine::audio_engine_seek,
+            crate::commands::audio_engine::audio_engine_stop,
+            crate::commands::audio_engine::audio_engine_set_volume,
+            crate::commands::audio_engine::audio_engine_set_eq_bands,
+            crate::commands::audio_engine::audio_engine_queue_next,
+            crate::commands::audio_engine::audio_engine_clear_next,
+            crate::commands::audio_engine::audio_engine_status,
             panic_stats::get_panic_count,
         ])
         .run(tauri::generate_context!())
