@@ -61,6 +61,18 @@ symphonia = { version = "0.5.5", default-features = false, features = [
 # for an app linking c++_shared, cpal's `oboe-shared-stdcxx` feature.
 cpal = "0.15.3"
 
+# Sample-rate conversion (ADR-0005, slice 19e). MIT — the licence this ADR
+# originally claimed for it. Pinned to the 0.16 line on purpose: 5.0 routes every
+# buffer through the `audioadapter` crate and pulls four more crates
+# (audioadapter, audioadapter-buffers, visibility, windowfunctions) plus an MSRV
+# of 1.87, for a buffer model this interleaved `f32` pipeline does not use.
+# `default-features = false` drops the FFT resampler (realfft + num-complex)
+# because streaming playback wants the sinc resampler, not the block-oriented
+# FFT one, which leaves a tree of rubato + num-traits + num-integer. The wrapper
+# in audio/resample.rs is the seam, so the version is swappable without touching
+# the engine.
+rubato = { version = "0.16.2", default-features = false }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # MPRIS (org.mpris.MediaPlayer2) service. Pure Rust over zbus; Linux-only so
 # Windows/macOS builds never pull in a D-Bus stack.

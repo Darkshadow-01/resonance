@@ -208,6 +208,38 @@ output file is named `app-universal-debug.apk` regardless — Tauri maps the tar
 than trusting the filename. A debug APK is signed with the Android debug keystore and is
 sideloadable; a `--debug` build also permits cleartext HTTP (see below).
 
+### Checking the Android Rust link without Gradle
+
+`npm run tauri -- android build` sets the NDK compilers up for you. When you only want to
+verify that a Rust change still compiles _and links_ for Android, bypass Gradle and point
+`cc` at the NDK by hand — `cargo` does not infer any of this:
+
+```bash
+NDKBIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+export PATH="$NDKBIN:$PATH"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDKBIN/aarch64-linux-android21-clang"
+export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+export CXX_aarch64_linux_android="$NDKBIN/aarch64-linux-android21-clang++"
+export AR_aarch64_linux_android="$NDKBIN/llvm-ar"   # see below — the NDK ships no *-ar
+cargo build --target aarch64-linux-android --lib
+```
+
+**`AR_…` is not optional and is easy to miss:** `rusqlite`'s `bundled` feature compiles
+SQLite with `cc-rs`, which looks for `aarch64-linux-android-ar` — a name the NDK does not
+ship (`llvm-ar` is the only archiver there). Without the export the build fails at the very
+end with `failed to find tool "aarch64-linux-android-ar"`, after every crate has compiled.
+Then check the result rather than assuming it:
+
+```bash
+"$NDKBIN/llvm-readelf" -d src-tauri/target/aarch64-linux-android/debug/libresonance_lib.so | grep NEEDED
+"$NDKBIN/llvm-nm" --undefined-only …/libresonance_lib.so | grep -c 'std::__ndk1'   # expect 0
+```
+
+`NEEDED` should be `libandroid`, `liblog`, `libdl`, `libm`, `libc` with **no
+`libc++_shared.so`** — cpal's `oboe` uses the static C++ runtime by default, so there is
+nothing extra to package. The `nm` check is the one that matters: a non-zero count would
+mean a C++ symbol left to fail at load time on the phone.
+
 ### Known limitations
 
 - iOS blocks cleartext HTTP by default. Use HTTPS or configure `NSAppTransportSecurity`.

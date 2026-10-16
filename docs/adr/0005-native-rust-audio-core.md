@@ -208,3 +208,66 @@ aarch64-linux-android --lib` produces `libresonance_lib.so` whose `NEEDED` entri
     ReplayGain stages can push a sample past ±1.0; the conversion to an integer device format
     clips (`1.5 → i16::MAX`) instead of wrapping to the opposite sign, which would turn a loud
     passage into a full-scale click. Pinned by a test rather than trusted to the cast.
+
+## Amendment — slice 19e (2026-10-16): resampling, and the delay that is not where the docs say
+
+Written when `audio/resample.rs` landed. The Decision above says `resample.rs` is "rubato, to
+match the device rate"; that holds, with the version choice, the licence, and the one measured
+correction below.
+
+14. **rubato is pinned to 0.16.2 with `default-features = false`, and that is a decision, not
+    staleness.** 0.16.2 is **MIT** — the licence this ADR claimed for rubato, so that line
+    stands as written. 5.0.1 (MIT OR Apache-2.0) routes every buffer through the `audioadapter`
+    crate and pulls four more always-on crates (`audioadapter`, `audioadapter-buffers`,
+    `visibility`, `windowfunctions`) plus an MSRV of 1.87, for a buffer model this interleaved
+    `f32` pipeline does not use. Turning the default `fft_resampler` off drops `realfft` and
+    `num-complex` too, because streaming playback wants the sinc resampler and not the
+    block-oriented FFT one — the whole tree is then rubato + `num-traits` + `num-integer`, three
+    licences to vet rather than nine. The wrapper is the seam, so the version is swappable
+    without touching the engine; there is no evidence yet that would justify the larger tree.
+
+15. **44100:48000 is exactly 147:160, and the resampler moves the frame count and not the pitch
+    (measured).** 11025 frames of 440 Hz at 44.1 kHz (0.25 s, 110 cycles) become exactly 12000
+    frames at 48 kHz, and 12000 frames at 48 kHz become exactly 11025 at 44.1 kHz. The cycle
+    count stays 110 in both directions and the peak stays within 0.5%, which is what separates
+    real resampling from relabelling the rate — a relabel would leave 11025 frames and 110
+    cycles, and a wrong ratio would show ~120 cycles. Both directions are test assertions.
+
+16. **The delay is at the _end_, not the front — and trimming the front is a real bug
+    (corrected).** rubato's `SincFixedIn` emits output that is **already aligned** with the
+    input: an impulse at input frame 0 peaks at output frame 0–1. It also already drops its own
+    filter warm-up — the first call emits 1788 frames where later calls emit 2048 at a ratio of
+    2, a difference of 260. What it does _not_ do is emit the last `output_delay()` frames; it
+    stops short by exactly that, because the filter needs that much extra input to produce its
+    final samples. rubato's README prescribes skipping `output_delay()` frames off the front,
+    which is correct for its bulk API and wrong for a live stream: doing that shifted the whole
+    stream early by the filter delay. **Measured with a step at exactly 0.5 s:** it landed at
+    43844 instead of 44100 (256 frames early, 5.8 ms) at 44.1→88.2 kHz, 23861 instead of 24000,
+    and 21933 instead of 22050. The fix is to trim nothing and let `flush()` fill the tail by
+    feeding zeros; the same step now lands within 2 frames of the ideal on 44.1→88.2, 44.1→48,
+    48→44.1 and passthrough, and that is a test. This is the one item in 19e that a test caught
+    rather than confirmed.
+
+17. **The output length is `frames * ratio`, and the flush is what makes it so.** Pumping zeros
+    through at the end, 8192 frames at 2× come out as exactly 16384, and 11025 ↔ 12000 round-trip
+    exactly; the frame count is asserted against `round(frames * ratio)` for four rate pairs.
+    Without the flush every track would be `output_delay()` frames short — 5.8 ms missing off the
+    end at 1:2 — which is exactly the hole a gapless seam cannot have.
+
+18. **Both edges of a stream are physics, and the interior is the claim (measured).** A constant
+    that starts abruptly reads **half level at its first sample** (measured 0.126 where 0.25 was
+    expected), because the filter has no input before frame 0; the last `output_delay()` frames
+    are the ring-down of the zero-padding that pushed them out. In between, 0.25 is held over
+    16384 frames to within 0.2%, with a measured DC gain of **−0.0001 dB and a 0.004 dB ripple** —
+    the polyphase filterbank's own DC ripple, not an error to tune away. The test asserts the
+    interior and names both edges rather than papering over them.
+
+19. **Because `flush()` pads with zeros, a gapless seam must not flush.** That ring-down is the
+    right way to end a _stop_ and the wrong way to end a _track_: at an album seam the engine
+    (19f) must keep feeding the next track's samples through the same converter, or every seam
+    gains a ~3 ms fade. Recorded here and in the module docs so 19f cannot miss it.
+
+20. **Channel-count conversion is deliberately absent (deferred).** `Resampler` preserves the
+    channel count; it does not map a mono track onto a stereo device or downmix 5.1 to stereo.
+    That is a policy rather than arithmetic — a downmix is lossy and a duplication changes level
+    — so it belongs to the engine that knows the track from the device, and is ticket 52.
