@@ -46,11 +46,20 @@ Three pieces, all in the byte layer where the response is already in hand:
 `cargo fmt --check`, `clippy --all-targets --all-features -- -D warnings`,
 `cargo test --all` **647 + 1 passed / 3 ignored** (644 + 3 new).
 
-**Not claimed:** that this re-runs green against the real Navidrome instance — its
-library is still empty (`getScanStatus {"count":0,"folderCount":0}`), so the
-device reproduction in ticket 59 cannot be repeated until the owner's music is
-restored (ticket 59 phase 2). And the webview path (`<audio>` over `stream://`) is
-untouched: it meets the same error document through the element's own error codes,
+**The device re-run happened, so this is claimed rather than owed.** Phase 2 of
+ticket 59 seeded a track into the server, so the reproduction was repeated on the
+SM-M526B against the real Navidrome with the APK built from this slice: loading the
+id whose file the server has lost returns
+
+```text
+Network: the server answered HTTP 200 without audio: Internal Server Error: open
+/music/_smoketest/test_song.flac: no such file or directory
+```
+
+with the engine left `failed` — the server's own words, `AppError::Network`
+(ticket 04's retryable kind) rather than `Playback`, and not the word "format".
+What is still outside this ticket: the webview path (`<audio>` over `stream://`) is
+untouched — it meets the same error document through the element's own error codes,
 which ticket 19 classifies.
 
 ## Problem
@@ -127,6 +136,6 @@ belongs there, ahead of the probe:
 
 ## Evidence required
 
-Written, and the 2026-10-16 device reproduction is recorded above. Re-running it
-against the fix needs a track that exists on the server, which is ticket 59 phase
-2's block rather than this ticket's.
+Written, and the 2026-10-16 device reproduction is recorded above — re-run against
+the fix, on the phone, once ticket 59's phase 2 had a track to serve (the same pass
+that removed the need for ticket 59's block).

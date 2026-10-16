@@ -103,7 +103,57 @@ count for a 750 ms ring, and it is the number this ticket exists to make visible
    and underruns but nothing yet measures the interval between `pause()` and the
    speaker going quiet.
 
+## Progress — the Android `BufferSize::Default` point (2026-10-16, ticket 59 phase 2)
+
+Step 1's Android half now has its first cell, measured through the engine on the
+owner's SM-M526B (Android 13, arm64-v8a) while a real 60 s FLAC played over the
+app's own Subsonic path. The device's own logs, not an inference:
+
+```text
+AudioStreamBuilder: perfMode = 10, callback: ON with frames = 0
+AudioStreamBuilder: build() MMAP not used because AAUDIO_PERFORMANCE_MODE_LOW_LATENCY not requested
+OboeAudio: AudioStreamAAudio.open() format=2, sampleRate=44100, capacity = 4430
+AudioFlinger: Client defaulted notificationFrames to 1476 for frameCount 4430
+AudioFlinger: setMixerOutConfig select, mixer out f 5, s 48000, thread out f 4, s 48000
+```
+
+| | Android (SM-M526B, `BufferSize::Default`) | Desktop (development box, 19f-c1) |
+| --- | --- | --- |
+| period | **1476 frames ≈ 33.5 ms** (AudioFlinger's notification period for the buffer) | 2162 frames ≈ 49.0 ms |
+| buffer capacity | **4430 frames ≈ 100.5 ms** | not measured |
+| low-latency / MMAP | **not requested** (`perfMode 10`; `MMAP not used`) | n/a |
+| device output rate vs the track | 44100 in, **48000** output thread — the platform resamples, not us | 44100 |
+| underruns | **~1.45/s steady**: 29 in 20 s, 35 in 24.3 s, 23 in 15 s sampled every 250 ms (max 2 per window) | **1 in a whole run** |
+
+What that supports, and what it does not.
+
+- **The guess in step 1 above is wrong on this device.** AAudio's default period
+  here is ~33.5 ms against the desktop's ~49 ms — the *same order*, not "usually
+  much smaller" — so a shipping number can be inherited from neither machine.
+- **`Default` is not the failure mode step 2 was written against.** A ring that
+  cannot hold a period is not what is happening: 750 ms of ring against a 33.5 ms
+  callback is ~22 callbacks of cover (7 against the 100.5 ms capacity). A
+  shortfall ~1.45 times a second is the **producer not keeping the ring full** —
+  a hand-off problem, not a ring-size one. Candidates, deliberately not chosen
+  between here: fetch latency on the engine thread (the transport was USB
+  `adb reverse`, untimeable from the device — the WebView's CSP blocks a fetch to
+  the server and the phone has no `curl`), the consumer meeting the producer's
+  `Mutex` (`try_read`'s documented rule counts a held lock as an underrun, 19c),
+  or scheduling on the phone. The shape is singles and pairs, never a burst, which
+  rules out long stalls and does not separate the rest.
+- **Not measured, so not decided:** whether it is audible (nobody listened to the
+  phone), and the `Fixed(n)` cells — this table is one row of the matrix step 1
+  requires.
+
+One thing it does settle: **pause-to-silence has a hard bound.** The 4.05 s pause
+consumed **zero** frames — `AudioTrack` logged `1025786 frames delivered`, and
+23.160 s of playing time × 44100 + one 4430-frame buffer = 1025786 exactly — and
+`AAudioStream_requestPause` was logged at the same instant as the command. The
+transition itself is still not timed in milliseconds, which is what step 1's third
+evidence item wants.
+
 ## Evidence required
+
 
 1. Measured buffer period on desktop **and** on the Android device, for the
    default and for the chosen fixed size, with the dropout/underrun count for

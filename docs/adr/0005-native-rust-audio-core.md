@@ -1069,3 +1069,31 @@ initialized`. cpal's oboe backend calls `ndk_context::android_context()` for the
     (unknown is not a verdict, and the decoder is a better judge of it), or call an empty body an error on a range response (an empty
     window past the end is legal). Verified with a stub HTTP server, no network and no device, including that the message the engine
     now produces does not contain the word "format".
+
+85. **Phase 2 is measured on the phone, and the number that comes back is about the ring's hand-off, not the buffer's size (ticket 59).**
+    The library block item 83 recorded was worked around rather than waited on: a temporary 60 s / 44.1 kHz / stereo FLAC was seeded into the
+    server's music folder, which Navidrome's folder watcher indexed in seconds (no restart, no scan command) and which was deleted again at the
+    end of the pass, leaving the library as empty as it was found. Through the same instrument as item 83, against the APK carrying item 84's
+    fix, and over `adb reverse tcp:4533`. **The engine plays a real track on Android, correctly**: `start` gives `44100 Hz, 2 ch`; a real 60 s
+    FLAC loads with its exact duration and `gainDb 0`; the position tracks wall clock across 20 s of playback; a 4 s pause freezes it
+    (19.637 twice, four seconds apart) and the resume continues from there rather than restarting; `stop` and `shutdown` behave; the crash
+    buffer is empty and there is no `UnsatisfiedLinkError`. **The rate is exact and three independent numbers say so**: `AudioTrack` logs
+    1025786 frames delivered, AAudio's own timestamps give 20.151 s + 3.009 s = 23.160 s of playing, and 23.160 × 44100 = 1021356 — the
+    difference is exactly 4430, one buffer capacity delivered but never consumed at stop. The same arithmetic is what makes "pause is silent"
+    a measurement here instead of an assumption: the 4.05 s pause moved zero frames. **The device's own description of the stream** (logcat +
+    `dumpsys media.audio_flinger`) is the default path measured rather than the one ticket 51 hoped for: `perfMode 10`, no
+    `AAUDIO_PERFORMANCE_MODE_LOW_LATENCY` and therefore `MMAP not used`, a **4430-frame buffer capacity (100.5 ms)** consumed in
+    **1476-frame notification steps (33.5 ms)**, float32, with the output thread at 48000 — the platform resamples our 44.1 kHz stream, not
+    us. So AAudio's default period here is ~33.5 ms against the desktop's ~49 ms: the same order, not "usually much smaller", and a shipping
+    number can be inherited from neither. **The one number that is not settled is the shortfall**: ~1.45 underruns/s on the phone (29 in 20 s;
+    35 in 24.3 s; 23 in a 15 s run sampled every 250 ms, never more than 2 in a window) against **1 in a whole run** on the desktop. With a
+    750 ms ring and a 33.5 ms callback the ring holds ~22 callbacks, so the failure is not "a ring that cannot hold a period" — it is the
+    producer not keeping the ring full, and the candidates are fetch latency on the engine thread (the transport was USB `adb reverse`, and it
+    could not be timed from the device: the WebView's CSP blocks a fetch to the server and the phone has no `curl`), the consumer meeting the
+    producer's `Mutex` (item 19c's `try_read` compromise counts a held lock as an underrun), and scheduling. The shape — singles and pairs,
+    never a burst — rules out long stalls and does not separate them, so **nothing is attributed and nothing is fixed here**. Nor was
+    audibility measured: nobody listened to the phone, so this item claims neither clean nor glitched audio. Ticket 51 owns the
+    `Default` vs `Fixed(n)` table (only the `Default` cell exists, above) and the timed pause-to-silence figure. Item 84's device claim is now
+    made: loading the id whose file the server has lost returns the server's own words
+    (`the server answered HTTP 200 without audio: Internal Server Error: open /music/_smoketest/test_song.flac: no such file or directory`)
+    with the engine left `failed`, where before this work the same call reported `Unsupported audio format`.

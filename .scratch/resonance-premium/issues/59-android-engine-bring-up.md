@@ -1,7 +1,7 @@
 # 59 — The engine cannot open a device on Android, and 19f-e is a `Player` over it
 
 Type: task
-Status: in progress — phase 1 verified on the device; phase 2 blocked on the owner's library
+Status: in progress — phases 1 and 2 measured on the device; phase 3 (19f-e) open
 Priority: P1 (19f-e's design assumes this works)
 Owner: engineering-mobile-app-builder, engineering-senior-developer
 Blocked by: -
@@ -106,38 +106,100 @@ logcat shows the app's own stream being routed by `APM_AudioPolicyManager` to
 
 ### Phase 2 — the engine, measured on a phone
 
-The numbers ticket 56 still owes, on Android rather than on the development box:
-the device's rate and channel count (got: **`44100 Hz, 2 ch`**, above), the
-underrun count after a real track, the pause-to-silence latency, and ticket 51's
-`BufferSize::Default` vs `Fixed(n)` period table on AAudio.
+**Done on 2026-10-16**, on the same device and through the same instrument as
+phase 1 (SM-M526B, arm64-v8a, Android 13; `adb forward` to the WebView's devtools
+socket and Playwright driving the real command surface), against the APK carrying
+ticket 60's fix and over `adb reverse tcp:4533 tcp:4533` to the development box's
+Navidrome.
 
-**Blocked on the owner's library — and the block is now measured, not assumed.**
-Every `audio_engine_load` on the phone returns
+The library block was worked around rather than waited on. (It was measured, not
+assumed, earlier the same day: the id came from the phone's cached library, synced
+2026-08-29, and the same server's live library reported
+`getScanStatus {"count":0,"folderCount":0}` with `getRandomSongs: []` — no
+playable file at all — which is why every load reached symphonia with an error
+envelope. Ticket 60 owns that classification, and ADR-0005 item 83 has the
+evidence.) A temporary 60-second / 44.1 kHz / stereo FLAC was seeded into the
+server's music folder
+(`_engine_smoketest/smoke.flac`, isolated by an underscore directory, `missing=0`,
+id `EtWpv5sZ7H79rBrwCWWi3o`), which Navidrome's folder watcher indexed in seconds
+with no restart and no scan command. It was deleted again at the end of the pass,
+so the library is as empty as it was found. A stand-in track measures the
+*engine*; the owner's own music is still what a quality verdict needs.
+
+| Check | Measured |
+| --- | --- |
+| `audio_engine_start` | `{"sampleRate":44100,"channels":2}` |
+| `audio_engine_load` (real 60 s FLAC, through the app's own minted URL) | `{"durationSeconds":60,"device":{"sampleRate":44100,"channels":2},"gainDb":0}`, state `ready`, underruns `0` |
+| `play` | state `playing`; position `19.637` after 20 s of wall clock, sampled every 2.5 s |
+| `pause` held 4 s | position frozen at `19.637` (two samples four seconds apart, identical); underruns unchanged |
+| `play` again | continues from `19.637` → `23.352` after 3 s |
+| `stop` / `shutdown` | ok / `true` |
+| underruns | `29` in 20 s, `35` in 24.3 s, `23` in a 15 s run sampled every 250 ms — a steady **~1.4/s**, never more than 2 in one 250 ms window |
+| crash buffer | empty; no `UnsatisfiedLinkError`, no `android context was not initialized` |
+
+**The device's own description of the stream** (logcat from the app's process,
+plus `dumpsys media.audio_flinger` taken while it played):
 
 ```text
-Playback: Unsupported audio format: core (probe): no suitable format reader found
+AudioStreamBuilder: rate = 44100, channels = 2, channelMask = 0x80000003, format = 5
+AudioStreamBuilder: perfMode = 10, callback: ON with frames = 0
+AudioStreamBuilder: build() MMAP not used because AAUDIO_PERFORMANCE_MODE_LOW_LATENCY not requested
+OboeAudio: AudioStreamAAudio.open() format=2, sampleRate=44100, capacity = 4430
+AudioFlinger: Client defaulted notificationFrames to 1476 for frameCount 4430
+AudioFlinger: setMixerOutConfig select, mixer out f 5, s 48000, thread out f 4, s 48000
+APM_AudioPolicyManager: getOutputForAttrInt returns output 21 … AUDIO_DEVICE_OUT_SPEAKER
 ```
 
-which is not a decoder problem. The id comes from the phone's cached library,
-synced 2026-08-29; asking that same server for its own live library returns
-`getScanStatus {"count":0,"folderCount":0}` and `getRandomSongs: []` — **the server
-has no playable file at all**, and its DB holds exactly two `media_file` rows, both
-`missing=1`. Fetching the app's own minted URL from the development box returns the
-server's verdict rather than audio:
+So the default path — ticket 51's open question — is: **no low-latency request, no
+MMAP; a 4430-frame buffer capacity (100.5 ms) consumed in 1476-frame notification
+steps (33.5 ms), float32, on a device whose output thread runs 48 kHz**. The
+engine's 44.1 kHz stream is resampled by the platform there, not by us. Both
+numbers sit below the ring's 750 ms.
+
+**The rate is exact, and three independent numbers say so.** `AudioTrack` logs
+`stop(5968): called with 1025786 frames delivered`. The two playing windows, from
+AAudio's own timestamps, are 20.151 s and 3.009 s = **23.160 s**, and
+`23.160 × 44100 = 1,021,356`; add **4430** — one buffer capacity, delivered into
+the buffer but never consumed when the stream stopped — and the total is
+**1,025,786**, the logged count exactly. The pause in between consumed **zero**
+frames, which is what makes "pause is silent" a measurement here rather than an
+assumption: the same arithmetic shows the 4.05 s pause moved nothing. At the
+AAudio layer the pause logged `AAudioStream_requestPause(s#2)` at the same instant
+as the command and went `RUNNING → PAUSING`; it was still `PAUSING` when the
+resume arrived (the stream never logged `PAUSED`), so the state *name* is not the
+evidence — the frame count is.
+
+**Ticket 60 proved against the real server, on the device.** Loading the id whose
+file the server has lost (`_smoketest/test_song.flac`, `missing=1`) now returns
 
 ```text
-HTTP 200, Content-Type: application/json
-{"subsonic-response":{"status":"failed",…,"error":{"code":0,
- "message":"Internal Server Error: open /music/_smoketest/test_song.flac: no such file or directory"}}}
+Network: the server answered HTTP 200 without audio: Internal Server Error: open
+/music/_smoketest/test_song.flac: no such file or directory
 ```
 
-So the engine's fetch, the credentials, the route and the `stream://` minting are
-all fine — the file is gone. Two consequences. Phase 2 needs the owner's music
-present and re-scanned before a real track can load; no code change makes an empty
-library playable. And the message itself is a defect, now **ticket 60** (fixed, and
-verifiable against a stub server with no device): a server error envelope and a
-truly unsupported codec are indistinguishable to the caller, which is what made
-this look like a decoder problem at first.
+with the engine left `failed` — the server's own words, and a retryable kind
+rather than a terminal one. Before ticket 60 the same call returned
+`Playback: Unsupported audio format: core (probe): no suitable format reader found`.
+That is the whole diagnosis cost of the earlier session, removed.
+
+**The one open number is the underrun count, and it belongs to ticket 51.** The
+ring is found short ~1.45 times a second — a steady one every ~700 ms, in singles
+and pairs, never a burst — where the same engine on the development box reported
+**1 in a whole run**. With a 750 ms ring and a 33.5 ms callback the ring holds
+~22 callbacks, so the failure is *not* "a ring that cannot hold a period": it is
+the producer not keeping the ring full, and the hand-off has three candidates,
+deliberately not chosen between — fetch latency on the engine thread (the
+transport here was USB `adb reverse`, which could not be timed from the device:
+the WebView's CSP blocks a fetch to the server and the phone has no `curl`), the
+consumer meeting the producer's `Mutex` (19c's documented `try_read` compromise
+counts a held lock as an underrun), or scheduling on the phone. **Not fixed here
+and not attributed.** What was not measured at all: whether it is audible —
+nobody listened to the phone, so this pass claims neither clean nor glitched
+playback.
+
+Still owed to ticket 51: the `BufferSize::Default` **vs `Fixed(n)`** table (only
+the `Default` cell exists, above) and a pause-to-silence figure in milliseconds
+(the frame-count proof above bounds it but does not time the transition).
 
 ### Phase 3 — 19f-e over it
 
