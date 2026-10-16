@@ -444,3 +444,66 @@ the Rust half of that, with the Tauri surface and the TypeScript controller stil
     prefetch and crossfade — which the webview path already does, so 19f-d must not swap the
     desktop controller onto the engine until c2 lands, or the swap is a regression. That ordering
     is a correctness requirement, not a preference.
+
+## Amendment — slice 19f-c2-a (2026-10-16): the two kinds of gain
+
+Written when ReplayGain and the equaliser were wired in. 39 said 19f-c2 would be one step; it is
+two, because the two halves have different failure modes — a gain in the wrong place is a
+latency defect, and a gapless seam in the wrong place is an audible one.
+
+40. **The dividing line between the gains is dragged versus toggled, not per-track versus
+    global.** 39 stated the split as "per-track in the pipeline, listener-level at the
+    consumer", which described the outcome without naming the rule, and the rule is what decides
+    the next case. It is: **a control the user drags must be applied at the consumer**, because
+    the ring holds 750 ms and an upstream gain arrives that much later — volume, and now the ten
+    EQ bands, which is why the EQ moved from "the pipeline stage 19a built" to the audio thread.
+    **A setting that is chosen once per track belongs in the pipeline**, where the samples are the
+    track's own: ReplayGain is resolved into one multiplier at `load`, never moves while the track
+    plays, and the ring is cleared at every track change anyway. Both halves are load-bearing in
+    both directions: a dragged control behind the ring is broken, and a per-track constant in the
+    audio thread would be control-plane traffic the audio thread has no reason to carry.
+
+41. **The equaliser's control plane is ten atomics and a dirty flag, not a command.** Same reason
+    as volume, one layer down: a slider sent through the command channel would wait behind a
+    decode pass and then behind whatever is in the ring. The **acquire/release** pair around the
+    flag is load-bearing rather than ceremonial — the writer sets the flag _after_ the ten gains,
+    so a reader that sees the flag sees every gain written before it. Relaxed on both sides would
+    be a real bug, not a theoretical one: the audio thread could rebuild coefficients from a
+    mixture of two presets and never look again, because the flag is clear and nothing else will
+    change. Coefficients are rebuilt only when the flag is set, so the steady state is one atomic
+    load per period. `Eq::process_interleaved` is new for the same reason the control plane is —
+    a caller has a device buffer, not a frame — and it is pinned to the frame API by a test that
+    the two produce **exactly** the same samples, because otherwise the same audio would sound
+    different depending on the buffer size it arrived in.
+
+42. **A reset _counter_, not a reset flag, for discarding filter memory.** A seek or a track
+    change clears the ring, but the biquads are still ringing from audio nobody will hear again,
+    and that ringing lands on the new position — a click at the exact moment a listener is
+    listening for one. The counter is what makes two resets in quick succession not collapse into
+    one. The property is measured rather than asserted: a +12 dB 1 kHz band fed a tone and then
+    silence has a tail above 1e-4, and after a reset the tail is **exactly 0.0**.
+
+43. **Clip prevention is measured through the chain, not in the settings type.** The ReplayGain
+    1.0 rule — `peak × gain ≤ 1.0` — is a claim about samples, so it is checked on samples: a track
+    tagged +12 dB whose peak is 0.5 is multiplied by exactly 2.0 and lands at or below full scale,
+    while the same tag with prevention off overshoots it. That overshoot is the loud passage that
+    would clip at the device's saturating conversion, and it is now a number in a test rather than
+    a sentence in a spec. The resolved gain comes back in `TrackInfo::gain_db` so a UI can show
+    what was actually applied rather than recomputing it — the ceiling depends on the peak the
+    server supplied, which the caller does not have.
+
+44. **The wiring is proved by making the test the device.** `NullOutput` can show the engine
+    produced the right samples but cannot show that the gains the engine set reach the audio
+    thread, because it drops the one object that reads them. `RecordingOutput` hands the producer
+    back to the test, so the whole control plane is measured end to end through the engine's own
+    producer: unity volume with a flat EQ measures the ring's own **0.5**, volume 0.5 measures
+    **0.25**, and a +12 dB 500 Hz octave lifts a 440 Hz tone — each on the following period, with
+    no re-decode and nothing waiting behind the ring. On the real device the same engine still
+    plays the fixture end to end (**44100 Hz, 2 ch, 1 underrun**).
+
+45. **What is deliberately absent.** The **settings surface** — preference keys, presets, the
+    ReplayGain mode turned into these settings from the tags the server already sends, and the
+    readout — is ticket 54: the engine can do all of it today and the app cannot ask it to. And
+    gapless prefetch plus crossfade is **19f-c2-b**, which needs one engine API the controller
+    owns — "here is the next track" — so the controller keeps deciding _what_ comes next and the
+    engine keeps deciding _how_ two tracks join.

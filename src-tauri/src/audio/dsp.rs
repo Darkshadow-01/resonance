@@ -246,6 +246,22 @@ impl Eq {
         }
     }
 
+    /// Filter a **block** of interleaved samples in place.
+    ///
+    /// The shape a real caller has: a device buffer, not a frame. Frames are walked
+    /// in order so each channel's filter state advances exactly once per frame. A
+    /// trailing partial frame — fewer samples than the configured channel count —
+    /// is left **untouched** rather than half-filtered, because a frame is the unit
+    /// the filter state is defined on and half of one would advance two channels'
+    /// states with one channel's worth of input.
+    pub fn process_interleaved(&mut self, samples: &mut [f32]) {
+        let channels = self.channels.max(1);
+        let whole = samples.len() - samples.len() % channels;
+        for frame in samples[..whole].chunks_exact_mut(channels) {
+            self.process_frame(frame);
+        }
+    }
+
     /// Filter one interleaved frame in place. A frame shorter than the configured
     /// channel count is processed as far as it goes; a longer one is left alone
     /// past the last configured channel.
@@ -596,6 +612,71 @@ mod tests {
         assert!(
             (gain_db - EQ_MAX_GAIN_DB).abs() < 0.5,
             "1 kHz at +{EQ_MAX_GAIN_DB} dB changed 1 kHz energy by {gain_db:.2} dB"
+        );
+    }
+
+    #[test]
+    fn a_whole_block_is_filtered_exactly_as_frame_by_frame() {
+        // The block API exists because a device hands over a buffer, not a frame. If
+        // it ever advanced a channel's filter state differently from the frame API,
+        // the same audio would sound different depending on the buffer size it
+        // arrived in — which is the kind of defect a listening test forgives.
+        let rate = 48_000.0;
+        let frames = rate as usize;
+        let mut input = vec![0.0f32; frames * 2];
+        for frame in 0..frames {
+            let value = (2.0 * PI * 1_000.0 * frame as f32 / rate).sin();
+            input[frame * 2] = value;
+            input[frame * 2 + 1] = value;
+        }
+
+        let mut by_block = Eq::new(rate, 2);
+        by_block.set_gain_db(BAND_1K, EQ_MAX_GAIN_DB);
+        let mut block = input.clone();
+        by_block.process_interleaved(&mut block);
+
+        let mut by_frame = Eq::new(rate, 2);
+        by_frame.set_gain_db(BAND_1K, EQ_MAX_GAIN_DB);
+        let mut frames = input.clone();
+        for frame in frames.chunks_mut(2) {
+            by_frame.process_frame(frame);
+        }
+
+        assert_eq!(block, frames, "block and frame paths diverged");
+
+        // And it really filtered: a +12 dB 1 kHz band on a 1 kHz sine is +12 dB of
+        // energy, measured after the filter's start-up transient has settled.
+        let settle = frames.len() / 2;
+        let rms = |samples: &[f32]| {
+            let sum: f64 = samples[settle..]
+                .iter()
+                .map(|s| f64::from(*s) * f64::from(*s))
+                .sum();
+            (sum / (samples.len() - settle) as f64).sqrt() as f32
+        };
+        let gain_db = 20.0 * (rms(&block) / rms(&input)).log10();
+        assert!(
+            (gain_db - EQ_MAX_GAIN_DB).abs() < 0.5,
+            "a +12 dB band moved a 1 kHz sine by {gain_db:.2} dB"
+        );
+    }
+
+    #[test]
+    fn a_partial_trailing_frame_is_left_untouched() {
+        // A buffer whose length is not a whole number of frames is not something a
+        // device hands over, but a half-filtered frame would advance two channels'
+        // state with one channel's input, and that would outlive the buffer.
+        let mut eq = Eq::new(48_000.0, 2);
+        eq.set_gain_db(BAND_1K, EQ_MAX_GAIN_DB);
+        let mut block = vec![0.5f32; 5];
+        let before = block.clone();
+        eq.process_interleaved(&mut block);
+
+        assert_eq!(block[4], before[4], "the odd sample belongs to no frame");
+        assert_ne!(
+            block[..4],
+            before[..4],
+            "the two whole frames were not filtered"
         );
     }
 

@@ -22,13 +22,20 @@
 //! silence and counts that as an underrun, which is exactly the number that says the
 //! ring is too small.
 //!
-//! **Where volume is applied, and why it is not where you would expect.** ReplayGain
-//! is a property of the *track*: constant for its whole length, and a ring is
-//! cleared at every track change, so it belongs in the decode pipeline. Volume is a
-//! property of the *listener*, and it must respond while a second or so of audio is
-//! already in the ring — so it is applied at the consumer, one multiply per sample,
-//! which makes a slider instant instead of as laggy as the buffer is deep. Equaliser
-//! gains go the same way (19f-c2) for the same reason.
+//! **Where each gain is applied, and why they are not in the same place.** The
+//! dividing line is not "per-track versus global" but **dragged versus toggled**.
+//! A volume slider is dragged, and the ring can hold three quarters of a second, so
+//! a gain applied upstream of it would arrive that much later — the difference
+//! between a slider that feels attached and one that feels laggy. So volume and the
+//! equaliser are applied **at the consumer**, one atomic load and one multiply (plus
+//! ten biquads) per sample, on the thread that already has the buffer. ReplayGain is
+//! a *setting on a track*: it is chosen when the track is loaded, it never moves
+//! while the track plays, and the ring is cleared at every track change anyway — so
+//! it is applied in the decode pipeline, where the samples are the track's own and
+//! the peak the spec talks about is the peak that was measured on them. Both halves
+//! of that are load-bearing: a dragged control behind the ring is broken, and a
+//! per-track constant in the audio thread would be control-plane traffic that the
+//! audio thread has no reason to carry.
 //!
 //! **The ring is sized from the device, not from a guess.** `sample_rate × target`
 //! at the device's own channel count, floored so a whole chunk always fits. The
@@ -36,7 +43,7 @@
 //! audio that can be held while a fetch stalls, and nothing has to be small because
 //! a seek clears the ring and volume does not live in it.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -45,6 +52,7 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 
 use super::decode::{DecodeError, TrackDecoder};
+use super::dsp::{clamp_gain_db, Eq, ReplayGainSettings, EQ_BANDS_HZ};
 use super::mix::{ChannelMixer, MixError};
 use super::output::{AudioOutput, CpalOutput, DeviceConfig, OutputError, SampleProducer};
 use super::resample::{ResampleError, Resampler};
@@ -199,6 +207,12 @@ pub struct TrackInfo {
     /// The device this engine was started on, so a caller can see the two rates
     /// that had to be joined.
     pub device: DeviceConfig,
+    /// The gain that was actually applied for this track, in dB — after the
+    /// preamp and after clip prevention pulled anything back. This is the number
+    /// an honest UI shows ("ReplayGain −4.3 dB"), and it is reported rather than
+    /// recomputed because the clip-prevention ceiling depends on the peak the
+    /// server supplied.
+    pub gain_db: f32,
 }
 
 /// Ring capacity in **samples** for `device`, holding `target_ms` of audio.
@@ -229,6 +243,13 @@ pub struct Pipeline {
     track_channels: usize,
     decode_buf: Vec<f32>,
     mixed: Vec<f32>,
+    /// The decoded samples after the track's gain, when there is any. Only touched
+    /// when the gain is not unity, and reused between chunks like `mixed`.
+    scaled: Vec<f32>,
+    /// The track's ReplayGain, resolved to one multiplier at open time.
+    track_gain: f32,
+    /// The same value in dB, for the caller's readout.
+    gain_db: f32,
     /// The resampler's tail has been flushed, so the track is over.
     ended: bool,
 }
@@ -238,10 +259,13 @@ impl Pipeline {
     ///
     /// The fetcher is opened first and *then* the conversion is decided, because
     /// both facts it needs — the file's rate and its channel count — only exist
-    /// once the container has been probed.
+    /// once the container has been probed. `replay_gain` is resolved here rather
+    /// than per sample: it is one multiplier for the whole track, and the peak it
+    /// scales back from is a property of the recording.
     pub fn open<F: RangeFetcher + 'static>(
         fetcher: F,
         device: DeviceConfig,
+        replay_gain: ReplayGainSettings,
     ) -> Result<Self, EngineError> {
         let decoder = TrackDecoder::open(Box::new(BlockSource::new(fetcher)), None)?;
         let track_rate = decoder.sample_rate();
@@ -256,6 +280,9 @@ impl Pipeline {
         Ok(Self {
             decode_buf: vec![0.0; CHUNK_FRAMES * track_channels],
             mixed: Vec::new(),
+            scaled: Vec::new(),
+            track_gain: replay_gain.linear_gain(),
+            gain_db: replay_gain.resolved_db(),
             decoder,
             mixer,
             resampler,
@@ -287,11 +314,23 @@ impl Pipeline {
             return Ok(false);
         }
         let track_samples = &self.decode_buf[..frames * self.track_channels];
-        let mixed: &[f32] = if self.mixer.is_passthrough() {
+        // The track's own level first, on the samples the peak was measured from,
+        // then the conversions. A unity gain is the common case and is a borrow, not
+        // a copy — ReplayGain is off by default and most files carry no tags.
+        let gain = self.track_gain;
+        let gained: &[f32] = if gain == 1.0 {
             track_samples
         } else {
+            self.scaled.clear();
+            self.scaled
+                .extend(track_samples.iter().map(|sample| sample * gain));
+            &self.scaled
+        };
+        let mixed: &[f32] = if self.mixer.is_passthrough() {
+            gained
+        } else {
             self.mixed.clear();
-            self.mixer.process_into(track_samples, &mut self.mixed)?;
+            self.mixer.process_into(gained, &mut self.mixed)?;
             &self.mixed
         };
         let resampled = self.resampler.process(mixed)?;
@@ -336,20 +375,105 @@ impl Pipeline {
     pub fn device(&self) -> DeviceConfig {
         self.device
     }
+
+    /// The gain applied to this track, in dB — the resolved ReplayGain, after the
+    /// preamp and after clip prevention.
+    pub fn track_gain_db(&self) -> f32 {
+        self.gain_db
+    }
+}
+
+/// The equaliser's control plane: what a UI writes, and the only part of the EQ the
+/// audio thread does not own.
+///
+/// Ten atomic gains rather than a command, because an EQ slider is **dragged**:
+/// sending it through the command channel would make it wait behind a decode pass
+/// and then behind whatever is already in the ring — the same mistake as applying
+/// volume upstream, one layer down. The audio thread reads them once per period and
+/// rebuilds only when something changed.
+struct EqControl {
+    gains: [AtomicU32; EQ_BANDS_HZ.len()],
+    dirty: AtomicBool,
+    /// Bumped when the filter's memory must be discarded — a seek, a track change.
+    /// A counter rather than a flag, so two resets in quick succession cannot
+    /// collapse into one and leave stale ringing behind.
+    resets: AtomicU64,
+}
+
+impl EqControl {
+    fn new() -> Self {
+        Self {
+            gains: std::array::from_fn(|_| AtomicU32::new(0.0f32.to_bits())),
+            dirty: AtomicBool::new(false),
+            resets: AtomicU64::new(0),
+        }
+    }
+
+    /// Set one band. An out-of-range index is ignored and the gain is clamped to
+    /// ±[`super::dsp::EQ_MAX_GAIN_DB`] — the same rules [`Eq::set_gain_db`] applies,
+    /// so a persisted preset that can hold a bad value still cannot reach a filter.
+    fn set_band(&self, band: usize, gain_db: f32) {
+        let Some(cell) = self.gains.get(band) else {
+            return;
+        };
+        cell.store(clamp_gain_db(gain_db).to_bits(), Ordering::Relaxed);
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    /// Set a whole preset at once. A short slice leaves the following bands at
+    /// whatever they were, matching [`Eq::set_all_gains_db`]; a long one is truncated
+    /// to the ten bands that exist.
+    fn set_bands(&self, gains_db: &[f32]) {
+        for (band, gain) in gains_db.iter().take(EQ_BANDS_HZ.len()).enumerate() {
+            self.gains[band].store(clamp_gain_db(*gain).to_bits(), Ordering::Relaxed);
+        }
+        self.dirty.store(true, Ordering::Release);
+    }
+
+    /// The ten band gains as last written — for a UI that wants to read back what it
+    /// set, and for tests.
+    fn bands(&self) -> [f32; EQ_BANDS_HZ.len()] {
+        std::array::from_fn(|band| f32::from_bits(self.gains[band].load(Ordering::Relaxed)))
+    }
+
+    /// Take the pending change, if there is one.
+    ///
+    /// The **release** store that sets the flag and the **acquire** swap that clears it
+    /// are what make ten separate atomics safe to read as one value: the writer sets
+    /// the flag after the gains, so a reader that sees the flag sees every gain
+    /// written before it. Relaxed on both sides would be a real bug, not a
+    /// theoretical one — the audio thread could read an older value for one band,
+    /// rebuild from a mixture of two presets, and never look again, because the flag
+    /// is now clear and nothing else will change.
+    fn take_dirty(&self) -> Option<[f32; EQ_BANDS_HZ.len()]> {
+        if !self.dirty.swap(false, Ordering::Acquire) {
+            return None;
+        }
+        Some(self.bands())
+    }
+
+    /// Ask the audio thread to forget the filter's memory on its next period.
+    fn request_reset(&self) {
+        self.resets.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// The consumer side of the ring: what the device's callback reads.
 ///
-/// Volume is applied here rather than upstream so a slider is heard immediately:
-/// the ring can hold three quarters of a second, and a gain applied before it
-/// would arrive that much later. The gain is an atomic so the audio thread never
-/// takes a lock to read it, and the ramp is deliberately absent — a jump change is
-/// what a volume slider *is*, and a click-free ramp is 19f-c2's problem if it turns
-/// out to matter.
+/// Volume and the equaliser are applied here rather than upstream so a dragged
+/// control is heard immediately: the ring can hold three quarters of a second, and a
+/// gain applied before it would arrive that much later. The gains are atomics so the
+/// audio thread never takes a lock to read them, and coefficients are rebuilt only
+/// when a band actually changed.
 pub struct EngineProducer {
     ring: Arc<RingBuffer>,
     status: Arc<Status>,
     volume: Arc<AtomicU32>,
+    /// The ten biquads, owned here because their state advances per sample.
+    eq: Eq,
+    eq_control: Arc<EqControl>,
+    /// The reset counter this producer has already honoured.
+    eq_reset_seen: u64,
 }
 
 impl SampleProducer for EngineProducer {
@@ -358,12 +482,36 @@ impl SampleProducer for EngineProducer {
         // an empty ring from here: render silence rather than wait, because this
         // thread has a deadline.
         let read = self.ring.try_read(out).unwrap_or(0);
-        let gain = f32::from_bits(self.volume.load(Ordering::Relaxed));
-        if gain != 1.0 {
-            for sample in &mut out[..read] {
-                *sample *= gain;
+
+        // The control plane, twice: a preset change, and a request to forget the
+        // filter's memory. Both are reads of an atomic in the steady state.
+        if let Some(gains) = self.eq_control.take_dirty() {
+            self.eq.set_all_gains_db(&gains);
+        }
+        let resets = self.eq_control.resets.load(Ordering::Relaxed);
+        if resets != self.eq_reset_seen {
+            // A seek or a track change: the filter's memory belongs to audio that is
+            // no longer in the ring, and ringing it out over the new position is a
+            // click at the exact moment the listener is listening for one.
+            self.eq.reset();
+            self.eq_reset_seen = resets;
+        }
+
+        if read > 0 {
+            if !self.eq.is_flat() {
+                self.eq.process_interleaved(&mut out[..read]);
+            }
+            // After the EQ, not before: the EQ can boost past full scale, and a
+            // scalar applied afterwards is what lets the listener pull a clipped
+            // boost back below the device's saturating conversion.
+            let gain = f32::from_bits(self.volume.load(Ordering::Relaxed));
+            if gain != 1.0 {
+                for sample in &mut out[..read] {
+                    *sample *= gain;
+                }
             }
         }
+
         if read < out.len() {
             self.status.underruns.fetch_add(1, Ordering::Relaxed);
         }
@@ -402,17 +550,19 @@ impl Status {
 ///
 /// `Load` is the only one that answers: everything else is a state change whose
 /// result is read back through the engine's own accessors, which keeps the common
-/// path free of channels.
+/// path free of channels. Gains are not here at all — volume and the equaliser are
+/// a control plane of atomics applied at the consumer, because they must move while
+/// audio is in flight and a command would arrive a ring-depth late.
 enum Command {
     Load {
         auth: AuthConfig,
         url: String,
+        replay_gain: ReplayGainSettings,
         reply: Sender<Result<TrackInfo, EngineError>>,
     },
     Play,
     Pause,
     Seek(f64),
-    SetVolume(f32),
     Stop,
     Shutdown,
 }
@@ -424,6 +574,7 @@ struct Running {
     ring: Arc<RingBuffer>,
     status: Arc<Status>,
     volume: Arc<AtomicU32>,
+    eq: Arc<EqControl>,
     runtime: Handle,
     pipeline: Option<Pipeline>,
     /// Samples produced but not yet in the ring — a short write leaves a tail here
@@ -440,9 +591,14 @@ impl Running {
     /// Apply one command. `Ok(false)` means the engine should stop.
     fn apply(&mut self, command: Command) -> Result<bool, EngineError> {
         match command {
-            Command::Load { auth, url, reply } => {
+            Command::Load {
+                auth,
+                url,
+                replay_gain,
+                reply,
+            } => {
                 self.status.set(EngineState::Loading);
-                let result = self.load(auth, url);
+                let result = self.load(auth, url, replay_gain);
                 match &result {
                     Ok(info) => {
                         self.status.duration_ms.store(
@@ -490,18 +646,12 @@ impl Running {
                     self.pending.clear();
                     self.ring.clear();
                     self.finished = false;
+                    // The filters' memory belongs to the audio that was just left.
+                    self.eq.request_reset();
                     self.status
                         .position_ms
                         .store((at * 1000.0).round() as u64, Ordering::Relaxed);
                 }
-            }
-            Command::SetVolume(volume) => {
-                let volume = if volume.is_nan() {
-                    0.0
-                } else {
-                    volume.clamp(0.0, 1.0)
-                };
-                self.volume.store(volume.to_bits(), Ordering::Relaxed);
             }
             Command::Stop => {
                 self.playing = false;
@@ -509,6 +659,7 @@ impl Running {
                 self.pending.clear();
                 self.ring.clear();
                 self.finished = false;
+                self.eq.request_reset();
                 self.status.position_ms.store(0, Ordering::Relaxed);
                 self.status.duration_ms.store(UNKNOWN_MS, Ordering::Relaxed);
                 self.status.set(EngineState::Idle);
@@ -520,20 +671,28 @@ impl Running {
     }
 
     /// Build the chain for one track. Blocks on the fetch and the container probe.
-    fn load(&mut self, auth: AuthConfig, url: String) -> Result<TrackInfo, EngineError> {
+    fn load(
+        &mut self,
+        auth: AuthConfig,
+        url: String,
+        replay_gain: ReplayGainSettings,
+    ) -> Result<TrackInfo, EngineError> {
         let fetcher = SubsonicRangeFetcher::new(auth, &url, self.runtime.clone())?;
-        let pipeline = Pipeline::open(fetcher, self.device)?;
+        let pipeline = Pipeline::open(fetcher, self.device, replay_gain)?;
         let info = TrackInfo {
             sample_rate: pipeline.decoder.sample_rate(),
             channels: pipeline.decoder.channels(),
             duration_seconds: pipeline.duration_seconds(),
             device: self.device,
+            gain_db: pipeline.track_gain_db(),
         };
         self.pipeline = Some(pipeline);
         self.pending.clear();
         self.ring.clear();
         self.finished = false;
         self.playing = false;
+        // Whatever the filters were ringing from the last track belongs to it.
+        self.eq.request_reset();
         Ok(info)
     }
 
@@ -604,6 +763,11 @@ impl Running {
                 ring: Arc::clone(&self.ring),
                 status: Arc::clone(&self.status),
                 volume: Arc::clone(&self.volume),
+                eq: Eq::new(self.device.sample_rate as f32, self.device.channels.max(1)),
+                eq_control: Arc::clone(&self.eq),
+                // Start from the current counter: a fresh filter has nothing to
+                // forget, so an old request should not be honoured twice.
+                eq_reset_seen: self.eq.resets.load(Ordering::Relaxed),
             }))?;
             self.stream_started = true;
             self.stream_playing = true;
@@ -681,6 +845,11 @@ pub struct Engine {
     status: Arc<Status>,
     ring: Arc<RingBuffer>,
     device: DeviceConfig,
+    /// The consumer's control plane. Written directly by the caller rather than
+    /// sent as a command, because a gain that must move while audio is in flight
+    /// cannot afford a ring-depth of latency.
+    volume: Arc<AtomicU32>,
+    eq: Arc<EqControl>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -702,6 +871,10 @@ impl Engine {
     {
         let (commands, rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
+        let volume = Arc::new(AtomicU32::new(1.0f32.to_bits()));
+        let eq = Arc::new(EqControl::new());
+        let thread_volume = Arc::clone(&volume);
+        let thread_eq = Arc::clone(&eq);
         let thread = thread::Builder::new()
             .name("resonance-audio".to_string())
             .spawn(move || {
@@ -715,13 +888,13 @@ impl Engine {
                 let device = output.config();
                 let ring = Arc::new(RingBuffer::new(ring_samples(device, RING_TARGET_MS)));
                 let status = Arc::new(Status::new());
-                let volume = Arc::new(AtomicU32::new(1.0f32.to_bits()));
                 let running = Running {
                     output,
                     device,
                     ring: Arc::clone(&ring),
                     status: Arc::clone(&status),
-                    volume,
+                    volume: thread_volume,
+                    eq: thread_eq,
                     runtime,
                     pipeline: None,
                     pending: Vec::new(),
@@ -741,6 +914,8 @@ impl Engine {
             status,
             ring,
             device,
+            volume,
+            eq,
             thread: Some(thread),
         })
     }
@@ -750,11 +925,20 @@ impl Engine {
     /// Blocking and fallible: this is where the fetch, the container probe and the
     /// first decode happen, so it is where "this track cannot be played" is
     /// answered — once, to the caller, rather than as a silent state change.
-    pub fn load(&self, auth: AuthConfig, url: impl Into<String>) -> Result<TrackInfo, EngineError> {
+    /// `replay_gain` is the *caller's* decision (which tags, what preamp, whether to
+    /// prevent clipping), resolved here into the one multiplier the track plays at;
+    /// the resolved value comes back in [`TrackInfo::gain_db`].
+    pub fn load(
+        &self,
+        auth: AuthConfig,
+        url: impl Into<String>,
+        replay_gain: ReplayGainSettings,
+    ) -> Result<TrackInfo, EngineError> {
         let (reply, answer) = mpsc::channel();
         self.send(Command::Load {
             auth,
             url: url.into(),
+            replay_gain,
             reply,
         })?;
         answer.recv().map_err(|_| EngineError::Stopped)?
@@ -778,8 +962,39 @@ impl Engine {
 
     /// Set the output gain, `0.0..=1.0`. Applied at the consumer, so it is heard
     /// while audio is already in flight.
+    ///
+    /// Written straight to the atomic rather than sent as a command, and that is the
+    /// whole point of the split: a dragged slider that waited behind a decode pass
+    /// and a ring-depth of buffered audio would feel detached from the sound. A
+    /// non-finite value means silence rather than a gain of `NaN` propagating into
+    /// every sample.
     pub fn set_volume(&self, volume: f32) {
-        self.send_quiet(Command::SetVolume(volume));
+        let volume = if volume.is_nan() {
+            0.0
+        } else {
+            volume.clamp(0.0, 1.0)
+        };
+        self.volume.store(volume.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Set one equaliser band, in dB, clamped to ±12.
+    ///
+    /// Applied at the consumer for the same reason as volume — an EQ slider is
+    /// dragged — and out-of-range band indexes are ignored rather than panicking,
+    /// matching [`super::dsp::Eq::set_gain_db`].
+    pub fn set_eq_band(&self, band: usize, gain_db: f32) {
+        self.eq.set_band(band, gain_db);
+    }
+
+    /// Apply a whole equaliser preset at once. A short slice leaves the following
+    /// bands where they were; extra values are ignored.
+    pub fn set_eq_bands(&self, gains_db: &[f32]) {
+        self.eq.set_bands(gains_db);
+    }
+
+    /// The ten band gains as last set — for a UI reading back its own preset.
+    pub fn eq_bands(&self) -> [f32; EQ_BANDS_HZ.len()] {
+        self.eq.bands()
     }
 
     /// Unload the current track and go back to [`EngineState::Idle`].
@@ -852,6 +1067,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
+    use crate::audio::dsp::gain_to_linear;
     use crate::audio::source::MemoryFetcher;
     use crate::test_helpers::http_mocks::{DownloadBehavior, DownloadServer};
     use crate::test_helpers::shared::{audio_test_runtime, test_auth};
@@ -887,7 +1103,16 @@ mod tests {
     }
 
     fn pipeline(device: DeviceConfig) -> Pipeline {
-        Pipeline::open(MemoryFetcher::new(fixture_bytes("tone.wav")), device).unwrap()
+        pipeline_with_gain(device, ReplayGainSettings::NONE)
+    }
+
+    fn pipeline_with_gain(device: DeviceConfig, replay_gain: ReplayGainSettings) -> Pipeline {
+        Pipeline::open(
+            MemoryFetcher::new(fixture_bytes("tone.wav")),
+            device,
+            replay_gain,
+        )
+        .unwrap()
     }
 
     /// Drain every chunk a pipeline will produce.
@@ -945,16 +1170,36 @@ mod tests {
         );
     }
 
+    /// A producer over a ring, wired to a control plane the test also holds — the
+    /// same shape the engine thread builds, minus the device.
+    fn producer(
+        device: DeviceConfig,
+        ring: &Arc<RingBuffer>,
+        status: &Arc<Status>,
+        volume: &Arc<AtomicU32>,
+        eq: &Arc<EqControl>,
+    ) -> EngineProducer {
+        EngineProducer {
+            ring: Arc::clone(ring),
+            status: Arc::clone(status),
+            volume: Arc::clone(volume),
+            eq: Eq::new(device.sample_rate as f32, device.channels.max(1)),
+            eq_control: Arc::clone(eq),
+            eq_reset_seen: eq.resets.load(Ordering::Relaxed),
+        }
+    }
+
     #[test]
     fn the_producer_applies_volume_and_counts_a_short_read() {
         let ring = Arc::new(RingBuffer::new(64));
         let status = Arc::new(Status::new());
         let volume = Arc::new(AtomicU32::new(1.0f32.to_bits()));
-        let mut producer = EngineProducer {
-            ring: Arc::clone(&ring),
-            status: Arc::clone(&status),
-            volume: Arc::clone(&volume),
+        let eq = Arc::new(EqControl::new());
+        let device = DeviceConfig {
+            sample_rate: 44_100,
+            channels: 1,
         };
+        let mut producer = producer(device, &ring, &status, &volume, &eq);
 
         ring.write(&[0.5; 8]);
         let mut out = vec![0.0f32; 8];
@@ -976,6 +1221,160 @@ mod tests {
         let mut out = vec![0.0f32; 4];
         assert_eq!(producer.fill(&mut out), 0);
         assert_eq!(status.underruns.load(Ordering::Relaxed), 1);
+    }
+
+    /// One second of a 1 kHz sine, interleaved at `channels`, as the ring would
+    /// hold it.
+    fn sine(rate: u32, channels: usize, seconds: f32) -> Vec<f32> {
+        let frames = (rate as f32 * seconds) as usize;
+        let mut samples = Vec::with_capacity(frames * channels);
+        for frame in 0..frames {
+            let value = (2.0 * std::f32::consts::PI * 1_000.0 * frame as f32 / rate as f32).sin();
+            for _ in 0..channels {
+                samples.push(value);
+            }
+        }
+        samples
+    }
+
+    #[test]
+    fn a_flat_equaliser_is_not_applied_at_all() {
+        // The pass-through guarantee: an EQ at every band 0 dB must not be ten
+        // transparent filters, it must be no filters. Bit-identical, not "close".
+        let device = DeviceConfig {
+            sample_rate: 44_100,
+            channels: 2,
+        };
+        let input = sine(device.sample_rate, device.channels, 0.25);
+        let ring = Arc::new(RingBuffer::new(input.len()));
+        let status = Arc::new(Status::new());
+        let volume = Arc::new(AtomicU32::new(1.0f32.to_bits()));
+        let eq = Arc::new(EqControl::new());
+        let mut producer = producer(device, &ring, &status, &volume, &eq);
+        ring.write(&input);
+
+        let mut out = vec![0.0f32; input.len()];
+        assert_eq!(producer.fill(&mut out), input.len());
+        assert_eq!(out, input, "a flat EQ changed the samples");
+    }
+
+    #[test]
+    fn a_band_set_through_the_control_plane_is_heard_on_the_next_period() {
+        // The claim behind applying the EQ at the consumer at all: a slider move
+        // reaches the audio thread at the next callback, with no re-decode and
+        // nothing waiting behind the ring. Measured as energy, not as coefficient
+        // equality — the filter is what runs.
+        let device = DeviceConfig {
+            sample_rate: 48_000,
+            channels: 2,
+        };
+        let input = sine(device.sample_rate, device.channels, 1.0);
+        let ring = Arc::new(RingBuffer::new(input.len()));
+        let status = Arc::new(Status::new());
+        let volume = Arc::new(AtomicU32::new(1.0f32.to_bits()));
+        let eq = Arc::new(EqControl::new());
+        let mut producer = producer(device, &ring, &status, &volume, &eq);
+
+        // The 1 kHz band, +12 dB, written by whoever holds the engine handle.
+        eq.set_band(5, 12.0);
+        ring.write(&input);
+        let mut out = vec![0.0f32; input.len()];
+        assert_eq!(producer.fill(&mut out), input.len());
+
+        // Measured over the second half, so the filter's start-up transient has
+        // settled — the same measurement dsp.rs makes of the filter alone.
+        let settle = out.len() / 2;
+        let rms = |samples: &[f32]| {
+            let sum: f64 = samples[settle..]
+                .iter()
+                .map(|s| f64::from(*s) * f64::from(*s))
+                .sum();
+            (sum / (samples.len() - settle) as f64).sqrt() as f32
+        };
+        let gain_db = 20.0 * (rms(&out) / rms(&input)).log10();
+        assert!(
+            (gain_db - 12.0).abs() < 0.5,
+            "a +12 dB band moved a 1 kHz sine by {gain_db:.2} dB at the device"
+        );
+
+        // Back to flat: the same control plane, the other direction — and the
+        // coefficients must actually be rebuilt back to pass-through.
+        eq.set_bands(&[0.0; EQ_BANDS_HZ.len()]);
+        ring.write(&input);
+        let mut flat = vec![0.0f32; input.len()];
+        assert_eq!(producer.fill(&mut flat), input.len());
+        assert_eq!(flat, input, "the EQ did not go back to flat");
+    }
+
+    #[test]
+    fn a_reset_stops_the_filters_ringing_over_the_new_position() {
+        // A seek does not just move the decoder: the biquads are still ringing from
+        // audio the listener will never hear again. Feeding them silence is how the
+        // ringing is made visible — with a reset the tail is exactly zero.
+        let device = DeviceConfig {
+            sample_rate: 48_000,
+            channels: 1,
+        };
+        let ring = Arc::new(RingBuffer::new(8_192));
+        let status = Arc::new(Status::new());
+        let volume = Arc::new(AtomicU32::new(1.0f32.to_bits()));
+        let eq = Arc::new(EqControl::new());
+        eq.set_band(5, 12.0);
+        let mut producer = producer(device, &ring, &status, &volume, &eq);
+
+        // A burst of tone, then nothing — exactly what a seek into silence looks like
+        // to a filter that was not told about it.
+        ring.write(&sine(device.sample_rate, 1, 0.05));
+        let mut out = vec![0.0f32; 2_400];
+        assert_eq!(producer.fill(&mut out), 2_400);
+        assert!(peak(&out) > 0.5, "the burst should have been loud");
+
+        ring.write(&vec![0.0f32; 512]);
+        let mut ringing = vec![0.0f32; 512];
+        assert_eq!(producer.fill(&mut ringing), 512);
+        assert!(
+            peak(&ringing) > 1e-4,
+            "an unreset filter should still be ringing, measured {}",
+            peak(&ringing)
+        );
+
+        // Now the same thing with the engine's seek path having asked for a reset.
+        eq.request_reset();
+        ring.write(&vec![0.0f32; 512]);
+        let mut reset = vec![0.0f32; 512];
+        assert_eq!(producer.fill(&mut reset), 512);
+        assert_eq!(
+            peak(&reset),
+            0.0,
+            "a reset filter must output absolute silence, measured {}",
+            peak(&reset)
+        );
+    }
+
+    #[test]
+    fn equaliser_controls_clamp_and_ignore_out_of_range_bands() {
+        // The rules are the DSP module's, and the control plane is where a UI's
+        // value arrives — so this is where they have to hold. A preset that can
+        // round-trip through JSON and a slider that can be dragged past its end are
+        // both reachable, and neither may reach a filter.
+        let (engine, _ring) = start_fake(48_000, 2);
+        engine.set_eq_band(5, 40.0);
+        engine.set_eq_band(5, f32::NAN);
+        assert_eq!(engine.eq_bands()[5], 0.0, "NaN must resolve to flat");
+        engine.set_eq_band(5, 40.0);
+        assert_eq!(engine.eq_bands()[5], 12.0, "a band must clamp to +12 dB");
+        engine.set_eq_band(5, -400.0);
+        assert_eq!(engine.eq_bands()[5], -12.0, "a band must clamp to -12 dB");
+
+        // Out of range is ignored, not wrapped onto band 0 — asserted after the preset,
+        // so a wrap onto band 0 would be visible.
+        engine.set_eq_bands(&[1.0, 2.0]);
+        engine.set_eq_band(99, 6.0);
+        assert_eq!(
+            engine.eq_bands(),
+            [1.0, 2.0, 0.0, 0.0, 0.0, -12.0, 0.0, 0.0, 0.0, 0.0],
+            "an out-of-range band must be ignored, not wrapped onto band 0"
+        );
     }
 
     // ------------------------------------------------------------------
@@ -1022,6 +1421,90 @@ mod tests {
             "{frames} frames, expected about 12000"
         );
         assert!(peak(&samples) > 0.45, "peak {} lost level", peak(&samples));
+    }
+
+    // ------------------------------------------------------------------
+    // The track's own gain, applied in the pipeline
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn a_track_gain_scales_every_sample_by_exactly_the_multiplier_it_reports() {
+        // ReplayGain is one number for a whole track, so the claim is arithmetic:
+        // every sample comes out at exactly `sample × gain`, and the multiplier can
+        // be read back in dB. A device that matches the file makes the comparison
+        // exact rather than approximate.
+        let gain_db = 20.0 * 0.5f32.log10(); // −6.0206 dB, i.e. half
+        let settings = ReplayGainSettings {
+            gain_db,
+            ..ReplayGainSettings::NONE
+        };
+        let mut pipeline = pipeline_with_gain(
+            DeviceConfig {
+                sample_rate: 44_100,
+                channels: 1,
+            },
+            settings,
+        );
+        assert!(
+            (pipeline.track_gain_db() - gain_db).abs() < 1e-4,
+            "reported {} dB",
+            pipeline.track_gain_db()
+        );
+
+        let samples = drain(&mut pipeline);
+        let reference = reference_samples("tone.wav");
+        assert_eq!(samples.len(), reference.len());
+        let gain = gain_to_linear(gain_db);
+        for (got, want) in samples.iter().zip(reference.iter()) {
+            assert_eq!(*got, want * gain);
+        }
+        assert!(
+            peak(&samples) > 0.24 && peak(&samples) < 0.26,
+            "half of 0.5"
+        );
+    }
+
+    #[test]
+    fn clip_prevention_pulls_the_gain_back_to_what_the_peak_allows() {
+        // The ReplayGain 1.0 rule — `peak × gain ≤ 1.0` — has to hold on the samples,
+        // not in the settings type: a track tagged +12 dB whose peak is already 0.5
+        // may only be multiplied by two, and that is measured through the whole
+        // chain. Without it the same tag overshoots full scale, which is the loud
+        // passage that would clip at the device.
+        let device = DeviceConfig {
+            sample_rate: 44_100,
+            channels: 1,
+        };
+        let asked = ReplayGainSettings {
+            gain_db: 12.0,
+            peak: Some(0.5),
+            ..ReplayGainSettings::NONE
+        };
+        let prevented = ReplayGainSettings {
+            prevent_clip: true,
+            ..asked
+        };
+
+        let loud = drain(&mut pipeline_with_gain(device, asked));
+        let safe = drain(&mut pipeline_with_gain(device, prevented));
+
+        let ceiling = gain_to_linear(12.0).min(1.0 / 0.5);
+        let expected = peak(&loud) / gain_to_linear(12.0) * ceiling;
+        assert!(
+            (peak(&safe) - expected).abs() < 1e-3,
+            "prevented peak {} vs expected {expected}",
+            peak(&safe)
+        );
+        assert!(
+            peak(&safe) <= 1.0,
+            "clip prevention left the peak at {}",
+            peak(&safe)
+        );
+        assert!(
+            peak(&loud) > 1.0,
+            "without prevention a +12 dB tag should overshoot, measured {}",
+            peak(&loud)
+        );
     }
 
     // ------------------------------------------------------------------
@@ -1126,6 +1609,40 @@ mod tests {
         (engine, ring)
     }
 
+    /// An `AudioOutput` that hands its producer back to the test.
+    ///
+    /// `NullOutput` can only prove the engine produced the right samples; it cannot
+    /// prove the *gains* the engine set reach the audio thread, because it drops the
+    /// one object that reads them. This one gives it to the test, which then acts as
+    /// the device.
+    struct RecordingOutput {
+        config: DeviceConfig,
+        producers: Sender<Box<dyn SampleProducer>>,
+    }
+
+    impl AudioOutput for RecordingOutput {
+        fn config(&self) -> DeviceConfig {
+            self.config
+        }
+
+        fn play(&mut self, producer: Box<dyn SampleProducer>) -> Result<(), OutputError> {
+            let _ = self.producers.send(producer);
+            Ok(())
+        }
+
+        fn pause(&mut self) -> Result<(), OutputError> {
+            Ok(())
+        }
+
+        fn resume(&mut self) -> Result<(), OutputError> {
+            Ok(())
+        }
+
+        fn error_count(&self) -> u64 {
+            0
+        }
+    }
+
     fn wait_until(deadline: Duration, mut condition: impl FnMut() -> bool) {
         let start = Instant::now();
         while start.elapsed() < deadline {
@@ -1146,7 +1663,9 @@ mod tests {
     ) -> (TrackInfo, Vec<f32>) {
         let mut auth = test_auth();
         auth.server_url = server.base_url();
-        let info = engine.load(auth, "stream://localhost/tr-1").unwrap();
+        let info = engine
+            .load(auth, "stream://localhost/tr-1", ReplayGainSettings::NONE)
+            .unwrap();
         assert_eq!(info.duration_seconds, Some(0.25));
         assert_eq!(info.device, engine.device_config());
         assert_eq!(engine.state(), EngineState::Ready);
@@ -1228,7 +1747,9 @@ mod tests {
         let (engine, ring) = start_fake(48_000, 2);
         let mut auth = test_auth();
         auth.server_url = server.base_url();
-        engine.load(auth, "stream://localhost/tr-1").unwrap();
+        engine
+            .load(auth, "stream://localhost/tr-1", ReplayGainSettings::NONE)
+            .unwrap();
         engine.play();
         wait_until(Duration::from_secs(5), || ring.available() >= 1000);
 
@@ -1247,6 +1768,74 @@ mod tests {
     }
 
     #[test]
+    fn the_gains_the_engine_sets_reach_the_device() {
+        // The control plane's whole justification is that a dragged control is heard
+        // without waiting for the ring, so the wiring has to be proved end to end:
+        // the producer the *engine* hands to the device is the one that reads the
+        // engine's own volume and EQ.
+        let (producers, handoff) = mpsc::channel();
+        let config = DeviceConfig {
+            sample_rate: 48_000,
+            channels: 2,
+        };
+        let engine = Engine::start_with(audio_test_runtime(), move || {
+            Ok(Box::new(RecordingOutput { config, producers }))
+        })
+        .unwrap();
+        let ring = engine.ring();
+
+        let server = DownloadServer::start(DownloadBehavior {
+            body: fixture_bytes("tone.wav"),
+            ..Default::default()
+        });
+        let mut auth = test_auth();
+        auth.server_url = server.base_url();
+        engine
+            .load(auth, "stream://localhost/tr-1", ReplayGainSettings::NONE)
+            .unwrap();
+        engine.play();
+
+        let mut device = handoff
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the engine must hand its producer to the device");
+
+        // Unity volume, flat EQ: the device hears the ring's own level, which for the
+        // 0.5-amplitude fixture is 0.5 — the mono track duplicated at unity and
+        // resampled, with no gain stage touching it.
+        wait_until(Duration::from_secs(5), || ring.available() >= 16_000);
+        let mut out = vec![0.0f32; 4_096];
+        assert_eq!(device.fill(&mut out), out.len());
+        let natural = peak(&out);
+        assert!(
+            (natural - 0.5).abs() < 0.02,
+            "the untouched track measured {natural}"
+        );
+
+        // Volume written straight from the caller's thread, heard on the next period.
+        engine.set_volume(0.5);
+        wait_until(Duration::from_secs(5), || ring.available() >= 4_096);
+        let mut out = vec![0.0f32; 4_096];
+        assert_eq!(device.fill(&mut out), out.len());
+        let half = peak(&out);
+        assert!(
+            (half - 0.25).abs() < 0.02,
+            "half volume should measure half the level, measured {half}"
+        );
+
+        // And the equaliser, written the same way: +12 dB in the 500 Hz octave lifts a
+        // 440 Hz tone even though it is not exactly at the band's centre.
+        engine.set_eq_band(4, 12.0);
+        wait_until(Duration::from_secs(5), || ring.available() >= 4_096);
+        let mut out = vec![0.0f32; 4_096];
+        assert_eq!(device.fill(&mut out), out.len());
+        let boosted = peak(&out);
+        assert!(
+            boosted > half * 1.2,
+            "a +12 dB octave at 500 Hz left a 440 Hz tone at {boosted} (from {half})"
+        );
+    }
+
+    #[test]
     fn a_device_that_cannot_be_opened_is_reported_to_the_caller() {
         let err = match Engine::start_with(audio_test_runtime(), || Err(OutputError::NoDevice)) {
             Ok(_) => panic!("a device that cannot open must not start an engine"),
@@ -1258,7 +1847,11 @@ mod tests {
     #[test]
     fn a_track_that_cannot_be_opened_fails_the_load_and_stops_the_engine() {
         let (engine, _ring) = start_fake(48_000, 2);
-        let err = match engine.load(test_auth(), "stream://evil.example/tr-1") {
+        let err = match engine.load(
+            test_auth(),
+            "stream://evil.example/tr-1",
+            ReplayGainSettings::NONE,
+        ) {
             Ok(_) => panic!("a target the proxy would refuse must not load"),
             Err(err) => err,
         };
@@ -1288,7 +1881,9 @@ mod tests {
         let engine = Engine::start(audio_test_runtime()).unwrap();
         let mut auth = test_auth();
         auth.server_url = server.base_url();
-        let info = engine.load(auth, "stream://localhost/tr-1").unwrap();
+        let info = engine
+            .load(auth, "stream://localhost/tr-1", ReplayGainSettings::NONE)
+            .unwrap();
         assert_eq!(info.sample_rate, 44_100);
         assert_eq!(info.channels, 1);
         assert_eq!(info.duration_seconds, Some(0.25));

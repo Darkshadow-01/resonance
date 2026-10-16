@@ -6,13 +6,13 @@
 //!
 //! | Module     | Role                                              | Status        |
 //! | ---------- | ------------------------------------------------- | ------------- |
-//! | `dsp`      | EQ, ReplayGain, crossfade, the gapless rule       | **done (19a)** |
+//! | `dsp`      | EQ, ReplayGain, crossfade, the gapless rule       | **done (19a)**; EQ + ReplayGain wired into the chain in 19f-c2-a |
 //! | `decode`   | symphonia — FLAC/ALAC/MP3/AAC/Vorbis/WAV + seek    | **done (19b/c)** |
 //! | `source`   | range-fetch byte layer, block cache, ring buffer  | **done (19c)**; HTTP fetcher is `subsonic_source` (19f-b) |
 //! | `output`   | cpal — ALSA/PipeWire on Linux, AAudio on Android  | **done (19d)** |
 //! | `resample` | rubato, device-rate matching                      | **done (19e)** |
 //! | `mix`      | channel-count policy — mono/stereo, surround refused | **done (19f-a)** |
-//! | `engine`   | the chain, the threads, the device, the transport  | **done (19f-c)** |
+//! | `engine`   | the chain, the threads, the device, the transport  | **done (19f-c)**; the two gain planes in 19f-c2-a, gapless + crossfade in 19f-c2-b |
 //!
 //! **Why the DSP went first.** ADR-0005 names it as the part that is pure and
 //! unit-testable, and it is the only part that needs no device, no network, no
