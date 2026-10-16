@@ -747,3 +747,60 @@ now written down as capabilities rather than left for d-3 to guess at.
     the element calls `stalled`, and it makes the counter visible rather than a number nobody reads.
     `dispose` releases the subscriptions and shuts the engine down, guarded on having started one:
     a controller that never started must not give away a device that belongs to someone else.
+
+## Amendment — slice 19f-d-3a (2026-10-16): the player stops assuming the element's shape
+
+Written when `player.svelte.ts` learned to branch on the capabilities d-2 declared — and before anything
+selects the engine controller (19f-d-3b), so this is the invisible half: the same behaviour as today
+under the HTML controller, and the correct behaviour waiting for the engine.
+
+65. **The capabilities are branches, not flags the player reads once.** `appliesReplayGain` changes what
+    `applyVolume` sends (never the volume × factor the element path needs, or the track's gain lands
+    twice); `handlesTransitions` changes what the prefetch window _does_ (hand the next track over,
+    rather than warm a second element) and stops `maybeStartCrossfade` at its first line (two fades over
+    one boundary, only one of them measured); `supportsPlaybackRate` reaches the UI rather than being
+    absorbed by a controller that ignores the value. The volume calculation now has **one definition** —
+    `controllerVolume` — used by `applyVolume`, by the seek duck's target and by the crossfade ramp's
+    base, so the three can no longer disagree about which gain has already been applied.
+
+66. **The hand-off replaces warming, and it carries the _queued_ track's own gain.** `PREFETCH_LEAD_SEC`
+    (20 s) is now load-bearing for two mechanisms with the same requirement — the hand-off must land
+    before the boundary — so it must stay above the longest crossfade a listener can choose (10 s); a
+    5 s lead would tell the engine about the next track _after_ its fade should have started, and the
+    fade would silently become a seam. That constraint is written where the constant is. The settings
+    that ride along are the **queued** track's, not the playing track's: the engine opens the next
+    stream at queue time, so remembering one gain per controller and replaying it would apply A's
+    ReplayGain to B. `queueNext` therefore takes them as an argument (a refinement to d-2's signature,
+    made in the slice that has a caller), and the test asserts a _different_ gain on the queued track
+    so the ownership cannot quietly regress. A hand-off the engine refuses is **remembered for that
+    track** and not retried on the next 200 ms tick — it is a real fetch and probe, and the boundary
+    falls back to the `ended` path either way, which is where a failure becomes visible.
+
+67. **A track change without a load is the advance without the load.** On the element path a boundary
+    is an end plus a load; the engine reports a _track change_ with the next track already playing. The
+    player's job at that moment is the accounting: record the finished track's play (its position is
+    still the last known one, because the controller emits the change before it overwrites the
+    position), move the queue pointer, start the new scrobble session, update MediaSession/MPRIS — and
+    load nothing. Two honest refusals are built in. If the queue no longer holds a successor, playback
+    **stops**: there is no state in which "playing a track the queue does not contain" renders
+    correctly. And if the track the engine joined is not the one the queue now points at — the listener
+    edited the queue during the fade — the queue's own next is **loaded**, which abandons the fade as a
+    cut, because the alternative is not a mislabelled title but a _scrobble filed under the wrong id_.
+
+68. **The engine's held successor is a copy of the queue's decision, so re-reading the queue forgets
+    it.** `syncState` — which runs exactly when the queue state is re-read (a removal, a shuffle, a
+    repeat change, a jump) — clears it. A `load` clears it inside the engine already, so this is for
+    edits that do not reload; the cost is one no-op command per queue mutation, and the alternative is
+    a boundary that plays the song the listener deleted. `_prefetch` is deliberately **not** cleared
+    there: `playAtCurrent` reads it immediately afterwards, and nulling it would silently undo ticket
+    18's "a resolved URL is used as-is" on the element path.
+
+69. **The speed chip is disabled, says why, and reads 1×.** Ticket 57 owns pitch-preserving
+    time-stretch; until it lands the engine cannot change rate, and the interface's own contract (d-2)
+    says the UI states the limitation rather than cycling a value nothing applies. It reads `1x` under
+    the engine even when a rate is stored, because `1x` is what is playing: showing the stored 1.5×
+    against a disabled control would claim a rate that is not in effect. The preference itself is left
+    alone, so the chip returns to it when the capability does. The reduced-motion rule did not get lost
+    on the engine path — it never sees `prefers-reduced-motion`, so the caller folds it into the
+    transition it asks for (a crossfade becomes a gapless seam) instead of bailing out as the element
+    path does.

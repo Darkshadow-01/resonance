@@ -586,7 +586,23 @@
             type="track"
             starred={!!player.currentTrack.starred}
           />
-          {#if player.playbackRate !== 1}
+          {#if !player.supportsPlaybackRate}
+            <!--
+              Ticket 57 / 19f-d-3: the native engine has no rate control, so the
+              honest control is a disabled one that says why — not a chip that
+              cycles a value nothing applies. It reads 1x because 1x is what is
+              playing: a speed stored for the other platform is not in effect here.
+            -->
+            <button
+              disabled
+              class="meta font-medium touch-44"
+              style="color: var(--text-muted); opacity: 0.5;"
+              aria-label="Playback speed unavailable"
+              title="Playback speed needs the native engine's time-stretch (ticket 57)"
+            >
+              1x
+            </button>
+          {:else if player.playbackRate !== 1}
             <button
               onclick={cycleSpeed}
               class="meta font-medium px-2 py-0.5 rounded touch-44"

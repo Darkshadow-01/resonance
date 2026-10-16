@@ -97,6 +97,20 @@ back to `HtmlAudioController`** rather than starting an engine that plays silenc
 new capability: engine controller → `queue_next`; otherwise → the existing
 `_crossEl` ramp. Desktop first, so the result can be heard.
 
+**Implemented in two commits**, because the second is the one that can be heard
+and the first is worth isolating:
+
+- **19f-d-3a — the player is engine-aware** (invisible: nothing selects the
+  controller yet). The capability branches in `player.svelte.ts` (gain, the
+  transition hand-off, the track-change advance, `clearNext` on queue edits), the
+  disabled speed chip, and tests driven by a controller double that advertises
+  the engine's capabilities. Shippable and green while desktop still plays
+  through the element.
+- **19f-d-3b — the selection and the fallback**: the layout constructs the engine
+  controller on desktop, `start()`'s rejection (a device that cannot be opened)
+  falls back to `HtmlAudioController` with a toast that says so, and the crossing
+  at 768px still swaps controllers.
+
 ## Acceptance criteria
 
 - On desktop, a track plays through the engine and the whole 19a–19f-c2 chain

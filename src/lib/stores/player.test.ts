@@ -50,6 +50,7 @@ vi.stubGlobal('localStorage', {
 
 import { PlayerStore, createDefaultRouter } from './player.svelte';
 import { NativeAudioController, type AudioController } from './audio_controller';
+import type { EngineReplayGain } from '../services/replaygain';
 import { QueueManager, type QueuedTrack } from './queue_manager';
 import type { TrackRow, QueueState } from '../services/types';
 import type { MediaCommand } from '../services/mpris';
@@ -2051,5 +2052,370 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
       // …and playback carried on unaffected (queue still playable).
       expect(store.currentTrack?.id).toBe('t1');
     });
+  });
+});
+
+/**
+ * 19f-d-3 — the player against a controller that joins its own tracks.
+ *
+ * The engine's seams, crossfades and ReplayGain all happen inside its pipeline,
+ * so the player's job changes shape: it *hands the next track over* instead of
+ * warming a shadow element, it follows a track change that arrived without a
+ * load, and it must stop applying the gain the engine applies itself. Each of
+ * those has a silent failure mode — a gain applied twice, two fades layered over
+ * one boundary, a scrobble filed under the wrong id — which is why they are
+ * pinned here rather than left to be heard.
+ */
+class MockEngineController extends MockAudioController {
+  readonly appliesReplayGain = true;
+  readonly handlesTransitions = true;
+  queueNextCalls: Array<{ url: string; transition: string; seconds: number; gain: unknown }> = [];
+  clearNextCalls = 0;
+  replayGainCalls: EngineReplayGain[] = [];
+  failNextQueue = false;
+  /** Every call that crosses the contract, in order (gain-before-load checks). */
+  order: string[] = [];
+  private _trackChange: ((generation: number) => void) | null = null;
+
+  constructor() {
+    // The engine has no rate control (ticket 57): a controller that can't apply
+    // a rate must never be asked to.
+    super({ supportsPlaybackRate: false });
+  }
+
+  setSrc(url: string) {
+    this.order.push(`src:${url}`);
+    super.setSrc(url);
+  }
+
+  setReplayGain(settings: EngineReplayGain) {
+    this.order.push(`gain:${settings.gainDb}`);
+    this.replayGainCalls.push(settings);
+  }
+
+  async queueNext(url: string, transition: string, seconds: number, gain: EngineReplayGain) {
+    this.order.push(`next:${url}`);
+    if (this.failNextQueue) {
+      this.failNextQueue = false;
+      throw new Error('queue failed');
+    }
+    this.queueNextCalls.push({ url, transition, seconds, gain });
+  }
+
+  async clearNext() {
+    this.clearNextCalls += 1;
+  }
+
+  onTrackChange(cb: (generation: number) => void) {
+    this._trackChange = cb;
+    return () => {
+      this._trackChange = null;
+    };
+  }
+
+  emitTrackChange(generation = 2) {
+    this._trackChange?.(generation);
+  }
+}
+
+describe('engine controller hand-off (19f-d-3)', () => {
+  // Gain tags on the queued track, deliberately different from the playing
+  // track's: the engine opens a queued stream at queue time, so the settings
+  // that ride along must be the *queued* track's.
+  const trackA: QueuedTrack = {
+    id: 't1',
+    url: 'url1',
+    title: 'A',
+    artist: 'X',
+    duration: 100,
+    cover_art: null,
+    starred: null,
+    track_gain: -6.0206,
+    track_peak: 0.5,
+  };
+  const trackB: QueuedTrack = {
+    id: 't2',
+    url: 'url2',
+    title: 'B',
+    artist: 'Y',
+    duration: 200,
+    cover_art: null,
+    starred: null,
+    track_gain: -2.5,
+    track_peak: 1,
+  };
+  const trackC: QueuedTrack = {
+    id: 't3',
+    url: 'url3',
+    title: 'C',
+    artist: 'Z',
+    duration: 300,
+    cover_art: null,
+    starred: null,
+  };
+
+  const flush = () => new Promise<void>((r) => setTimeout(r, 0));
+  const prefetchOf = (s: PlayerStore) =>
+    (s as unknown as { _prefetch: { id: string; url: string; server: string } | null })._prefetch;
+  const isCrossfading = (s: PlayerStore) =>
+    (s as unknown as { _crossfading: boolean })._crossfading;
+  const crossElOf = (s: PlayerStore) => (s as unknown as { _crossEl: unknown })._crossEl;
+  const recordCalls = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([cmd]) => cmd === 'record_playback')
+      .map((c) => c[1] as { trackId: string; duration: number; position: number });
+
+  let store: PlayerStore;
+  let audio: MockEngineController;
+
+  beforeEach(() => {
+    mockShowToast.mockClear();
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValue(null);
+    localStorage.clear();
+    store = new PlayerStore();
+    audio = new MockEngineController();
+    store.init(audio);
+  });
+
+  /** Queue A+B, report playing, and let the first progress tick land. */
+  const arm = async () => {
+    await store.playQueuedTrack(trackA, [trackA, trackB]);
+    audio.emitPlay();
+    audio.emitLoadedMetadata(100);
+  };
+
+  it('advertises its own gain and transitions, and no rate', () => {
+    expect(audio.appliesReplayGain).toBe(true);
+    expect(audio.handlesTransitions).toBe(true);
+    expect(store.supportsPlaybackRate).toBe(false);
+  });
+
+  it('tells the engine which track the gain belongs to, before opening it', async () => {
+    await arm();
+
+    // The element path has nowhere else to put ReplayGain: half the volume.
+    // The engine path must not — that would apply the track's gain twice.
+    expect(audio.lastVolume).toBe(1);
+    expect(audio.replayGainCalls.at(-1)).toMatchObject({
+      gainDb: -6.0206,
+      preampDb: 0,
+      peak: 0.5,
+      preventClip: true,
+    });
+    const setGain = audio.order.lastIndexOf('gain:-6.0206');
+    expect(setGain).toBeGreaterThan(-1);
+    // Applied when the engine *opens* a track, so it has to be there first.
+    expect(setGain).toBeLessThan(audio.order.indexOf('src:url1'));
+  });
+
+  it('never asks a controller that cannot change rate to set one', async () => {
+    await arm();
+    store.setPlaybackRate(1.5);
+    expect(audio.playbackRateCalls).toEqual([]);
+  });
+
+  it('hands the next track over in the lead window, with its own gain', async () => {
+    await arm();
+
+    audio.emitTimeUpdate(50); // 50s left: outside the 20s window
+    await flush();
+    expect(audio.queueNextCalls).toHaveLength(0);
+
+    audio.emitTimeUpdate(81); // 19s left: inside it
+    await flush();
+    expect(audio.queueNextCalls).toEqual([
+      {
+        url: 'url2',
+        transition: 'crossfade',
+        seconds: 2,
+        gain: { gainDb: -2.5, preampDb: 0, peak: 1, preventClip: true },
+      },
+    ]);
+    expect(store.isNextTrackWarmed()).toBe(true);
+    // The hand-off is the whole prefetch on this path: there is no element.
+    expect(crossElOf(store)).toBeNull();
+  });
+
+  it('calls the boundary gapless when crossfade is off, and under reduced motion', async () => {
+    localStorage.setItem('resonance.crossfade_seconds', '0');
+    await arm();
+    audio.emitTimeUpdate(81);
+    await flush();
+    expect(audio.queueNextCalls[0]).toMatchObject({ transition: 'gapless', seconds: 0 });
+
+    // Reduced motion has no voice inside the engine, so it is folded into the
+    // transition the caller asks for rather than a bail-out.
+    const originalWindow = globalThis.window;
+    globalThis.window = {
+      matchMedia: () => ({ matches: true }),
+      // `init` installs its unload/visibility listeners on `window`.
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    } as unknown as Window & typeof globalThis;
+    try {
+      localStorage.setItem('resonance.crossfade_seconds', '5');
+      const s = new PlayerStore();
+      const c = new MockEngineController();
+      s.init(c);
+      await s.playQueuedTrack(trackA, [trackA, trackB]);
+      c.emitPlay();
+      c.emitLoadedMetadata(100);
+      c.emitTimeUpdate(81);
+      await flush();
+      expect(c.queueNextCalls[0]).toMatchObject({ transition: 'gapless', seconds: 0 });
+    } finally {
+      globalThis.window = originalWindow;
+    }
+  });
+
+  it('never starts a second, element-based crossfade', async () => {
+    const originalAudio = globalThis.Audio;
+    const play = vi.fn(async () => {});
+    class FakeCrossAudio {
+      src = '';
+      currentTime = 0;
+      volume = 1;
+      preload = '';
+      play = play;
+      pause() {}
+      removeAttribute() {}
+    }
+    globalThis.Audio = FakeCrossAudio as unknown as typeof Audio;
+    localStorage.setItem('resonance.crossfade_seconds', '5');
+    try {
+      const s = new PlayerStore();
+      const c = new MockEngineController();
+      s.init(c);
+      await s.playQueuedTrack(trackA, [trackA, trackB]);
+      c.emitPlay();
+      c.emitLoadedMetadata(100);
+      c.emitTimeUpdate(98); // 2s left: the element path would start fading here
+      await flush();
+
+      expect(play).not.toHaveBeenCalled();
+      expect(isCrossfading(s)).toBe(false);
+      expect(crossElOf(s)).toBeNull();
+      // The engine owns the boundary instead.
+      expect(c.queueNextCalls).toHaveLength(1);
+    } finally {
+      globalThis.Audio = originalAudio;
+    }
+  });
+
+  it('does not retry a refused hand-off on every progress tick', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await arm();
+    audio.failNextQueue = true;
+
+    audio.emitTimeUpdate(81);
+    await flush();
+    expect(audio.queueNextCalls).toHaveLength(0);
+    expect(prefetchOf(store)).toBeNull();
+
+    audio.emitTimeUpdate(82);
+    audio.emitTimeUpdate(83);
+    await flush();
+    // A failed `queueNext` is a real fetch and probe: retrying it per tick would
+    // be a request storm. The boundary falls back to the `ended` path.
+    expect(audio.queueNextCalls).toHaveLength(0);
+    expect(errSpy).toHaveBeenCalled();
+    errSpy.mockRestore();
+  });
+
+  it('follows a track change the controller made itself — no load, no second hand-off', async () => {
+    await arm();
+    audio.emitTimeUpdate(81);
+    await flush();
+    const srcBefore = audio.src;
+    const clearBefore = audio.clearNextCalls;
+
+    audio.emitTrackChange(2);
+    await flush();
+
+    expect(store.currentTrack?.id).toBe('t2');
+    // The engine is already playing it: re-loading would restart the track.
+    expect(audio.src).toBe(srcBefore);
+    expect(store.isPlaying).toBe(true);
+    // And the queue's copy of "next" is forgotten, not left to play again.
+    expect(audio.clearNextCalls).toBe(clearBefore + 1);
+    expect(audio.queueNextCalls).toHaveLength(1);
+  });
+
+  it('files the finished track\'s play, never the arriving one', async () => {
+    await arm();
+    audio.emitTimeUpdate(60); // crosses the threshold → t1 recorded
+    await flush();
+    expect(recordCalls().map((c) => c.trackId)).toEqual(['t1']);
+
+    audio.emitTrackChange(2);
+    await flush();
+
+    // Still exactly one record, still t1. The seam has to settle the finished
+    // track's accounts *before* the new session can claim them.
+    expect(recordCalls().map((c) => c.trackId)).toEqual(['t1']);
+    expect(store.currentTrack?.id).toBe('t2');
+  });
+
+  it('stops when the engine outran the queue and nothing follows', async () => {
+    await arm();
+    audio.emitTimeUpdate(81);
+    await flush();
+
+    store.removeFromQueue(1); // the fading-in track is removed mid-fade
+    audio.emitTrackChange(2);
+    await flush();
+
+    // There is no state in which "playing a track the queue does not contain"
+    // renders correctly, so the honest answer is silence.
+    expect(store.isPlaying).toBe(false);
+    expect(audio.src).toBe('url1');
+  });
+
+  it('re-loads the queue\'s own next when it changed under the engine', async () => {
+    await store.playQueuedTrack(trackA, [trackA, trackB, trackC]);
+    audio.emitPlay();
+    audio.emitLoadedMetadata(100);
+    audio.emitTimeUpdate(81);
+    await flush();
+    expect(prefetchOf(store)?.id).toBe('t2');
+
+    store.removeFromQueue(1); // t2 removed while the engine was fading into it
+    audio.emitTrackChange(2);
+    await flush();
+
+    // The listener asked for t3, so t3 is what plays — via a proper load, which
+    // abandons the fade. A cut is the right sound for "not what I chose".
+    expect(store.currentTrack?.id).toBe('t3');
+    expect(audio.src).toBe('url3');
+  });
+
+  it('forgets the queued next when the queue is edited', async () => {
+    await arm();
+    audio.emitTimeUpdate(81);
+    await flush();
+    const clearBefore = audio.clearNextCalls;
+
+    store.removeFromQueue(1); // the queued next is gone from the queue
+    expect(audio.clearNextCalls).toBe(clearBefore + 1);
+  });
+
+  it('re-resolves the gain when the controller is swapped', async () => {
+    // Element first: the gain is folded into its volume.
+    const webview = new MockAudioController();
+    const s = new PlayerStore();
+    s.init(webview);
+    await s.playQueuedTrack(trackA, [trackA, trackB]);
+    expect(webview.lastVolume).toBeCloseTo(0.5, 4);
+
+    const engine = new MockEngineController();
+    s.setController(engine);
+    await flush();
+
+    // The swap must not change the loudness: the fold is dropped and the engine
+    // is told the same track's decision instead.
+    expect(engine.lastVolume).toBe(1);
+    expect(engine.replayGainCalls.at(-1)).toMatchObject({ gainDb: -6.0206, peak: 0.5 });
   });
 });

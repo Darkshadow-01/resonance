@@ -5,6 +5,7 @@ import {
   NativeAudioController,
   type AudioController,
   type BufferedRange,
+  type TransitionName,
 } from './audio_controller';
 import {
   saveQueueState,
@@ -23,7 +24,7 @@ import {
   getCrossfadeSeconds,
   getReplayGainMode,
 } from '../services/prefs';
-import { computeGainFactor } from '../services/replaygain';
+import { computeGainFactor, engineReplayGain, NO_REPLAY_GAIN } from '../services/replaygain';
 import {
   isScrobbleEligible,
   notifyNowPlaying,
@@ -87,6 +88,13 @@ export function prefersReducedMotion(): boolean {
 /**
  * Ticket 18 — how far ahead of the boundary the next track is resolved and
  * its bytes warmed into the shadow element (short tracks start at play time).
+ *
+ * The same window is what hands the next track to the **engine** (19f-d-3), and
+ * the two uses have the same requirement: the hand-off must land before the
+ * boundary. That is why this constant has to stay above the longest crossfade a
+ * listener can pick (`VALID_CROSSFADE_SECONDS` tops out at 10 s) — a lead of five
+ * seconds would mean the engine is told about the next track *after* its fade
+ * should have started, and the fade would silently become a seam.
  */
 const PREFETCH_LEAD_SEC = 20;
 
@@ -261,6 +269,12 @@ export class PlayerStore {
   private _crossfadeBlocked = false;
   /** Log the "crossfade unsupported" line once per store instance. */
   private _crossfadeUnsupportedLogged = false;
+  /**
+   * The next track's id when handing it to the engine failed (19f-d-3). Its
+   * `queueNext` fetches and probes the track, so a failure must not be retried on
+   * every 200 ms tick for the rest of the track — cleared with the track context.
+   */
+  private _queueNextFailedFor: string | null = null;
 
   constructor(deps: PlayerDependencies = {}) {
     this.qm = deps.queueManager ?? new QueueManager();
@@ -402,6 +416,14 @@ export class PlayerStore {
         }
       }),
     );
+    // A controller that joins its own tracks reports the boundary as a *track
+    // change* rather than an end plus a load (19f-d-3). Optional: the HTML and
+    // native controllers end and reload instead, and their `onEnded` above is
+    // still the path that advances them.
+    const offTrackChange = controller.onTrackChange?.((generation) =>
+      this.handleTrackChange(generation),
+    );
+    if (offTrackChange) on(offTrackChange);
   }
 
   /**
@@ -431,7 +453,9 @@ export class PlayerStore {
     this.isPlaying = false;
     this.cancelCrossfade();
     this.bindController(controller);
-    this.applyVolume();
+    // Re-resolve ReplayGain for the track that is playing: the new controller may
+    // apply it itself (19f-d-3), and the swap must not change the loudness.
+    this.updateGainForCurrent();
     this.setPlaybackRate(this.playbackRate);
 
     if (!track) {
@@ -882,7 +906,7 @@ export class PlayerStore {
       this.reportMpris();
       return;
     }
-    const target = Math.max(0, Math.min(1, this.volume * this._gainFactor));
+    const target = this.controllerVolume;
     const steps = 6;
     let i = 0;
     const down = () => {
@@ -924,8 +948,25 @@ export class PlayerStore {
 
   private updateGainForCurrent() {
     const t = this.currentTrack;
-    this._gainFactor = computeGainFactor(getReplayGainMode(), t);
+    const mode = getReplayGainMode();
+    this._gainFactor = computeGainFactor(mode, t);
+    // A controller that applies ReplayGain itself takes the decision in dB — the
+    // same tag selection (`selectGain`), told once per track (19f-d-3). It is
+    // applied when the engine *opens* a track, so this has to have run before the
+    // load: every caller here (syncState, the controller swap, the mode change)
+    // does. The queued next track carries its own settings in `queueNext`.
+    this.audio?.setReplayGain?.(t ? engineReplayGain(mode, t) : { ...NO_REPLAY_GAIN });
     this.applyVolume();
+  }
+
+  /**
+   * The volume the *controller* should be at: the user's, times the ReplayGain
+   * factor — unless the controller applies ReplayGain itself, in which case
+   * folding the factor in here too would apply the track's gain twice (19f-d-3).
+   */
+  private get controllerVolume(): number {
+    const gain = this.audio?.appliesReplayGain ? 1 : this._gainFactor;
+    return Math.max(0, Math.min(1, this.volume * gain));
   }
 
   /** Push user volume × ReplayGain factor to the audio element. */
@@ -933,7 +974,7 @@ export class PlayerStore {
     // Honest no-op when the controller can't change volume (native path):
     // never pretend a ramp or a slider drag did something.
     if (!this.audio || !this.audio.supportsVolume) return;
-    this.audio.setVolume(Math.max(0, Math.min(1, this.volume * this._gainFactor)));
+    this.audio.setVolume(this.controllerVolume);
   }
 
   /**
@@ -950,6 +991,11 @@ export class PlayerStore {
    * created lazily) at the URL with `preload = 'auto'`, so a hard cut at the
    * boundary starts from warm HTTP cache instead of a cold request — and the
    * crossfade path gets a ready element for free.
+   *
+   * On a controller that joins its own tracks (19f-d-3) the same window does the
+   * same job by a different route: the next track is handed over with
+   * `queueNext`, which fetches and opens it now so the boundary has something to
+   * join into. There is no element to warm, and the engine owns the transition.
    */
   private maybePrefetch(time: number) {
     if (this.qm.repeat === 'one') return;
@@ -957,16 +1003,46 @@ export class PlayerStore {
     const next = this.peekNextTrack();
     if (!next || !next.url) return;
     if (this._prefetch?.id === next.id) return; // already warm
+    // A hand-off to the engine already failed for this track: its `queueNext`
+    // fetches and probes (a real network round trip), so retrying it on every
+    // 200 ms tick for the rest of the track would be a request storm. The
+    // boundary falls back to the `ended` path either way.
+    if (this._queueNextFailedFor === next.id) return;
     const remaining = this.duration - time;
     if (remaining > PREFETCH_LEAD_SEC && this.duration > PREFETCH_LEAD_SEC) return;
 
+    const controller = this.audio;
     void this.resolvePlayUrl(next)
-      .then((url) => {
+      .then(async (url) => {
         if (!url) return;
         // Queue moved on while resolving — the stale entry is dropped (and
         // the id check below makes it unreachable anyway).
         if (this.peekNextTrack()?.id !== next.id) return;
         this._prefetch = { id: next.id, url, server: this.serverKey() };
+        if (controller?.handlesTransitions) {
+          const { transition, seconds } = this.plannedTransition();
+          try {
+            // The queued track's *own* ReplayGain, not the current one's: the
+            // engine opens this stream before anything plays it.
+            await controller.queueNext?.(
+              url,
+              transition,
+              seconds,
+              engineReplayGain(getReplayGainMode(), next),
+            );
+            this.nextTrackWarmed = true;
+          } catch (e) {
+            // The engine would not take it (a fetch or a container probe
+            // failed). The current track is unaffected, so this is not
+            // something the listener must act on: the boundary falls back to
+            // the `ended` path, which resolves and loads the track itself — and
+            // reports the failure *there*, where it has a visible consequence.
+            this._prefetch = null;
+            this._queueNextFailedFor = next.id;
+            logPlaybackError(e);
+          }
+          return;
+        }
         this.nextTrackWarmed = true;
         this.warmShadow(url);
       })
@@ -1037,6 +1113,14 @@ export class PlayerStore {
 
   private maybeStartCrossfade(time: number) {
     if (this._crossfading || !this.isPlaying) return;
+    if (this.audio?.handlesTransitions) {
+      // The controller runs its own fade — the engine's is started inside its
+      // pipeline when the queued next track is `crossfade` seconds away (19f-d-3).
+      // Letting this path run as well would layer two fades over one boundary,
+      // and only the engine's is measured. The reduced-motion rule is not lost:
+      // it is folded into the transition that is handed over in `maybePrefetch`.
+      return;
+    }
     // A failed attempt is surfaced once (toast); don't loop retries/timeupdate.
     if (this._crossfadeBlocked) return;
     // Ticket 18: a crossfade is motion — honor the OS reduced-motion setting
@@ -1062,6 +1146,20 @@ export class PlayerStore {
     if (!next || !next.url) return;
 
     this.beginCrossfade(next, remaining);
+  }
+
+  /**
+   * How the boundary should sound, in the engine's words (19f-d-3): the
+   * listener's crossfade length, or a gapless seam when crossfade is off — and
+   * never a crossfade under reduced motion, because a crossfade is motion. That
+   * is the same rule `maybeStartCrossfade` applies to the element path, folded
+   * into the hand-off instead of a bail-out (the engine never sees a
+   * `prefers-reduced-motion`; the caller decides).
+   */
+  private plannedTransition(): { transition: TransitionName; seconds: number } {
+    const seconds = getCrossfadeSeconds();
+    if (seconds <= 0 || prefersReducedMotion()) return { transition: 'gapless', seconds: 0 };
+    return { transition: 'crossfade', seconds };
   }
 
   private peekNextTrack(): QueuedTrack | null {
@@ -1106,7 +1204,7 @@ export class PlayerStore {
           this.abortCrossfadeWithNotice(sanitizeErrorMessage(e, 'the next track would not start'));
         });
 
-        const base = Math.max(0, Math.min(1, this.volume * this._gainFactor));
+        const base = this.controllerVolume;
         const start = performance.now();
         const ms = Math.max(200, durationSec * 1000);
 
@@ -1194,6 +1292,50 @@ export class PlayerStore {
     this.syncState();
     this.beginScrobbleSession(next.id);
     this.updateMediaSession();
+  }
+
+  /**
+   * A track change the controller did not load — the engine's gapless seam, or
+   * the end of its crossfade (19f-d-3). The audio is already playing the next
+   * track, so this is the *advance without the load*: finish the accounts for the
+   * track that just ended, move the queue pointer, and re-arm the boundary.
+   *
+   * `generation` is only carried for the log line; the change itself is the event.
+   */
+  private handleTrackChange(generation: number) {
+    // `currentTime` is still the finished track's last known position: the
+    // controller emits this before it overwrites the position with the new
+    // track's first progress tick.
+    this.maybeRecordPlay(this.currentTime);
+    // What we handed the engine for this boundary. If it is not the track the
+    // queue now points at, the queue was edited mid-fade and the audible track
+    // is one the listener no longer asked for — which would otherwise be
+    // *scrobbled under the wrong id* below, not merely mislabelled.
+    const handed = this._prefetch?.id ?? null;
+    const next = this.qm.next();
+    if (next && (handed === null || next.id === handed)) {
+      this.syncState();
+      this.beginScrobbleSession(next.id);
+      this.updateMediaSession();
+      this.reportMpris();
+      return;
+    }
+    console.info(
+      `Track change from the audio engine did not match the queue (generation ${generation})`,
+    );
+    if (!next) {
+      // Nothing follows, so there is no state in which "playing a track that is
+      // not in the queue" renders correctly. Stop, and let the next command
+      // decide what plays.
+      this.audio?.pause();
+      this.isPlaying = false;
+      this.updateMediaSession();
+      return;
+    }
+    // The queue's own next is what the listener asked for, so hand it to the
+    // engine properly. A load abandons the fade in progress, which is a cut —
+    // and a cut is the right sound for "the track fading in is not what I chose".
+    void this.playAtCurrent(next);
   }
 
   private cancelCrossfade() {
@@ -1286,6 +1428,8 @@ export class PlayerStore {
     // New track context: a previously failed crossfade may be retried.
     this._crossfadeBlocked = false;
     this.crossfadeBlocked = false;
+    // …and a failed hand-off to the engine may be attempted for a new next track.
+    this._queueNextFailedFor = null;
     // The warm entry belonged to the track that just started — it is now
     // the *current* track, not the next one. Re-warm on the next lead window.
     this.nextTrackWarmed = false;
@@ -1331,6 +1475,16 @@ export class PlayerStore {
 
   private syncState() {
     this.queue = this.qm.queue;
+    // The queue is the only source of truth for what plays next, and a controller
+    // that joins its own tracks holds a *copy* of that decision (19f-d-3): a
+    // removal, a shuffle or a repeat change can each make its queued track the
+    // wrong song, and nothing would notice until the boundary played it. Forget
+    // the copy here — this runs exactly when the queue state is re-read — and the
+    // next lead window queues the right one. (A `load` already clears it inside
+    // the engine; this is for edits that do not reload.) `_prefetch` is
+    // deliberately left alone: `playAtCurrent` reads it right after this call.
+    const cleared = this.audio?.clearNext?.();
+    if (cleared) void cleared.catch(logPlaybackError);
     if (this.qm.currentTrack) {
       this.currentTrack = this.qm.currentTrack;
       this.updateGainForCurrent();

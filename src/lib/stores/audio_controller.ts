@@ -75,8 +75,19 @@ export interface AudioController {
   setReplayGain?(settings: EngineReplayGain): void;
   /** The equaliser's ten bands, in dB (flat is all zeros). */
   setEqBands?(gainsDb: number[]): void;
-  /** Say what plays when this track runs out, and how the two should join. */
-  queueNext?(url: string, transition: TransitionName, crossfadeSeconds: number): Promise<void>;
+  /**
+   * Say what plays when this track runs out, and how the two should join.
+   *
+   * `replayGain` is the **queued** track's own decision, not the playing track's:
+   * the engine opens this stream at queue time (that is what makes the seam
+   * gapless), so the gain has to be the one that belongs to it.
+   */
+  queueNext?(
+    url: string,
+    transition: TransitionName,
+    crossfadeSeconds: number,
+    replayGain: EngineReplayGain,
+  ): Promise<void>;
   /** Forget a queued next track — the caller is about to load something else. */
   clearNext?(): Promise<void>;
   /** A different track started playing: a gapless seam, or the end of a crossfade. */
@@ -704,8 +715,10 @@ export class RustAudioController implements AudioController {
   setPlaybackRate(_rate: number) {}
 
   /**
-   * Remembered, then sent with the next `load`/`queueNext` — the engine takes
-   * gain per track, at the moment it opens one, not as a live control.
+   * Remembered, then sent with the next `load` — the engine takes gain per
+   * track, at the moment it opens one, not as a live control. Callers set this
+   * from the track they are about to load; a *queued* track carries its own
+   * settings into `queueNext`.
    */
   setReplayGain(settings: EngineReplayGain) {
     this._gain = { ...settings };
@@ -725,11 +738,16 @@ export class RustAudioController implements AudioController {
    * fetch or a decode that fails at queue time is), so the caller can decide
    * between falling back to an `ended`-driven advance and reporting the failure.
    */
-  async queueNext(url: string, transition: TransitionName, crossfadeSeconds: number) {
+  async queueNext(
+    url: string,
+    transition: TransitionName,
+    crossfadeSeconds: number,
+    replayGain: EngineReplayGain,
+  ) {
     await this.start();
     const info = await invoke<EngineTrackPayload>(ENGINE_COMMANDS.queueNext, {
       url,
-      replayGain: this._gain,
+      replayGain,
       transition,
       crossfadeSeconds,
     });

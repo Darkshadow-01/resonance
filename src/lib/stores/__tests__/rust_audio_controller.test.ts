@@ -45,6 +45,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 
 import { RustAudioController, ENGINE_COMMANDS, ENGINE_EVENTS } from '../audio_controller';
+import { NO_REPLAY_GAIN } from '../../services/replaygain';
 
 /** The handlers `attach()` registered, keyed by event name. */
 function listeners(): Map<string, (event: { payload: unknown }) => void> {
@@ -380,9 +381,13 @@ describe('RustAudioController controls', () => {
     controller.setReplayGain({ gainDb: -6.0206, preampDb: 1, peak: 0.9, preventClip: true });
     mockInvoke.mockClear();
 
+    // The queued track's own decision, which is *not* the playing track's: the
+    // engine opens the next stream at queue time, so the caller owns this.
+    const nextSettings = { gainDb: -2.5, preampDb: 0, peak: null, preventClip: true };
+
     controller.setSrc('/rest/stream?id=5');
     await controller.play();
-    await controller.queueNext('/rest/stream?id=6', 'crossfade', 2);
+    await controller.queueNext('/rest/stream?id=6', 'crossfade', 2, nextSettings);
 
     const settings = { gainDb: -6.0206, preampDb: 1, peak: 0.9, preventClip: true };
     expect(mockInvoke).toHaveBeenCalledWith(ENGINE_COMMANDS.load, {
@@ -391,7 +396,7 @@ describe('RustAudioController controls', () => {
     });
     expect(mockInvoke).toHaveBeenCalledWith(ENGINE_COMMANDS.queueNext, {
       url: '/rest/stream?id=6',
-      replayGain: settings,
+      replayGain: nextSettings,
       transition: 'crossfade',
       crossfadeSeconds: 2,
     });
@@ -406,7 +411,7 @@ describe('RustAudioController controls', () => {
     const gains: number[] = [];
     controller.onGainApplied((g) => gains.push(g));
 
-    await controller.queueNext('/rest/stream?id=7', 'gapless', 0);
+    await controller.queueNext('/rest/stream?id=7', 'gapless', 0, { ...NO_REPLAY_GAIN });
 
     expect(gains).toEqual([-1.5]);
   });
@@ -415,7 +420,9 @@ describe('RustAudioController controls', () => {
     const controller = await started();
     mockInvoke.mockRejectedValueOnce({ type: 'Network', message: 'audio fetch failed' });
 
-    await expect(controller.queueNext('/rest/stream?id=8', 'gapless', 0)).rejects.toEqual({
+    await expect(
+      controller.queueNext('/rest/stream?id=8', 'gapless', 0, { ...NO_REPLAY_GAIN }),
+    ).rejects.toEqual({
       type: 'Network',
       message: 'audio fetch failed',
     });

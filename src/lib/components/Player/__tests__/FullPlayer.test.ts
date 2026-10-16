@@ -30,6 +30,9 @@ let isPlaying = false;
 let reducedMotionPref = false;
 // Destination completeness (ticket 42): volume + playback-boundary readout.
 let supportsVolume = true;
+// Ticket 57 / 19f-d-3: the destination reads this to decide between a working
+// speed chip and a disabled one that states the engine's limitation.
+let supportsPlaybackRate = true;
 let volume = 0.8;
 let nextTrackWarmed = false;
 let nextTrackIsWarmed = false;
@@ -70,6 +73,9 @@ vi.mock('$lib/stores/player.svelte', () => ({
       },
       get supportsVolume() {
         return supportsVolume;
+      },
+      get supportsPlaybackRate() {
+        return supportsPlaybackRate;
       },
       get volume() {
         return volume;
@@ -139,6 +145,7 @@ describe('FullPlayer', () => {
     isPlaying = false;
     reducedMotionPref = false;
     supportsVolume = true;
+    supportsPlaybackRate = true;
     volume = 0.8;
     nextTrackWarmed = false;
     nextTrackIsWarmed = false;
@@ -341,6 +348,24 @@ describe('FullPlayer', () => {
     render(FullPlayer, { props: { onClose: vi.fn() } });
     const btn = screen.getByRole('button', { name: 'Playback speed' });
     expect(btn).toHaveTextContent('1.5x');
+  });
+
+  it('disables the speed chip on a controller that cannot change rate, and says so', async () => {
+    // Ticket 57 / 19f-d-3: the native engine has no rate control. The honest
+    // control is a disabled one rather than a chip that cycles a value nothing
+    // applies — and it reads the rate that is actually playing, not a stored
+    // preference for a platform that can apply it.
+    supportsPlaybackRate = false;
+    playbackRate = 1.5;
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const btn = screen.getByRole('button', { name: 'Playback speed unavailable' });
+    expect(btn).toBeDisabled();
+    expect(btn).toHaveTextContent('1x');
+    expect(btn).toHaveAttribute('title', expect.stringContaining('ticket 57'));
+
+    await fireEvent.click(btn);
+    expect(mockSetPlaybackRate).not.toHaveBeenCalled();
   });
 
   it('renders a labelled close control on desktop', () => {
@@ -602,6 +627,7 @@ describe('FullPlayer destination completeness (ticket 42)', () => {
     isPlaying = false;
     reducedMotionPref = false;
     supportsVolume = true;
+    supportsPlaybackRate = true;
     volume = 0.8;
     nextTrackWarmed = false;
     nextTrackIsWarmed = false;
