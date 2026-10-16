@@ -52,6 +52,15 @@ symphonia = { version = "0.5.5", default-features = false, features = [
   "all-formats",
 ] }
 
+# Native audio output (ADR-0005, slice 19d). Apache-2.0. cpal is the device edge:
+# ALSA/PipeWire on Linux, AAudio on Android, WASAPI/CoreAudio elsewhere — the same
+# code path on every platform we ship, which is the point of owning the engine.
+# It is not optional, and it is not free: on Linux it links ALSA, so a build now
+# needs `libasound2-dev` (Debian/Ubuntu) or `alsa-lib-devel` (Fedora) — see
+# CONTRIBUTING.md — and on Android it pulls oboe/jni/ndk, which need the NDK and,
+# for an app linking c++_shared, cpal's `oboe-shared-stdcxx` feature.
+cpal = "0.15.3"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # MPRIS (org.mpris.MediaPlayer2) service. Pure Rust over zbus; Linux-only so
 # Windows/macOS builds never pull in a D-Bus stack.

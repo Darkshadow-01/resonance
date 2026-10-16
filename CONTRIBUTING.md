@@ -6,6 +6,7 @@
 - **Rust** stable (1.75+)
 - **Tauri CLI** (`cargo install tauri-cli` or via npm `@tauri-apps/cli`)
 - **System dependencies:** See [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+- **Linux audio dev files**, for the native audio core (ADR-0005): `alsa-lib-devel` on Fedora, `libasound2-dev` on Debian/Ubuntu. cpal links ALSA on Linux, so a build fails at the link step without them — this is not optional any more.
 
 ## Development Setup
 

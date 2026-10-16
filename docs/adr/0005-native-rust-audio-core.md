@@ -174,3 +174,37 @@ the HTTP implementation is placed with the controller for the reason in item 5.
    that is shorter than requested unless it reaches the declared end, returning
    `SourceError::ShortRead` instead. Silently accepting a truncated response is how a player
    ends a track early, and it is the failure mode hardest to attribute afterwards.
+
+## Amendment — slice 19d (2026-10-15): output, and what the device actually asks for
+
+Written when `audio/output.rs` landed. The Decision above says `output` is "cpal — ALSA/PipeWire
+on Linux, AAudio on Android" behind the uniform device interface cpal provides; that holds, with
+the cost and the numbers below.
+
+10. **cpal is not a free dependency (cost, corrected).** It is Apache-2.0, but on Linux it
+    links ALSA: building Resonance now requires `libasound2-dev`/`alsa-lib-devel`, and Android
+    pulls `oboe`/`jni`/`ndk`. **Verified by linking, not by assuming:** `cargo build --target
+aarch64-linux-android --lib` produces `libresonance_lib.so` whose `NEEDED` entries are
+    `libandroid`, `liblog`, `libdl`, `libm` and `libc` — **no `libc++_shared.so`** — and which
+    has **zero undefined `std::__ndk1` symbols**. oboe's **static** C++ runtime (cpal's default)
+    is therefore linked in completely: nothing extra to package, and no symbol left to fail at
+    load time. cpal's `oboe-shared-stdcxx` feature is only needed if something else in the app
+    links libc++ shared.
+
+11. **The device's own format wins, and it is negotiated (clarified).** `AudioOutput::config`
+    reports the device's sample rate and channel count, and all ten of cpal's sample formats
+    are accepted rather than only `f32` — the ALSA default through PipeWire is often `S16_LE`.
+    The resampler (19e) exists to meet that rate; the track's rate is not assumed to be the
+    device's.
+
+12. **Measured on this machine: 2162 frames per callback (≈ 49 ms).** PipeWire behind ALSA's
+    `default` at 44.1 kHz stereo gave 9 callbacks in 400 ms. Two consequences: the ring must
+    hold at least a couple of periods or the first callbacks underrun, and a pause, seek or
+    track change is at best one period from being audible. Requesting a smaller period is a
+    latency/dropout trade that needs its own measurement on real hardware, so it is ticket 51
+    rather than a guess in `StreamConfig`.
+
+13. **Clipping at the device boundary is saturating, not wrapping (validated).** The EQ and
+    ReplayGain stages can push a sample past ±1.0; the conversion to an integer device format
+    clips (`1.5 → i16::MAX`) instead of wrapping to the opposite sign, which would turn a loud
+    passage into a full-scale click. Pinned by a test rather than trusted to the cast.
