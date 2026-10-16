@@ -189,7 +189,12 @@ aarch64-linux-android --lib` produces `libresonance_lib.so` whose `NEEDED` entri
     has **zero undefined `std::__ndk1` symbols**. oboe's **static** C++ runtime (cpal's default)
     is therefore linked in completely: nothing extra to package, and no symbol left to fail at
     load time. cpal's `oboe-shared-stdcxx` feature is only needed if something else in the app
-    links libc++ shared.
+    links libc++ shared. **(Corrected — see items 73–81: this check looked for `std::__ndk1` and
+    missed 22 C++ ABI symbols, which were undefined in the linked `.so`. The static runtime was
+    _not_ linked completely; the first repair of that crashed the app at launch on a phone (`-L`
+    turned `-lc` into `libc.a`), and the repair that ships passes the two archives to the cdylib link
+    directly — no `-L` at all. Both the load and the run are now measured on a device, and the
+    missing Android initialisation the engine still needs is item 80.)**
 
 11. **The device's own format wins, and it is negotiated (clarified).** `AudioOutput::config`
     reports the device's sample rate and channel count, and all ten of cpal's sample formats
@@ -843,3 +848,149 @@ controller before knowing whether it can make a sound.
     it does not change the element path: on the `<audio>` controller every branch added in 19f-d-3a is
     inert (`appliesReplayGain`, `handlesTransitions`, the rate flag are all absent), so what plays on a
     fallback machine is behaviour-identical to the release before this slice.
+
+## Amendment — Android packaging (2026-10-16): the `.so` ships its own C++ runtime
+
+Written after verifying the Android package the 19f-e track depends on, and revised the same day by
+running it. Item 10 claimed this was already true; it was not. The first repair of it measured clean
+on every artifact this repository can measure and crashed the app on a phone — which is the more
+useful finding, since the second repair is what ships. The device run that caught the first one also
+found the engine's missing Android initialisation (item 80) before the ten-day track that depends on
+it had begun.
+
+73. **The Android `.so` did not link the C++ runtime completely, and 19d's check could not have seen
+    it (corrects item 10).** The freshly linked arm64 `libresonance_lib.so` carried **22 undefined
+    C++ ABI symbols** — `_Znwm`, `_ZdlPv`, `_Znam`, `_ZdaPv`, `_ZdlPvSt11align_val_t`,
+    `_ZnwmSt11align_val_t`, `__cxa_throw`, `_ZSt9terminatev`, `_ZTVSt12length_error` and its
+    `logic_error`/`out_of_range`/`runtime_error` siblings, `_ZTISt13runtime_error`, and the three
+    `_ZTVN10__cxxabiv117__class_type_infoE` / `120__si_class_type_infoE` /
+    `121__vmi_class_type_infoE` vtables — with `NEEDED` naming only `libandroid`, `liblog`,
+    `libOpenSLES`, `libdl`, `libm`, `libc` and **no `libc++_shared.so`**, under **`BIND_NOW`** +
+    `-z now`, which means the loader must resolve all of them at `dlopen` rather than on first call.
+    **Item 10's check asked for `std::__ndk1` symbols and found none;** that is a _namespace_ prefix,
+    and none of these 22 are in it — the operator-new/delete, `__cxa_*` and RTTI names live in the
+    global namespace by definition. The claim was reached with a real command and the wrong predicate,
+    which is why it is recorded here as a corrected item rather than a new one.
+
+74. **The cause is a `cc`-emitted link line that is half of a runtime, and the two archives are
+    separate.** `oboe-sys` compiles oboe from source through the `cc` crate and calls
+    `cpp_link_stdlib("c++_static")`, which emits `-lc++_static` and nothing else — its own
+    `c++_shared`/`c++_static` branch (build.rs lines 38–42) is commented out upstream. The NDK keeps
+    the C++ ABI in its own archive: **all 22 symbols are defined in `libc++abi.a`, and none of them in
+    `libc++_static.a`.** A scratch `cdylib` depending on nothing but `cpal 0.15.3` reproduces the same
+    22 symbols, so this is the oboe link and not resonance's own code. Two plausible fixes were
+    measured and are useless, which narrows the diagnosis rather than being wasted: re-linking
+    `c++_static` (rustc dedups native lib directives) and appending `libc++_static.a` by absolute path
+    (the wrong archive — and the control that identified the right one) both leave the count at 22.
+
+75. **First attempt: link those two archives as `-l` libraries.** `static=c++_static` then
+    `static=c++abi` — the toolchain's order, since libc++ references libc++abi and not the reverse —
+    plus a `rustc-link-search` for the NDK's per-triple sysroot lib directory, which is not
+    decoration: a `staticlib` is bundled by rustc's own archive step, and that step searches only `-L`
+    paths, so without it the build fails outright with "could not find native static library `c++abi`"
+    (a `cdylib` gets the archive from clang's sysroot and needs no help). The directory is derived
+    from `NDK_HOME` (already required by the Tauri Android build), with `ANDROID_NDK_HOME` /
+    `ANDROID_NDK_ROOT` / the target's configured linker as fallbacks, and it is ABI-general: all four
+    shipped triples have both archives. **Measured on the linked artifact: 22 → 1, and the one
+    survivor is a _weak_ undefined** (`w _ZN5scudo20computeHardwareCRC32Ejm`), which resolves to null
+    instead of failing the load; **0 exported `_Z*`** (rustc hides native static-archive symbols from
+    the dynamic table), so the statically linked runtime cannot interpose on the platform's private
+    libc++ — and the same numbers were re-measured on the `.so` extracted from the APK rather than the
+    copy in `target/`. By every measurement this repository had ever made of a `.so`, the problem was
+    fixed. It was not; item 76 is what that ordering of items is for.
+
+76. **Static, though the shared runtime is a supported route — because there is one `.so`.** cpal's
+    `oboe-shared-stdcxx` feature would make `cc` emit `-lc++_shared`, the `.so` would name
+    `libc++_shared.so` in `NEEDED`, and the Tauri CLI carries code to locate and copy that library into
+    `jniLibs` — a working path, but it adds a ~1.8 MB library per ABI and a dependency on that copy
+    step. With a single shared object the NDK recommends the static runtime, so the archives are linked
+    in and the package gets smaller rather than larger. `Cargo.toml`'s cpal comment asserted the
+    opposite ("for an app linking `c++_shared`, cpal's `oboe-shared-stdcxx` feature") and now states
+    what was measured.
+
+77. **The device says otherwise, and the `-L` is why.** Installed and launched on the attached
+    SM-M526B (arm64-v8a, Android 13), the app died at startup: `Fatal signal 11 (SIGSEGV), code 1
+(SEGV_MAPERR), fault addr 0x0`, `Cause: null pointer dereference`, with the frames
+    `getauxval+28` and `init_have_lse_atomics+12`, both attributed to `libresonance_lib.so` mapped
+    from inside `base.apk`. There was **no** `cannot locate symbol` and **no** `dlopen failed`:
+    every symbol resolved, and the fault was inside a _copy of bionic linked into our own library_.
+    Symbol tables say what a binary defines; only a loader says what it does with it. The NDK keeps
+    libc in two directories, and the `-L` this fix added pointed at the wrong one: the _static_
+    archives (`libc.a`, `libm.a`, `libdl.a`, and the libc++ ones) live in
+    `sysroot/usr/lib/<triple>/`, while the _stub_ shared libraries (`libc.so`, `libm.so`, `libdl.so`)
+    live in the per-API subdirectories beside them (`…/<triple>/33/`, `…/<triple>/35/`, …). Ahead of
+    clang's own search path, with no `libc.so` in the directory it named, `-lc` fell through to
+    `libc.a`. The evidence is in the artifact rather than in the linker's head: the pre-fix `.so` had
+    `U getauxval`; the crashing one **defined** it (`T`, at `0x1fd16e0`) and defined
+    `init_have_lse_atomics` (`t`, at `0x1fae50c`), with **0 `IRELATIVE` relocations** — and
+    `libc.a`'s `getauxval.o`, which is the definition it picked up, reads bionic's `__libc_auxv`. That
+    pointer is filled in by the real linker before any app code runs, so the static copy dereferences
+    null the first time an ifunc resolver asks a hardware question. The shared link had accepted a
+    dynamically resolved `getauxval` all along; it was the _static_ copy that was wrong, and no
+    symbol count could tell the two apart.
+
+78. **The fix that ships: pass the archives as raw cdylib link args, and add no `-L` at all.**
+    `cargo:rustc-link-arg-cdylib=<abs path to libc++_static.a>`, then the same for `libc++abi.a`.
+    The distinction from item 75 is not stylistic — an `-l` library obliges rustc to bundle the
+    archive into the `staticlib` output as well, which is why the `-L` was needed in the first place,
+    and that `-L` is handed to the **cdylib** link too. A raw link arg is appended to the link this
+    crate performs and to nothing else, so no search path changes and `-lc` still finds the stub. The
+    archives are resolved to absolute paths at build time and, because a silent miss would ship
+    exactly the 22 undefined symbols this exists to remove, **the build now stops** with a message
+    naming `NDK_HOME` rather than producing a library that cannot load. **Measured after: 0 undefined
+    `_Z*`** — not even the weak `_ZN5scudo20computeHardwareCRC32Ejm`, which no longer appears once
+    `libc.a` is out of the link — `U getauxval` restored, **0 exported `_Z*`**, `NEEDED` unchanged,
+    and the `.so` 261,981,136 bytes against 264,153,808 for the crashing build and 260,990,296 for
+    the one with the gaps.
+
+79. **The claim 19f-e needed is now established on a device, not on an artifact.** The arm64 APK from
+    `npx tauri android build --debug --apk --target aarch64 --split-per-abi` installs with
+    `adb install -r`, launches, and **stays up** — process alive, crash buffer empty, no
+    `UnsatisfiedLinkError` — rendering its signed-in UI. Because the native libraries are packaged
+    uncompressed and the loader maps them out of the APK under `BIND_NOW`, a running process _is_ the
+    proof that every dynamic symbol resolved and no ifunc resolver faulted at `dlopen`. What item 10
+    collapsed, and what item 77 of the first revision had to leave open, is closed: the library loads
+    and runs on arm64 Android.
+
+80. **The same session found that the engine cannot open a device on Android yet — a 19f-e problem,
+    not a packaging one.** The engine commands are registered unconditionally, so they exist in the
+    shipped `.so`, and driving one from the running app (item 81's instrument) returns
+    `System("the audio engine is not running")` because `Engine::start`'s thread dies inside
+    `CpalOutput::open()` with a panic: `ndk-context-0.1.1/src/lib.rs:72:30: android context was not
+initialized`. cpal's oboe backend calls `ndk_context::android_context()` for the `JavaVM`
+    (`cpal-0.15.3/src/host/oboe/android_media.rs:18`) and oboe's Java interface calls it again for the
+    `Context`, which it hands to `getSystemService`, `getProperty`, `getPackageManager` and
+    `getDevices` (`oboe-0.6.1/src/java_interface/utils.rs`) — so **both** pointers are required, not
+    just the VM. Nothing initialises them: `initialize_android_context` is called by no crate in this
+    dependency tree (it is defined in `ndk-context` and named nowhere else in it), and Tauri's Rust
+    side does no JNI of its own — its Android glue is generated Kotlin calling wry's
+    `Java_…_Rust_*` externs. The hook is therefore ours, and the natural one is `MainActivity.onCreate`
+    (a tracked, hand-owned file) calling a native function that promotes the application `Context` to
+    a `GlobalRef` and calls `ndk_context::initialize_android_context(vm, ctx)`. Two consequences are
+    recorded here rather than discovered on day five of a ten-day track: that call is `unsafe`, and
+    this crate sets `unsafe_code = "forbid"` — which an inner `allow` **cannot** override, so the
+    shape of that one function (scope the lint to `deny` with an `#[allow(unsafe_code)]` module, or
+    move the init into a small helper crate) is a decision 19f-e must make explicitly; and the panic
+    is the engine's failure semantics working on a real device, since it killed only the engine thread
+    and reached the caller as an error — which is exactly what 19f-d-3b's fallback to the `<audio>`
+    element is built on.
+
+81. **How the engine was driven on the device, because the instrument is reusable — and what it still
+    cannot settle.** The app is a debug build, so its WebView publishes
+    `@webview_devtools_remote_<pid>` on the device; `adb forward tcp:9222 localabstract:…` plus
+    Playwright's `chromium.connectOverCDP("http://127.0.0.1:9222")` yields a page whose
+    `window.__TAURI_INTERNALS__.invoke(name, args)` calls the real command surface **inside the
+    running app** — no UI automation, no test build, no new app code, and it works for any command
+    rather than only the engine's. Two details are worth writing down: argument keys are camelCase
+    (`{ url, replayGain }`, from a `#[serde(rename_all = "camelCase")]` struct), and a rejected
+    command arrives as an object (`{ message, type }`) instead of a string. What it does not settle on
+    this phone: the installed library is the smoke-test one (`get_recently_played` empty, the one
+    album's track a three-second "Test Song"), so "plays a track at the device's rate with N
+    underruns" — the acceptance evidence ticket 56 names — still needs the owner's library, and cannot
+    be gathered at all until item 80's init exists. Two older consequences stand unchanged: the other
+    three ABIs' `.so` files on disk date from **2026-09-23**, before the engine landed, and are
+    rebuilt only when a build asks for them; and whether the platform's own `libc++.so` happened to
+    export the 22 is moot, since item 78 removed the dependency on it. One small defect went with the
+    first attempt: `prebuilt_from_linker` walked three parents up from the compiler, which lands on
+    `…/toolchains/llvm` rather than the `…/prebuilt` directory it is looking for, so that fallback
+    could never have found the archives — it now walks two, and a failure is loud either way.

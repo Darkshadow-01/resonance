@@ -150,7 +150,9 @@ and the first is worth isolating:
 The commands and event names; a desktop run of a real track through the engine
 (with the underrun count and the device's rate/channels); the fallback path
 exercised deliberately (an unopenable device); test names. Anything only heard on
-the owner's machine is marked env-not-verified rather than claimed.
+the owner's machine is marked env-not-verified rather than claimed. The Android
+package the 19f-e track depends on is checked on the built artifact (see the
+packaging status below).
 
 ### Status at 19f-d-3b (2026-10-16)
 
@@ -180,3 +182,131 @@ the owner's machine is marked env-not-verified rather than claimed.
   claimed yet. Running the app signed in and reading the engine's console line
   (device rate/channels + underrun count) settles the first; the rest follow from
   the same session.
+
+### Status at Android packaging (2026-10-16)
+
+Chosen by the owner before starting 19f-e (ticket 54/58 were the alternatives),
+because ADR-0006's ~10-day track rests on the assumption that the arm64 package
+builds and that the library it ships can be loaded — an assumption nothing had
+measured. It was **not** true, and repairing it took **two** attempts: the first
+measured clean on every artifact and crashed the app on the owner's phone. Both
+the load and the run are now measured on the device, and the same session found
+that the engine still cannot open a device on Android — which is now the first
+task of 19f-e below.
+
+- **Before the fix (measured on the linked artifact).** The freshly linked
+  `src-tauri/target/aarch64-linux-android/debug/libresonance_lib.so` (260,990,296
+  bytes) had **22 undefined C++ ABI symbols** in `.dynsym` — `_Znwm`, `_ZdlPv`,
+  `_Znam`, `_ZdaPv`, `_ZdlPvSt11align_val_t`, `_ZnwmSt11align_val_t`,
+  `__cxa_throw`, `_ZSt9terminatev`, `_ZTVSt11logic_error`/`_ZTVSt12length_error`/
+  `_ZTVSt12out_of_range`/`_ZTVSt13runtime_error` and their `_ZTI*`, and the three
+  `_ZTVN10__cxxabiv1…class_type_info` vtables — with `NEEDED` naming only
+  `libandroid`, `liblog`, `libOpenSLES`, `libdl`, `libm`, `libc` and **no
+  `libc++_shared.so`**, under `BIND_NOW` + `-z now`. Slice 19d's ADR item 10
+  claimed the opposite because it grepped for **`std::__ndk1`**, a namespace
+  prefix none of these 22 carry.
+- **Cause.** `oboe-sys` compiles oboe from source through `cc` and calls
+  `cpp_link_stdlib("c++_static")` → `-lc++_static` only (its own `shared-stdcxx`
+  branch is commented out upstream). All 22 symbols are defined in the NDK's
+  **`libc++abi.a`** and **none** in `libc++_static.a`. Reproduced in a scratch
+  `cdylib` whose only dependency is `cpal 0.15.3`, so it is the oboe link, not
+  this crate.
+- **First fix (superseded — it crashed on the phone).** `src-tauri/build.rs`,
+  Android-only: link `static=c++_static` then `static=c++abi`, plus
+  `cargo:rustc-link-search` for the NDK's per-triple sysroot lib dir (a
+  `staticlib` is bundled by rustc's archive step, which only searches `-L`;
+  without it the build fails with "could not find native static library
+  `c++abi`"). The dir comes from `NDK_HOME` — which the Tauri Android build
+  already requires — with `ANDROID_NDK_HOME`/`ANDROID_NDK_ROOT` and the target's
+  configured linker as fallbacks. **Measured after: 22 → 1** (the survivor
+  `w _ZN5scudo20computeHardwareCRC32Ejm`, weak), 0 exported `_Z*`, and the same
+  numbers re-measured on the `.so` extracted from the APK. It read as fixed.
+- **Why that `-L` was fatal.** Installed on the owner's SM-M526B (`RFCR90X7R5Z`,
+  arm64-v8a, Android 13) and launched, the app died at startup —
+  `Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0`, frames
+  `getauxval+28` ← `init_have_lse_atomics+12`, both inside
+  `libresonance_lib.so` mapped out of `base.apk`, with **no** `cannot locate
+  symbol` and **no** `dlopen failed`. Every symbol resolved and the fault was in
+  a **statically linked copy of bionic**. The NDK keeps the *static* archives
+  (`libc.a`, `libm.a`, `libdl.a`, the libc++ ones) in
+  `sysroot/usr/lib/<triple>/` and the *stub* shared libraries (`libc.so`,
+  `libm.so`, `libdl.so`) in the per-API subdirectories beside it
+  (`…/<triple>/33/`, `…/<triple>/35/`, …), so a root-level `-L` ahead of clang's
+  search path made `-lc` resolve to `libc.a`. The artifact shows it: the pre-fix
+  `.so` had `U getauxval`, the crashing one **defined** it (`T`, `0x1fd16e0`)
+  with **0 `IRELATIVE` relocations**, and `libc.a`'s `getauxval.o` reads bionic's
+  `__libc_auxv` — a pointer only the real linker fills in, dereferenced to null
+  the first time an ifunc resolver asked a hardware question.
+- **The fix that ships.** Pass the two archives as raw **cdylib link args**
+  (`cargo:rustc-link-arg-cdylib=` with absolute paths) and add **no `-L` at
+  all**: an `-l` library is what obliged rustc to bundle the archive into the
+  `staticlib` too (hence the `-L`, which then went to the cdylib link as well),
+  while a link arg affects only the link this crate performs. A silent miss would
+  ship the same 22 symbols, so the build now **stops** with a message naming
+  `NDK_HOME`. **Measured after: 0 undefined `_Z*`** (the weak scudo helper also
+  disappears once `libc.a` is out of the link), `U getauxval` restored, 0
+  exported `_Z*`, `NEEDED` unchanged, `.so` 261,981,136 bytes against 264,153,808
+  for the crashing build. `npx tauri android build --debug --apk --target
+  aarch64 --split-per-abi` exits 0.
+- **Verified on the device.** The fresh arm64 APK (534,242,103 bytes) installs
+  with `adb install -r`, launches and **stays up** — process alive, crash buffer
+  empty, no `UnsatisfiedLinkError` — rendering its signed-in UI. The libraries
+  are packaged uncompressed and mapped out of the APK under `BIND_NOW`, so a
+  running process *is* the proof that every dynamic symbol resolved and no ifunc
+  resolver faulted at `dlopen`. `adb logcat` for `cannot locate symbol` is
+  empty.
+- **Not verified — the engine's device payload, and a real track.** "Plays a
+  track at the device's rate with N underruns" (the acceptance line above) still
+  has no numbers: the phone's library is the smoke-test one — `get_recently_played`
+  returns `[]` and the one album's only track is a three-second "Test Song" — and
+  it cannot be gathered at all until the initialisation below exists. It also
+  needs the owner's library/login (secure storage is session-only, ticket 49).
+- **Found in the same session, and it blocks the engine on Android.** The engine
+  commands are registered unconditionally, so they exist in the shipped `.so`;
+  driving `audio_engine_start` from the running app returns
+  `System("the audio engine is not running")` because `Engine::start`'s thread
+  dies in `CpalOutput::open()` with
+
+  ```text
+  resonance panicked at ndk-context-0.1.1/src/lib.rs:72:30: android context was not initialized
+  ```
+
+  cpal's oboe backend calls `ndk_context::android_context()` for the `JavaVM`
+  (`cpal-0.15.3/src/host/oboe/android_media.rs:18`) and oboe's Java interface
+  calls it again for the `Context`, which it passes to `getSystemService`,
+  `getProperty`, `getPackageManager` and `getDevices`
+  (`oboe-0.6.1/src/java_interface/utils.rs`) — **both** pointers are required.
+  Nothing initialises them: `initialize_android_context` is called by no crate in
+  the tree, and Tauri's Rust side does no JNI of its own (its Android glue is
+  generated Kotlin calling wry's `Java_…_Rust_*` externs). **So 19f-e's first
+  task is ours to write:** `MainActivity.onCreate` (a tracked, hand-owned file —
+  `src-tauri/gen/android/app/src/main/java/com/darkshadow/resonance/MainActivity.kt`)
+  calling a native function that promotes the application `Context` to a
+  `GlobalRef` and calls `ndk_context::initialize_android_context(vm, ctx)`. That
+  call is `unsafe` and this crate sets `unsafe_code = "forbid"`, which an inner
+  `allow` **cannot** override — so the shape of that one function (scope the lint
+  to `deny` with a single `#[allow(unsafe_code)]` module, or move the init into a
+  small helper crate) is a decision 19f-e makes explicitly, not by accident. The
+  panic is also the engine's failure semantics working on a real device: it killed
+  only the engine thread and reached the caller as an error, which is exactly what
+  19f-d-3b's fallback to the `<audio>` element is built on.
+- **How to drive the engine on the device (reusable instrument).** The app is a
+  debug build, so its WebView publishes `@webview_devtools_remote_<pid>` on the
+  device: `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`,
+  then Playwright's `chromium.connectOverCDP("http://127.0.0.1:9222")` and
+  `page.evaluate` calling `window.__TAURI_INTERNALS__.invoke(name, args)`. That
+  drives the **real command surface inside the running app** — no UI automation,
+  no test build, no app changes, and any command, not just the engine's. Two
+  details: argument keys are camelCase (`{ url, replayGain }`), and a rejected
+  command arrives as an object (`{ message, type }`) rather than a string. A
+  usable track id comes from `get_all_albums` → `get_tracks_by_album`, and the
+  engine URL is `stream://localhost/<id>` (the credential is added in Rust).
+- **Also recorded.** The armv7/i686/x86_64 `.so` files on disk are dated
+  **2026-09-23**, before the engine landed, and are rebuilt only when a build
+  asks for them — the arm64 APK is the only one built since.
+- **Environment recipe.** `export JAVA_HOME=~/.sdkman/candidates/java/current
+  ANDROID_HOME=~/Android/Sdk NDK_HOME=~/Android/Sdk/ndk/27.0.12077973` and put
+  `$JAVA_HOME/bin` on `PATH` (there is no `java` on the default `PATH` and no
+  system `gradle`); then `npx tauri android build --debug --apk --target aarch64
+  --split-per-abi`. Run `./gradlew --stop` from `src-tauri/gen/android` afterwards
+  to release the ~2 GB the daemons hold.

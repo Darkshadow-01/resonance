@@ -57,8 +57,13 @@ symphonia = { version = "0.5.5", default-features = false, features = [
 # code path on every platform we ship, which is the point of owning the engine.
 # It is not optional, and it is not free: on Linux it links ALSA, so a build now
 # needs `libasound2-dev` (Debian/Ubuntu) or `alsa-lib-devel` (Fedora) — see
-# CONTRIBUTING.md — and on Android it pulls oboe/jni/ndk, which need the NDK and,
-# for an app linking c++_shared, cpal's `oboe-shared-stdcxx` feature.
+# CONTRIBUTING.md — and on Android it pulls oboe/jni/ndk, which need the NDK *and*
+# the C++ runtime, which `build.rs` links in (oboe-sys emits only `-lc++_static`
+# through `cc`, so `libc++abi.a` is missing unless we add it; measured 22 undefined
+# `_Z*` in the .so without it, 1 weak with it — see ADR-0005 item 73). cpal's
+# `oboe-shared-stdcxx` feature is the other way to get there: it links `c++_shared`
+# instead, which means shipping `libc++_shared.so` per ABI. With one .so the static
+# runtime is the one the NDK recommends.
 cpal = "0.15.3"
 
 # Sample-rate conversion (ADR-0005, slice 19e). MIT — the licence this ADR
