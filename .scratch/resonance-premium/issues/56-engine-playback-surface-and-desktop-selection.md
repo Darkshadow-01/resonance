@@ -287,8 +287,9 @@ task of 19f-e below.
   call is `unsafe`, and this crate sets `unsafe_code = "forbid"`, which an inner
   `allow` cannot override — so it lives in `src-tauri/android-context/`, a workspace
   member of its own, and the app crate names it with one Android-only line so the
-  entry point is not dropped by the linker. **Device run pending:** ticket 59 holds
-  the measured artifact evidence and the phases. The panic is also the engine's
+  entry point is not dropped by the linker. **Verified on the device 2026-10-16:**
+  `audio_engine_start` returns `{"sampleRate":44100,"channels":2}`; ticket 59 holds
+  the evidence and the phases. The panic is also the engine's
   failure semantics working on a real device: it killed only the engine thread and
   reached the caller as an error, which is exactly what 19f-d-3b's fallback to the
   `<audio>` element is built on.

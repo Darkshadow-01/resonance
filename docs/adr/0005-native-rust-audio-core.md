@@ -1028,5 +1028,26 @@ initialized`. cpal's oboe backend calls `ndk_context::android_context()` for the
     `t init_have_lse_atomics`, 0 undefined `_Z*`, 0 exported `_Z*`), so the library that already
     loaded on the phone still loads. `classes8.dex` in the same APK contains `initAndroidContext`
     beside `Lcom/darkshadow/resonance/MainActivity;`, which is the other half of the name the JVM
-    resolves. **Not claimed:** that it runs. A name match is not a run, and no phone was attached to
-    check it. Phase order, the evidence each phase owes and what phase 2 still needs are ticket 59.
+    resolves. **Not claimed:** that it runs. A name match is not a run, and no phone was attached to check
+    it — that was true when this item was written and was disproved the same day; item 83 has the device
+    run. Phase order, the evidence each phase owes and what phase 2 still needs are ticket 59.
+
+83. **Item 82 runs on the device — and what phase 2 then found is a fact about the library, not the
+    engine.** Reconnected the SM-M526B on 2026-10-16 and drove the command surface through ticket 56's
+    instrument (no test build): the APK installs, the app launches after a `force-stop` and stays up with
+    an **empty crash buffer**, and `audio_engine_start` returns `{"sampleRate":44100,"channels":2}` where
+    it previously returned `System("the audio engine is not running")`. Logcat has no
+    `android context was not initialized`, and `APM_AudioPolicyManager` routes the app's own stream to
+    `AUDIO_DEVICE_OUT_SPEAKER` — the context is found, oboe gets its `JavaVM` _and_ its `Context`, cpal
+    opens a real AAudio device, and the path is live rather than merely initialised. Item 82's "not
+    claimed" is claimed, on the device. What phase 2 found next is not ours: every load returns
+    `Playback: Unsupported audio format: core (probe): no suitable format reader found`, which is
+    symphonia choking on a **Subsonic error envelope**, because the phone's library (synced 2026-08-29)
+    points at files the server no longer has — the same server reports
+    `getScanStatus {"count":0,"folderCount":0}` and `getRandomSongs: []`, and its library mount is 32 KB
+    of Navidrome's own directories. The engine's fetch, the minted credentials and the route are all
+    sound: fetching the app's own minted URL from the development box returns the server's verdict, not
+    audio. Two consequences. Phase 2's real-track numbers need the owner's music present and re-scanned —
+    no code change makes an empty library playable. And the misleading error (a server error and an
+    unsupported codec are indistinguishable to the caller) is **ticket 60**, fixable and verifiable
+    against a fake source with no device at all.

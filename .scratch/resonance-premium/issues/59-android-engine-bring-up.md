@@ -1,7 +1,7 @@
 # 59 — The engine cannot open a device on Android, and 19f-e is a `Player` over it
 
 Type: task
-Status: ready-for-agent
+Status: in progress — phase 1 verified on the device; phase 2 blocked on the owner's library
 Priority: P1 (19f-e's design assumes this works)
 Owner: engineering-mobile-app-builder, engineering-senior-developer
 Blocked by: -
@@ -78,31 +78,65 @@ Implemented in this slice, in this order:
    exported from the `.so` **inside the APK** (`T Java_com_darkshadow_resonance_MainActivity_initAndroidContext`)
    and the crate's strings are present.
 
-**Verified statically, device run pending.** Both halves of the JNI pair are
-measured in the packaged artifacts: the `.so` **inside the APK** exports the name
-above under `llvm-nm -D`, and `classes8.dex` inside the same APK contains
-`initAndroidContext` alongside `Lcom/darkshadow/resonance/MainActivity;`. The `.so`'s
-shape is unchanged by all of this (`U getauxval@LIBC`, `t init_have_lse_atomics`,
-0 undefined `_Z*`, 0 exported `_Z*`, `NEEDED` system-only), so the library that
-already loaded on the phone still loads. What none of that can show is the
-*behaviour*: that the JVM resolves the pair at runtime and that oboe then finds a
-context.
+#### Measured on the device (SM-M526B, arm64-v8a, Android 13, 2026-10-16)
 
-#### Evidence required
-
-On the phone: the app launches (crash buffer empty), `audio_engine_start` returns a
-device payload instead of an error, and logcat has no `android context was not
-initialized`. Reproduce with the instrument recorded in ticket 56 — `adb forward`
+The artifacts first. Both halves of the JNI pair are present: the `.so` **inside
+the APK** exports the name above under `llvm-nm -D`, and `classes8.dex` in the same
+APK contains `initAndroidContext` alongside
+`Lcom/darkshadow/resonance/MainActivity;`. The `.so`'s shape is unchanged by all of
+this (`U getauxval@LIBC`, `t init_have_lse_atomics`, 0 undefined `_Z*`, 0 exported
+`_Z*`, `NEEDED` system-only), so the library that already loaded on the phone still
+loads. Then the behaviour, with the instrument recorded in ticket 56 — `adb forward`
 to the WebView's devtools socket, then `window.__TAURI_INTERNALS__.invoke` from
-Playwright.
+Playwright, driving the real command surface with no test build:
+
+| Check                                       | Result                                                                     |
+| ------------------------------------------- | -------------------------------------------------------------------------- |
+| `adb install -r app-arm64-debug.apk` (534,560,295 B) | `Success`                                                         |
+| app launches, after `force-stop` + relaunch | pid alive, logcat `-b crash` **empty**                                     |
+| `audio_engine_start`                        | `{"sampleRate":44100,"channels":2}`                                        |
+| logcat                                      | no `android context was not initialized`, no `UnsatisfiedLinkError`        |
+
+That is the acceptance line: the same call returned
+`System("the audio engine is not running")` before this slice. The context is
+found, oboe gets its `JavaVM` _and_ its `Context`, and cpal opens a real AAudio
+device at 44.1 kHz stereo. The path is live rather than merely initialised —
+logcat shows the app's own stream being routed by `APM_AudioPolicyManager` to
+`AUDIO_DEVICE_OUT_SPEAKER` when the engine starts.
 
 ### Phase 2 — the engine, measured on a phone
 
 The numbers ticket 56 still owes, on Android rather than on the development box:
-the device's rate and channel count, the underrun count after a real track, the
-pause-to-silence latency, and ticket 51's `BufferSize::Default` vs `Fixed(n)`
-period table on AAudio. Needs the owner's library and login (Android secure
-storage is session-only — ticket 49).
+the device's rate and channel count (got: **`44100 Hz, 2 ch`**, above), the
+underrun count after a real track, the pause-to-silence latency, and ticket 51's
+`BufferSize::Default` vs `Fixed(n)` period table on AAudio.
+
+**Blocked on the owner's library — and the block is now measured, not assumed.**
+Every `audio_engine_load` on the phone returns
+
+```text
+Playback: Unsupported audio format: core (probe): no suitable format reader found
+```
+
+which is not a decoder problem. The id comes from the phone's cached library,
+synced 2026-08-29; asking that same server for its own live library returns
+`getScanStatus {"count":0,"folderCount":0}` and `getRandomSongs: []` — **the server
+has no playable file at all**, and its DB holds exactly two `media_file` rows, both
+`missing=1`. Fetching the app's own minted URL from the development box returns the
+server's verdict rather than audio:
+
+```text
+HTTP 200, Content-Type: application/json
+{"subsonic-response":{"status":"failed",…,"error":{"code":0,
+ "message":"Internal Server Error: open /music/_smoketest/test_song.flac: no such file or directory"}}}
+```
+
+So the engine's fetch, the credentials, the route and the `stream://` minting are
+all fine — the file is gone. Two consequences. Phase 2 needs the owner's music
+present and re-scanned before a real track can load; no code change makes an empty
+library playable. And the message itself is a defect, now **ticket 60**: a server
+error envelope and a truly unsupported codec are indistinguishable to the caller,
+which is what made this look like a decoder problem at first.
 
 ### Phase 3 — 19f-e over it
 
@@ -117,3 +151,11 @@ ADR-0006's track: the in-repo Kotlin plugin, the Media3 `MediaSessionService`, t
 - `jni` is pinned to 0.21.1 and `ndk-context` to 0.1.1 because those are the
   versions already in the tree through cpal, oboe, tauri and wry — the boundary
   crate adds no new copies.
+- **`adb reverse tcp:4533 tcp:4533` is what makes the phone's `http://localhost:4533`
+  reach the development box's Navidrome, and it dies with the cable.** Measured: it
+  was gone after the USB drop, and every stream on the phone was dead with it (the
+  app is configured for `localhost`, which on a phone is the phone). The device-side
+  listener is visible as `[::]:4533`, uid 2000, `st=0A` in `/proc/net/tcp6`; `toybox nc`
+  from the device is not a usable probe (it exits 0 with an empty body either way),
+  and `/proc/<pid>/maps` is `Permission denied` to the shell, so the reverse table
+  and the server's own logs are the honest instruments.
