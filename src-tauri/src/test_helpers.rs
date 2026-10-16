@@ -563,6 +563,27 @@ pub mod shared {
         }
     }
 
+    /// One async runtime for the whole test binary, for anything that fetches.
+    ///
+    /// `stream_protocol::stream_client()` is a process-wide `reqwest` client, and a
+    /// client is bound to the runtime whose reactor registered its sockets — so a
+    /// runtime per test would leave later tests handing sockets to a driver that has
+    /// shut down. One runtime that lives until the process exits is the honest
+    /// fixture, and it is shared rather than duplicated for exactly that reason.
+    pub fn audio_test_runtime() -> tokio::runtime::Handle {
+        static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+        RUNTIME
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .expect("a test runtime must build")
+            })
+            .handle()
+            .clone()
+    }
+
     /// Server id matching `test_auth()` — seed rows with this so scoped
     /// queries issued under the test auth find them.
     pub fn test_server_id() -> String {

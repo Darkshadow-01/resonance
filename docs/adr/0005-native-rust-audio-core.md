@@ -379,3 +379,68 @@ and run on a thread allowed to block — and it meets all three without adding o
     offset, which is what a real server does. And symphonia detects all four formats **without an
     extension hint** (they are opened with `None`): the HTTP path does not need a
     `Content-Type`→extension mapping, which is one less thing for 19f-c to get wrong.
+
+## Amendment — slice 19f-c (2026-10-16): the engine, one thread and a ring
+
+Written when `audio/engine.rs` landed. The Decision above said the engine would be
+`RustAudioController`, replacing the webview element and the native-audio plugin; what landed is
+the Rust half of that, with the Tauri surface and the TypeScript controller still to come (19f-d).
+
+32. **Two threads, and that is the whole concurrency story.** `cpal::Stream` is `!Send`, so
+    whoever creates it must also drop it; the engine thread therefore **creates** the output from a
+    factory rather than receiving one, and owns it for its life. That same thread owns the decoder,
+    the resampler and the ring's write side, so the pipeline has exactly one owner, and the two
+    threads meet only at the ring. A separate decode thread and output thread would have been a
+    second place for a partially-built pipeline to live, for no gain — the device's own callback
+    thread is already the second thread that matters.
+
+33. **A volume slider is heard immediately because volume is applied at the consumer, not
+    upstream.** The ring holds three quarters of a second of audio; a gain applied before it would
+    arrive that much later, which is the difference between a slider that feels attached and one
+    that feels laggy. So the producer applies it: one atomic load, one multiply per sample, no
+    lock, no allocation. The split with ReplayGain is the _reason_ rather than the mechanism —
+    per-track gain is constant for the whole track and the ring is cleared at every track change,
+    so it belongs in the pipeline; volume belongs to the listener and must move while audio is in
+    flight. Equaliser gains go the same way in 19f-c2, for the same reason.
+
+34. **The producer never blocks, never allocates, and counts its own underruns.** `try_read`
+    returning `None` (the decode thread holds the lock) and a short read are the same thing from
+    the callback's side: render silence rather than wait, because the thread has a deadline. Every
+    short read increments a counter, and that counter is the measurement ticket 51 asks for — the
+    number that says whether the ring is the right size, taken from the device rather than argued
+    about.
+
+35. **The ring is sized from the device it feeds, and its target is a jitter budget rather than a
+    latency one.** `sample_rate × 750 ms × channels`, floored at one 2048-frame chunk because a
+    ring smaller than the engine's own pass could never take a whole one. At 44.1 kHz stereo that
+    is **66150 samples**. Nothing has to be small for responsiveness: a seek clears the ring, and
+    volume does not live in it. 19d's `BufferSize::Default` stands unchanged — the period is still
+    unmeasured on Android and is still ticket 51.
+
+36. **A seek rebuilds the resampler instead of resetting it.** A resampler holds up to a chunk of
+    audio it has not handed back, and after a jump those samples belong to the position that was
+    just left; dropping the converter is the only correct thing to do with them, and it has no
+    other state worth keeping. There is no `reset` for it to use and none was added — the test
+    proves the property directly by comparing a seeked pipeline against one that never played the
+    old position, sample for sample.
+
+37. **Progress reports what is being heard, not what has been decoded.** The decoded position runs
+    up to a jitter budget ahead of the speaker, so the engine subtracts what is still in the ring:
+    the ring's device frames convert to seconds at the device rate, which is exact because
+    resampling preserves duration. Measured in the fake-device test: with the whole 0.25 s track
+    decoded and buffered and nothing consumed, the position reads **0.00 s**, not 0.25 s.
+
+38. **It plays, measured on this machine.** The whole chain — HTTP range fetch → block cache →
+    symphonia → channel mapping → 44.1→48 kHz sinc resampling → ring → cpal → the device — played
+    the committed fixture to the real output device: **`44100 Hz, 2 ch`, 1 underrun** (the first
+    period, before the first chunk had arrived), ending at exactly 0.25 s. With a device that
+    never consumes, the same path is measured at **12000 device frames (±1%)** from 11025 frames at
+    44.1 kHz, every frame duplicated L == R, peak preserved above 0.45; and against a device that
+    matches the file exactly, the output is **bit-identical** to a plain decode — a no-op
+    conversion that is actually a no-op.
+
+39. **19f-c is itself staged.** 19f-c1 (this) is the chain, the threads, the ring, the transport
+    and volume at the consumer. 19f-c2 is ReplayGain and the EQ in the chain, plus gapless
+    prefetch and crossfade — which the webview path already does, so 19f-d must not swap the
+    desktop controller onto the engine until c2 lands, or the swap is a regression. That ordering
+    is a correctness requirement, not a preference.

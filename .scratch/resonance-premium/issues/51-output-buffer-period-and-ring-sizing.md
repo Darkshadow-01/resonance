@@ -58,6 +58,51 @@ Do **not** hard-code a period from this machine into the shipping path: the
 measured number here is evidence that the default is too long, not a
 cross-platform constant.
 
+## Progress — 19f-c1 (2026-10-16)
+
+**Two of the three implementation steps are done, and one of them was done by
+building the engine.** Step 2 (the mapping) and step 3 (underruns as a real
+counter) landed in `audio/engine.rs`:
+
+- `ring_samples(device, target_ms)` is the one function that maps a
+  `DeviceConfig` to a capacity. `RING_TARGET_MS = 750` is a **jitter budget, not
+  a latency target** — the ring does not have to be small for responsiveness
+  because a seek clears it and volume is applied at the consumer — and the
+  result is floored at one `CHUNK_FRAMES` (2048) chunk, because a ring smaller
+  than the engine's own pass could never take a whole one. At 44.1 kHz stereo
+  that is **66150 samples**. Tested.
+- `Engine::underruns()` is the counter from step 3, incremented in the producer
+  on every short read (a `try_read` that finds the lock held counts too — from a
+  callback with a deadline they are the same event). `EngineProducer`'s test
+  asserts that an empty ring increments it.
+- The ring is built from `ring_samples` at engine start, so no caller passes a
+  bare capacity any more.
+
+**Measured on the development machine through the real device** (the engine's
+`#[ignore]`d probe, `cargo test --lib audio::engine -- --ignored --nocapture`):
+
+```
+device=44100 Hz, 2 ch underruns=1
+```
+
+One underrun, and it is the **first** period — the device asked for audio before
+the first chunk had crossed the network and been resampled. That is the expected
+count for a 750 ms ring, and it is the number this ticket exists to make visible.
+
+**Still owed, and none of it is guessable from here:**
+
+1. **The period table.** `BufferSize::Default` is still what ships (19d's
+   decision, untouched). Step 1 — `Default` against one or two
+   `BufferSize::Fixed(n)` values, with the measured period, underrun count and
+   callback rate for each — has **not** been run, on either platform. The 49 ms
+   figure is still one desktop machine's measurement of the default.
+2. **The Android half**, which is the half that decides the shipping number:
+   AAudio's default period is usually much smaller than PipeWire's, and a phone
+   is where a long period costs battery and a short one costs dropouts.
+3. **Pause-to-silence latency, before and after.** The engine reports position
+   and underruns but nothing yet measures the interval between `pause()` and the
+   speaker going quiet.
+
 ## Evidence required
 
 1. Measured buffer period on desktop **and** on the Android device, for the

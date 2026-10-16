@@ -240,29 +240,8 @@ mod tests {
     use crate::audio::decode::TrackDecoder;
     use crate::audio::source::BlockSource;
     use crate::test_helpers::http_mocks::{DownloadBehavior, DownloadServer};
-    use crate::test_helpers::shared::test_auth;
+    use crate::test_helpers::shared::{audio_test_runtime, test_auth};
     use std::path::Path;
-    use std::sync::OnceLock;
-
-    /// One runtime for the whole test binary.
-    ///
-    /// `stream_protocol::stream_client()` is a process-wide client, and a client is
-    /// bound to the runtime whose reactor registered its sockets — so a runtime per
-    /// test would leave later tests handing sockets to a driver that has shut down.
-    /// One runtime that lives until the process exits is the honest fixture.
-    fn test_runtime() -> Handle {
-        static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-        RUNTIME
-            .get_or_init(|| {
-                tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .enable_all()
-                    .build()
-                    .unwrap()
-            })
-            .handle()
-            .clone()
-    }
 
     fn patterned(len: usize) -> Vec<u8> {
         (0..len).map(|i| (i % 251) as u8).collect()
@@ -271,7 +250,7 @@ mod tests {
     fn fetcher_for(server: &DownloadServer, stream_url: &str) -> SubsonicRangeFetcher {
         let mut auth = test_auth();
         auth.server_url = server.base_url();
-        SubsonicRangeFetcher::new(auth, stream_url, test_runtime()).unwrap()
+        SubsonicRangeFetcher::new(auth, stream_url, audio_test_runtime()).unwrap()
     }
 
     // ------------------------------------------------------------------
@@ -328,7 +307,7 @@ mod tests {
             "file:///etc/passwd",
             "stream://localhost/tr-1?maxBitRate=abc",
         ] {
-            let err = match SubsonicRangeFetcher::new(test_auth(), url, test_runtime()) {
+            let err = match SubsonicRangeFetcher::new(test_auth(), url, audio_test_runtime()) {
                 Ok(_) => panic!("{url} must be refused"),
                 Err(err) => err,
             };
@@ -444,7 +423,8 @@ mod tests {
         let mut auth = test_auth();
         auth.server_url = format!("http://{addr}");
         let fetcher =
-            SubsonicRangeFetcher::new(auth, "stream://localhost/tr-1", test_runtime()).unwrap();
+            SubsonicRangeFetcher::new(auth, "stream://localhost/tr-1", audio_test_runtime())
+                .unwrap();
 
         assert_eq!(fetcher.byte_len(), None, "a failed probe knows no length");
         let err = fetcher.read_range(0, 16).unwrap_err();
