@@ -90,6 +90,13 @@ function isOffline(): boolean {
  */
 export function classifyPlaybackError(raw: unknown): PlaybackCause {
   if (errorType(raw) === 'Authentication') return 'reauth';
+  // The native engine (19f-d) names the stage structurally instead of relying on
+  // its text. A `Playback` failure is a format this build cannot decode or two it
+  // cannot join — deterministic, so retrying only delays the skip. `Network` is
+  // deliberately *not* matched here: it says where it failed, not whether another
+  // attempt could differ, which is the same reason a bare "Network error: …" is
+  // left to the rules below.
+  if (errorType(raw) === 'Playback') return 'unsupported';
 
   const text = sanitizeErrorMessage(raw, '');
 

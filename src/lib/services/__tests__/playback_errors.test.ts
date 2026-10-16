@@ -75,6 +75,23 @@ describe('classifyPlaybackError', () => {
     expect(classifyPlaybackError({ type: 'NotFound', message: 'HTTP 404' })).toBe('missing');
   });
 
+  it('reads the native engine\u2019s structured types (slice 19f-d-2)', () => {
+    // `Playback` is a format this build cannot decode or join — deterministic, so
+    // never retried, whatever the message says.
+    expect(classifyPlaybackError({ type: 'Playback', message: 'decode error: bad header' })).toBe(
+      'unsupported',
+    );
+    // `Network` says *where* it failed, not whether another attempt could differ,
+    // so it keeps falling through: unrecognised, one retry.
+    expect(classifyPlaybackError({ type: 'Network', message: 'audio fetch failed' })).toBe(
+      'unknown',
+    );
+    // …and when the message does carry a cause, the text rules still find it.
+    expect(
+      classifyPlaybackError({ type: 'Network', message: 'audio fetch failed: HTTP 404' }),
+    ).toBe('missing');
+  });
+
   it('maps media element codes (decode/source errors are deterministic)', () => {
     expect(classifyPlaybackError('Media error 3')).toBe('unsupported'); // DECODE
     expect(classifyPlaybackError('Media error 4')).toBe('unsupported'); // SRC_NOT_SUPPORTED

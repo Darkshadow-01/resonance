@@ -684,3 +684,66 @@ Rust-only; the TypeScript controller and the selection are 19f-d-2 and 19f-d-3.
     names are kebab-case, like `sync-progress` and `download-progress`, and they are **constants**
     (`EVENT_PROGRESS`, `EVENT_STATE`, `EVENT_TRACK_CHANGE`, `EVENT_ENDED`) so the TypeScript side of
     19f-d-2 has one spelling to match rather than a literal in two languages.
+
+## Amendment — slice 19f-d-2 (2026-10-16): the controller, and what the player may assume
+
+Written when `RustAudioController` landed: the adapter between the `AudioController` contract and
+the twelve commands. It still is not selected by anything (19f-d-3 wires the choice, the fallback
+and the transition hand-off), so no behaviour changed — but three assumptions the player makes are
+now written down as capabilities rather than left for d-3 to guess at.
+
+60. **The controller advertises what it can do, and the caller stops assuming.** `AudioController`
+    gains a set of **optional** members — `appliesReplayGain`, `handlesTransitions`, `setReplayGain`,
+    `setEqBands`, `queueNext`, `clearNext`, `onTrackChange`, `onGainApplied` — optional precisely so
+    the HTML and native controllers keep a contract that is exactly what it was, with no edit and no
+    new obligation. The engine controller answers **true** to the two flags because each one is a bug
+    if a caller assumes otherwise: it applies ReplayGain in the pipeline (so the player must stop
+    folding `computeGainFactor` into `setVolume`, or the gain lands twice) and it does its own gapless
+    seam and crossfade (so the player must hand it the next track instead of warming a second
+    `<audio>` element, or two crossfades are layered and only one is measured). The `queueNext`
+    capability is the mechanism the plan named: the _caller_ decides, the controller states.
+
+61. **Two ReplayGain consumers, one selection.** The webview path folds a linear factor into
+    `volume`; the engine takes dB plus the peak and applies it in the pipeline. Those two must not
+    disagree about **which tag the mode selects** — a mode that read `track_gain` on one path and
+    `album_gain` on the other would be a level difference nobody could explain — so `selectGain` is
+    extracted and both read it; only the arithmetic differs. And it legitimately differs: the
+    element's `Math.min(1, factor)` is a limit of the **volume setter**, not a rule about loudness, so
+    the engine may normalise a quiet track **up** to the clip ceiling where the webview applied
+    nothing at all. That is a real, deliberate, user-visible difference between the two paths, and it
+    is pinned by a test that states it rather than left for someone to hear. The extraction also
+    caught a live hole in the old path: `peak > 0` admitted `Infinity`, `factor × Infinity > 1` then
+    clamped the factor to `1 / Infinity`, and a server sending a nonsense peak produced **silence**;
+    the guard is now finite-and-positive, tested through both consumers.
+
+62. **A track change is announced once, and only forwards.** The progress tick carries the generation
+    as well as the state event does, so the dedupe has to live in one place — and the rule is not
+    "changed" but **"advanced"**: the engine's counter is monotonic (`fetch_add` and nothing else), so
+    a value that did not advance is either a repeat from the other event or the reset to 0 that
+    follows a `stop`, and reporting that as a new track would have the player advance a queue nobody
+    advanced. The first version compared equality and a test caught the reset; the guard is `<=`, and
+    the test names the case.
+
+63. **The engine's structured errors land in the buckets slice 14 already defined.** `Playback` is
+    `unsupported` — a container this build cannot decode or two streams it cannot join is
+    deterministic, and retrying only delays the skip — while `Network` is deliberately **not** matched,
+    because it says _where_ a failure happened, not whether another attempt could differ, which is the
+    same reading that left a bare "Network error: …" to the text rules. On the state side, a `failed`
+    state is reported as an error **only out of `playing`**: a load that fails already came back as the
+    command's rejection carrying the structured cause and its bucket, so reporting the state change as
+    well would double the retry — the player would retry once and then skip twice, on one failure.
+
+64. **The load is awaited and the transport is optimistic, because the two have opposite latency
+    budgets.** `setSrc` is synchronous `void` in the interface, so the await lives in a private `load`
+    and a `play()` that beat its own `setSrc` awaits the in-flight load — the engine answers "no
+    current track" otherwise, and the caller would only see a pause. In the other direction, `play()`
+    and `pause()` set the flag and emit at once instead of waiting up to one 200 ms interval for the
+    state event: a transport button that lags a fifth of a second reads as broken. One `setPaused`
+    helper is the only emitter, so the state event that arrives later agrees and emits nothing twice.
+    Two smaller mappings follow the same "say what is true" line: `onProgress` hands back a real
+    unsubscriber and never fires (the engine's ring is device samples, not a downloaded file, so there
+    is no byte range to report), and an **underrun** is forwarded as a stall — it is the engine's own
+    word for the device having asked for samples the producer did not have, which is the same event
+    the element calls `stalled`, and it makes the counter visible rather than a number nobody reads.
+    `dispose` releases the subscriptions and shuts the engine down, guarded on having started one:
+    a controller that never started must not give away a device that belongs to someone else.

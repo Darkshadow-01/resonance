@@ -1,4 +1,7 @@
 import { sanitizeErrorMessage } from '../utils/redact';
+import { NO_REPLAY_GAIN, type EngineReplayGain } from '../services/replaygain';
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
 export interface BufferedRange {
   start: number;
@@ -44,7 +47,118 @@ export interface AudioController {
   readonly currentTime: number;
   readonly duration: number;
   readonly paused: boolean;
+
+  // ---------------------------------------------------------------------------
+  // Capabilities a controller may have and another may not
+  //
+  // All optional, so the HTML and native controllers keep their contract exactly
+  // as it was. They exist because the native engine (ADR-0005) can do three
+  // things neither of those two can, and a caller that assumes them of a
+  // controller that lacks them would either double-apply a gain or layer two
+  // crossfades — two bugs the flags make impossible rather than unlikely.
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Whether this controller **applies ReplayGain itself**. When true, callers
+   * must not fold a gain factor into `setVolume`: it has already been applied
+   * per track (peak-aware, in the pipeline), and doing both applies it twice.
+   */
+  readonly appliesReplayGain?: boolean;
+  /**
+   * Whether this controller **joins its own tracks** (gapless, crossfade). When
+   * true the player hands it the next track with {@link queueNext} instead of
+   * running its own crossfade — two of them would be layered on one another, and
+   * only one is measured.
+   */
+  readonly handlesTransitions?: boolean;
+  /** The ReplayGain decision to apply to the tracks this controller plays next. */
+  setReplayGain?(settings: EngineReplayGain): void;
+  /** The equaliser's ten bands, in dB (flat is all zeros). */
+  setEqBands?(gainsDb: number[]): void;
+  /** Say what plays when this track runs out, and how the two should join. */
+  queueNext?(url: string, transition: TransitionName, crossfadeSeconds: number): Promise<void>;
+  /** Forget a queued next track — the caller is about to load something else. */
+  clearNext?(): Promise<void>;
+  /** A different track started playing: a gapless seam, or the end of a crossfade. */
+  onTrackChange?(cb: (generation: number) => void): () => void;
+  /** The gain the controller actually applied to the track it last opened, in dB. */
+  onGainApplied?(cb: (gainDb: number) => void): () => void;
 }
+
+/**
+ * How two tracks join when one runs out.
+ *
+ * `hardCut` is deliberately absent: a hard cut is a *load* while something else
+ * plays, not a seam, and the engine refuses to guess between the two (ADR-0005
+ * item 54).
+ */
+export type TransitionName = 'gapless' | 'crossfade';
+
+/** The engine's state, as its events and its status command report it. */
+export type EnginePlaybackState =
+  'idle' | 'loading' | 'ready' | 'playing' | 'paused' | 'ended' | 'failed';
+
+/** A progress tick from the engine (event `audio-progress`). */
+export interface EngineProgressPayload {
+  positionSeconds: number;
+  /** `null` when the container declares no length — a stream can. */
+  durationSeconds: number | null;
+  trackGeneration: number;
+}
+
+/** The engine's whole visible state (`audio-state`, and the status command). */
+export interface EngineStatusPayload extends EngineProgressPayload {
+  state: EnginePlaybackState;
+  /** Short reads since the engine started: the producer's own stall counter. */
+  underruns: number;
+  hasNext: boolean;
+}
+
+/** A track change (`audio-track-change`) — a seam, a load, or the end of a fade. */
+export interface EngineTrackChangePayload {
+  trackGeneration: number;
+  durationSeconds: number | null;
+}
+
+/** What the engine learned when it opened a track (`audio_engine_load`). */
+export interface EngineTrackPayload {
+  sampleRate: number;
+  channels: number;
+  durationSeconds: number | null;
+  device: { sampleRate: number; channels: number };
+  /** The gain actually applied, after the preamp and after clip prevention. */
+  gainDb: number;
+}
+
+/**
+ * The native engine's command names (slice 19f-d-1).
+ *
+ * Constants rather than literals at the call sites, mirroring the `EVENT_*`
+ * constants the Rust side holds: a rename then needs one edit per language
+ * instead of a grep for a string that looks like every other string.
+ */
+export const ENGINE_COMMANDS = {
+  start: 'audio_engine_start',
+  shutdown: 'audio_engine_shutdown',
+  load: 'audio_engine_load',
+  play: 'audio_engine_play',
+  pause: 'audio_engine_pause',
+  seek: 'audio_engine_seek',
+  stop: 'audio_engine_stop',
+  setVolume: 'audio_engine_set_volume',
+  setEqBands: 'audio_engine_set_eq_bands',
+  queueNext: 'audio_engine_queue_next',
+  clearNext: 'audio_engine_clear_next',
+  status: 'audio_engine_status',
+} as const;
+
+/** The native engine's event names — the Rust `EVENT_*` constants, spelled once. */
+export const ENGINE_EVENTS = {
+  progress: 'audio-progress',
+  state: 'audio-state',
+  trackChange: 'audio-track-change',
+  ended: 'audio-ended',
+} as const;
 
 /**
  * Did the stream URL answer at all? (slice 14)
@@ -418,5 +532,378 @@ export class NativeAudioController implements AudioController {
   /** Last volume requested via `setVolume` (never applied — see supportsVolume). */
   get volume() {
     return this._requestedVolume;
+  }
+}
+
+/**
+ * The native engine, as the player's controller (slice 19f-d-2).
+ *
+ * Every decision about audio was made in Rust (ADR-0005): this class is the
+ * adapter between the `AudioController` contract and twelve Tauri commands plus
+ * four events, and it deliberately adds no DSP of its own.
+ *
+ * Three things differ from the two controllers above, and each is a place where
+ * copying them would have been wrong:
+ *
+ * - **`supportsVolume` is true and the gain is applied per track**, in the
+ *   pipeline, so `appliesReplayGain` is true as well: the player must stop
+ *   folding `computeGainFactor` into `setVolume` on this path or a track's gain
+ *   lands twice.
+ * - **`supportsPlaybackRate` is false** — the engine has no rate control, and the
+ *   honest version of one is a pitch-preserving time-stretch rather than a
+ *   resample (ticket 57). The interface's contract says the UI must then disable
+ *   the control, which is a real, deliberate, user-visible change.
+ * - **It joins its own tracks** (`handlesTransitions`), so the player hands it
+ *   the next track with `queueNext` instead of warming a second `<audio>`
+ *   element: the engine's crossfade has to be the only one.
+ *
+ * `start()` is public and its rejection is meaningful: a device that cannot be
+ * opened is what the app's selection falls back to the HTML controller on.
+ */
+export class RustAudioController implements AudioController {
+  /** The engine applies it at the consumer, so a dragged slider is heard at once. */
+  readonly supportsVolume = true;
+  /** No rate control yet — see ticket 57, and `supportsPlaybackRate` above. */
+  readonly supportsPlaybackRate = false;
+  /** ReplayGain is applied in the pipeline; folding it into volume would double it. */
+  readonly appliesReplayGain = true;
+  /** The engine does its own gapless seam and crossfade. */
+  readonly handlesTransitions = true;
+
+  private callbacks = new Map<string, Set<AudioEventListener>>();
+  private _currentTime = 0;
+  private _duration = 0;
+  private _paused = true;
+  private _volume = 1;
+  private _generation = 0;
+  private _state: EnginePlaybackState = 'idle';
+  private _underruns = 0;
+  private _gain: EngineReplayGain = { ...NO_REPLAY_GAIN };
+  /** The one in-flight start, so a second caller joins it instead of racing it. */
+  private _starting: Promise<void> | null = null;
+  /** The in-flight load, so a `play()` that beat its own `setSrc` waits for it. */
+  private _loaded: Promise<void> = Promise.resolve();
+  private _unlisten: UnlistenFn[] = [];
+
+  /**
+   * Open the output device and start the engine — once.
+   *
+   * Public because the selection uses it: a machine whose device cannot be
+   * opened must fall back to the HTML element rather than sit on a controller
+   * that will never make a sound, and this promise rejecting is that signal.
+   * A failed start is **not** cached, so the next attempt is a fresh one.
+   */
+  start(): Promise<void> {
+    this._starting ??= this.attach().catch((e) => {
+      this._starting = null;
+      throw e;
+    });
+    return this._starting;
+  }
+
+  private async attach(): Promise<void> {
+    // Subscribe *before* starting: the engine's reporter emits within one
+    // interval (200 ms), and a listener installed after the start could miss the
+    // first state and lose the fact that audio is already running.
+    const unlisten = await Promise.all([
+      listen<EngineProgressPayload>(ENGINE_EVENTS.progress, (event) =>
+        this.handleProgress(event.payload),
+      ),
+      listen<EngineStatusPayload>(ENGINE_EVENTS.state, (event) => this.handleState(event.payload)),
+      listen<EngineTrackChangePayload>(ENGINE_EVENTS.trackChange, (event) =>
+        this.handleTrackChanged(event.payload),
+      ),
+      listen(ENGINE_EVENTS.ended, () => this.emit('ended')),
+    ]);
+    try {
+      await invoke(ENGINE_COMMANDS.start);
+    } catch (e) {
+      // Leave nothing listening behind a start that failed.
+      for (const off of unlisten) off();
+      throw e;
+    }
+    this._unlisten = unlisten;
+  }
+
+  /**
+   * Load a track. The interface is sync `void`, so the await lives in
+   * {@link load} and its failure is routed through `onError` — the element's own
+   * `error` event is the analogue, and a rejection nobody catches would be a
+   * silent dead end.
+   */
+  setSrc(url: string) {
+    this._loaded = this.load(url);
+  }
+
+  private async load(url: string): Promise<void> {
+    try {
+      await this.start();
+      // A new source is a new track: the element reports 0/0 the moment `src` is
+      // written and the player reads these synchronously, so this path does too.
+      this._currentTime = 0;
+      this._duration = 0;
+      this._paused = true;
+      const info = await invoke<EngineTrackPayload>(ENGINE_COMMANDS.load, {
+        url,
+        replayGain: this._gain,
+      });
+      this.setDuration(info.durationSeconds);
+      this.emit('gain', info.gainDb);
+    } catch (e) {
+      const message = sanitizeErrorMessage(e, 'Could not load audio source');
+      console.error('setSrc failed:', message);
+      this.emit('error', message);
+    }
+  }
+
+  /**
+   * Rejects when the engine cannot play — callers use `.catch(logPlaybackError)`,
+   * as they do for the native plugin.
+   */
+  async play() {
+    // A `play()` that beat its own `setSrc` must wait for the load: the engine
+    // answers "no current track" otherwise, and the caller only sees a pause.
+    await this._loaded;
+    await invoke(ENGINE_COMMANDS.play);
+    this.setPaused(false);
+  }
+
+  /** Never rejects — the interface is sync `void` and callers attach no handler. */
+  pause() {
+    // Optimistic, like the element: the state event confirms within one interval,
+    // and a play/pause button that lags 200 ms reads as broken.
+    this.setPaused(true);
+    void invoke(ENGINE_COMMANDS.pause).catch((e) =>
+      console.error('pause failed:', sanitizeErrorMessage(e)),
+    );
+  }
+
+  /** Never rejects — see `pause()`. Negatives and non-finite values are ignored. */
+  seek(time: number) {
+    if (!Number.isFinite(time) || time < 0) return;
+    this._currentTime = time;
+    void invoke(ENGINE_COMMANDS.seek, { seconds: time }).catch((e) =>
+      console.error('seek failed:', sanitizeErrorMessage(e)),
+    );
+  }
+
+  setVolume(vol: number) {
+    if (!Number.isFinite(vol)) return;
+    const clamped = Math.max(0, Math.min(1, vol));
+    this._volume = clamped;
+    void invoke(ENGINE_COMMANDS.setVolume, { volume: clamped }).catch((e) =>
+      console.error('setVolume failed:', sanitizeErrorMessage(e)),
+    );
+  }
+
+  /**
+   * A deliberate no-op (ticket 57): the engine has no rate control, and the
+   * contract is that a controller which does not implement one says so through
+   * `supportsPlaybackRate` rather than accepting a value it will ignore.
+   */
+  setPlaybackRate(_rate: number) {}
+
+  /**
+   * Remembered, then sent with the next `load`/`queueNext` — the engine takes
+   * gain per track, at the moment it opens one, not as a live control.
+   */
+  setReplayGain(settings: EngineReplayGain) {
+    this._gain = { ...settings };
+  }
+
+  setEqBands(gainsDb: number[]) {
+    if (!Array.isArray(gainsDb)) return;
+    void invoke(ENGINE_COMMANDS.setEqBands, { gainsDb }).catch((e) =>
+      console.error('setEqBands failed:', sanitizeErrorMessage(e)),
+    );
+  }
+
+  /**
+   * Queue the next track, and how the two should join.
+   *
+   * Rejects when the engine refuses (a hard cut is not reachable from here; a
+   * fetch or a decode that fails at queue time is), so the caller can decide
+   * between falling back to an `ended`-driven advance and reporting the failure.
+   */
+  async queueNext(url: string, transition: TransitionName, crossfadeSeconds: number) {
+    await this.start();
+    const info = await invoke<EngineTrackPayload>(ENGINE_COMMANDS.queueNext, {
+      url,
+      replayGain: this._gain,
+      transition,
+      crossfadeSeconds,
+    });
+    // The gain for the track that is *coming*: reported when it is queued, which
+    // is also when it was resolved — a crossfade applies it as the fade starts.
+    this.emit('gain', info.gainDb);
+  }
+
+  async clearNext() {
+    await invoke(ENGINE_COMMANDS.clearNext);
+  }
+
+  /** The engine's status, for a caller that prefers a poll to the events. */
+  async status(): Promise<EngineStatusPayload> {
+    return invoke<EngineStatusPayload>(ENGINE_COMMANDS.status);
+  }
+
+  /**
+   * Release the subscriptions and shut the engine down.
+   *
+   * `dispose` is what the player calls when it swaps backends (the 768px
+   * crossing), so the device is given back rather than kept by a controller
+   * nothing is listening to. Guarded on `_starting`: a controller that never
+   * started must not shut down an engine that belongs to someone else.
+   */
+  dispose() {
+    for (const off of this._unlisten) off();
+    this._unlisten = [];
+    this.callbacks.clear();
+    if (this._starting) {
+      void invoke(ENGINE_COMMANDS.shutdown).catch((e) =>
+        console.error('audio_engine_shutdown failed:', sanitizeErrorMessage(e)),
+      );
+    }
+    this._starting = null;
+  }
+
+  // --------------------------------------------------------------- from the engine
+
+  private handleProgress(payload: EngineProgressPayload) {
+    this.setGeneration(payload.trackGeneration);
+    this.setDuration(payload.durationSeconds);
+    this._currentTime = payload.positionSeconds;
+    this.emit('timeupdate', payload.positionSeconds);
+  }
+
+  private handleState(payload: EngineStatusPayload) {
+    const previous = this._state;
+    this._state = payload.state;
+    this.setGeneration(payload.trackGeneration);
+    this.setDuration(payload.durationSeconds);
+
+    // An underrun is the engine's own word for a stall: the producer had no
+    // chunk ready when the device asked, so the device played silence. Same
+    // meaning as the element's `stalled`, and the player already rate-limits the
+    // toast — so the counter the engine keeps becomes something a listener sees
+    // rather than a number nobody reads.
+    if (payload.underruns > this._underruns) {
+      this._underruns = payload.underruns;
+      this.emit('stalled');
+    }
+
+    if (payload.state === 'playing') {
+      this.setPaused(false);
+    } else if (payload.state === 'paused') {
+      this.setPaused(true);
+    } else if (payload.state === 'failed' && previous === 'playing') {
+      // Only a failure that arrives *out of playing* is reported here: a load
+      // failure already came back as the command's rejection, which carries the
+      // structured cause (and the classifier's own bucket). Reporting both would
+      // double the retry — the player would skip twice.
+      this.emit('error', 'The audio engine stopped playing');
+    }
+  }
+
+  private handleTrackChanged(payload: EngineTrackChangePayload) {
+    this.setGeneration(payload.trackGeneration);
+    this.setDuration(payload.durationSeconds);
+  }
+
+  /**
+   * The generation moved, so a different track is playing. Emitted once per
+   * change whichever event carried it first — the progress tick carries the
+   * generation too, so without this guard a seam would be announced twice.
+   *
+   * Only a **forward** move counts. The engine's counter is monotonic (`fetch_add`
+   * and nothing else), so a value that did not advance is either a repeat from
+   * another event or the reset to 0 that follows a stop — and reporting that as a
+   * new track would have the player advance a queue nobody advanced.
+   */
+  private setGeneration(generation: number) {
+    if (!Number.isFinite(generation) || generation <= this._generation) return;
+    this._generation = generation;
+    this.emit('trackchange', generation);
+  }
+
+  /** Only a positive, changed length is news; a stream declares none, ever. */
+  private setDuration(duration: number | null) {
+    if (duration == null || !Number.isFinite(duration) || duration <= 0) return;
+    if (duration === this._duration) return;
+    this._duration = duration;
+    this.emit('loadedmetadata', duration);
+  }
+
+  private setPaused(paused: boolean) {
+    if (this._paused === paused) return;
+    this._paused = paused;
+    this.emit(paused ? 'pause' : 'play');
+  }
+
+  // ------------------------------------------------------------------ the hub
+
+  private on(event: string, cb: (...args: never[]) => void): () => void {
+    if (!this.callbacks.has(event)) this.callbacks.set(event, new Set());
+    this.callbacks.get(event)!.add(cb as AudioEventListener);
+    return () => this.callbacks.get(event)?.delete(cb as AudioEventListener);
+  }
+
+  private emit(event: string, ...args: unknown[]) {
+    this.callbacks.get(event)?.forEach((cb) => cb(...(args as never[])));
+  }
+
+  onTimeUpdate(cb: (time: number) => void) {
+    return this.on('timeupdate', cb);
+  }
+  onLoadedMetadata(cb: (duration: number) => void) {
+    return this.on('loadedmetadata', cb);
+  }
+  onPlay(cb: () => void) {
+    return this.on('play', cb);
+  }
+  onPause(cb: () => void) {
+    return this.on('pause', cb);
+  }
+  onEnded(cb: () => void) {
+    return this.on('ended', cb);
+  }
+  /**
+   * The engine reports no byte ranges: its ring is device samples, not a
+   * downloaded file. The unsubscriber is a real (identity) one so callers keep
+   * the same cleanup contract, and `buffered` stays empty — the same shape as
+   * the native controller, for the same reason.
+   */
+  onProgress(_cb: (buffered: BufferedRange[]) => void) {
+    return () => {};
+  }
+  onError(cb: (message: string) => void) {
+    return this.on('error', cb);
+  }
+  onStalled(cb: () => void) {
+    return this.on('stalled', cb);
+  }
+  onTrackChange(cb: (generation: number) => void) {
+    return this.on('trackchange', cb);
+  }
+  onGainApplied(cb: (gainDb: number) => void) {
+    return this.on('gain', cb);
+  }
+
+  get currentTime() {
+    return this._currentTime;
+  }
+  get duration() {
+    return this._duration;
+  }
+  get paused() {
+    return this._paused;
+  }
+  /** Last volume sent to the engine. */
+  get volume() {
+    return this._volume;
+  }
+  /** The engine's track counter: moves on every change, asked for or not. */
+  get trackGeneration() {
+    return this._generation;
   }
 }
