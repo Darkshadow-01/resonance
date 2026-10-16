@@ -1,3 +1,13 @@
+# The Android FFI boundary is a package of its own rather than a module, because
+# `unsafe_code = "forbid"` below is absolute: a `forbid` lint cannot be relaxed by
+# an inner `allow`, and lints are per-package. Making it a workspace member keeps it
+# in scope for the host toolchain (fmt, clippy, test) even though only the Android
+# build links it. `resolver = "2"` restates what edition 2021 already selected, so
+# adding a workspace root does not silently change feature resolution.
+[workspace]
+members = ["android-context"]
+resolver = "2"
+
 [package]
 name = "resonance"
 version = "0.1.0"
@@ -58,9 +68,10 @@ symphonia = { version = "0.5.5", default-features = false, features = [
 # It is not optional, and it is not free: on Linux it links ALSA, so a build now
 # needs `libasound2-dev` (Debian/Ubuntu) or `alsa-lib-devel` (Fedora) — see
 # CONTRIBUTING.md — and on Android it pulls oboe/jni/ndk, which need the NDK *and*
-# the C++ runtime, which `build.rs` links in (oboe-sys emits only `-lc++_static`
-# through `cc`, so `libc++abi.a` is missing unless we add it; measured 22 undefined
-# `_Z*` in the .so without it, 1 weak with it — see ADR-0005 item 73). cpal's
+# the C++ runtime, which `build.rs` hands to the cdylib link as raw archive paths
+# (oboe-sys emits only `-lc++_static` through `cc`, so `libc++abi.a` is missing
+# unless we add it; measured 22 undefined `_Z*` in the .so without it and none with
+# it — see ADR-0005 items 73–78, and item 78 for why an `-L` is what broke it). cpal's
 # `oboe-shared-stdcxx` feature is the other way to get there: it links `c++_shared`
 # instead, which means shipping `libc++_shared.so` per ABI. With one .so the static
 # runtime is the one the NDK recommends.
@@ -82,6 +93,13 @@ rubato = { version = "0.16.2", default-features = false }
 # MPRIS (org.mpris.MediaPlayer2) service. Pure Rust over zbus; Linux-only so
 # Windows/macOS builds never pull in a D-Bus stack.
 mpris-server = "0.10"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# The NDK context cpal's oboe backend needs before it can open a device on Android,
+# registered from Kotlin (`MainActivity.onCreate`) through this crate's single JNI
+# entry point. Android-only: on every other platform nothing initialises it because
+# nothing asks for it. See src-tauri/android-context/src/lib.rs and ADR-0005 item 80.
+resonance-android-context = { path = "android-context" }
 
 [lints.rust]
 unsafe_code = "forbid"

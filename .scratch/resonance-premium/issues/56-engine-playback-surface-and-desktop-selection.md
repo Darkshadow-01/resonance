@@ -278,18 +278,20 @@ task of 19f-e below.
   (`oboe-0.6.1/src/java_interface/utils.rs`) — **both** pointers are required.
   Nothing initialises them: `initialize_android_context` is called by no crate in
   the tree, and Tauri's Rust side does no JNI of its own (its Android glue is
-  generated Kotlin calling wry's `Java_…_Rust_*` externs). **So 19f-e's first
-  task is ours to write:** `MainActivity.onCreate` (a tracked, hand-owned file —
+  generated Kotlin calling wry's `Java_…_Rust_*` externs). **This became its own
+  slice rather than 19f-e's first task (ticket 59, decided 2026-10-16):**
+  `MainActivity.onCreate` (a tracked, hand-owned file —
   `src-tauri/gen/android/app/src/main/java/com/darkshadow/resonance/MainActivity.kt`)
-  calling a native function that promotes the application `Context` to a
-  `GlobalRef` and calls `ndk_context::initialize_android_context(vm, ctx)`. That
-  call is `unsafe` and this crate sets `unsafe_code = "forbid"`, which an inner
-  `allow` **cannot** override — so the shape of that one function (scope the lint
-  to `deny` with a single `#[allow(unsafe_code)]` module, or move the init into a
-  small helper crate) is a decision 19f-e makes explicitly, not by accident. The
-  panic is also the engine's failure semantics working on a real device: it killed
-  only the engine thread and reached the caller as an error, which is exactly what
-  19f-d-3b's fallback to the `<audio>` element is built on.
+  now calls a native function that promotes the application `Context` to a
+  `GlobalRef` and calls `ndk_context::initialize_android_context(vm, ctx)`. The
+  call is `unsafe`, and this crate sets `unsafe_code = "forbid"`, which an inner
+  `allow` cannot override — so it lives in `src-tauri/android-context/`, a workspace
+  member of its own, and the app crate names it with one Android-only line so the
+  entry point is not dropped by the linker. **Device run pending:** ticket 59 holds
+  the measured artifact evidence and the phases. The panic is also the engine's
+  failure semantics working on a real device: it killed only the engine thread and
+  reached the caller as an error, which is exactly what 19f-d-3b's fallback to the
+  `<audio>` element is built on.
 - **How to drive the engine on the device (reusable instrument).** The app is a
   debug build, so its WebView publishes `@webview_devtools_remote_<pid>` on the
   device: `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`,

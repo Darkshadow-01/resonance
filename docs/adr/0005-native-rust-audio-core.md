@@ -970,7 +970,8 @@ initialized`. cpal's oboe backend calls `ndk_context::android_context()` for the
     recorded here rather than discovered on day five of a ten-day track: that call is `unsafe`, and
     this crate sets `unsafe_code = "forbid"` — which an inner `allow` **cannot** override, so the
     shape of that one function (scope the lint to `deny` with an `#[allow(unsafe_code)]` module, or
-    move the init into a small helper crate) is a decision 19f-e must make explicitly; and the panic
+    move the init into a small helper crate) is a decision 19f-e must make explicitly — **made on
+    2026-10-16, before 19f-e, and recorded in item 82**; and the panic
     is the engine's failure semantics working on a real device, since it killed only the engine thread
     and reached the caller as an error — which is exactly what 19f-d-3b's fallback to the `<audio>`
     element is built on.
@@ -994,3 +995,38 @@ initialized`. cpal's oboe backend calls `ndk_context::android_context()` for the
     first attempt: `prebuilt_from_linker` walked three parents up from the compiler, which lands on
     `…/toolchains/llvm` rather than the `…/prebuilt` directory it is looking for, so that fallback
     could never have found the archives — it now walks two, and a failure is loud either way.
+
+82. **The Android context is registered from a crate of its own, before 19f-e, and the entry point has
+    to be named in Rust or the linker drops it.** Decided by the owner on 2026-10-16, in two parts:
+    item 80's init lands as its own slice rather than as 19f-e's first task (the track is ten days
+    long, and it should start from a working device), and the `unsafe` boundary becomes **a separate
+    crate** rather than `deny` plus one `#[allow(unsafe_code)]` module — `forbid` is enforceable at
+    crate level and erodes the moment it is relaxed anywhere, so the guarantee should hold for every
+    file but the boundary, and the compiler should be the thing enforcing it. That is
+    `src-tauri/android-context/` (`resonance-android-context`), a workspace member so the host
+    toolchain still formats, lints and tests it. It works out as follows. `MainActivity.onCreate`
+    calls `initAndroidContext(applicationContext)` **after** `super.onCreate`, because that is where
+    the generated `Rust` object initialises and `System.loadLibrary("resonance_lib")` runs; the
+    application context rather than the activity because the registration cannot be undone and must
+    not point at something a rotation can destroy. The entry point promotes the `Context` to a
+    `GlobalRef` — leaked deliberately, since `ndk_context` stores bare pointers and that reference is
+    the only thing keeping the jobject alive — and registers it with the `JavaVM`. Registration is
+    idempotent on the Rust side behind an `AtomicBool`, and that is required rather than defensive:
+    `initialize_android_context` asserts it is called once (`assert!(previous.is_none())`), Android
+    can call `onCreate` again for a recreated activity, and an assertion failing inside a JNI call
+    aborts the process instead of unwinding into Java. Failures print (via `RustStdoutStderr`, visible
+    in logcat) and return rather than raise, which degrades to exactly item 80's behaviour — the
+    engine has no device — instead of taking the app down. One thing had to be measured twice. The
+    first build of the slice exported nothing: a crate that exists only for a `#[no_mangle]` symbol
+    the JVM calls is a crate no Rust code names, so rustc never codegens it and the linker never sees
+    the symbol — that `.so` contained wry's unrelated `run_on_android_context` strings and none of
+    this crate's own error text. `src-tauri/src/lib.rs` therefore carries one Android-only line,
+    `use resonance_android_context as _;`, which marks the crate reachable without importing a name.
+    **Measured after, on the packaged arm64 APK:**
+    `T Java_com_darkshadow_resonance_MainActivity_initAndroidContext` in `.dynsym`, this crate's error
+    strings present in the binary, and the `.so`'s shape unchanged (`U getauxval@LIBC`,
+    `t init_have_lse_atomics`, 0 undefined `_Z*`, 0 exported `_Z*`), so the library that already
+    loaded on the phone still loads. `classes8.dex` in the same APK contains `initAndroidContext`
+    beside `Lcom/darkshadow/resonance/MainActivity;`, which is the other half of the name the JVM
+    resolves. **Not claimed:** that it runs. A name match is not a run, and no phone was attached to
+    check it. Phase order, the evidence each phase owes and what phase 2 still needs are ticket 59.

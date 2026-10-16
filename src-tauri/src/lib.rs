@@ -32,6 +32,17 @@ use stream_protocol::RemoteImageCache;
 use subsonic_client::SubsonicClient;
 use tauri::Manager;
 
+// The Android FFI boundary is linked **only** for its `#[no_mangle]` JNI entry
+// point, which the JVM calls — so nothing in this crate names it, and rustc never
+// codegens it without this import. Measured: before this line the packaged
+// `libresonance_lib.so` did not export
+// `Java_com_darkshadow_resonance_MainActivity_initAndroidContext` at all, and the
+// crate's own error string was absent from the binary (its paths in `strings` came
+// from wry's unrelated `run_on_android_context`). `as _` is the idiom: it marks the
+// crate reachable without importing a name.
+#[cfg(target_os = "android")]
+use resonance_android_context as _;
+
 // Suppress unwrap/panic warnings in test code — idiomatic in tests.
 // Allow expect() in run() for startup-critical initialization (DB, dirs, Tauri bootstrap).
 #[cfg_attr(test, allow(clippy::unwrap_used, clippy::panic))]

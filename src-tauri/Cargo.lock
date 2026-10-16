@@ -3448,6 +3448,7 @@ dependencies = [
  "md5",
  "mpris-server",
  "reqwest",
+ "resonance-android-context",
  "rubato",
  "rusqlite",
  "serde",
@@ -3462,6 +3463,14 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "urlencoding",
+]
+
+[[package]]
+name = "resonance-android-context"
+version = "0.1.0"
+dependencies = [
+ "jni 0.21.1",
+ "ndk-context",
 ]
 
 [[package]]

@@ -1,0 +1,26 @@
+[package]
+name = "resonance-android-context"
+version = "0.1.0"
+description = "The Android JNI boundary: the NDK context cpal's oboe backend needs before it can open a device"
+edition = "2021"
+publish = false
+
+# This crate exists so the app crate can keep its guarantee. `resonance` sets
+# `unsafe_code = "forbid"` (a deliberate 19c decision), and `forbid` cannot be
+# relaxed by an inner `allow` — so the FFI boundary is a crate rather than a
+# module, and every line of `unsafe` in the binary is here and nowhere else.
+[lints.rust]
+unsafe_code = "allow"
+
+# The same discipline as the app crate: this runs inside a JNI call, where a panic
+# aborts the process instead of unwinding into Java.
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[dependencies]
+# Both are already in the tree through cpal/oboe and tauri; pinning the versions
+# they use (jni 0.21.1, ndk-context 0.1.1) keeps a second copy out of the build.
+jni = "0.21"
+ndk-context = "0.1"
