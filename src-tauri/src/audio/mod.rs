@@ -8,7 +8,7 @@
 //! | ---------- | ------------------------------------------------- | ------------- |
 //! | `dsp`      | EQ, ReplayGain, crossfade, the gapless rule       | **done (19a)** |
 //! | `decode`   | symphonia — FLAC/ALAC/MP3/AAC/Vorbis/WAV + seek    | **done (19b/c)** |
-//! | `source`   | range-fetch byte layer, block cache, ring buffer  | **19c**; HTTP fetch + prefetch in 19f |
+//! | `source`   | range-fetch byte layer, block cache, ring buffer  | **done (19c)**; HTTP fetcher is `subsonic_source` (19f-b) |
 //! | `output`   | cpal — ALSA/PipeWire on Linux, AAudio on Android  | **done (19d)** |
 //! | `resample` | rubato, device-rate matching                      | **done (19e)** |
 //! | `mix`      | channel-count policy — mono/stereo, surround refused | **done (19f-a)** |
@@ -28,7 +28,10 @@
 //! engine that owns them (ADR-0005's `RustAudioController`, 19f) is what knows a
 //! track from a queue and a credential from a device. That boundary is also why the
 //! module list is short: anything that wanted a `reqwest::Client` or a Tauri handle
-//! was left out on purpose and named here instead.
+//! was left out on purpose and named here instead — `source` is a trait for exactly
+//! that reason, and its HTTP implementation lives outside this module, in
+//! `crate::subsonic_source` (19f-b), where the app's credentials and hardened client
+//! already are.
 
 pub mod decode;
 pub mod dsp;

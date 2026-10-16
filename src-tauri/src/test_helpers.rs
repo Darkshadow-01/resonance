@@ -334,9 +334,11 @@ pub mod star_mocks {
     }
 }
 
-/// Minimal Range-aware HTTP stub for the ticket 15 download tests. The crate
-/// has no test-only dependencies, so it speaks raw HTTP on std threads (the
-/// tokio runtime only ever acts as the client side).
+/// Minimal Range-aware HTTP stub, shared by the ticket 15 download tests and the
+/// 19f-b audio byte layer. The crate has no test-only dependencies, so it speaks
+/// raw HTTP on std threads (the tokio runtime only ever acts as the client side).
+/// The `Download*` names are historical — it is a general range stub, and the
+/// audio tests are why an honoured range is `206` even at offset 0.
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 pub mod http_mocks {
@@ -453,7 +455,7 @@ pub mod http_mocks {
         }
 
         let total = behavior.body.len();
-        let start = match range {
+        let (start, partial) = match range {
             Some(offset) if behavior.honor_range => {
                 if offset as usize >= total {
                     // Genuine out-of-range request: 416 per RFC 7233.
@@ -462,12 +464,15 @@ pub mod http_mocks {
                     );
                     return;
                 }
-                offset as usize
+                (offset as usize, true)
             }
-            _ => 0,
+            _ => (0, false),
         };
         let payload = &behavior.body[start..];
-        let status = if start > 0 {
+        // A honoured range is `206` **even at offset 0** — that is what a real
+        // server answers, and the audio byte layer's length probe (`bytes=0-0`)
+        // depends on it: a `200` there means "this server ignores Range".
+        let status = if partial {
             "206 Partial Content"
         } else {
             "200 OK"
@@ -486,7 +491,7 @@ pub mod http_mocks {
             "HTTP/1.1 {status}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n",
             payload.len()
         );
-        if start > 0 {
+        if partial {
             response.push_str(&format!(
                 "Content-Range: bytes {}-{}/{}\r\n",
                 start,

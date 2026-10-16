@@ -12,6 +12,7 @@ pub mod rating;
 pub mod star;
 pub mod stream_protocol;
 pub mod subsonic_client;
+pub mod subsonic_source;
 pub mod sync_engine;
 
 #[cfg(test)]

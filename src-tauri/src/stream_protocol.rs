@@ -48,7 +48,11 @@ use tauri::State;
 
 /// Hard cap on one buffered stream response (bytes). Over-cap → 502.
 /// 64 MB comfortably exceeds any single track while bounding memory abuse.
-const MAX_STREAM_BUFFER_BYTES: usize = 64 * 1024 * 1024;
+///
+/// `pub(crate)` because the native engine's range fetcher
+/// ([`crate::subsonic_source`], 19f-b) shares it: the same cap bounds the same
+/// body, and a server that ignores `Range` hands that fetcher a whole track too.
+pub(crate) const MAX_STREAM_BUFFER_BYTES: usize = 64 * 1024 * 1024;
 /// Track ids mirror `cover_cache::safe_cover_path` rules (CWE-22 defence).
 const MAX_STREAM_ID_LEN: usize = 128;
 /// Whole-request timeout for the proxied fetch (large files on slow links).
@@ -264,7 +268,11 @@ pub async fn fetch_stream(
     fetch_stream_with_cap(auth, req, range, MAX_STREAM_BUFFER_BYTES).await
 }
 
-async fn fetch_stream_with_cap(
+/// [`fetch_stream`] with an explicit cap, for the two callers whose bodies are
+/// not one whole track: the webview proxy's own tests, and the native engine's
+/// range fetcher ([`crate::subsonic_source`]), which asks for a byte window and
+/// must not inherit "the whole response" as its memory bound.
+pub(crate) async fn fetch_stream_with_cap(
     auth: &AuthConfig,
     req: &StreamRequest,
     range: Option<&str>,

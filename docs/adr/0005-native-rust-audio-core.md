@@ -318,3 +318,64 @@ ticket 52 as where it would go; this is that ticket, and the first sub-slice of 
     service and MediaSession of ADR-0006, retiring `NativeAudioController` and the native-audio
     plugin). Each step leaves the app shippable on its own, which is the property the staging
     exists to preserve.
+
+## Amendment — slice 19f-b (2026-10-16): the HTTP byte layer, and the server that ignores `Range`
+
+Written when `src-tauri/src/subsonic_source.rs` landed. 19c's item 5 named three conditions for
+this implementation — mint through the app's auth path, reuse `stream_protocol`'s hardened client,
+and run on a thread allowed to block — and it meets all three without adding one line of HTTP.
+
+25. **It lives outside `audio/`, because it is the app boundary.** `SubsonicRangeFetcher`
+    implements `source.rs`'s `RangeFetcher`, so the core still knows nothing about credentials,
+    `AuthConfig` or `reqwest` — which is exactly what made 19c verifiable with no network at all —
+    and the URL goes through the same `mint_stream_url` the webview proxy uses, so `u`/`t`/`s`
+    are still constructed in one place. It also reuses `stream_client()`, and that is a security
+    decision as much as a tidiness one: that client is where the cross-host redirect block and the
+    long timeout live, and a second client would be a second chance to get SSRF hardening wrong.
+
+26. **The byte layer stays synchronous, and the blocking precondition is stated rather than
+    assumed.** symphonia's `MediaSource` is `Read + Seek`, so a decoder that reads a header
+    between two seeks cannot await; the async fetch is therefore bridged with
+    `tokio::runtime::Handle::block_on`, which means `read_range` must be called from a thread that
+    is allowed to block — the engine's decode thread — and never from inside a runtime's async
+    context. Tokio panics in that case instead of deadlocking, which is the failure to want: a
+    decode thread blocked forever would look exactly like a slow network.
+
+27. **One probe decides everything, and a whole small track costs two requests (measured).**
+    `bytes=0-0` is the question: `206` means the server honours ranges, and the total length comes
+    out of `Content-Range`; `200` means it ignores them and the body it just sent _is_ the whole
+    track. Against the four committed fixtures the ranged path takes **exactly 2 HTTP requests**
+    each — the probe plus the single 64 KB block that holds the file — including MP4, whose sample
+    table is at the _end_, because that tail seek lands inside the block the cache is already
+    holding. Two requests per track is the block cache doing its job; one request per decoder read
+    is what it was built to prevent.
+
+28. **The buffered fallback is not defensive politeness — without it MP4 cannot open (measured).**
+    With `Range` disabled at the server, the same fixtures still decode **sample-identically to the
+    file path**, at **exactly 1 request** (the probe, whose 200 body becomes the source). This is
+    the case that makes the fallback mandatory rather than nice: an MP4 keeps its sample tables in
+    a trailing atom, so symphonia seeks to the end of the file before it can decode the first
+    frame, and a transport that cannot be seeked cannot open the file at all. The cap on that body
+    is the same 64 MB the webview proxy already allows, so a non-seekable server behaves as it
+    does today rather than worse.
+
+29. **Two rounding rules, both there to prevent silently wrong audio.** A `206` **wider** than the
+    window asked for is trimmed to it (servers may coalesce ranges), and a `200` is **never**
+    trimmed — treating it as a window would serve the track's first `wanted` bytes as if they were
+    the bytes at `start`, i.e. wrong audio delivered confidently. The window's end is clamped to
+    the last byte that exists, so a block read at the end of a track is an ordinary `206` and not a
+    `416` a server may or may not send. An unparseable `Content-Range` is an error rather than a
+    guessed length, and a `416` (an empty track) stays an error rather than becoming a silent
+    empty read — an empty read is indistinguishable, downstream, from a zero-length track.
+
+30. **A failed probe is reported, not remembered.** `byte_len()` cannot return an error, so a
+    failed probe answers "unknown length" and the read that follows raises the real one; nothing
+    is cached on failure, so a transient outage does not harden into a permanent unknown length.
+
+31. **Two things were fixed in the fixtures rather than worked around in the code.** The shared
+    range stub answered `206` only for offsets **above** zero, so a `bytes=0-0` probe looked like a
+    server that ignores ranges — the slice's central decision would have been untestable against a
+    stub that misreported the protocol, so it now answers `206` for an honoured range at any
+    offset, which is what a real server does. And symphonia detects all four formats **without an
+    extension hint** (they are opened with `None`): the HTTP path does not need a
+    `Content-Type`→extension mapping, which is one less thing for 19f-c to get wrong.
