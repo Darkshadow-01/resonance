@@ -4,12 +4,12 @@ Type: task
 Status: ready-for-agent
 Priority: P2
 Owner: engineering-frontend-developer, engineering-senior-developer
-Blocked by: 19f-d (needs a `RustAudioController` to call)
+Blocked by: 56 (19f-d — needs a `RustAudioController` to call)
 
 ## Problem
 
 Slice 19f-c2-a landed both gains in the engine and left the **settings surface**
-out on purpose. As of `f3a6a06` + 19f-c2-a:
+out on purpose. As of `de624c9` (which also brings the seam and the crossfade):
 
 - `Engine::set_eq_band(band, db)`, `Engine::set_eq_bands(&[f32])` and
   `Engine::eq_bands()` exist and are measured (a +12 dB band lifts a 1 kHz sine by
@@ -29,11 +29,15 @@ the claim that matters to a user; the claim that matters is "there is a slider".
 
 ## Scope
 
-1. **Preferences.** A mode (`off` / `track` / `album`, default: decide once and
-   write it down), a preamp in dB, a clip-prevention toggle, and an EQ preset
+1. **Preferences.** A preamp in dB, a clip-prevention toggle, and an EQ preset
    (flat default) plus the ten band gains. Follow the existing prefs module's
    pattern (typed keys, migration-free defaults, no `localStorage` access outside
-   the prefs layer).
+   the prefs layer). **The ReplayGain *mode* pref already exists and must not be
+   rebuilt** — `VALID_REPLAYGAIN_MODES`/`getReplayGainMode`/`setReplayGainMode`
+   (`prefs.ts:192-264`, `off`/`track`/`album`, default **`track`**) landed earlier;
+   this ticket wires it to the engine and adds the UI, it does not invent it.
+   Whether the default of `track` is the right one now that nothing else reads the
+   key is a question for this slice, recorded either way.
 2. **The settings UI.** A ten-band EQ with a per-band reset, at least one named
    preset, and the ReplayGain controls with the resolved value shown from
    `TrackInfo::gain_db` rather than recomputed in TS — the clip-prevention ceiling

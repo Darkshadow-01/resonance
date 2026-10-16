@@ -129,6 +129,7 @@ next to its answer; the surround half of it became 53.
 | [53](issues/53-surround-channel-mapping.md) | A2 | P3 | engineering-senior-developer | audio/mix.rs | 19f-a | impulse-per-channel test (which output channel, at what gain — catches a swapped centre/LFE); BS.775 gains in dB; committed 6-channel fixture |
 | [54](issues/54-eq-and-replaygain-settings-surface.md) | A2 | P2 | engineering-frontend-developer, engineering-senior-developer | prefs, settings UI, audio_controller seam | 19f-d | a band set through the app measurably changes the device output; untagged track plays at 0.0 dB; mode toggle heard within one period; presets survive a restart |
 | [55](issues/55-seam-reported-before-it-is-heard.md) | A2 | P3 | engineering-senior-developer | audio/engine.rs | 19f-c2-b-1 | with a device that never consumes, the previous track is reported until the ring's lead has drained and only then the next one; real-device pair still has the same underrun count; the short-track case is pinned |
+| [56](issues/56-engine-playback-surface-and-desktop-selection.md) | A2 | P1 | engineering-senior-developer, engineering-frontend-developer, engineering-desktop-app-engineer | src-tauri commands + events, audio_controller.ts, player.svelte.ts | 19f-c2-b-2 ✅ | a desktop track plays through the engine in the app (device rate/channels + underrun count); a crossfade happens once, not twice; an unopenable device falls back to the HTML controller instead of playing silence; the speed control is disabled under the engine controller |
 
 ## Decisions so far
 
