@@ -151,3 +151,32 @@ The commands and event names; a desktop run of a real track through the engine
 (with the underrun count and the device's rate/channels); the fallback path
 exercised deliberately (an unopenable device); test names. Anything only heard on
 the owner's machine is marked env-not-verified rather than claimed.
+
+### Status at 19f-d-3b (2026-10-16)
+
+- **Covered by committed tests.** The command/event names and each interface
+  member's mapping; the reporter's tick, state/progress/generation and the single
+  `ended`; the engine's errors returned verbatim; the speed control disabled under
+  the engine and enabled under HTML; the player's two branches (hand-over vs
+  `_crossEl` — both directions); the fallback **with a controller double whose
+  `start()` rejects**, including that the discarded controllers are released and
+  that a crossing landing mid-open binds nothing superseded. The Rust side keeps
+  two `#[ignore]`d real-device tests —
+  `plays_a_fixture_to_the_real_device` and
+  `plays_two_tracks_gaplessly_to_the_real_device` (`cargo test -- --ignored`) —
+  which play the committed fixture through the sound card and report the device's
+  rate/channels and the underrun count. What no test can cover is the **wiring
+  between the Rust surface and the app** (the Tauri command bodies against a real
+  `AppHandle`): `tauri`'s `test` feature yields `AppHandle<MockRuntime>` while every
+  command takes `AppHandle<Wry>`, so that seam is verified by `generate_handler!`
+  expanding cleanly plus the pure `reports`/`Snapshot` unit tests, not by an
+  end-to-end command test — a limit stated in ADR-0005, not a gap to rediscover.
+- **Not yet verified — needs the owner's machine (env-not-verified).** A real
+  track playing through the engine *in the app*, because resolution needs a
+  signed-in server (`resolvePlayUrl` is empty without one) and the environment has
+  no live Navidrome; a crossfade heard once, not twice, at a real boundary; a
+  gapless album advance followed by the UI; and the fallback with a genuinely
+  unopenable device. These are the acceptance criteria above and none of them is
+  claimed yet. Running the app signed in and reading the engine's console line
+  (device rate/channels + underrun count) settles the first; the rest follow from
+  the same session.
