@@ -74,6 +74,10 @@ commands, and being **honest about the two capabilities the engine does not have
 - `supportsPlaybackRate = false` — the engine has no rate control. The interface's
   own contract says the UI must then **disable** the speed control rather than
   show a dead one; that is a real user-visible change and needs its own test.
+  **Owner decision (2026-10-16): ship the engine and disable the chip**, rather
+  than block the whole ADR-0005 direction on a pitch-preserving time-stretch —
+  speed is a shipped feature on both paths today, so the honest version of it is a
+  DSP stage, and that is **ticket 57**. 19f-e inherits the same flag on Android.
 - `setSrc(url)` becomes `audio_load`, which is **fallible and async** while the
   interface's `setSrc` is sync `void` — so the failure must surface through
   `onError`, and the player's existing "must not `play()` over a stale source"
