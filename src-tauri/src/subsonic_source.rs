@@ -101,6 +101,88 @@ fn total_from_content_range(content_range: Option<&str>) -> Option<u64> {
     content_range?.rsplit_once('/')?.1.trim().parse().ok()
 }
 
+/// `text/html; charset=utf-8` → `text/html`.
+fn media_type(content_type: &str) -> String {
+    content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+}
+
+/// Is this a type a server sends for the track itself?
+///
+/// `video/*` is in the list because an audio-only MP4/M4A is routinely served as
+/// `video/mp4`, and the octet-stream types are what a server falls back to when it
+/// does not know. An **empty** type is "unknown", not "not audio" — this function
+/// is a net, not a verdict, and the decoder is a better judge of bytes than a
+/// header is. The HTTP path never produces an empty type (`fetch_stream_with_cap`
+/// substitutes `audio/mpeg` when the header is missing), so that arm serves the
+/// other `RangeFetcher`s and the function's own contract.
+fn is_audio_type(media_type: &str) -> bool {
+    media_type.is_empty()
+        || media_type.starts_with("audio/")
+        || media_type.starts_with("video/")
+        || matches!(
+            media_type,
+            "application/octet-stream" | "binary/octet-stream" | "application/ogg"
+        )
+}
+
+/// The `error.message` of a Subsonic envelope, when the body is one.
+///
+/// Three tiny structs rather than a Subsonic model: the job is to classify a
+/// response and quote the server, not to become a second client. `null` fields and
+/// a body that is not JSON at all are both `None`.
+fn subsonic_error_message(body: &[u8]) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        #[serde(rename = "subsonic-response")]
+        response: Response,
+    }
+    #[derive(serde::Deserialize)]
+    struct Response {
+        #[serde(default)]
+        error: Option<Body>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Body {
+        #[serde(default)]
+        message: Option<String>,
+    }
+
+    let envelope: Envelope = serde_json::from_slice(body).ok()?;
+    envelope.response.error?.message
+}
+
+/// What a response means when it is *not* the track: `None` for audio, `Some` with
+/// the reason — and the server's own words wherever it published them — otherwise.
+///
+/// `status` is used only for the empty-body rule, because an empty body is a legal
+/// answer to a *range* request (nothing left at that offset) and never a legal
+/// answer to a whole-track one.
+///
+/// Measured origin: every load on the phone returned
+/// `Unsupported audio format: core (probe): no suitable format reader found` while
+/// the server was answering `200 application/json` with
+/// `{"subsonic-response":{…,"error":{"code":0,"message":"Internal Server Error: open
+/// /music/_smoketest/test_song.flac: no such file or directory"}}}` — a missing file
+/// reported as a codec problem (ticket 59 phase 2, fixed by ticket 60).
+fn not_audio(status: u16, content_type: &str, body: &[u8]) -> Option<String> {
+    if let Some(message) = subsonic_error_message(body) {
+        return Some(message);
+    }
+    let media_type = media_type(content_type);
+    if !is_audio_type(&media_type) {
+        return Some(format!("the response was {media_type}"));
+    }
+    if status == 200 && body.is_empty() {
+        return Some("the response had no body".to_string());
+    }
+    None
+}
+
 /// Streams one Subsonic track over HTTP ranges, for the native engine.
 ///
 /// Built once per track from the credential-free `stream://` URL the player
@@ -154,6 +236,16 @@ impl SubsonicRangeFetcher {
     /// Ask the server what it can do, once.
     fn probe(&self) -> Result<Transport, SourceError> {
         let response = self.get(Some("bytes=0-0"))?;
+        // Before the status decides *how* to read, the body decides *whether* this
+        // is the track at all: a server's error document is a successful response
+        // with the wrong bytes in it, and handing those to symphonia is what made
+        // a missing file read as an unsupported codec (ticket 60).
+        if let Some(message) = not_audio(response.status, &response.content_type, &response.body) {
+            return Err(SourceError::Server {
+                status: response.status,
+                message,
+            });
+        }
         match response.status {
             206 => {
                 let len = total_from_content_range(response.content_range.as_deref()).ok_or_else(
@@ -220,6 +312,15 @@ impl RangeFetcher for SubsonicRangeFetcher {
         let end = start.saturating_add(len as u64 - 1).min(total - 1);
         let wanted = (end - start + 1) as usize;
         let response = self.get(Some(&format!("bytes={start}-{end}")))?;
+        // A session can expire between the probe and a read, and the answer is then
+        // the same error document in the middle of a track. Classified here too, so
+        // it cannot be spliced into the audio as if it were a window (ticket 60).
+        if let Some(message) = not_audio(response.status, &response.content_type, &response.body) {
+            return Err(SourceError::Server {
+                status: response.status,
+                message,
+            });
+        }
         match classify(response.status, response.body, wanted) {
             Ranged::Window(bytes) => Ok(bytes),
             Ranged::Whole(whole) => {
@@ -229,6 +330,21 @@ impl RangeFetcher for SubsonicRangeFetcher {
                 Ok(bytes)
             }
         }
+    }
+
+    /// Resolve the transport now, so a response that is not the track fails
+    /// `Pipeline::open` as [`SourceError::Server`] instead of failing the decoder
+    /// as a format problem (ticket 60).
+    ///
+    /// This is the probe `byte_len` and the first read would have made anyway, and
+    /// its result is cached, so it costs no extra request — it only decides *when*
+    /// the answer is read, which is the whole point: before symphonia sees a byte.
+    fn preflight(&self) -> Result<(), SourceError> {
+        let mut transport = self.lock()?;
+        if matches!(*transport, Transport::Unresolved) {
+            *transport = self.probe()?;
+        }
+        Ok(())
     }
 }
 
@@ -543,5 +659,97 @@ mod tests {
             assert_eq!(over_http, decode_from_file(name), "{name} without ranges");
             assert_eq!(requests, 1, "{name} should be fetched exactly once");
         }
+    }
+
+    // ------------------------------------------------------------------
+    // A response that is not the track (ticket 60)
+    // ------------------------------------------------------------------
+
+    /// A server's error document, in the shape Navidrome answered with when its
+    /// file was gone — the response that used to reach symphonia and come back as
+    /// `no suitable format reader found`.
+    const SUBSONIC_FAILURE: &[u8] = br#"{"subsonic-response":{"status":"failed","version":"1.16.1","type":"navidrome","serverVersion":"0.63.2 (be10f89c)","openSubsonic":true,"error":{"code":0,"message":"Internal Server Error: open /music/_smoketest/test_song.flac: no such file or directory"}}}"#;
+
+    /// The server's own message, carried through verbatim.
+    const LOST_FILE: &str =
+        "Internal Server Error: open /music/_smoketest/test_song.flac: no such file or directory";
+
+    #[test]
+    fn a_response_that_is_not_the_track_is_classified_by_what_it_is() {
+        // The server's own words, when it published them — the one thing the
+        // decoder could never say.
+        assert_eq!(
+            not_audio(200, "application/json; charset=utf-8", SUBSONIC_FAILURE).as_deref(),
+            Some(LOST_FILE)
+        );
+        // Not audio with no explanation is still not audio.
+        assert_eq!(
+            not_audio(200, "text/html", b"<html><body>404</body></html>").as_deref(),
+            Some("the response was text/html")
+        );
+        assert_eq!(
+            not_audio(200, "application/json", br#"{"a":1}"#).as_deref(),
+            Some("the response was application/json")
+        );
+        // An empty body is never a track — but it *is* a legal answer to a range
+        // request past the end, so the status decides.
+        assert_eq!(
+            not_audio(200, "", b"").as_deref(),
+            Some("the response had no body")
+        );
+        assert_eq!(not_audio(206, "", b""), None);
+        // The track itself is never second-guessed, including the types that are
+        // not `audio/*`: an audio-only MP4 is routinely served as `video/mp4`, and
+        // a missing header means "unknown", not "not audio".
+        for (status, content_type) in [
+            (206u16, "audio/flac"),
+            (206, "audio/mpeg"),
+            (200, "audio/ogg; codecs=opus"),
+            (200, "application/octet-stream"),
+            (200, "video/mp4"),
+            (206, ""),
+        ] {
+            assert_eq!(
+                not_audio(status, content_type, &patterned(64)),
+                None,
+                "{content_type} must pass through as audio"
+            );
+        }
+    }
+
+    #[test]
+    fn preflight_reports_a_server_error_document_and_passes_a_real_track() {
+        // Not audio. The probe is where the answer is read, so the error arrives
+        // before a decoder could mistake it for a format it cannot decode.
+        let lost = DownloadServer::start(DownloadBehavior {
+            body: SUBSONIC_FAILURE.to_vec(),
+            honor_range: false,
+            content_type: Some("application/json; charset=utf-8".to_string()),
+            ..Default::default()
+        });
+        let fetcher = fetcher_for(&lost, "stream://localhost/tr-1");
+        assert_eq!(
+            fetcher.preflight().unwrap_err(),
+            SourceError::Server {
+                status: 200,
+                message: LOST_FILE.to_string(),
+            }
+        );
+        assert_eq!(lost.hit_count(), 1, "the answer is not asked for twice");
+
+        // Audio is untouched: preflight resolves the transport and says nothing.
+        let track = DownloadServer::start(DownloadBehavior {
+            body: patterned(5000),
+            content_type: Some("audio/flac".to_string()),
+            ..Default::default()
+        });
+        let fetcher = fetcher_for(&track, "stream://localhost/tr-1");
+        fetcher.preflight().unwrap();
+        assert_eq!(fetcher.byte_len(), Some(5000));
+        assert_eq!(
+            track.hit_count(),
+            1,
+            "preflight is the probe, not an extra request"
+        );
     }
 }

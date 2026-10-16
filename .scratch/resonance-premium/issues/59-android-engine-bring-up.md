@@ -134,9 +134,10 @@ HTTP 200, Content-Type: application/json
 So the engine's fetch, the credentials, the route and the `stream://` minting are
 all fine — the file is gone. Two consequences. Phase 2 needs the owner's music
 present and re-scanned before a real track can load; no code change makes an empty
-library playable. And the message itself is a defect, now **ticket 60**: a server
-error envelope and a truly unsupported codec are indistinguishable to the caller,
-which is what made this look like a decoder problem at first.
+library playable. And the message itself is a defect, now **ticket 60** (fixed, and
+verifiable against a stub server with no device): a server error envelope and a
+truly unsupported codec are indistinguishable to the caller, which is what made
+this look like a decoder problem at first.
 
 ### Phase 3 — 19f-e over it
 

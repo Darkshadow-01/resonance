@@ -696,6 +696,23 @@ mod tests {
         )));
         assert!(matches!(network, AppError::Network(_)), "{network:?}");
 
+        // A server that answered with its own error document is a fetch failure, not
+        // a playback one: the frontend retries a fetch and holds the queue, and the
+        // server's message survives into the toast (ticket 60).
+        let refused = engine_error(EngineError::Source(SourceError::Server {
+            status: 200,
+            message: "no such file or directory".to_string(),
+        }));
+        assert!(matches!(refused, AppError::Network(_)), "{refused:?}");
+        assert!(
+            !matches!(refused, AppError::Playback(_)),
+            "a missing file is not a format problem: {refused:?}"
+        );
+        assert!(
+            refused.to_string().contains("no such file or directory"),
+            "the server's words must reach the user: {refused}"
+        );
+
         use crate::audio::mix::MixError;
         let playback = engine_error(EngineError::Mix(MixError::Unsupported { from: 6, to: 2 }));
         assert!(matches!(playback, AppError::Playback(_)), "{playback:?}");

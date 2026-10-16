@@ -77,6 +77,20 @@ pub const DEFAULT_CACHE_BLOCKS: usize = 8;
 pub enum SourceError {
     /// The transport failed — connection refused, timeout, HTTP status.
     Transport(String),
+    /// The server answered with its own error document instead of the track.
+    ///
+    /// Distinct from [`SourceError::Transport`]: the request succeeded and bytes
+    /// arrived, but they are the server *talking about* the track rather than the
+    /// track. It has to be classified before the decoder sees a byte, because
+    /// symphonia cannot tell the difference — its probe swallows a failed read and
+    /// any unrecognised bytes into the same `no suitable format reader found`
+    /// error, which reads as a codec problem (ticket 60).
+    Server {
+        /// The HTTP status the server answered with.
+        status: u16,
+        /// The server's own message, when it published one.
+        message: String,
+    },
     /// The server returned fewer bytes than it promised for a range.
     ShortRead {
         /// Byte offset that was requested.
@@ -92,6 +106,12 @@ impl fmt::Display for SourceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SourceError::Transport(msg) => write!(f, "audio fetch failed: {msg}"),
+            SourceError::Server { status, message } => {
+                write!(
+                    f,
+                    "the server answered HTTP {status} without audio: {message}"
+                )
+            }
             SourceError::ShortRead { start, wanted, got } => write!(
                 f,
                 "audio fetch returned {got} of {wanted} bytes at offset {start}"
@@ -125,6 +145,20 @@ pub trait RangeFetcher: Send + Sync {
     /// [`SourceError::ShortRead`]. A range that starts at or past the end returns
     /// an empty vector.
     fn read_range(&self, start: u64, len: usize) -> Result<Vec<u8>, SourceError>;
+
+    /// Resolve whatever the transport must know before the decoder reads a byte.
+    ///
+    /// An in-memory source already knows what it has and needs nothing. An HTTP
+    /// one has to make its first request *here*, so that a response which is not
+    /// the track — a server's error document — is reported as
+    /// [`SourceError::Server`] instead of being handed to symphonia, whose probe
+    /// turns both unsupported bytes and a failed read into the same
+    /// `no suitable format reader found` error (ticket 60). Called from
+    /// `Pipeline::open`, once per track; the default is "nothing to resolve" so
+    /// only the fetchers that need it implement it.
+    fn preflight(&self) -> Result<(), SourceError> {
+        Ok(())
+    }
 }
 
 /// A `MediaSource` over a [`RangeFetcher`], with an aligned block cache.

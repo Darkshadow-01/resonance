@@ -1051,3 +1051,21 @@ initialized`. cpal's oboe backend calls `ndk_context::android_context()` for the
     no code change makes an empty library playable. And the misleading error (a server error and an
     unsupported codec are indistinguishable to the caller) is **ticket 60**, fixable and verifiable
     against a fake source with no device at all.
+
+84. **The fetcher classifies a response before the decoder sees it, because symphonia cannot tell an error document from a codec
+    it lacks (ticket 60).** Item 83's phase 2 made this concrete: the server answered `200 application/json` with its own error
+    envelope, those bytes went to symphonia, and every load reported
+    `Unsupported audio format: core (probe): no suitable format reader found`. The mechanism was measured in the dependency rather
+    than guessed — symphonia's probe scans for format markers with `while let Ok(byte)` and falls through to
+    `unsupported_error("core (probe): no suitable format reader found")`, so a **failed read** and **unrecognised bytes** produce the
+    same error, and a genuinely missing decoder (Opus has none here) produces it too. Two failures with different owners were
+    rendered identical, which is the opposite of what item 80's failure semantics were built on. The fix keeps the classification
+    where the response is already in hand: `SourceError::Server { status, message }` in the byte layer, a `not_audio` check in
+    `subsonic_source.rs` that reads the Subsonic envelope's `error.message` first (three tiny `serde` structs — a classification, not
+    a second client) and the media type second, and `RangeFetcher::preflight()` — called by `Pipeline::open` **before**
+    `TrackDecoder::open`, implemented by the HTTP fetcher as "run the probe now", cached so it costs no extra request. The stage stays
+    the one `EngineError::Source` already had, so the app receives `AppError::Network` and retries a fetch rather than treating the
+    track as terminally unplayable. What the classifier deliberately does **not** do: call a missing `Content-Type` "not audio"
+    (unknown is not a verdict, and the decoder is a better judge of it), or call an empty body an error on a range response (an empty
+    window past the end is legal). Verified with a stub HTTP server, no network and no device, including that the message the engine
+    now produces does not contain the word "format".

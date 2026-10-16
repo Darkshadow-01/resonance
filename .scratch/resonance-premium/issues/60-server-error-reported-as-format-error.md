@@ -1,10 +1,57 @@
 # 60 — the engine reports a server's error body as "unsupported audio format"
 
 Type: task
-Status: ready-for-agent
-Priority: P2 (P1 while ticket 59's phases are verified through this error channel)
+Status: resolved
+Priority: P2
 Owner: engineering-senior-developer
 Blocked by: —
+
+## Fix (this slice)
+
+Three pieces, all in the byte layer where the response is already in hand:
+
+1. `SourceError::Server { status, message }` — "the request succeeded and bytes
+   arrived, but they are the server *talking about* the track". `Display` reads
+   `the server answered HTTP 200 without audio: <the server's words>`, and it maps
+   to `AppError::Network`, not `Playback` (`EngineError::Source`'s existing stage),
+   so the frontend retries a fetch and holds the queue rather than treating the
+   track as terminally unplayable.
+2. `not_audio(status, content_type, body)` in `subsonic_source.rs`: the Subsonic
+   envelope's `error.message` (three tiny `serde` structs — a classification, not a
+   second client), then the media type, then an empty body on a **whole-body**
+   response only, because an empty body is a legal answer to a range request past
+   the end. `audio/*`, `video/*` (an audio-only M4A is served as `video/mp4`), the
+   octet-stream types and a *missing* header all pass as audio — unknown is not
+   "not audio", and the decoder is a better judge of that than this function.
+3. `RangeFetcher::preflight()` (default: nothing to resolve) is called by
+   `Pipeline::open` **before** `TrackDecoder::open`, and `SubsonicRangeFetcher`
+   implements it as "run the probe now". This is the whole point: symphonia's probe
+   swallows both a failed read and unrecognised bytes into the same
+   `no suitable format reader found` (its marker scan is `while let Ok(byte)` and
+   falls through to `unsupported_error`), so the engine had to be told before the
+   decoder was built. The probe result is cached, so it costs no extra request —
+   the same `bytes=0-0` the length probe would have made, read one step earlier.
+   The window path (`read_range`) classifies too, for a session that expires
+   mid-track.
+
+**Measured, with no network and no device** (a stub HTTP server in-process):
+
+| Test | What it pins |
+| --- | --- |
+| `a_response_that_is_not_the_track_is_classified_by_what_it_is` | the envelope's message comes through verbatim; `text/html`, a non-envelope JSON body and an empty 200 are classified; an empty 206 is not; six audio types pass |
+| `preflight_reports_a_server_error_document_and_passes_a_real_track` | a stub answering `200 application/json` with the envelope → `SourceError::Server { status: 200, message: …no such file or directory }`, exactly one request; a stub answering `206 audio/flac` → `preflight()` is `Ok` and the transport is already resolved |
+| `a_server_error_document_fails_the_load_as_a_fetch_error_not_a_format_one` | through the engine's real `load`: the error is `Source(Server{..})`, `engine.state()` is `Failed`, and `.to_string()` **does not contain the word "format"** — the sentence a genuinely unsupported codec produces |
+| `the_engines_stage_survives_the_crossing` (extended) | the new stage reaches the app as `AppError::Network` and carries the server's message — not `AppError::Playback` |
+
+`cargo fmt --check`, `clippy --all-targets --all-features -- -D warnings`,
+`cargo test --all` **647 + 1 passed / 3 ignored** (644 + 3 new).
+
+**Not claimed:** that this re-runs green against the real Navidrome instance — its
+library is still empty (`getScanStatus {"count":0,"folderCount":0}`), so the
+device reproduction in ticket 59 cannot be repeated until the owner's music is
+restored (ticket 59 phase 2). And the webview path (`<audio>` over `stream://`) is
+untouched: it meets the same error document through the element's own error codes,
+which ticket 19 classifies.
 
 ## Problem
 
@@ -44,7 +91,7 @@ neither can be acted on.
   is the engine-side half of the same classification problem, and it is the half
   that never had a ticket.
 
-## Direction (decide, do not guess)
+## Direction taken
 
 The engine already fetches the bytes before symphonia sees them, so the decision
 belongs there, ahead of the probe:
@@ -69,7 +116,7 @@ belongs there, ahead of the probe:
 - No behaviour change for a successful load: same decode path, same underrun
   accounting.
 
-## Tests required
+## Tests required (all written — see the Fix table)
 
 - A fake `stream://` source (no network, no device) returning a canned
   `subsonic-response` failure body → the error carries the server's message and is
@@ -80,5 +127,6 @@ belongs there, ahead of the probe:
 
 ## Evidence required
 
-The fake-source tests, plus the 2026-10-16 device reproduction re-run against the
-fix once a real library exists again (ticket 59, phase 2).
+Written, and the 2026-10-16 device reproduction is recorded above. Re-running it
+against the fix needs a track that exists on the server, which is ticket 59 phase
+2's block rather than this ticket's.

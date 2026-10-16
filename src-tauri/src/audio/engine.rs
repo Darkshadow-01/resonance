@@ -345,6 +345,12 @@ impl Pipeline {
         device: DeviceConfig,
         replay_gain: ReplayGainSettings,
     ) -> Result<Self, EngineError> {
+        // Resolve the transport before the decoder reads anything. A server that
+        // answers with its own error document sends bytes that are not the track,
+        // and symphonia reports those as "no suitable format reader found" — the
+        // same message a genuinely unsupported codec gets. Asking the fetcher
+        // first keeps the two apart (ticket 60).
+        fetcher.preflight()?;
         let decoder = TrackDecoder::open(Box::new(BlockSource::new(fetcher)), None)?;
         let track_rate = decoder.sample_rate();
         let track_channels = decoder.channels().max(1);
@@ -2469,6 +2475,46 @@ mod tests {
         assert!(matches!(err, EngineError::Source(_)), "{err:?}");
         assert_eq!(engine.state(), EngineState::Failed);
         assert_eq!(engine.duration_seconds(), None);
+    }
+
+    #[test]
+    fn a_server_error_document_fails_the_load_as_a_fetch_error_not_a_format_one() {
+        // The case measured on the phone (ticket 59 phase 2, ticket 60): the server
+        // answered `200` with its own error document, those bytes went to the
+        // decoder, and the caller was told the *format* was unsupported while the
+        // file was simply missing.
+        let server = DownloadServer::start(DownloadBehavior {
+            body: br#"{"subsonic-response":{"status":"failed","version":"1.16.1","type":"navidrome","openSubsonic":true,"error":{"code":0,"message":"Internal Server Error: open /music/_smoketest/test_song.flac: no such file or directory"}}}"#.to_vec(),
+            honor_range: false,
+            content_type: Some("application/json".to_string()),
+            ..Default::default()
+        });
+        let (engine, _ring) = start_fake(48_000, 2);
+        let mut auth = test_auth();
+        auth.server_url = server.base_url();
+
+        let err = match engine.load(auth, "stream://localhost/tr-1", ReplayGainSettings::NONE) {
+            Ok(_) => panic!("a server error document must not load as a track"),
+            Err(err) => err,
+        };
+        match &err {
+            EngineError::Source(SourceError::Server { status, message }) => {
+                assert_eq!(*status, 200);
+                assert!(
+                    message.contains("no such file or directory"),
+                    "the server's own words belong in the error: {message}"
+                );
+            }
+            other => panic!("a server error document is a fetch error, got {other:?}"),
+        }
+        // The distinction that matters: the sentence a genuinely unsupported codec
+        // produces must not appear, because no codec was consulted.
+        let text = err.to_string();
+        assert!(
+            !text.contains("format"),
+            "the error must not blame a codec: {text}"
+        );
+        assert_eq!(engine.state(), EngineState::Failed);
     }
 
     #[test]

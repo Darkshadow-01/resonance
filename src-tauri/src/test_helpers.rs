@@ -366,6 +366,10 @@ pub mod http_mocks {
         pub honor_range: bool,
         /// Answer `416` to *any* `Range` request (stale-partial simulation).
         pub reject_range: bool,
+        /// `Content-Type` to answer with. `None` sends no header at all, which is
+        /// what every existing test relies on; a server's error document is
+        /// recognised by this header, so the tests that prove that set it.
+        pub content_type: Option<String>,
     }
 
     impl Default for DownloadBehavior {
@@ -377,6 +381,7 @@ pub mod http_mocks {
                 head_delay: Duration::ZERO,
                 honor_range: true,
                 reject_range: false,
+                content_type: None,
             }
         }
     }
@@ -491,6 +496,9 @@ pub mod http_mocks {
             "HTTP/1.1 {status}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n",
             payload.len()
         );
+        if let Some(content_type) = &behavior.content_type {
+            response.push_str(&format!("Content-Type: {content_type}\r\n"));
+        }
         if partial {
             response.push_str(&format!(
                 "Content-Range: bytes {}-{}/{}\r\n",
