@@ -12,7 +12,7 @@
 //! | `output`   | cpal — ALSA/PipeWire on Linux, AAudio on Android  | **done (19d)** |
 //! | `resample` | rubato, device-rate matching                      | **done (19e)** |
 //! | `mix`      | channel-count policy — mono/stereo, surround refused | **done (19f-a)** |
-//! | `engine`   | the chain, the threads, the device, the transport  | **done (19f-c)**; the two gain planes in 19f-c2-a, gapless + crossfade in 19f-c2-b |
+//! | `engine`   | the chain, the threads, the device, the transport  | **done (19f-c)**; both gain planes and the gapless seam (19f-c2-a/b-1), crossfade in 19f-c2-b-2 |
 //!
 //! **Why the DSP went first.** ADR-0005 names it as the part that is pure and
 //! unit-testable, and it is the only part that needs no device, no network, no

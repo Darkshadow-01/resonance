@@ -507,3 +507,55 @@ latency defect, and a gapless seam in the wrong place is an audible one.
     gapless prefetch plus crossfade is **19f-c2-b**, which needs one engine API the controller
     owns — "here is the next track" — so the controller keeps deciding _what_ comes next and the
     engine keeps deciding _how_ two tracks join.
+
+## Amendment — slice 19f-c2-b-1 (2026-10-16): the gapless seam
+
+Written when the seam landed. 19f-c2 turned out to be two slices rather than one, in the order
+that matters: the seam is what 19f-d needs before it can swap the desktop controller (the webview
+path already joins tracks), and a crossfade is a transition _on top of_ a seam that must already
+exist — c2-b-2 is the crossfade.
+
+46. **A seam needs a third state, not a bigger function.** `Pipeline::next_chunk` used to end the
+    track in one step: decode returns nothing, flush the converter, report the end. That single
+    step is exactly what a gapless seam cannot do, because flushing zero-pads the tail and hands
+    the next track a cold filter. So the chain now reports three things — `More`, `Exhausted` (the
+    decoder is done but the converter still holds audio and must not be flushed), `Ended` — and
+    the **caller** decides which comes next, because only the caller knows whether a next track
+    exists. `finish` flushes; `adopt` hands the chain over. Splitting the decision out of the
+    chain is the whole change: the chain cannot know about a queue, and the engine cannot know how
+    two tracks flow through one filter.
+
+47. **The controller decides what is next; the chain decides how the two join.** `queue_next` is
+    the entire gapless protocol: the caller names the next track, and the chain keeps the resampler
+    and the channel mapper across the boundary. The claim is measured rather than described — with
+    a rate conversion in the path (44.1 kHz to 48 kHz), a chained pair is **bit-identical** to
+    resampling the two files as one stream, tail included; a seam that flushed and restarted the
+    filter cannot be, and the test says so in one comparison. `queue_next` opens the container (the
+    fetch and the probe) while there is still a track to play, so the seam itself costs a decoder
+    swap, and nothing is pre-decoded into a buffer: prefetching _audio_ would mean a second
+    decoder's worth of state for a joiner that is already free.
+
+48. **A rate or channel change cannot flow through one converter**, so the old one is flushed —
+    its tail zero-padded — and a new one built for what follows. Measured exactly, not
+    approximately: the first track comes out as a standalone flush produces it, and the second
+    comes out **verbatim** (a 48 kHz track on a 48 kHz device needs no conversion at all), so the
+    seam neither loses nor invents a sample. The price is the converter's zero-padded tail, a few
+    milliseconds and no silence, and it is a stated limit rather than a hidden one — a mixed-rate
+    album is rarer than the case it would otherwise break. That test also settled a number worth
+    keeping: this fixture's length at 48 kHz is **12001** frames, not 12000, because
+    `11025 × 48000/44100` is `12000.000000000001` in f64 and the flush ceils what it owes — which
+    is why c1's whole-track claim was already "12000 ± 1 frame", and why nothing new asserts an
+    exact 12000.
+
+49. **A seam is invisible to the state machine, so it needs a counter.** The engine is `Playing`
+    before and after; what moves is the duration, the position and a new `track_generation`.
+    Measured on the real device: two 0.25 s tracks joined with **1 underrun** — the same count as
+    one track alone, i.e. the seam itself added none, so it is a join and not a stall — and at the
+    end the position is the _second_ track's. Two limits are stated with it. First, the seam is
+    reported when it is **produced**, up to one ring-depth (750 ms) before it is heard; the
+    position clamps at zero across that overlap rather than running into the previous track's
+    tail, and the audible-clock refinement — report the previous track until its tail has drained
+    — is **ticket 55**. Second, a flag the caller can read has to be true _now_: `clear_next` and
+    `stop` clear it on the caller's side as well as on the engine thread, because a command takes
+    time to land and a flag that still says "something follows" after a stop is a lie the caller
+    can read. A test found that one.

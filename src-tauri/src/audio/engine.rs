@@ -87,6 +87,11 @@ const RING_BACKOFF: Duration = Duration::from_millis(2);
 /// `duration_ms` when the container does not declare one.
 const UNKNOWN_MS: u64 = u64::MAX;
 
+/// A track's length as the status reports it, in milliseconds.
+fn duration_ms(duration_seconds: Option<f64>) -> u64 {
+    duration_seconds.map_or(UNKNOWN_MS, |seconds| (seconds * 1000.0).round() as u64)
+}
+
 /// What the engine is doing, as a single value a UI can render.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -144,6 +149,9 @@ pub enum EngineError {
     /// The engine thread is gone — it was never started, or it has already
     /// stopped. Commands cannot be delivered after that.
     Stopped,
+    /// A next track was queued with no current track for it to follow: a next track
+    /// only means something at the end of one that is loaded.
+    NoCurrentTrack,
     /// The engine thread could not be spawned.
     Spawn(String),
 }
@@ -157,6 +165,9 @@ impl std::fmt::Display for EngineError {
             EngineError::Mix(err) => write!(f, "{err}"),
             EngineError::Resample(err) => write!(f, "{err}"),
             EngineError::Stopped => write!(f, "the audio engine is not running"),
+            EngineError::NoCurrentTrack => {
+                write!(f, "there is no track for a next one to follow")
+            }
             EngineError::Spawn(reason) => write!(f, "could not start the audio engine: {reason}"),
         }
     }
@@ -254,6 +265,24 @@ pub struct Pipeline {
     ended: bool,
 }
 
+/// What one pull of the chain produced.
+///
+/// The middle state is what makes a gapless seam possible: the decoder is done but
+/// the converter still holds audio, and it must **not** be flushed yet, because the
+/// next track's samples continue through the very same filter. Without this state
+/// the seam would have to choose between a hole and a fade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chunk {
+    /// Samples were appended to `out`; the track is not over.
+    More,
+    /// The decoder is exhausted but nothing was flushed: the converter's tail is
+    /// still inside it, waiting for either [`Pipeline::adopt`] or
+    /// [`Pipeline::finish`].
+    Exhausted,
+    /// The stream is over and the converter's tail is in `out`.
+    Ended,
+}
+
 impl Pipeline {
     /// Open `fetcher` and build the chain that reaches `device`.
     ///
@@ -295,23 +324,23 @@ impl Pipeline {
 
     /// Decode, mix and resample one chunk of the track, **appending** to `out`.
     ///
-    /// `Ok(false)` means the track is over and `out` holds the last of it — the
-    /// resampler's tail, flushed. Calling again keeps answering `false`. Appending
-    /// rather than overwriting because the caller owns one buffer per pass and may
-    /// still be holding a partial one that the ring would not take.
-    pub fn next_chunk(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError> {
+    /// Appending rather than overwriting because the caller owns one buffer per pass
+    /// and may still be holding a partial one that the ring would not take.
+    ///
+    /// [`Chunk::Exhausted`] stops one step short of the end of the stream on purpose:
+    /// see the type's documentation and [`Pipeline::finish`].
+    pub fn next_chunk(&mut self, out: &mut Vec<f32>) -> Result<Chunk, EngineError> {
         if self.ended {
-            return Ok(false);
+            return Ok(Chunk::Ended);
         }
         let frames = self.decoder.decode_into(&mut self.decode_buf)?;
         if frames == 0 {
-            self.ended = true;
-            // Flushing zero-pads the tail, which is right for the end of a track
-            // and wrong for a gapless seam — a seam keeps feeding the next track
-            // through the same converter instead (ADR-0005, 19e item 19).
-            let tail = self.resampler.flush()?;
-            out.extend_from_slice(&tail);
-            return Ok(false);
+            // Deliberately *not* flushed here. `flush` zero-pads the tail, which is
+            // right for the end of a stream and wrong for a gapless seam, where the
+            // next track's samples continue through this filter — so the decision is
+            // handed to the caller, which is the only place that knows whether a next
+            // track exists (ADR-0005, 19e item 19).
+            return Ok(Chunk::Exhausted);
         }
         let track_samples = &self.decode_buf[..frames * self.track_channels];
         // The track's own level first, on the samples the peak was measured from,
@@ -335,7 +364,64 @@ impl Pipeline {
         };
         let resampled = self.resampler.process(mixed)?;
         out.extend_from_slice(&resampled);
-        Ok(true)
+        Ok(Chunk::More)
+    }
+
+    /// Flush the converter's tail at the end of the stream, once.
+    ///
+    /// The mirror of [`Chunk::Exhausted`]: this is the caller saying "nothing
+    /// follows", which is when zero-padding the tail is the right answer rather
+    /// than a fade at a seam. Idempotent — a second call adds nothing.
+    pub fn finish(&mut self, out: &mut Vec<f32>) -> Result<(), EngineError> {
+        if self.ended {
+            return Ok(());
+        }
+        self.ended = true;
+        let tail = self.resampler.flush()?;
+        out.extend_from_slice(&tail);
+        Ok(())
+    }
+
+    /// Hand the chain over to `next`, returning nothing of the track that ends.
+    ///
+    /// This is the seam, and the whole point is what it *keeps*: when the two tracks
+    /// have the same rate and channel count — the ordinary case, since an album is
+    /// mastered as one thing — the resampler and the channel mapper are **not
+    /// rebuilt**, so the next track's samples continue through the same filter. The
+    /// seam is then not "joined up" at all: it is the same stream, and the result is
+    /// bit-identical to having decoded the two files back to back. Flushing instead
+    /// would zero-pad the tail and restart the filter, i.e. a few milliseconds of
+    /// fade and a filter transient at every album boundary.
+    ///
+    /// A rate or channel-count change cannot flow through one converter, so the old
+    /// one is flushed and a new one built: the seam then costs the converter's
+    /// zero-padded tail — a few milliseconds, no silence — which is the honest price
+    /// of a rate change mid-album and is recorded as a limit rather than hidden.
+    pub fn adopt(&mut self, next: Pipeline, out: &mut Vec<f32>) -> Result<(), EngineError> {
+        if !(next.track_rate == self.track_rate && next.track_channels == self.track_channels) {
+            let tail = self.resampler.flush()?;
+            out.extend_from_slice(&tail);
+            self.resampler = Resampler::new(
+                next.track_rate,
+                self.device.sample_rate,
+                self.device.channels,
+            )?;
+            self.mixer = ChannelMixer::new(next.track_channels, self.device.channels)?;
+        }
+
+        // The new track's own decoder and buffers in every case: the buffers are
+        // sized from the channel count that just became current, and the two chains
+        // are interchangeable.
+        self.decoder = next.decoder;
+        self.decode_buf = next.decode_buf;
+        self.mixed = next.mixed;
+        self.scaled = next.scaled;
+        self.track_rate = next.track_rate;
+        self.track_channels = next.track_channels;
+        self.track_gain = next.track_gain;
+        self.gain_db = next.gain_db;
+        self.ended = false;
+        Ok(())
     }
 
     /// Seek to `seconds`, returning the position actually reached.
@@ -525,6 +611,11 @@ struct Status {
     position_ms: AtomicU64,
     duration_ms: AtomicU64,
     underruns: AtomicU64,
+    /// How many tracks have started in this stream. Bumped by `load` and by a
+    /// gapless seam, because a seam is a track change that no caller asked for and
+    /// nothing else in the status would show it: the state stays `Playing` and only
+    /// the duration and the position move.
+    track_generation: AtomicU64,
 }
 
 impl Status {
@@ -534,6 +625,7 @@ impl Status {
             position_ms: AtomicU64::new(0),
             duration_ms: AtomicU64::new(UNKNOWN_MS),
             underruns: AtomicU64::new(0),
+            track_generation: AtomicU64::new(0),
         }
     }
 
@@ -560,6 +652,18 @@ enum Command {
         replay_gain: ReplayGainSettings,
         reply: Sender<Result<TrackInfo, EngineError>>,
     },
+    /// Open the track that follows the current one, so the seam costs nothing when
+    /// it arrives. The controller decides *what* is next; the chain decides *how*
+    /// the two join.
+    QueueNext {
+        auth: AuthConfig,
+        url: String,
+        replay_gain: ReplayGainSettings,
+        reply: Sender<Result<TrackInfo, EngineError>>,
+    },
+    /// Forget a queued next track — the user skipped, so there is a different next
+    /// track now (or none).
+    ClearNext,
     Play,
     Pause,
     Seek(f64),
@@ -577,6 +681,13 @@ struct Running {
     eq: Arc<EqControl>,
     runtime: Handle,
     pipeline: Option<Pipeline>,
+    /// The track that follows the current one, already opened, so the seam costs
+    /// nothing when it arrives. The controller decides *what* is next; this chain
+    /// decides *how* the two join.
+    next: Option<Pipeline>,
+    /// Whether `next` is populated, readable from the caller's thread without
+    /// waiting for the engine (which may be blocked opening a track).
+    next_queued: Arc<AtomicBool>,
     /// Samples produced but not yet in the ring — a short write leaves a tail here
     /// rather than dropping audio.
     pending: Vec<f32>,
@@ -601,12 +712,11 @@ impl Running {
                 let result = self.load(auth, url, replay_gain);
                 match &result {
                     Ok(info) => {
-                        self.status.duration_ms.store(
-                            info.duration_seconds
-                                .map_or(UNKNOWN_MS, |s| (s * 1000.0).round() as u64),
-                            Ordering::Relaxed,
-                        );
+                        self.status
+                            .duration_ms
+                            .store(duration_ms(info.duration_seconds), Ordering::Relaxed);
                         self.status.position_ms.store(0, Ordering::Relaxed);
+                        self.status.track_generation.fetch_add(1, Ordering::Relaxed);
                         self.status.set(EngineState::Ready);
                     }
                     Err(_) => {
@@ -623,6 +733,23 @@ impl Running {
                 // The caller is blocked on this and must always be answered,
                 // including when it failed.
                 let _ = reply.send(result);
+            }
+            Command::QueueNext {
+                auth,
+                url,
+                replay_gain,
+                reply,
+            } => {
+                let result = if self.pipeline.is_some() {
+                    self.queue_next(auth, url, replay_gain)
+                } else {
+                    Err(EngineError::NoCurrentTrack)
+                };
+                let _ = reply.send(result);
+            }
+            Command::ClearNext => {
+                self.next = None;
+                self.next_queued.store(false, Ordering::Relaxed);
             }
             Command::Play => {
                 if self.pipeline.is_some() {
@@ -656,6 +783,8 @@ impl Running {
             Command::Stop => {
                 self.playing = false;
                 self.pipeline = None;
+                self.next = None;
+                self.next_queued.store(false, Ordering::Relaxed);
                 self.pending.clear();
                 self.ring.clear();
                 self.finished = false;
@@ -691,23 +820,58 @@ impl Running {
         self.ring.clear();
         self.finished = false;
         self.playing = false;
+        // A skip makes whatever was queued the wrong next track; the caller queues
+        // the new one when it knows it. Leaving it would play the wrong song at the
+        // end of the new track.
+        self.next = None;
+        self.next_queued.store(false, Ordering::Relaxed);
         // Whatever the filters were ringing from the last track belongs to it.
         self.eq.request_reset();
+        Ok(info)
+    }
+
+    /// Open the track that follows the current one, ready for the seam.
+    ///
+    /// Blocking, like `load`, and that is the point: the fetch and the container
+    /// probe happen *now*, while there is still a track's worth of audio to play, so
+    /// the seam itself costs nothing but a decoder swap. It does not touch the ring,
+    /// the position or the playing track.
+    fn queue_next(
+        &mut self,
+        auth: AuthConfig,
+        url: String,
+        replay_gain: ReplayGainSettings,
+    ) -> Result<TrackInfo, EngineError> {
+        let fetcher = SubsonicRangeFetcher::new(auth, &url, self.runtime.clone())?;
+        let pipeline = Pipeline::open(fetcher, self.device, replay_gain)?;
+        let info = TrackInfo {
+            sample_rate: pipeline.decoder.sample_rate(),
+            channels: pipeline.decoder.channels(),
+            duration_seconds: pipeline.duration_seconds(),
+            device: self.device,
+            gain_db: pipeline.track_gain_db(),
+        };
+        self.next = Some(pipeline);
+        self.next_queued.store(true, Ordering::Relaxed);
         Ok(info)
     }
 
     /// Produce and write one pass. `Ok(false)` means nothing moved, so the caller
     /// should back off rather than spin.
     fn produce(&mut self) -> Result<bool, EngineError> {
-        let Some(pipeline) = self.pipeline.as_mut() else {
+        if self.pipeline.is_none() {
             // Nothing to play: the caller asked to play an empty engine.
             self.playing = false;
             return Ok(false);
-        };
+        }
 
-        if self.pending.is_empty() && !self.finished {
-            let more = pipeline.next_chunk(&mut self.pending)?;
-            self.finished = !more;
+        // A seam that had nothing to flush produces no samples of its own, so this
+        // runs twice at a seam and once otherwise — which is what keeps the seam from
+        // costing a back-off period.
+        while self.pending.is_empty() && !self.finished {
+            if !self.fill_pending()? {
+                break;
+            }
         }
 
         if !self.pending.is_empty() {
@@ -726,6 +890,51 @@ impl Running {
             }
         }
         Ok(false)
+    }
+
+    /// Put at least one chunk in `pending`, joining a queued next track if this one
+    /// is out. `Ok(false)` means the stream ended, so there is nothing more to fill.
+    fn fill_pending(&mut self) -> Result<bool, EngineError> {
+        let Some(pipeline) = self.pipeline.as_mut() else {
+            return Ok(false);
+        };
+
+        let chunk = pipeline.next_chunk(&mut self.pending)?;
+
+        match chunk {
+            Chunk::More => Ok(true),
+            Chunk::Ended => {
+                self.finished = true;
+                Ok(false)
+            }
+            Chunk::Exhausted => {
+                let Some(next) = self.next.take() else {
+                    // Nothing follows, so this is the end of the stream and the
+                    // converter's tail — which the seam path deliberately left in
+                    // place — is flushed here.
+                    pipeline.finish(&mut self.pending)?;
+                    self.finished = true;
+                    return Ok(false);
+                };
+
+                pipeline.adopt(next, &mut self.pending)?;
+                self.next_queued.store(false, Ordering::Relaxed);
+
+                // A track change the caller did not ask for, in the only form the
+                // outside world can see it: the state stays `Playing` and only the
+                // duration, the position and this counter move. It happens up to one
+                // ring-depth before it is heard (see `update_position`), and the
+                // position clamps at zero across that overlap rather than running into
+                // the previous track's tail; the audible-clock refinement is ticket 55.
+                self.status.track_generation.fetch_add(1, Ordering::Relaxed);
+                self.status.position_ms.store(0, Ordering::Relaxed);
+                let duration = self.pipeline.as_ref().and_then(Pipeline::duration_seconds);
+                self.status
+                    .duration_ms
+                    .store(duration_ms(duration), Ordering::Relaxed);
+                Ok(true)
+            }
+        }
     }
 
     /// The track ended and the device has drained it.
@@ -850,6 +1059,9 @@ pub struct Engine {
     /// cannot afford a ring-depth of latency.
     volume: Arc<AtomicU32>,
     eq: Arc<EqControl>,
+    /// Whether a track is queued to follow the current one, readable without asking
+    /// the engine thread (which may be blocked opening a track).
+    next_queued: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -873,8 +1085,10 @@ impl Engine {
         let (ready_tx, ready_rx) = mpsc::channel();
         let volume = Arc::new(AtomicU32::new(1.0f32.to_bits()));
         let eq = Arc::new(EqControl::new());
+        let next_queued = Arc::new(AtomicBool::new(false));
         let thread_volume = Arc::clone(&volume);
         let thread_eq = Arc::clone(&eq);
+        let thread_next = Arc::clone(&next_queued);
         let thread = thread::Builder::new()
             .name("resonance-audio".to_string())
             .spawn(move || {
@@ -897,6 +1111,8 @@ impl Engine {
                     eq: thread_eq,
                     runtime,
                     pipeline: None,
+                    next: None,
+                    next_queued: thread_next,
                     pending: Vec::new(),
                     finished: false,
                     playing: false,
@@ -916,6 +1132,7 @@ impl Engine {
             device,
             volume,
             eq,
+            next_queued,
             thread: Some(thread),
         })
     }
@@ -992,13 +1209,88 @@ impl Engine {
         self.eq.set_bands(gains_db);
     }
 
-    /// The ten band gains as last set — for a UI reading back its own preset.
+    /// The equaliser's ten band gains as last set.
     pub fn eq_bands(&self) -> [f32; EQ_BANDS_HZ.len()] {
         self.eq.bands()
     }
 
+    /// Say what plays when the current track runs out.
+    ///
+    /// This is the whole of the gapless protocol, and it is deliberately this small:
+    /// the **controller** decides what is next (it holds the queue, the gapless rule
+    /// and the user's preferences) and says so here; the **chain** decides how the
+    /// two tracks join — with the same resampler and the same channel mapper when the
+    /// formats match, which is what makes the seam bit-identical to one continuous
+    /// stream rather than a join with a fade at it. Nothing is pre-decoded into a
+    /// buffer: only the container is opened, so the seam costs a decoder swap at the
+    /// moment it happens.
+    ///
+    /// Queuing a second track replaces the first, `load` and `stop` clear it, and a
+    /// seek does not — seeking within a track does not change what follows it. When
+    /// the seam happens the queued track is consumed, [`Engine::track_generation`]
+    /// moves and [`Engine::has_next`] becomes false, which is the caller's signal to
+    /// queue whatever comes after *that*.
+    ///
+    /// Blocking and fallible for the same reason as [`Engine::load`]: the fetch and
+    /// the container probe are where "this track cannot be played" is answered, and
+    /// answering it while there is still a track to play is the only place the answer
+    /// is not a broken seam.
+    pub fn queue_next(
+        &self,
+        auth: AuthConfig,
+        url: impl Into<String>,
+        replay_gain: ReplayGainSettings,
+    ) -> Result<TrackInfo, EngineError> {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::QueueNext {
+            auth,
+            url: url.into(),
+            replay_gain,
+            reply,
+        })?;
+        answer.recv().map_err(|_| EngineError::Stopped)?
+    }
+
+    /// Drop a queued next track, for a decision the controller changed its mind
+    /// about (a skip, gapless turned off).
+    ///
+    /// The flag is cleared here *as well as* on the engine thread, because the
+    /// command has to travel: leaving it set until the thread got to it would make
+    /// `has_next` answer a question about a track the caller has just cancelled.
+    pub fn clear_next(&self) {
+        self.next_queued.store(false, Ordering::Relaxed);
+        self.send_quiet(Command::ClearNext);
+    }
+
+    /// Whether a track is queued to follow the current one.
+    ///
+    /// An atomic rather than a command, so it answers even while the engine thread is
+    /// blocked opening a track.
+    pub fn has_next(&self) -> bool {
+        self.next_queued.load(Ordering::Relaxed)
+    }
+
+    /// How many tracks have *started* in this stream.
+    ///
+    /// The only way to see a gapless seam from outside: the state stays `Playing`,
+    /// the position restarts and the duration changes, and this counter moves. The
+    /// caller compares it against the number of tracks it asked for and knows which
+    /// one is playing without a separate event.
+    ///
+    /// It moves when the seam is *produced*, which is up to one ring-depth (750 ms)
+    /// before it is heard. Ticket 55 is the audible-clock refinement.
+    pub fn track_generation(&self) -> u64 {
+        self.status.track_generation.load(Ordering::Relaxed)
+    }
+
     /// Unload the current track and go back to [`EngineState::Idle`].
+    ///
+    /// The queued-next flag is cleared here as well as on the engine thread, for the
+    /// same reason [`Engine::clear_next`] clears it: a stop means there is nothing
+    /// left to follow, and `has_next` must not keep saying otherwise until the
+    /// command lands.
     pub fn stop(&self) {
+        self.next_queued.store(false, Ordering::Relaxed);
         self.send_quiet(Command::Stop);
     }
 
@@ -1115,14 +1407,15 @@ mod tests {
         .unwrap()
     }
 
-    /// Drain every chunk a pipeline will produce.
+    /// Drain every chunk a pipeline will produce, end included.
     fn drain(pipeline: &mut Pipeline) -> Vec<f32> {
         let mut out = Vec::new();
         let mut passes = 0;
-        while pipeline.next_chunk(&mut out).unwrap() {
+        while pipeline.next_chunk(&mut out).unwrap() == Chunk::More {
             passes += 1;
             assert!(passes < 10_000, "the pipeline never reported the end");
         }
+        pipeline.finish(&mut out).unwrap();
         out
     }
 
@@ -1898,5 +2191,312 @@ mod tests {
             engine.device_config(),
             engine.underruns()
         );
+    }
+
+    #[test]
+    #[ignore = "needs a working output device; run with --ignored to hear two tracks joined"]
+    fn plays_two_tracks_gaplessly_to_the_real_device() {
+        let server = DownloadServer::start(DownloadBehavior {
+            body: fixture_bytes("tone.wav"),
+            ..Default::default()
+        });
+        let engine = Engine::start(audio_test_runtime()).unwrap();
+        let mut auth = test_auth();
+        auth.server_url = server.base_url();
+        engine
+            .load(
+                auth.clone(),
+                "stream://localhost/tr-1",
+                ReplayGainSettings::NONE,
+            )
+            .unwrap();
+        engine
+            .queue_next(auth, "stream://localhost/tr-2", ReplayGainSettings::NONE)
+            .unwrap();
+
+        engine.play();
+        wait_until(Duration::from_secs(10), || {
+            engine.state() == EngineState::Ended
+        });
+
+        // Half a second of audio came out of one stream: the seam happened (the
+        // generation moved) and the *second* track played to its end — the position
+        // is the new track's, not a continuation of the old one's.
+        assert_eq!(engine.track_generation(), 2, "the seam did not happen");
+        assert_eq!(
+            engine.position_seconds(),
+            0.25,
+            "the second track did not play out"
+        );
+        eprintln!(
+            "MEASURE gapless device={} underruns={}",
+            engine.device_config(),
+            engine.underruns()
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // The gapless seam
+    // ------------------------------------------------------------------
+
+    /// A 16-bit mono PCM WAV around `samples` at `rate`.
+    ///
+    /// Exists for one test — a seam across two *different* rates — which cannot be
+    /// made from the committed fixtures because they are all 44.1 kHz. The samples
+    /// come from a fixture, so nothing third-party is introduced.
+    fn wav_bytes(samples: &[f32], rate: u32) -> Vec<u8> {
+        let data_len = (samples.len() * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 2).to_le_bytes()); // bytes per second
+        wav.extend_from_slice(&2u16.to_le_bytes()); // bytes per frame
+        wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        for sample in samples {
+            wav.extend_from_slice(&((sample * 32768.0).round() as i16).to_le_bytes());
+        }
+        wav
+    }
+
+    #[test]
+    fn a_queued_track_joins_the_stream_with_no_seam_at_all() {
+        // The claim in one comparison. The fixture is 11025 frames of 440 Hz — exactly
+        // 110 cycles — so the file played twice is a *continuous* sine of 22050 frames,
+        // and a 48 kHz device forces the resampler to be real work rather than a
+        // relabel. So: resample both copies as one stream (the reference), then
+        // resample the same two copies through a seam (the claim). A seam that flushed
+        // and restarted the filter would zero-pad A's tail and hand B to a cold
+        // filter, and the two would not be equal.
+        let device = DeviceConfig {
+            sample_rate: 48_000,
+            channels: 1,
+        };
+        let one = reference_samples("tone.wav");
+        let mut two = one.clone();
+        two.extend_from_slice(&one);
+
+        let mut converter = Resampler::new(44_100, 48_000, 1).unwrap();
+        let mut reference = converter.process(&two).unwrap();
+        // Flushed, because the chained path ends with a real end of stream: the two
+        // must agree on the whole stream, tail included.
+        reference.extend(converter.flush().unwrap());
+        assert!(
+            reference.len() > 23_000,
+            "the reference is not a resampled half-second, so comparing against it \
+             would prove nothing: {} frames",
+            reference.len()
+        );
+
+        let mut chain = pipeline(device);
+        let mut next = Some(pipeline(device));
+        let mut out = Vec::new();
+        loop {
+            match chain.next_chunk(&mut out).unwrap() {
+                Chunk::More => {}
+                Chunk::Exhausted => match next.take() {
+                    Some(following) => chain.adopt(following, &mut out).unwrap(),
+                    None => {
+                        chain.finish(&mut out).unwrap();
+                        break;
+                    }
+                },
+                Chunk::Ended => break,
+            }
+        }
+
+        // Not "close": the same samples. The seam is the same stream, so the chunk
+        // boundaries the two paths feed the converter are the only difference — and
+        // the converter consumes whole blocks, so even those do not reach the output.
+        assert_eq!(
+            out.len(),
+            reference.len(),
+            "a seamless seam cannot change the length of the stream"
+        );
+        assert_eq!(out, reference, "the seam is not a continuum");
+    }
+
+    #[test]
+    fn a_seam_across_two_rates_keeps_both_tracks_exactly() {
+        // The formats disagree, so one converter cannot carry both: the old one is
+        // flushed — its tail zero-padded, the honest price of a rate change mid-album
+        // — and a new one built for what follows. What must not happen is losing
+        // either track or inserting a hole, and both are checked exactly rather than
+        // approximately: A comes out exactly as a standalone flush would produce it,
+        // and B comes out verbatim, because a 48 kHz track on a 48 kHz device needs no
+        // conversion at all.
+        let device = DeviceConfig {
+            sample_rate: 48_000,
+            channels: 1,
+        };
+        let one = reference_samples("tone.wav");
+        let same_audio_at_48k = wav_bytes(&one, 48_000);
+
+        let mut chain = pipeline(device);
+        let following = Pipeline::open(
+            MemoryFetcher::new(same_audio_at_48k.clone()),
+            device,
+            ReplayGainSettings::NONE,
+        )
+        .unwrap();
+
+        let mut out = Vec::new();
+        while chain.next_chunk(&mut out).unwrap() == Chunk::More {}
+        chain.adopt(following, &mut out).unwrap();
+        while chain.next_chunk(&mut out).unwrap() == Chunk::More {}
+        chain.finish(&mut out).unwrap();
+
+        let mut standalone = Resampler::new(44_100, 48_000, 1).unwrap();
+        let mut expected_a = standalone.process(&one).unwrap();
+        expected_a.extend(standalone.flush().unwrap());
+        // 12001, not 12000: `11025 × 48000/44100` is 12000.000000000001 in f64 and the
+        // flush ceils the frames it owes, so this fixture's honest length at 48 kHz is
+        // "12000 ± 1 frame" — which is what c1's whole-track test already says, and why
+        // nothing asserts an exact 12000.
+        assert_eq!(expected_a.len(), 12_001, "0.25 s at 44.1 kHz, at 48 kHz");
+
+        // B's own samples, decoded independently, so the comparison does not depend on
+        // anything the chain did.
+        let mut decoder =
+            TrackDecoder::open(Box::new(Cursor::new(same_audio_at_48k)), None).unwrap();
+        let mut buf = vec![0.0f32; 1024];
+        let mut expected_b = Vec::new();
+        loop {
+            let frames = decoder.decode_into(&mut buf).unwrap();
+            if frames == 0 {
+                break;
+            }
+            expected_b.extend_from_slice(&buf[..frames]);
+        }
+
+        assert_eq!(
+            out.len(),
+            expected_a.len() + expected_b.len(),
+            "the seam lost or invented audio"
+        );
+        assert_eq!(
+            &out[..expected_a.len()],
+            &expected_a[..],
+            "A was not flushed"
+        );
+        assert_eq!(
+            &out[expected_a.len()..],
+            &expected_b[..],
+            "B was not verbatim"
+        );
+    }
+
+    #[test]
+    fn a_seam_keeps_playing_and_moves_the_generation() {
+        // The seam is a track change nobody asked for, so it is invisible in the state
+        // machine — `Playing` before and after — and visible only in the generation,
+        // the duration and the position. This runs against a device that never
+        // consumes a sample, where both 0.25 s tracks fit in the ring, so the seam is
+        // reached as soon as the decoder is exhausted.
+        let (engine, ring) = start_fake(48_000, 2);
+        let server = DownloadServer::start(DownloadBehavior {
+            body: fixture_bytes("tone.wav"),
+            ..Default::default()
+        });
+        let mut auth = test_auth();
+        auth.server_url = server.base_url();
+
+        assert_eq!(engine.track_generation(), 0);
+        engine
+            .load(
+                auth.clone(),
+                "stream://localhost/tr-1",
+                ReplayGainSettings::NONE,
+            )
+            .unwrap();
+        assert_eq!(engine.track_generation(), 1, "a load starts a track");
+        assert!(!engine.has_next());
+
+        let queued = engine
+            .queue_next(auth, "stream://localhost/tr-2", ReplayGainSettings::NONE)
+            .unwrap();
+        assert_eq!(queued.duration_seconds, Some(0.25));
+        assert!(engine.has_next());
+        assert_eq!(
+            engine.state(),
+            EngineState::Ready,
+            "queuing a track must not start playing it"
+        );
+
+        engine.play();
+        wait_until(Duration::from_secs(5), || engine.track_generation() == 2);
+
+        assert_eq!(
+            engine.state(),
+            EngineState::Playing,
+            "a seam is not an ending"
+        );
+        assert!(!engine.has_next(), "the queued track was consumed");
+        assert!(ring.available() > 0, "the seam produced no audio");
+        assert!(
+            engine.position_seconds() < 0.1,
+            "the position must restart for the new track, measured {}",
+            engine.position_seconds()
+        );
+    }
+
+    #[test]
+    fn a_queued_next_track_is_cleared_by_load_stop_and_clear() {
+        // The queue is one slot, and every way of changing what plays has to leave it
+        // consistent: a skip makes the queued track the wrong next track, a stop makes
+        // it meaningless, and the caller can change its mind.
+        let (engine, _ring) = start_fake(48_000, 2);
+        let server = DownloadServer::start(DownloadBehavior {
+            body: fixture_bytes("tone.wav"),
+            ..Default::default()
+        });
+        let mut auth = test_auth();
+        auth.server_url = server.base_url();
+        let queue = |engine: &Engine, auth: AuthConfig, track: &str| {
+            engine.queue_next(auth, track, ReplayGainSettings::NONE)
+        };
+
+        assert!(
+            matches!(
+                queue(&engine, auth.clone(), "stream://localhost/tr-1"),
+                Err(EngineError::NoCurrentTrack)
+            ),
+            "a next track with nothing to follow is a caller error, not a silent no-op"
+        );
+
+        engine
+            .load(
+                auth.clone(),
+                "stream://localhost/tr-1",
+                ReplayGainSettings::NONE,
+            )
+            .unwrap();
+        queue(&engine, auth.clone(), "stream://localhost/tr-2").unwrap();
+        assert!(engine.has_next());
+        engine.clear_next();
+        assert!(!engine.has_next(), "clear_next must clear");
+
+        queue(&engine, auth.clone(), "stream://localhost/tr-3").unwrap();
+        engine
+            .load(
+                auth.clone(),
+                "stream://localhost/tr-9",
+                ReplayGainSettings::NONE,
+            )
+            .unwrap();
+        assert!(
+            !engine.has_next(),
+            "a skip invalidates the queued next track"
+        );
+
+        queue(&engine, auth, "stream://localhost/tr-4").unwrap();
+        engine.stop();
+        assert!(!engine.has_next(), "a stop leaves nothing to follow");
     }
 }
