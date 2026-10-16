@@ -52,7 +52,10 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 
 use super::decode::{DecodeError, TrackDecoder};
-use super::dsp::{clamp_gain_db, Eq, ReplayGainSettings, EQ_BANDS_HZ};
+use super::dsp::{
+    clamp_crossfade_seconds, clamp_gain_db, Crossfade, Eq, ReplayGainSettings, Transition,
+    EQ_BANDS_HZ,
+};
 use super::mix::{ChannelMixer, MixError};
 use super::output::{AudioOutput, CpalOutput, DeviceConfig, OutputError, SampleProducer};
 use super::resample::{ResampleError, Resampler};
@@ -86,6 +89,14 @@ const RING_BACKOFF: Duration = Duration::from_millis(2);
 
 /// `duration_ms` when the container does not declare one.
 const UNKNOWN_MS: u64 = u64::MAX;
+
+/// How many times one pass may top up `pending` before it gives up and backs off.
+///
+/// A chunk of decoded audio becomes less than a chunk of resampled output, so one
+/// pass is not always enough — and a crossfade pulls from two chains that can each
+/// hold a block back. Bounded because a pair that is starved on both sides must not
+/// turn "produce nothing" into a spin.
+const MAX_FILL_PASSES: usize = 4;
 
 /// A track's length as the status reports it, in milliseconds.
 fn duration_ms(duration_seconds: Option<f64>) -> u64 {
@@ -152,6 +163,11 @@ pub enum EngineError {
     /// A next track was queued with no current track for it to follow: a next track
     /// only means something at the end of one that is loaded.
     NoCurrentTrack,
+    /// A hard cut was asked for at a seam. A hard cut is not a seam — it is what
+    /// happens when a track is *loaded* while another one plays — so queueing one
+    /// would mean either a fade nobody asked for or a silent no-op, and the caller is
+    /// told instead.
+    NotASeam,
     /// The engine thread could not be spawned.
     Spawn(String),
 }
@@ -167,6 +183,12 @@ impl std::fmt::Display for EngineError {
             EngineError::Stopped => write!(f, "the audio engine is not running"),
             EngineError::NoCurrentTrack => {
                 write!(f, "there is no track for a next one to follow")
+            }
+            EngineError::NotASeam => {
+                write!(
+                    f,
+                    "a hard cut is not a seam: load the track instead of queueing it"
+                )
             }
             EngineError::Spawn(reason) => write!(f, "could not start the audio engine: {reason}"),
         }
@@ -263,6 +285,33 @@ pub struct Pipeline {
     gain_db: f32,
     /// The resampler's tail has been flushed, so the track is over.
     ended: bool,
+    /// This chain's most recent device-rate samples, handed out borrowed so a
+    /// crossfade can mix two streams without a second buffer.
+    device_out: Vec<f32>,
+    /// The track blending in over the end of this one, while a crossfade runs.
+    mixing: Option<Incoming>,
+}
+
+/// A crossfade in progress.
+///
+/// Both sides keep their **own** filter and channel mapper, because that is the
+/// only way two tracks can be converted at once: one resampler processes one
+/// stream. They meet here, at the device's rate and channel count, and nowhere
+/// earlier — which is also what puts the mix *before* the equaliser and the volume
+/// in the consumer's path, so a dragged control still moves the whole blend.
+struct Incoming {
+    /// The track coming in. A whole chain, exactly like the one it is joining.
+    chain: Box<Pipeline>,
+    /// The equal-power envelope, ticked once per mixed frame.
+    fade: Crossfade,
+    /// Device samples pulled from the outgoing side but not yet mixed, because the
+    /// other side had fewer ready. Both sides are mixed in step and a short pull on
+    /// one must not truncate the other.
+    old_lead: Vec<f32>,
+    /// The same, for the incoming side.
+    new_lead: Vec<f32>,
+    /// The outgoing track ran out before the fade did.
+    old_done: bool,
 }
 
 /// What one pull of the chain produced.
@@ -319,10 +368,56 @@ impl Pipeline {
             track_rate,
             track_channels,
             ended: false,
+            device_out: Vec::new(),
+            mixing: None,
         })
     }
 
-    /// Decode, mix and resample one chunk of the track, **appending** to `out`.
+    /// Blend the next track in over the last `seconds` of this one.
+    ///
+    /// The incoming track stays a whole chain — its own decoder, gain, filter and
+    /// channel mapper — because one resampler processes one stream, and the two only
+    /// meet at the device's rate. That is also where the mix sits relative to the
+    /// consumer's controls: the equaliser and the volume are applied *after* it, so
+    /// they still move the whole blend while a fade is running.
+    ///
+    /// Returns the fade length actually used, clamped to what a transition may be.
+    /// A zero requests no fade at all, and the caller keeps its track for a seam.
+    pub fn begin_crossfade(&mut self, next: Pipeline, seconds: f32) -> Result<f32, EngineError> {
+        let seconds = clamp_crossfade_seconds(seconds);
+        if seconds <= 0.0 {
+            return Ok(0.0);
+        }
+        self.mixing = Some(Incoming {
+            chain: Box::new(next),
+            fade: Crossfade::new(seconds, self.device.sample_rate as f32),
+            old_lead: Vec::new(),
+            new_lead: Vec::new(),
+            old_done: false,
+        });
+        Ok(seconds)
+    }
+
+    /// True while a crossfade is running.
+    ///
+    /// The track change a fade reports is the moment it *ends*: that is when the
+    /// incoming track becomes the chain, and it is the only instant the outside world
+    /// can call a track change.
+    pub fn is_crossfading(&self) -> bool {
+        self.mixing.is_some()
+    }
+
+    /// Frames of this track still to be decoded, when the container declares a length.
+    ///
+    /// `None` is not a detail: a fade has to start *before* a track ends, and a track
+    /// with no declared end has no such moment. The gapless rule already refuses to
+    /// fade a stream for the same reason, so the two agree.
+    pub fn frames_remaining(&self) -> Option<u64> {
+        let total = self.decoder.total_frames()?;
+        Some(total.saturating_sub(self.decoder.position_frames()))
+    }
+
+    /// Decode, mix and resample one chunk, **appending** to `out`.
     ///
     /// Appending rather than overwriting because the caller owns one buffer per pass
     /// and may still be holding a partial one that the ring would not take.
@@ -333,14 +428,44 @@ impl Pipeline {
         if self.ended {
             return Ok(Chunk::Ended);
         }
-        let frames = self.decoder.decode_into(&mut self.decode_buf)?;
-        if frames == 0 {
+        let (produced, samples) = self.produce_device_chunk()?;
+        if !produced {
             // Deliberately *not* flushed here. `flush` zero-pads the tail, which is
             // right for the end of a stream and wrong for a gapless seam, where the
             // next track's samples continue through this filter — so the decision is
             // handed to the caller, which is the only place that knows whether a next
             // track exists (ADR-0005, 19e item 19).
             return Ok(Chunk::Exhausted);
+        }
+        out.extend_from_slice(samples);
+        Ok(Chunk::More)
+    }
+
+    /// Pull one chunk into `lead` if it is empty, so a mixer has both sides in hand.
+    ///
+    /// Stops when the side is either non-empty or out of audio — a resampler that is
+    /// holding a partial block will never give it up without more input or a flush,
+    /// so an empty lead after this means nothing more can ever come from that side.
+    fn fill_lead(lead: &mut Vec<f32>, from: &mut Pipeline) -> Result<(), EngineError> {
+        while lead.is_empty() {
+            if !from.push_device_chunk(lead)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Decode, apply the track's gain, map the channels and resample one chunk,
+    /// **appending** it to `out` at the device's rate and channel count.
+    ///
+    /// `Ok(false)` means the decoder has nothing left, which is *not* the end of the
+    /// track: the converter may still be holding a tail, and only the caller can say
+    /// what happens next. Split out from [`Pipeline::next_chunk`] because a crossfade
+    /// needs this for two tracks at once.
+    fn push_device_chunk(&mut self, out: &mut Vec<f32>) -> Result<bool, EngineError> {
+        let frames = self.decoder.decode_into(&mut self.decode_buf)?;
+        if frames == 0 {
+            return Ok(false);
         }
         let track_samples = &self.decode_buf[..frames * self.track_channels];
         // The track's own level first, on the samples the peak was measured from,
@@ -364,7 +489,106 @@ impl Pipeline {
         };
         let resampled = self.resampler.process(mixed)?;
         out.extend_from_slice(&resampled);
-        Ok(Chunk::More)
+        Ok(true)
+    }
+
+    /// Produce the next chunk of device-rate samples, borrowed from this chain.
+    ///
+    /// The `bool` is "the decoder had audio", not "the buffer is non-empty": the
+    /// resampler holds a partial block back, so a chunk can produce nothing at all
+    /// and still not be the end of the track. Only the first of those is an end.
+    fn produce_device_chunk(&mut self) -> Result<(bool, &[f32]), EngineError> {
+        if self.mixing.is_some() {
+            return self.mix_crossfade();
+        }
+        // Taken and put back so the buffer can be borrowed by the producer without
+        // borrowing all of `self` twice.
+        let mut out = std::mem::take(&mut self.device_out);
+        out.clear();
+        let produced = self.push_device_chunk(&mut out)?;
+        self.device_out = out;
+        Ok((produced, &self.device_out))
+    }
+
+    /// One pass of a crossfade: pull from both tracks, mix what both have, tick the
+    /// envelope.
+    ///
+    /// The envelope is ticked **once per frame**, not once per pass, so the fade
+    /// lasts the length the caller asked for however the pulls happen to divide up.
+    ///
+    /// It ends when either the envelope is spent or the incoming track runs out
+    /// first, and in both cases the incoming track *becomes* the chain — with its own
+    /// filter, mid-stream, and its resampler's tail still inside it, so the ordinary
+    /// end-of-track rules still apply to it afterwards. What is left of the outgoing
+    /// side is dropped: that tail is what a crossfade is for.
+    fn mix_crossfade(&mut self) -> Result<(bool, &[f32]), EngineError> {
+        let channels = self.device.channels;
+        let Some(mut incoming) = self.mixing.take() else {
+            return Ok((false, &[]));
+        };
+        self.device_out.clear();
+
+        loop {
+            if incoming.fade.is_done() {
+                break;
+            }
+            // Nothing can be mixed without the incoming side; if it is out of audio
+            // the fade is over early, which is what a track shorter than the fade
+            // gets.
+            Self::fill_lead(&mut incoming.new_lead, &mut incoming.chain)?;
+            if incoming.new_lead.is_empty() {
+                break;
+            }
+            if !incoming.old_done {
+                Self::fill_lead(&mut incoming.old_lead, self)?;
+                // Out of audio, and its held-back tail will never be released without
+                // a flush — so it is out of this fade, and the rest of the envelope
+                // rides on the incoming track alone rather than cutting it in.
+                incoming.old_done = incoming.old_lead.is_empty();
+            }
+
+            let new_frames = incoming.new_lead.len() / channels;
+            let frames = if incoming.old_done {
+                new_frames
+            } else {
+                (incoming.old_lead.len() / channels).min(new_frames)
+            };
+            // The envelope's length is exact, so a pull must not overshoot it: the
+            // last pass would otherwise mix a few frames at the clamped end gains,
+            // where `cos(π/2)` is small rather than zero — an inaudible residue, but
+            // not the sample-for-sample handover this is supposed to be.
+            let left = (incoming.fade.total_samples() - incoming.fade.position()) as usize;
+            let frames = frames.min(left);
+            if frames == 0 {
+                break;
+            }
+            for frame in 0..frames {
+                let (out_gain, in_gain) = incoming.fade.gains();
+                for channel in 0..channels {
+                    let old = if incoming.old_done {
+                        0.0
+                    } else {
+                        incoming.old_lead[frame * channels + channel]
+                    };
+                    let new = incoming.new_lead[frame * channels + channel];
+                    self.device_out.push(old * out_gain + new * in_gain);
+                }
+                incoming.fade.advance();
+            }
+            let consumed = frames * channels;
+            incoming.new_lead.drain(..consumed);
+            if !incoming.old_done {
+                incoming.old_lead.drain(..consumed);
+            }
+        }
+
+        // The envelope is spent, so the incoming track's leftovers are at full
+        // incoming gain and are emitted verbatim before it takes over the chain.
+        let mut chain = *incoming.chain;
+        chain.device_out = std::mem::take(&mut self.device_out);
+        chain.device_out.extend_from_slice(&incoming.new_lead);
+        *self = chain;
+        Ok((true, &self.device_out))
     }
 
     /// Flush the converter's tail at the end of the stream, once.
@@ -653,12 +877,15 @@ enum Command {
         reply: Sender<Result<TrackInfo, EngineError>>,
     },
     /// Open the track that follows the current one, so the seam costs nothing when
-    /// it arrives. The controller decides *what* is next; the chain decides *how*
-    /// the two join.
+    /// it arrives. The controller decides *what* is next and *how* the two should
+    /// join (its gapless rule is the only place that knows); the chain decides the
+    /// mechanics.
     QueueNext {
         auth: AuthConfig,
         url: String,
         replay_gain: ReplayGainSettings,
+        transition: Transition,
+        crossfade_seconds: f32,
         reply: Sender<Result<TrackInfo, EngineError>>,
     },
     /// Forget a queued next track — the user skipped, so there is a different next
@@ -672,6 +899,18 @@ enum Command {
 }
 
 /// The engine thread's own state, owned by that thread and nothing else.
+/// The track waiting behind the current one, and how the two should join.
+///
+/// The transition is carried, not guessed: the engine cannot infer whether an album
+/// is advancing or a finger hit "next", and it cannot know a listener's settings, so
+/// the caller's gapless rule decides and this is the answer travelling with the
+/// track it applies to.
+struct QueuedNext {
+    pipeline: Pipeline,
+    transition: Transition,
+    crossfade_seconds: f32,
+}
+
 struct Running {
     output: Box<dyn AudioOutput>,
     device: DeviceConfig,
@@ -682,9 +921,9 @@ struct Running {
     runtime: Handle,
     pipeline: Option<Pipeline>,
     /// The track that follows the current one, already opened, so the seam costs
-    /// nothing when it arrives. The controller decides *what* is next; this chain
-    /// decides *how* the two join.
-    next: Option<Pipeline>,
+    /// nothing when it arrives. The controller decides *what* is next and how it
+    /// should join; the chain decides the mechanics.
+    next: Option<QueuedNext>,
     /// Whether `next` is populated, readable from the caller's thread without
     /// waiting for the engine (which may be blocked opening a track).
     next_queued: Arc<AtomicBool>,
@@ -738,10 +977,12 @@ impl Running {
                 auth,
                 url,
                 replay_gain,
+                transition,
+                crossfade_seconds,
                 reply,
             } => {
                 let result = if self.pipeline.is_some() {
-                    self.queue_next(auth, url, replay_gain)
+                    self.queue_next(auth, url, replay_gain, transition, crossfade_seconds)
                 } else {
                     Err(EngineError::NoCurrentTrack)
                 };
@@ -841,7 +1082,15 @@ impl Running {
         auth: AuthConfig,
         url: String,
         replay_gain: ReplayGainSettings,
+        transition: Transition,
+        crossfade_seconds: f32,
     ) -> Result<TrackInfo, EngineError> {
+        if transition == Transition::HardCut {
+            // A hard cut is not a seam: it is what happens when a track is *loaded*
+            // while another plays. Queueing one would mean either a fade nobody asked
+            // for or a silent no-op, so the caller is told instead of guessed at.
+            return Err(EngineError::NotASeam);
+        }
         let fetcher = SubsonicRangeFetcher::new(auth, &url, self.runtime.clone())?;
         let pipeline = Pipeline::open(fetcher, self.device, replay_gain)?;
         let info = TrackInfo {
@@ -851,7 +1100,11 @@ impl Running {
             device: self.device,
             gain_db: pipeline.track_gain_db(),
         };
-        self.next = Some(pipeline);
+        self.next = Some(QueuedNext {
+            pipeline,
+            transition,
+            crossfade_seconds,
+        });
         self.next_queued.store(true, Ordering::Relaxed);
         Ok(info)
     }
@@ -865,10 +1118,14 @@ impl Running {
             return Ok(false);
         }
 
-        // A seam that had nothing to flush produces no samples of its own, so this
-        // runs twice at a seam and once otherwise — which is what keeps the seam from
-        // costing a back-off period.
-        while self.pending.is_empty() && !self.finished {
+        // A seam that had nothing to flush produces no samples of its own, and a
+        // crossfade can pull from two sides and still hand back nothing in a pass, so
+        // this runs more than once. Bounded rather than `while`, because "produced
+        // nothing" must not become an unbounded spin on a starved pair — the caller's
+        // back-off is the honest answer to that.
+        let mut passes = 0;
+        while self.pending.is_empty() && !self.finished && passes < MAX_FILL_PASSES {
+            passes += 1;
             if !self.fill_pending()? {
                 break;
             }
@@ -892,23 +1149,57 @@ impl Running {
         Ok(false)
     }
 
-    /// Put at least one chunk in `pending`, joining a queued next track if this one
-    /// is out. `Ok(false)` means the stream ended, so there is nothing more to fill.
+    /// Put at least one chunk in `pending`, starting a crossfade or joining a queued
+    /// next track if this one is out. `Ok(false)` means nothing more is coming.
     fn fill_pending(&mut self) -> Result<bool, EngineError> {
         let Some(pipeline) = self.pipeline.as_mut() else {
             return Ok(false);
         };
 
+        // A fade starts *before* the track ends — the whole difference between a fade
+        // and a cut — so it is checked on every pass rather than at exhaustion. Only
+        // for a fade the caller asked for, and only when the track has a declared
+        // length: the moment to start is the one thing a fade needs and the one thing
+        // an open-ended stream does not have, so a stream joins seamlessly instead.
+        let start_fade = match self.next.as_ref() {
+            Some(queued) if queued.transition == Transition::Crossfade => {
+                let seconds = clamp_crossfade_seconds(queued.crossfade_seconds);
+                seconds > 0.0
+                    && pipeline.frames_remaining().is_some_and(|remaining| {
+                        // A chunk of slack: this is checked once per pass, and a pass
+                        // can consume a whole chunk.
+                        remaining
+                            <= (seconds * pipeline.track_rate as f32) as u64 + CHUNK_FRAMES as u64
+                    })
+            }
+            _ => false,
+        };
+        if start_fade {
+            if let Some(queued) = self.next.take() {
+                pipeline.begin_crossfade(queued.pipeline, queued.crossfade_seconds)?;
+                self.next_queued.store(false, Ordering::Relaxed);
+            }
+        }
+
+        let was_crossfading = pipeline.is_crossfading();
         let chunk = pipeline.next_chunk(&mut self.pending)?;
+        // The envelope is spent, so the incoming track is the one playing now. That
+        // instant — not the start of the fade — is the track change.
+        let crossed = was_crossfading && !pipeline.is_crossfading();
 
         match chunk {
-            Chunk::More => Ok(true),
+            Chunk::More => {
+                if crossed {
+                    self.report_track_change();
+                }
+                Ok(true)
+            }
             Chunk::Ended => {
                 self.finished = true;
                 Ok(false)
             }
             Chunk::Exhausted => {
-                let Some(next) = self.next.take() else {
+                let Some(queued) = self.next.take() else {
                     // Nothing follows, so this is the end of the stream and the
                     // converter's tail — which the seam path deliberately left in
                     // place — is flushed here.
@@ -917,24 +1208,30 @@ impl Running {
                     return Ok(false);
                 };
 
-                pipeline.adopt(next, &mut self.pending)?;
+                pipeline.adopt(queued.pipeline, &mut self.pending)?;
                 self.next_queued.store(false, Ordering::Relaxed);
-
-                // A track change the caller did not ask for, in the only form the
-                // outside world can see it: the state stays `Playing` and only the
-                // duration, the position and this counter move. It happens up to one
-                // ring-depth before it is heard (see `update_position`), and the
-                // position clamps at zero across that overlap rather than running into
-                // the previous track's tail; the audible-clock refinement is ticket 55.
-                self.status.track_generation.fetch_add(1, Ordering::Relaxed);
-                self.status.position_ms.store(0, Ordering::Relaxed);
-                let duration = self.pipeline.as_ref().and_then(Pipeline::duration_seconds);
-                self.status
-                    .duration_ms
-                    .store(duration_ms(duration), Ordering::Relaxed);
+                self.report_track_change();
                 Ok(true)
             }
         }
+    }
+
+    /// Record that a different track is playing now.
+    ///
+    /// A seam is a track change the caller did not ask for, and the state machine
+    /// cannot show it — the state stays `Playing` — so this is the only form the
+    /// outside world can see it in: the duration, the position and the generation
+    /// counter move. It is reported when the change is *produced*, which is up to one
+    /// ring-depth (750 ms) before it is heard; the position clamps at zero across that
+    /// overlap rather than running into the previous track's tail, and the
+    /// audible-clock refinement is ticket 55.
+    fn report_track_change(&self) {
+        self.status.track_generation.fetch_add(1, Ordering::Relaxed);
+        self.status.position_ms.store(0, Ordering::Relaxed);
+        let duration = self.pipeline.as_ref().and_then(Pipeline::duration_seconds);
+        self.status
+            .duration_ms
+            .store(duration_ms(duration), Ordering::Relaxed);
     }
 
     /// The track ended and the device has drained it.
@@ -1214,22 +1511,39 @@ impl Engine {
         self.eq.bands()
     }
 
-    /// Say what plays when the current track runs out.
+    /// Say what plays when the current track runs out, and how the two should join.
     ///
     /// This is the whole of the gapless protocol, and it is deliberately this small:
-    /// the **controller** decides what is next (it holds the queue, the gapless rule
-    /// and the user's preferences) and says so here; the **chain** decides how the
-    /// two tracks join — with the same resampler and the same channel mapper when the
-    /// formats match, which is what makes the seam bit-identical to one continuous
-    /// stream rather than a join with a fade at it. Nothing is pre-decoded into a
-    /// buffer: only the container is opened, so the seam costs a decoder swap at the
-    /// moment it happens.
+    /// the **controller** decides what is next *and* how the two should join (it holds
+    /// the queue, the gapless rule and the listener's preferences — none of which the
+    /// engine can see) and says so here; the **chain** decides the mechanics. The
+    /// `transition` is that decision, and `crossfade_seconds` is the length it applies
+    /// to — ignored unless the transition is a crossfade, and clamped either way.
+    ///
+    /// What the chain does with each answer:
+    ///
+    /// - **Gapless** — the next track's samples continue through this track's very
+    ///   filter, which is what makes the seam bit-identical to one continuous stream.
+    ///   The join happens at exhaustion, and the decision is free: the same resampler
+    ///   and the same channel mapper stay in place, so nothing is rebuilt and nothing
+    ///   is pre-decoded.
+    /// - **Crossfade** — the incoming track gets its own decoder, gain, filter and
+    ///   mapper, because one resampler processes one stream, and the two are mixed at
+    ///   the device's rate with an equal-power envelope. The fade starts before this
+    ///   track ends, which is the whole difference between a fade and a cut, and it
+    ///   starts from the length the container declares — a track with **no declared
+    ///   length cannot be faded** (there is no moment to start, which is the same
+    ///   reason the gapless rule refuses to fade a stream) and joins seamlessly
+    ///   instead.
+    /// - **Hard cut** — refused with [`EngineError::NotASeam`]: a hard cut is not a
+    ///   seam but a *load* while something is playing, so it is not something a queue
+    ///   can express.
     ///
     /// Queuing a second track replaces the first, `load` and `stop` clear it, and a
     /// seek does not — seeking within a track does not change what follows it. When
-    /// the seam happens the queued track is consumed, [`Engine::track_generation`]
-    /// moves and [`Engine::has_next`] becomes false, which is the caller's signal to
-    /// queue whatever comes after *that*.
+    /// the join happens the queued track is consumed,
+    /// [`Engine::track_generation`] moves and [`Engine::has_next`] becomes false,
+    /// which is the caller's signal to queue whatever comes after *that*.
     ///
     /// Blocking and fallible for the same reason as [`Engine::load`]: the fetch and
     /// the container probe are where "this track cannot be played" is answered, and
@@ -1240,12 +1554,16 @@ impl Engine {
         auth: AuthConfig,
         url: impl Into<String>,
         replay_gain: ReplayGainSettings,
+        transition: Transition,
+        crossfade_seconds: f32,
     ) -> Result<TrackInfo, EngineError> {
         let (reply, answer) = mpsc::channel();
         self.send(Command::QueueNext {
             auth,
             url: url.into(),
             replay_gain,
+            transition,
+            crossfade_seconds,
             reply,
         })?;
         answer.recv().map_err(|_| EngineError::Stopped)?
@@ -2211,7 +2529,13 @@ mod tests {
             )
             .unwrap();
         engine
-            .queue_next(auth, "stream://localhost/tr-2", ReplayGainSettings::NONE)
+            .queue_next(
+                auth,
+                "stream://localhost/tr-2",
+                ReplayGainSettings::NONE,
+                Transition::Gapless,
+                0.0,
+            )
             .unwrap();
 
         engine.play();
@@ -2263,6 +2587,36 @@ mod tests {
             wav.extend_from_slice(&((sample * 32768.0).round() as i16).to_le_bytes());
         }
         wav
+    }
+
+    /// `frames` of a sine at `frequency` and half scale, as a mono WAV.
+    ///
+    /// A crossfade needs two *distinguishable* tracks long enough to fade inside — the
+    /// shortest fade is a second — and a device rate where the resampler is a no-op,
+    /// so the only arithmetic left in the output is the envelope itself.
+    fn tone_wav(frequency: f32, frames: usize, rate: u32) -> Vec<u8> {
+        let samples: Vec<f32> = (0..frames)
+            .map(|i| 0.5 * (std::f32::consts::TAU * frequency * i as f32 / rate as f32).sin())
+            .collect();
+        wav_bytes(&samples, rate)
+    }
+
+    /// A WAV's samples decoded with nothing in between.
+    ///
+    /// Used as a reference: a track at the device's own rate and channel count needs no
+    /// conversion, so what the chain hands out for it is exactly this.
+    fn decoded(bytes: &[u8]) -> Vec<f32> {
+        let mut decoder = TrackDecoder::open(Box::new(Cursor::new(bytes.to_vec())), None).unwrap();
+        let mut buf = vec![0.0f32; 1024];
+        let mut out = Vec::new();
+        loop {
+            let frames = decoder.decode_into(&mut buf).unwrap();
+            if frames == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..frames]);
+        }
+        out
     }
 
     #[test]
@@ -2363,17 +2717,7 @@ mod tests {
 
         // B's own samples, decoded independently, so the comparison does not depend on
         // anything the chain did.
-        let mut decoder =
-            TrackDecoder::open(Box::new(Cursor::new(same_audio_at_48k)), None).unwrap();
-        let mut buf = vec![0.0f32; 1024];
-        let mut expected_b = Vec::new();
-        loop {
-            let frames = decoder.decode_into(&mut buf).unwrap();
-            if frames == 0 {
-                break;
-            }
-            expected_b.extend_from_slice(&buf[..frames]);
-        }
+        let expected_b = decoded(&same_audio_at_48k);
 
         assert_eq!(
             out.len(),
@@ -2419,7 +2763,13 @@ mod tests {
         assert!(!engine.has_next());
 
         let queued = engine
-            .queue_next(auth, "stream://localhost/tr-2", ReplayGainSettings::NONE)
+            .queue_next(
+                auth,
+                "stream://localhost/tr-2",
+                ReplayGainSettings::NONE,
+                Transition::Gapless,
+                0.0,
+            )
             .unwrap();
         assert_eq!(queued.duration_seconds, Some(0.25));
         assert!(engine.has_next());
@@ -2459,7 +2809,13 @@ mod tests {
         let mut auth = test_auth();
         auth.server_url = server.base_url();
         let queue = |engine: &Engine, auth: AuthConfig, track: &str| {
-            engine.queue_next(auth, track, ReplayGainSettings::NONE)
+            engine.queue_next(
+                auth,
+                track,
+                ReplayGainSettings::NONE,
+                Transition::Gapless,
+                0.0,
+            )
         };
 
         assert!(
@@ -2477,6 +2833,19 @@ mod tests {
                 ReplayGainSettings::NONE,
             )
             .unwrap();
+        assert!(
+            matches!(
+                engine.queue_next(
+                    auth.clone(),
+                    "stream://localhost/tr-2",
+                    ReplayGainSettings::NONE,
+                    Transition::HardCut,
+                    0.0
+                ),
+                Err(EngineError::NotASeam)
+            ),
+            "a hard cut is a load, not a seam, and saying so beats guessing"
+        );
         queue(&engine, auth.clone(), "stream://localhost/tr-2").unwrap();
         assert!(engine.has_next());
         engine.clear_next();
@@ -2498,5 +2867,160 @@ mod tests {
         queue(&engine, auth, "stream://localhost/tr-4").unwrap();
         engine.stop();
         assert!(!engine.has_next(), "a stop leaves nothing to follow");
+    }
+
+    // ------------------------------------------------------------------
+    // The crossfade
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn a_crossfade_is_equal_power_and_cuts_the_outgoing_tail() {
+        // 48 kHz on a 48 kHz device, so both tracks are passthrough and the only
+        // arithmetic left in the output is the envelope — which is then compared
+        // against the envelope worked out from scratch, not against itself.
+        let rate = 48_000usize;
+        let device = DeviceConfig {
+            sample_rate: rate as u32,
+            channels: 1,
+        };
+        let fade_frames = rate; // one second: the shortest fade there is
+        let total = rate * 3 / 2; // 1.5 s, so the fade fits with room after it
+
+        let outgoing_bytes = tone_wav(440.0, total, rate as u32);
+        let incoming_bytes = tone_wav(660.0, total, rate as u32);
+        let outgoing = decoded(&outgoing_bytes);
+        let incoming = decoded(&incoming_bytes);
+
+        let mut chain = Pipeline::open(
+            MemoryFetcher::new(outgoing_bytes),
+            device,
+            ReplayGainSettings::NONE,
+        )
+        .unwrap();
+        let following = Pipeline::open(
+            MemoryFetcher::new(incoming_bytes),
+            device,
+            ReplayGainSettings::NONE,
+        )
+        .unwrap();
+        assert_eq!(chain.begin_crossfade(following, 1.0).unwrap(), 1.0);
+        assert!(chain.is_crossfading());
+
+        let mut out = Vec::new();
+        while chain.next_chunk(&mut out).unwrap() == Chunk::More {}
+        chain.finish(&mut out).unwrap();
+
+        // The fade lasts exactly its own length and then the incoming track plays on,
+        // so the outgoing track's last half-second is *gone*. That absence is the
+        // crossfade: the total would be `2 × total` if the tail were kept.
+        assert_eq!(
+            out.len(),
+            total,
+            "the fade replaces the outgoing tail rather than being added before it"
+        );
+
+        // Equal power, at points spread across the fade, computed here rather than
+        // read back from the envelope object.
+        for frame in [0usize, 1, 12_000, fade_frames / 2, 36_000, fade_frames - 1] {
+            let angle = (frame as f32 / fade_frames as f32) * std::f32::consts::FRAC_PI_2;
+            let expected = outgoing[frame] * angle.cos() + incoming[frame] * angle.sin();
+            assert!(
+                (out[frame] - expected).abs() < 1e-6,
+                "frame {frame}: mixed {} but equal power says {expected}",
+                out[frame]
+            );
+        }
+
+        // After the envelope is spent the incoming track is at full level, sample for
+        // sample — so the fade hands over rather than leaving a level offset behind.
+        // Reported as the first offending frame: comparing two 24 000-sample slices
+        // with `assert_eq!` prints a wall of numbers that says nothing.
+        if let Some(offset) = out[fade_frames..]
+            .iter()
+            .zip(&incoming[fade_frames..])
+            .position(|(a, b)| a != b)
+        {
+            let at = fade_frames + offset;
+            panic!(
+                "the handover is not clean: frame {at} is {} but the incoming track \
+                 has {} (out has {} samples, the incoming track {})",
+                out[at],
+                incoming[at],
+                out.len(),
+                incoming.len(),
+            );
+        }
+    }
+
+    #[test]
+    fn a_crossfade_starts_before_the_track_ends_and_is_reported_when_the_fade_is_over() {
+        // The whole point of a fade is that it begins *before* a track ends, so this
+        // needs tracks long enough to fade inside and a device that actually consumes
+        // — otherwise the producer stalls against a full ring long before the end is
+        // in sight. One second of audio fewer than the two tracks came out, and that
+        // second is the crossfade's signature: the first track's tail is replaced, not
+        // appended.
+        let rate = 48_000usize;
+        let frames = rate * 2;
+        let server = DownloadServer::start(DownloadBehavior {
+            body: tone_wav(440.0, frames, rate as u32),
+            ..Default::default()
+        });
+        let (engine, ring) = start_fake(rate as u32, 1);
+        let mut auth = test_auth();
+        auth.server_url = server.base_url();
+
+        let first = engine
+            .load(
+                auth.clone(),
+                "stream://localhost/tr-1",
+                ReplayGainSettings::NONE,
+            )
+            .unwrap();
+        assert_eq!(first.duration_seconds, Some(2.0));
+        engine
+            .queue_next(
+                auth,
+                "stream://localhost/tr-2",
+                ReplayGainSettings::NONE,
+                Transition::Crossfade,
+                1.0,
+            )
+            .unwrap();
+        engine.play();
+
+        // Act as the device: drain the ring until the engine has finished both tracks.
+        let start = Instant::now();
+        let mut played = Vec::new();
+        let mut buf = vec![0.0f32; 4096];
+        loop {
+            let read = ring.read(&mut buf);
+            played.extend_from_slice(&buf[..read]);
+            if engine.state() == EngineState::Ended && ring.available() == 0 && read == 0 {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "the engine never finished: {:?} after {} samples",
+                engine.state(),
+                played.len()
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        assert_eq!(engine.track_generation(), 2, "the fade did not take over");
+        assert!(!engine.has_next(), "the queued track was consumed");
+        // The trigger fires within a chunk of the right place, so the total is the sum
+        // of the two tracks minus the fade, give or take one chunk.
+        let expected = frames * 2 - rate;
+        assert!(
+            (played.len() as i64 - expected as i64).abs() <= 4_096,
+            "{} frames, expected about {expected}",
+            played.len()
+        );
+        // And the change is reported when the envelope is spent rather than when it
+        // starts: the last thing played is the second track, and the position is its
+        // own length rather than a continuation of the first one's.
+        assert_eq!(engine.position_seconds(), 2.0);
     }
 }

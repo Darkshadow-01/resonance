@@ -559,3 +559,72 @@ exist — c2-b-2 is the crossfade.
     `stop` clear it on the caller's side as well as on the engine thread, because a command takes
     time to land and a flag that still says "something follows" after a stop is a lie the caller
     can read. A test found that one.
+
+## Amendment — slice 19f-c2-b-2 (2026-10-16): the crossfade
+
+Written when the crossfade landed, and it is the last of c2: the seam exists, and a fade is a
+transition on top of it. c2-b-1 joined two tracks at the moment one _ended_; this one starts the
+join earlier, which is the whole difference between a fade and a cut.
+
+50. **One converter processes one stream, so the incoming track gets a whole chain of its own.** The
+    incoming track cannot borrow the outgoing chain's resampler — that resampler is holding a
+    partial block of the _other_ stream, and a filter cannot hold two streams at once. So the next
+    track is opened as a complete `Pipeline`: its own decoder, its own ReplayGain, its own channel
+    mapper, its own resampler. The two meet only at the **device's** rate and channel count, in
+    `Pipeline::mix_crossfade`, and nowhere earlier. That is not only a constraint; it is what puts
+    the mix **before** the consumer's equaliser and volume in the signal path, so a dragged control
+    moves the whole blend rather than one side of it.
+
+51. **The mix is a lead pair, not a call and response.** Each side keeps a device-rate lead buffer
+    and a pass mixes `min(old, new)` frames, so a short pull on one side cannot truncate the other;
+    `old_done` lets the envelope ride the incoming track alone when the outgoing one runs out first;
+    and the envelope is ticked **once per frame**, never once per pass, so the fade lasts the length
+    the caller asked for however the pulls happen to divide. Measured on 48 kHz passthrough — two
+    1.5 s tracks and a 1 s fade, so the only arithmetic left in the output is the envelope itself —
+    the output is **exactly `total` samples**, the outgoing track's last half-second is _gone_
+    (keeping the tail would give `2 × total`), the mix matches the equal-power envelope recomputed
+    in the test at points across the fade, and after the envelope is spent the incoming track is
+    handed over **sample for sample**, with no level offset left behind.
+
+52. **The envelope's length is exact, and a pull must not overshoot it.** This is the slice's real
+    find, and the sample-for-sample assertion above is what caught it. The fade's final _pass_
+    over-ran the end of the envelope, and `cos(π/2)` in `f32` is ≈ **−4.4 × 10⁻⁸** rather than
+    exactly 0 — so the last few frames of the "handover" still carried a **3 × 10⁻⁸** residue of the
+    outgoing track (frame 48014 read `0.46771237` where the incoming track has `0.4677124`).
+    Inaudible, and not a handover. A pass is now capped at the envelope's remaining frames. The
+    assertion was rewritten too: comparing two 24 000-sample slices with `assert_eq!` prints a wall
+    of numbers that says nothing, so it now names the **first** offending frame.
+
+53. **The fade starts before the track ends, and the change is reported when the fade is over.** The
+    trigger sits in `fill_pending` and is checked on **every** pass rather than at exhaustion — that
+    is what makes it start early enough to be a fade — for a `Transition::Crossfade` with a clamped
+    length above zero, and **only when the container declares a length**: a track with no declared
+    end has no moment to start a fade, which is the same reason the gapless rule refuses to fade a
+    stream, so a stream joins seamlessly instead. Measured end to end (2 s tracks, a 1 s fade, and a
+    device that actually consumes, because otherwise the producer merely stalls against a full
+    ring): the second track's first second is _inside_ the fade, so the total played is
+    **`2 × frames − rate`** within one chunk, `track_generation` moves **once**, `has_next` goes
+    false, and the position at the end is the second track's own **2.0 s** rather than a
+    continuation of the first one's. The change is reported where `mix_crossfade` swaps
+    `*self = *incoming.chain`, i.e. at the **end** of the fade — so the duration the status reports
+    is the incoming track's — and `report_track_change()` is extracted so the seam path and the fade
+    path report the same three things. The incoming chain keeps its resampler tail, so the ordinary
+    end-of-track rules still apply to it afterwards; the outgoing track's remainder is **dropped**,
+    because that tail is exactly what a crossfade is for.
+
+54. **A hard cut is refused rather than guessed.** `EngineError::NotASeam`:
+    "a hard cut is not a seam: load the track instead of queueing it". A hard cut is not a seam at
+    all — it is what happens when a track is **loaded** while another plays — so a queue cannot
+    express it, and both alternatives are lies: silently fading it would be audio nobody asked for,
+    and silently ignoring it would be a no-op nobody can see. `Engine::queue_next` now carries the
+    transition and the fade length, so the caller's gapless rule travels with the track it applies
+    to instead of being re-derived here. A crossfade that clamps to zero seconds is the other half
+    of the same honesty: it is not a fade, the queued track is simply kept for the seam.
+
+55. **"The decoder had audio" is not "the buffer is non-empty", and the fill loop is bounded.**
+    `push_device_chunk` returns a bool whose meaning is the first of those: the resampler holds a
+    partial block back, so a chunk can produce **no** samples and still not be the end of the track,
+    and confusing the two would end a track at a buffer boundary. Because a crossfade can pull from
+    two chains that each hold a block back and hand back nothing at all, the fill loop can no longer
+    be `while pending.is_empty()` — it is bounded by **`MAX_FILL_PASSES = 4`**, so "produced
+    nothing" becomes the caller's back-off instead of a spin.
