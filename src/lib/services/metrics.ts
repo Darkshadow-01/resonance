@@ -28,6 +28,14 @@ import pkg from '../../../package.json';
  * |                         | sample. This file itself performs no IPC at all.                     |
  * | queue restore latency   | {@link recordQueueRestore}: timed at the startup `restoreQueue()`   |
  * |                         | call site in `player.svelte.ts`.                                    |
+ * | library first paint     | {@link markFirstPaint}: the library route's first albums page       |
+ * |                         | resolving (bootstrap → content).                                    |
+ * | stream start            | {@link recordStreamStart}: armed when a source is set, recorded on  |
+ * |                         | the first `onPlay` for that source (press → first audible sample).  |
+ * | frame rate              | {@link startFrameSampler}: opt-in rAF sampler the diagnostics panel |
+ * |                         | runs while it is open; each sample is a 500 ms window's FPS.        |
+ * | resident memory         | Read (once) by the diagnostics panel via `get_process_rss_mb`; not  |
+ * |                         | stored here — the panel passes it into the report.                  |
  * | panic count             | Read (once) by the diagnostics panel via `get_panic_count`; not     |
  * |                         | stored here — the panel passes it into the report.                  |
  *
@@ -82,6 +90,8 @@ const searchLocalRing = new Ring();
 const ipcRing = new Ring();
 const queueRestoreRing = new Ring();
 const syncAlbumsPerMinRing = new Ring();
+const streamStartRing = new Ring();
+const frameRing = new Ring();
 
 /** Playback failures by classification cause (see `playback_errors.ts`). */
 const playbackErrorsByCause = new Map<string, number>();
@@ -90,6 +100,7 @@ let playbackErrorsTotal = 0;
 /** App bootstrap: the moment this module was first evaluated. */
 const bootstrapAt = now();
 let coldStartMs: number | null = null;
+let firstPaintMs: number | null = null;
 
 /**
  * Mark "the app is interactive". Called once by the root layout's `onMount`;
@@ -98,6 +109,20 @@ let coldStartMs: number | null = null;
 export function markInteractive(): void {
   if (coldStartMs !== null) return;
   coldStartMs = Math.round(now() - bootstrapAt);
+}
+
+/**
+ * Mark "the library view has painted". Called by the library route after its
+ * first albums page resolves; first call wins, like {@link markInteractive}, so
+ * a later sort change or remount cannot rewrite the number.
+ *
+ * A proxy, not a real paint timestamp: the promise settling is the last frame
+ * before Svelte renders the rows. That is close enough to be a regression gate
+ * and honest about what it measures (see `docs/eval.md`).
+ */
+export function markFirstPaint(): void {
+  if (firstPaintMs !== null) return;
+  firstPaintMs = Math.round(now() - bootstrapAt);
 }
 
 export function recordSearchLocal(durationMs: number): void {
@@ -112,6 +137,65 @@ export function recordQueueRestore(durationMs: number): void {
   queueRestoreRing.push(durationMs);
 }
 
+/**
+ * Press-play → first audible sample, in ms. Armed by the player when a new
+ * source is set and recorded on the first `onPlay` for that source (see
+ * {@link PlayerStore}). One sample per playback start; the ring keeps the last
+ * {@link RING_SIZE}.
+ */
+export function recordStreamStart(durationMs: number): void {
+  streamStartRing.push(durationMs);
+}
+
+/** How often the frame sampler folds its window into the ring. */
+export const FRAME_WINDOW_MS = 500;
+
+let frameSamplerRaf: number | null = null;
+let frameSamplerFrames = 0;
+let frameSamplerWindowStart = 0;
+
+/**
+ * Start sampling animation frames — the in-app half of `library.scroll_fps`.
+ *
+ * Opt-in and short-lived: the diagnostics panel starts it while it is open and
+ * stops it on destroy, so the sampler never runs during normal use and never
+ * costs a frame it is not measuring. Each sample is an instantaneous FPS over a
+ * {@link FRAME_WINDOW_MS} window; a 60 Hz display over 500 ms yields ~30 frames,
+ * so the number is stable enough to be a floor rather than noise.
+ *
+ * No-op (returns an inert stop) where `requestAnimationFrame` is absent — node
+ * test runs, old runtimes.
+ */
+export function startFrameSampler(): () => void {
+  if (frameSamplerRaf !== null) return stopFrameSampler;
+  if (typeof requestAnimationFrame !== 'function' || typeof cancelAnimationFrame !== 'function') {
+    return () => {};
+  }
+  frameSamplerFrames = 0;
+  frameSamplerWindowStart = now();
+  const tick = () => {
+    const t = now();
+    frameSamplerFrames += 1;
+    const elapsed = t - frameSamplerWindowStart;
+    if (elapsed >= FRAME_WINDOW_MS) {
+      frameRing.push((frameSamplerFrames * 1000) / elapsed);
+      frameSamplerFrames = 0;
+      frameSamplerWindowStart = t;
+    }
+    frameSamplerRaf = requestAnimationFrame(tick);
+  };
+  frameSamplerRaf = requestAnimationFrame(tick);
+  return stopFrameSampler;
+}
+
+/** Stop the frame sampler (idempotent; safe to call on destroy or twice). */
+export function stopFrameSampler(): void {
+  if (frameSamplerRaf === null) return;
+  cancelAnimationFrame(frameSamplerRaf);
+  frameSamplerRaf = null;
+  frameSamplerFrames = 0;
+}
+
 export function recordPlaybackError(cause: string): void {
   playbackErrorsTotal += 1;
   playbackErrorsByCause.set(cause, (playbackErrorsByCause.get(cause) ?? 0) + 1);
@@ -119,6 +203,18 @@ export function recordPlaybackError(cause: string): void {
 
 export function recordSyncAlbumsPerMin(albumsPerMin: number): void {
   syncAlbumsPerMinRing.push(albumsPerMin);
+}
+
+/**
+ * How many times the native engine refused to start on this machine (device
+ * could not be opened). The layout falls back to the browser player when this
+ * happens, which is the *worst* playback path (whole-body buffered) — so the
+ * count is the one number that says whether that fallback is dead code or a
+ * daily reality. Surfaced in diagnostics; never sent anywhere.
+ */
+let engineStartFailures = 0;
+export function recordEngineStartFailure(): void {
+  engineStartFailures += 1;
 }
 
 /** albums ÷ minutes, or `null` when either input says nothing (0/≤0). */
@@ -130,23 +226,33 @@ export function syncAlbumsPerMin(albums: number, durationMs: number): number | n
 /** Everything the panel renders — raw samples stay bounded (≤ RING_SIZE). */
 export interface MetricsSnapshot {
   coldStartMs: number | null;
+  firstPaintMs: number | null;
   searchLocalMs: number[];
   ipcMs: number[];
   queueRestoreMs: number[];
+  streamStartMs: number[];
   syncAlbumsPerMin: number[];
+  /** FPS samples from {@link startFrameSampler} (only while diagnostics was open). */
+  frameFps: number[];
   playbackErrorsTotal: number;
   playbackErrorsByCause: Record<string, number>;
+  /** Times the native engine could not open a device this session (see below). */
+  engineStartFailures: number;
 }
 
 export function metricsSnapshot(): MetricsSnapshot {
   return {
     coldStartMs,
+    firstPaintMs,
     searchLocalMs: searchLocalRing.values(),
     ipcMs: ipcRing.values(),
     queueRestoreMs: queueRestoreRing.values(),
+    streamStartMs: streamStartRing.values(),
     syncAlbumsPerMin: syncAlbumsPerMinRing.values(),
+    frameFps: frameRing.values(),
     playbackErrorsTotal,
     playbackErrorsByCause: Object.fromEntries(playbackErrorsByCause),
+    engineStartFailures,
   };
 }
 
@@ -155,10 +261,15 @@ export function resetMetrics(): void {
   searchLocalRing.reset();
   ipcRing.reset();
   queueRestoreRing.reset();
+  streamStartRing.reset();
   syncAlbumsPerMinRing.reset();
+  frameRing.reset();
+  stopFrameSampler();
   playbackErrorsByCause.clear();
   playbackErrorsTotal = 0;
+  engineStartFailures = 0;
   coldStartMs = null;
+  firstPaintMs = null;
 }
 
 export interface DiagnosticsReport {
@@ -170,11 +281,17 @@ export interface DiagnosticsReport {
     searchLocalMs: number | null;
     ipcMs: number | null;
     queueRestoreMs: number | null;
+    streamStartMs: number | null;
   };
   /** Sanitized webview error log (ticket 23) — already redacted at record time. */
   recentErrors: ErrorLogEntry[];
   /** Backend panic counter (`get_panic_count`); `null` when not read. */
   panicCount: number | null;
+  /**
+   * Resident memory of the app process in MiB (`get_process_rss_mb`); `null`
+   * when not read or unavailable (off Linux). The in-app half of `app.rss_mb`.
+   */
+  rssMb: number | null;
 }
 
 /**
@@ -183,7 +300,11 @@ export interface DiagnosticsReport {
  * is exactly what the "zero network egress" test asserts.
  */
 export function buildDiagnosticsReport(
-  input: { panicCount?: number | null; recentErrors?: ErrorLogEntry[] } = {},
+  input: {
+    panicCount?: number | null;
+    recentErrors?: ErrorLogEntry[];
+    rssMb?: number | null;
+  } = {},
 ): DiagnosticsReport {
   const snapshot = metricsSnapshot();
   return {
@@ -194,9 +315,11 @@ export function buildDiagnosticsReport(
       searchLocalMs: p95(snapshot.searchLocalMs),
       ipcMs: p95(snapshot.ipcMs),
       queueRestoreMs: p95(snapshot.queueRestoreMs),
+      streamStartMs: p95(snapshot.streamStartMs),
     },
     recentErrors: input.recentErrors ?? [],
     panicCount: input.panicCount ?? null,
+    rssMb: input.rssMb ?? null,
   };
 }
 

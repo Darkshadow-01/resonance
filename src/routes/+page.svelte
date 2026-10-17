@@ -12,6 +12,7 @@
     getRecentlyPlayed,
   } from '$lib/services/queries';
   import { reconcilePlayStats } from '$lib/services/play_stats';
+  import { markFirstPaint } from '$lib/services/metrics';
   import type { AlbumRow, ArtistRow as ArtistRowData, PlayedTrackRow, TrackRow } from '$lib/services/types';
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
@@ -496,6 +497,9 @@
     albums = await getAllAlbums(PAGE_SIZE, 0, sort);
     albumsOffset = albums.length;
     albumsExhausted = albums.length < PAGE_SIZE;
+    // Ticket 40 — library first paint: the first albums page resolved, i.e. the
+    // last frame before the rows render. First call wins inside `metrics`.
+    markFirstPaint();
   }
 
   async function loadMoreAlbums() {

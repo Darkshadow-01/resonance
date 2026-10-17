@@ -19,6 +19,8 @@
     downloadDiagnosticsReport,
     metricsSnapshot,
     p95,
+    startFrameSampler,
+    stopFrameSampler,
     type MetricsSnapshot,
   } from '$lib/services/metrics';
   import { getErrorLog, type ErrorLogEntry } from '$lib/services/errorLog';
@@ -41,6 +43,11 @@
    * then says "—".
    */
   let panicCount: number | null = $state(null);
+  /**
+   * Resident memory in MiB (Linux `/proc/self/status`), read once on mount via
+   * a local Rust command. `null` = not read yet or unavailable (off Linux).
+   */
+  let rssMb: number | null = $state(null);
   let exported = $state(false);
 
   onMount(() => {
@@ -50,20 +57,37 @@
     };
     read();
     const refresh = setTimeout(read, 0);
+    // Frame sampling only while this panel is open: the user scrolls to
+    // exercise it, and the numbers stay out of the normal playback path.
+    const stopSampler = startFrameSampler();
+    const samplerPoll = setInterval(read, 1000);
     void (async () => {
       try {
         panicCount = await invoke<number>('get_panic_count');
       } catch {
         panicCount = null;
       }
+      try {
+        rssMb = await invoke<number | null>('get_process_rss_mb');
+      } catch {
+        rssMb = null;
+      }
     })();
-    return () => clearTimeout(refresh);
+    return () => {
+      clearTimeout(refresh);
+      clearInterval(samplerPoll);
+      stopSampler();
+    };
   });
 
   const searchP95 = $derived(snapshot ? p95(snapshot.searchLocalMs) : null);
   const ipcP95 = $derived(snapshot ? p95(snapshot.ipcMs) : null);
   const restoreP95 = $derived(snapshot ? p95(snapshot.queueRestoreMs) : null);
   const latestSyncRate = $derived(snapshot?.syncAlbumsPerMin.at(-1) ?? null);
+  /** Worst 500 ms window while this panel was open — the scroll frame floor. */
+  const fpsWorst = $derived(
+    snapshot && snapshot.frameFps.length > 0 ? Math.min(...snapshot.frameFps) : null,
+  );
 
   function ms(value: number | null): string {
     return value === null ? '—' : `${Math.round(value)} ms`;
@@ -71,7 +95,11 @@
 
   function exportReport() {
     downloadDiagnosticsReport(
-      buildDiagnosticsReport({ panicCount, recentErrors: snapshot ? recentErrors : [] }),
+      buildDiagnosticsReport({
+        panicCount,
+        recentErrors: snapshot ? recentErrors : [],
+        rssMb,
+      }),
     );
     exported = true;
   }
@@ -100,6 +128,21 @@
         causes.length > 0
           ? causes.map(([cause, n]) => `${cause}: ${n}`).join(', ')
           : 'none recorded this session',
+      ],
+      [
+        'Frame rate (worst 0.5 s)',
+        fpsWorst === null ? '—' : `${Math.round(fpsWorst)} fps`,
+        `${snapshot.frameFps.length} window(s) while this panel was open — scroll to exercise it`,
+      ],
+      [
+        'Resident memory',
+        rssMb === null ? '—' : `${rssMb} MiB`,
+        'app process RSS (Linux /proc), read once on open',
+      ],
+      [
+        'Engine start failures',
+        String(snapshot.engineStartFailures),
+        'times the native engine could not open a device (browser fallback)',
       ],
       [
         'Backend panics',

@@ -38,7 +38,7 @@ import {
   RETRYABLE,
   type PlaybackCause,
 } from '../services/playback_errors';
-import { recordPlaybackError, recordQueueRestore } from '../services/metrics';
+import { recordPlaybackError, recordQueueRestore, recordStreamStart } from '../services/metrics';
 import type { QueuedTrackDto } from '../services/types';
 import { auth } from './auth.svelte';
 import { downloads } from './downloads.svelte';
@@ -286,6 +286,13 @@ export class PlayerStore {
    * with the track context (`beginScrobbleSession`).
    */
   private _errorTranscoded = false;
+  /**
+   * Ticket 40 — press → first audible sample. Armed when a new source is set
+   * (`setAudioSrc`) and consumed by the first `onPlay` for that source, so a
+   * later resume-from-pause (which also fires `onPlay`) is not counted as a
+   * start. `null` means "no source awaiting its first audio".
+   */
+  private _streamStartAt: number | null = null;
   private _stalledToastShown = false;
   private _mediaSessionCleanup: (() => void) | null = null;
   /** MPRIS: unsubscribe from desktop media commands + the position tick. */
@@ -406,6 +413,7 @@ export class PlayerStore {
     on(
       controller.onPlay(() => {
         this.isPlaying = true;
+        this.recordStreamStartIfArmed();
         setMediaSessionPlaybackState('playing');
         this.reportMpris();
       }),
@@ -662,7 +670,22 @@ export class PlayerStore {
       }
     }
     audio.setSrc(target);
+    // Ticket 40 — arm the stream-start measurement. The next `onPlay` (this
+    // source actually producing audio) is the "first audible sample"; a resume
+    // from pause does not arm, because no new source was set.
+    if (typeof performance !== 'undefined') this._streamStartAt = performance.now();
     return true;
+  }
+
+  /**
+   * Consume the armed stream-start timer on the first `onPlay` after a source
+   * was set. Idempotent: the timer is cleared the moment it is read.
+   */
+  private recordStreamStartIfArmed() {
+    if (this._streamStartAt === null) return;
+    const start = this._streamStartAt;
+    this._streamStartAt = null;
+    if (typeof performance !== 'undefined') recordStreamStart(performance.now() - start);
   }
 
   async playTrack(track: TrackRow, queue: TrackRow[] = []) {

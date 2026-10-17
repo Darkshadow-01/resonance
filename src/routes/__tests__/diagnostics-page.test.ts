@@ -76,17 +76,23 @@ describe('Diagnostics panel (ticket 40)', () => {
     expect(metricValue('Sync throughput')).toBe('42.0 albums/min');
     expect(metricValue('Cold start → interactive')).toMatch(/^\d+ ms$/);
     expect(metricValue('Playback failures')).toBe('0');
+    // No sampler window has closed yet, and no device-open failure: both are
+    // honest "—"/"0", never a fabricated number.
+    expect(metricValue('Frame rate (worst 0.5 s)')).toBe('—');
+    expect(metricValue('Engine start failures')).toBe('0');
     // Identity line: this build, this session, and the local-only promise.
     expect(screen.getByText(new RegExp(`v${APP_VERSION}`))).toBeInTheDocument();
     expect(screen.getByText(/stays on this device/)).toBeInTheDocument();
   });
 
-  it('reads the backend panic count once and shows it (or — when unavailable)', async () => {
+  it('reads the backend panic count and process RSS once each, and shows them', async () => {
     mockInvoke.mockResolvedValue(7);
     render(DiagnosticsPage);
     await waitFor(() => expect(metricValue('Backend panics')).toBe('7'));
     expect(mockInvoke).toHaveBeenCalledWith('get_panic_count');
-    expect(mockInvoke).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).toHaveBeenCalledWith('get_process_rss_mb');
+    expect(mockInvoke).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(metricValue('Resident memory')).toBe('7 MiB'));
 
     cleanup();
     mockInvoke.mockRejectedValueOnce(new Error('no backend'));

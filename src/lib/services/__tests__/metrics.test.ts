@@ -8,14 +8,18 @@ import {
   buildDiagnosticsReport,
   downloadDiagnosticsReport,
   markInteractive,
+  markFirstPaint,
   metricsSnapshot,
   p95,
   recordIpc,
   recordPlaybackError,
   recordQueueRestore,
   recordSearchLocal,
+  recordStreamStart,
   recordSyncAlbumsPerMin,
   resetMetrics,
+  startFrameSampler,
+  stopFrameSampler,
   syncAlbumsPerMin,
   type DiagnosticsReport,
 } from '../metrics';
@@ -56,6 +60,90 @@ describe('syncAlbumsPerMin (pure)', () => {
     expect(syncAlbumsPerMin(0, 60_000)).toBeNull();
     expect(syncAlbumsPerMin(10, 0)).toBeNull();
     expect(syncAlbumsPerMin(10, -5)).toBeNull();
+  });
+});
+
+describe('first paint and stream start (ticket 40)', () => {
+  it('records first paint once and never rewrites it', () => {
+    markFirstPaint();
+    const first = metricsSnapshot().firstPaintMs;
+    expect(first).not.toBeNull();
+    markFirstPaint();
+    expect(metricsSnapshot().firstPaintMs).toBe(first);
+  });
+
+  it('keeps stream-start samples in a bounded ring', () => {
+    for (let i = 0; i < RING_SIZE + 5; i++) recordStreamStart(i);
+    expect(metricsSnapshot().streamStartMs).toHaveLength(RING_SIZE);
+  });
+
+  it('surfaces stream-start p95 in the export report', () => {
+    recordStreamStart(10);
+    recordStreamStart(20);
+    expect(buildDiagnosticsReport().p95.streamStartMs).toBe(20);
+  });
+
+  it('reset clears first paint and the stream-start ring', () => {
+    markFirstPaint();
+    recordStreamStart(5);
+    resetMetrics();
+    expect(metricsSnapshot().firstPaintMs).toBeNull();
+    expect(metricsSnapshot().streamStartMs).toEqual([]);
+  });
+});
+
+describe('frame sampler (library.scroll_fps, in-app half)', () => {
+  it('is a no-op where requestAnimationFrame is absent, and stops cleanly', () => {
+    // The node/jsdom test env used by some suites has no rAF; the sampler must
+    // degrade to an inert stop function rather than throwing.
+    const stop = startFrameSampler();
+    expect(() => stop()).not.toThrow();
+    stopFrameSampler(); // idempotent
+    expect(metricsSnapshot().frameFps).toEqual([]);
+  });
+
+  it('folds a 500 ms window into a bounded FPS ring', () => {
+    // Drive rAF and the clock by hand so the window boundary is deterministic.
+    let cb: (() => void) | null = null;
+    let t = 0;
+    vi.stubGlobal('requestAnimationFrame', (fn: () => void) => {
+      cb = fn;
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      cb = null;
+    });
+    vi.spyOn(performance, 'now').mockImplementation(() => t);
+    try {
+      const stop = startFrameSampler();
+      const step = (advance: number) => {
+        t += advance;
+        const run = cb;
+        cb = null;
+        run?.();
+      };
+      // Two frames inside the window, then a third past the boundary: the
+      // first window closes and pushes one sample.
+      step(0);
+      step(10);
+      step(600);
+      expect(metricsSnapshot().frameFps).toHaveLength(1);
+      // Keep it bounded.
+      for (let i = 0; i < RING_SIZE + 3; i++) step(600);
+      expect(metricsSnapshot().frameFps.length).toBeLessThanOrEqual(RING_SIZE);
+      stop();
+    } finally {
+      stopFrameSampler();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('diagnostics report carries the environment-bound numbers', () => {
+  it('includes rssMb when read, null otherwise', () => {
+    expect(buildDiagnosticsReport().rssMb).toBeNull();
+    expect(buildDiagnosticsReport({ rssMb: 512 }).rssMb).toBe(512);
   });
 });
 

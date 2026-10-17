@@ -25,7 +25,7 @@
   import { flushScrobbles } from '$lib/services/scrobble';
   import { flushOfflineMutations } from '$lib/services/offline-outbox';
   import { applySyncProgress, onSyncProgress } from '$lib/services/sync';
-  import { markInteractive } from '$lib/services/metrics';
+  import { markInteractive, recordEngineStartFailure } from '$lib/services/metrics';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { viewport } from '$lib/navigation/viewport.svelte';
   import { openNowPlaying } from '$lib/navigation/full_player';
@@ -161,6 +161,11 @@
           return;
         }
         console.warn('Native audio engine could not start:', sanitizeErrorMessage(error));
+        // The engine refused to open a device; count it. This is the one number
+        // that tells us whether the buffered browser fallback is a rare safety
+        // net or a daily reality (it decides if a streaming loopback server is
+        // worth building — see docs/operations).
+        recordEngineStartFailure();
         // A failed `start()` already released its own subscriptions (the
         // controller does that before throwing); disposing here is the same rule
         // the superseded path follows — a controller that never went live must

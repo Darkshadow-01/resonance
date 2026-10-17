@@ -316,6 +316,7 @@ pub fn run() {
             crate::commands::audio_engine::audio_engine_clear_next,
             crate::commands::audio_engine::audio_engine_status,
             panic_stats::get_panic_count,
+            crate::commands::perf::get_process_rss_mb,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
