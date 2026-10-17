@@ -73,9 +73,10 @@ export function formatBadges(): string {
 /** `FLAC, ALAC, AAC, MP3, WAV, AIFF or Ogg Vorbis` — the prose form. */
 export function formatProse(): string {
   const labels = ADVERTISED_FORMATS;
-  if (labels.length === 0) return '';
-  if (labels.length === 1) return labels[0];
-  return `${labels.slice(0, -1).join(', ')} or ${labels[labels.length - 1]}`;
+  const last = labels[labels.length - 1];
+  if (last === undefined) return '';
+  if (labels.length === 1) return last;
+  return `${labels.slice(0, -1).join(', ')} or ${last}`;
 }
 
 /** True when the engine claims native decode support for a codec. */
