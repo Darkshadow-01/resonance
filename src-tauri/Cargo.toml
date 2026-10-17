@@ -5,7 +5,7 @@
 # build links it. `resolver = "2"` restates what edition 2021 already selected, so
 # adding a workspace root does not silently change feature resolution.
 [workspace]
-members = ["android-context"]
+members = ["android-context", "media-session"]
 resolver = "2"
 
 [package]
@@ -40,6 +40,11 @@ serde_json = "1"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 reqwest = { version = "0.13.4", features = ["json", "stream"] }
 tauri-plugin-native-audio = "1"
+# ADR-0006's Android side: the Media3 session service's Kotlin module travels with this
+# crate (see media-session/Cargo.toml for the discovery mechanism). A plain dependency
+# rather than an Android-only one, to match the three plugins above: on desktop it is a
+# registered no-op, and its Gradle module only exists in an Android build.
+tauri-plugin-media-session = { path = "media-session" }
 tauri-plugin-secure-storage = "1.5.0"
 tokio = { version = "1.53.1", features = ["full"] }
 futures-util = "0.3"

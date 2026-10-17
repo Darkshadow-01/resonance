@@ -230,6 +230,7 @@ pub fn run() {
         .plugin(tauri_plugin_secure_storage::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_native_audio::init())
+        .plugin(tauri_plugin_media_session::init())
         .invoke_handler(tauri::generate_handler![
             sync_cmds::start_sync,
             sync_cmds::refresh_starred,

@@ -1,0 +1,28 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- ADR-0006's permission set. FOREGROUND_SERVICE_MEDIA_PLAYBACK is the typed
+         permission a mediaPlayback foreground service needs on API 34+; declaring it on
+         a minSdk 26 app is harmless and is what keeps the service legal on the phones
+         that enforce it. POST_NOTIFICATIONS is requested at runtime on API 33+ —
+         declaring it is what makes the request askable. WAKE_LOCK backs the service
+         under Doze. AD_ID is never declared. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <application>
+        <!-- The session service. `exported="false"`: it is bound inside the app, and
+             Media3's clients reach it through the session object, not the service.
+             Nothing starts it yet — 19f-e-3 owns the foreground lifecycle — so this
+             declaration is inert by construction. -->
+        <service
+            android:name="com.darkshadow.resonance.mediasession.ResonanceMediaSessionService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

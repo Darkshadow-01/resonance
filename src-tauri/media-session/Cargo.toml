@@ -1,0 +1,24 @@
+[package]
+name = "tauri-plugin-media-session"
+version = "0.1.0"
+description = "Resonance's Android media session — a Media3 MediaSessionService fed by the Rust engine (ADR-0006)"
+authors = ["you"]
+edition = "2021"
+
+# `links` plus the build script's `android_library_path` metadata is the whole discovery
+# mechanism for a plugin's Gradle module: `tauri-build` scans the app's build environment
+# for `DEP_<LINKS>_ANDROID_LIBRARY_PATH` and writes the matching
+# `include ':tauri-plugin-media-session'` into `gen/android/tauri.settings.gradle`.
+# Drop either half and the Kotlin module is never compiled into the APK.
+links = "tauri-plugin-media-session"
+build = "build.rs"
+
+[lib]
+name = "tauri_plugin_media_session"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
