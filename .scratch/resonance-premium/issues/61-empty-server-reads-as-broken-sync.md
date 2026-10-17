@@ -1,7 +1,8 @@
 # 61 — an empty server reads as a broken sync, and the phone keeps 161 albums it cannot explain
 
 Type: task
-Status: in-progress — items 1–2 landed 2026-10-17; item 3 is the owner's decision
+Status: in-progress — items 1–2 landed 2026-10-17; item 3 is the owner's decision; the
+server holds music since 2026-10-17, which re-scopes the outstanding device run
 Priority: P2
 Owner: engineering-senior-developer
 Blocked by: -
@@ -39,6 +40,28 @@ So: Navidrome's one album row is itself an artifact of the pipeline's first impo
 (the bad 0.81 s file was indexed, which is when the artist/album/track rows were
 created, and then the file was quarantined). The phone's 161 albums are the ghost of
 a library that existed on this server in August.
+
+## Measured again (2026-10-17): the server has music, which moves this ticket's goalposts
+
+The import pipeline landed its first two real files while this ticket was being worked
+(`Music/playlists/.jobs/fetch-ledger.json`: `slskd:ezra9:…`, 10:51 and 10:59 IST):
+
+| Fact | Value |
+| --- | --- |
+| The server's present set | 2 rows, `missing=0`: `Ilahi / Pritam / Yeh Jawaani Hai Deewani` (**229.0 s**) and `Tum Jo Aaye / Pritam / Once Upon A Time In Mumbaai` (**286.4 s**) |
+| The files | 48 kHz stereo FLAC (53 MB / 64 MB), each with an embedded `mjpeg` cover stream |
+| Navidrome's own log | `Starting selective scan … numTargets=2` → `Finished scanning selected folders`, 06:43 UTC |
+| A live call without credentials | `{"status":"failed","error":{"code":10,"message":"missing parameter: 'u'"}}` for `getArtists` **and** `getCoverArt` — every endpoint needs `u/t/s` |
+| Consequence for evidence | the credential-free proof of the server's state is `navidrome.db` plus Navidrome's log, not a Subsonic call |
+| Code 70 on the real server | **not reproducible any more** — it is a property of an empty library, and this one is not empty |
+| What a *successful* sync now does | `reconcile_set`'s guard only refuses a wipe when the complete set is **empty** (ticket 10); with a non-empty set it deletes every local row the server does not report — the phone's other 159 albums / 223 tracks |
+
+The last row is the counter-case this ticket was opened on, and it is now the live one:
+**the next successful sync resolves symptom 3 by deleting the ghost library, and the
+local play counts go with it** — `play_count` and `last_played_at` are columns on the
+deleted `tracks` rows (`db.rs:94-97`, ticket 17), so offline plays recorded on the phone
+are lost (server-side scrobbles survive). Whoever runs that sync copies
+`resonance.sqlite` (+ `-wal`, `-shm`) off the device first.
 
 ## Why the three symptoms follow
 
@@ -94,9 +117,12 @@ a library that existed on this server in August.
    difference is the sentence the owner reads. **Open — this is the item that needs
    the owner.**
 
-Practical note for the report, not the code: the app deliberately does not delete
-the cache, and *Delete All Data* is the existing deliberate wipe if the old library
-should go before the new one is imported.
+Practical note for the report, not the code: while the server was empty the app
+deliberately did not delete the cache, and *Delete All Data* is the existing deliberate
+wipe if the old library should go. With the server populated, a *successful* sync is
+itself the wipe for every row the server does not report — ticket 10's guard covers only
+the empty set — so the two actions now differ in what the owner is told and in what goes
+with the rows (see the measurement above).
 
 ## Not this ticket's
 
@@ -117,8 +143,13 @@ importing them. No app change makes an empty server playable.
   `get_artists_other_failures_keep_the_generic_mapping`), with the display boundary
   pinned in
   `SyncProgressBar.test.ts` → *shows the empty-library sentence whole…*.
-- **Outstanding** — one device run: syncing against the real (empty) server shows
-  the new sentence on the phone. The path completing against a server that *has*
-  music is already evidenced by the phone's own 161-album cache, which this server
-  produced on 2026-08-29 — so this run is a confirmation of the copy, not the proof
-  of the classification (the stub holds that).
+- **Outstanding, re-scoped (2026-10-17)** — the original item ("one device run:
+  syncing against the real *empty* server shows the new sentence on the phone") can no
+  longer be run: the real server holds two tracks, so code 70 does not reproduce against
+  it, and the classification is pinned by the stub above instead. What the phone run now
+  owes is the other half — a **successful** sync against the populated server: the two
+  albums with their covers, and the ghost 161 gone. Written and syntax-checked, **not yet
+  run** (`/tmp/opencode/verify-library-sync.mjs`: copies the device DB and its WAL
+  **before** driving `start_sync` over CDP, polls the on-device counts to the expected
+  `albums=2 tracks=2 artists=1`, then screencaps the albums for cover evidence). Blocked
+  on the cable — `adb devices` has been empty since 2026-10-17.
