@@ -1,7 +1,8 @@
 # 59 — The engine cannot open a device on Android, and 19f-e is a `Player` over it
 
 Type: task
-Status: in progress — phases 1 and 2 measured on the device; phase 3 (19f-e) open
+Status: in progress — phases 1 and 2 measured on the device; phase 3 (19f-e) staged
+into e-1…e-7 on 2026-10-17, e-1 being the only host-claimable step
 Priority: P1 (19f-e's design assumes this works)
 Owner: engineering-mobile-app-builder, engineering-senior-developer
 Blocked by: -
@@ -204,7 +205,28 @@ the `Default` cell exists, above) and a pause-to-silence figure in milliseconds
 ### Phase 3 — 19f-e over it
 
 ADR-0006's track: the in-repo Kotlin plugin, the Media3 `MediaSessionService`, the
-`Player` adapter over the engine, the notification, audio focus, and the widget.
+`Player` adapter over the engine, the notification, audio focus, and the widget. The
+ADR prices it at ~10 days, so it is staged the way 19f-c and 19f-d were staged — each
+step shippable on its own — because a single commit that declares permissions, adds a
+service and retires a controller has no honest verification story.
+
+| Step | What lands | Claimed by |
+| --- | --- | --- |
+| **e-1** | the in-repo plugin crate + its Android library module: `androidx.media3-session` (Apache-2.0), the service declaration in the manifest, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK` (API 34+), `WAKE_LOCK`, `POST_NOTIFICATIONS` — no behaviour yet | **host only**: the APK builds and its *packaged* manifest declares them; nothing about running is claimed |
+| **e-2** | the bridge — a `Player` adapter over the engine: `play/pause/seek/next/prev` and the queue down, `PlaybackState`/`MediaMetadata` up (the engine's `status` surface is already the source) | host tests on the Rust surface, **plus** one device run for the round trip |
+| **e-3** | the service's lifecycle: foreground start, `startForeground` with the session, stop/restart, the `WAKE_LOCK` in practice | device: playback continues with the app backgrounded, the notification survives |
+| **e-4** | audio focus: transient duck/pause on loss, resume on regain, becoming-noisy on unplug | device: an incoming call/alarm interrupts and resumes |
+| **e-5** | the notification's transport actions and artwork from the existing `cover://` pipeline | device: actions work and art shows on the lockscreen |
+| **e-6** | the widget: 2–3 sizes, one amber canon, light/dark (`AppWidgetProvider`) | device: sizes, theme, transport |
+| **e-7** | retire `NativeAudioController` and `tauri-plugin-native-audio-api`; ticket 57's speed chip stays disabled on Android too | host: no remaining references + gates; device: the app still plays |
+
+Two rules in the ordering, not preferences. **e-7 is last**, and only once e-3…e-5 are
+device-confirmed: retiring the webview controller is the moment a broken service has no
+fallback. And **e-1 is the only step whose claim is host-side**, so it is the only one
+that can land while the phone is away (its manifest claim is checked in the packaged
+APK, not on a device); e-2 onward wait for the cable, per the repo's rule that a change
+validatable only on a device is not committed until the device confirms it. `adb devices`
+has been empty since 2026-10-17.
 
 ## Notes
 
