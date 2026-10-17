@@ -20,6 +20,7 @@
     Waves,
   } from '@lucide/svelte';
   import BrandMark from '$lib/components/Common/BrandMark.svelte';
+  import { formatBadges, formatProse } from '$lib/services/formats';
 
   // Hero fragment data — real, consistent numbers (ticket 43: no hardcoded
   // track numbers; every row carries its own position).
@@ -38,7 +39,7 @@
     {
       icon: Waves,
       title: 'Originals by default',
-      body: 'Streams the very file your server stores — FLAC, ALAC, Opus or MP3 — with ReplayGain applied at playback. Prefer smaller streams? Cap the bitrate and only that changes.',
+      body: `Streams the very file your server stores — ${formatProse()} — with ReplayGain applied at playback. Prefer smaller streams? Cap the bitrate and only that changes.`
     },
     {
       icon: Lock,
@@ -546,7 +547,7 @@
 
     <div class="mt-8 flex flex-wrap items-center gap-x-8 gap-y-3">
       <span class="eyebrow" style="color: var(--text-primary);">Works with</span>
-      {#each ['Subsonic API', 'OpenSubsonic', 'FLAC · ALAC · Opus', 'Self-hosted', 'No account required'] as item (item)}
+      {#each ['Subsonic API', 'OpenSubsonic', formatBadges(), 'Self-hosted', 'No account required'] as item (item)}
         <span class="eyebrow" style="color: var(--text-muted);">{item}</span>
       {/each}
     </div>
