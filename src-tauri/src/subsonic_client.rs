@@ -589,10 +589,9 @@ impl SyncApiClient for SubsonicClient {
     ) -> AppResult<Vec<Artist>> {
         let url = append_music_folder(build_url(auth, "getArtists"), music_folder_id);
         let res: SubsonicResponse<ArtistsData> = self.fetch_json(&url).await?;
-        check_status(
+        check_artists_status(
             &res.subsonic_response.status,
             res.subsonic_response.error.as_ref(),
-            "getArtists",
         )?;
         let mut artists = Vec::new();
         if let Some(data) = res.subsonic_response.data {
@@ -1401,6 +1400,37 @@ fn check_status(status: &str, error: Option<&SubsonicError>, action: &str) -> Ap
     Ok(())
 }
 
+/// The sentence for a library the server cannot list (ticket 61).
+///
+/// Subsonic code 70 is "the requested data was not found", which is the right
+/// sentence when one entity was asked for. `getArtists` asks for a *collection*:
+/// there is no entity to miss, so a server refusing it with 70 has no artists to
+/// give — on a real library that means the library is empty (or the requested
+/// music folder is gone). Navidrome says exactly that in its own words
+/// ("Library not found or empty"), and those words never reach the UI (ticket
+/// 04: `server_msg` is attacker-controllable), which is why this branch carries
+/// its own client-authored sentence instead of the generic not-found one. The
+/// second half matters as much as the first: the cached library is deliberately
+/// kept when the server reports nothing (ticket 10), so a reader looking at last
+/// month's albums needs to be told the device was not touched.
+const EMPTY_LIBRARY_MESSAGE: &str =
+    "the server reports an empty library. Nothing on this device was changed.";
+
+/// `check_status` for the artist index, with code 70 read as an empty library.
+fn check_artists_status(status: &str, error: Option<&SubsonicError>) -> AppResult<()> {
+    if status == "failed" && error.and_then(|e| e.code) == Some(70) {
+        let server_msg = error.map(|e| e.message.as_str()).unwrap_or("unknown");
+        // Raw server_msg only for debug logs — UI receives fixed client string.
+        tracing::debug!(target: "subsonic", action = "getArtists", server_msg = %server_msg, code = 70u64, "api failed");
+        // Keep the `"<action> failed: <fixed msg>"` shape: offline_outbox's
+        // permanent-vs-transient classifier keys off it.
+        return Err(AppError::Network(format!(
+            "getArtists failed: {EMPTY_LIBRARY_MESSAGE}"
+        )));
+    }
+    check_status(status, error, "getArtists")
+}
+
 #[derive(Deserialize, Debug)]
 pub struct SubsonicResponse<T> {
     #[serde(rename = "subsonic-response")]
@@ -2161,6 +2191,101 @@ mod tests {
             }
             other => panic!("Expected Network error, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn get_artists_code_70_reads_as_an_empty_library_not_a_missing_entity() {
+        // Navidrome answers getArtists with code 70 "Library not found or empty"
+        // when there is no playable file. Ticket 04's generic code-70 copy ("The
+        // requested data was not found.") sent a reader after a broken request
+        // when the server was saying its library is empty (ticket 61).
+        let err = SubsonicError {
+            message: "Library not found or empty".into(),
+            code: Some(70),
+        };
+        let result = check_artists_status("failed", Some(&err));
+        let AppError::Network(msg) = result.unwrap_err() else {
+            panic!("Expected Network error");
+        };
+        assert_eq!(
+            msg,
+            "getArtists failed: the server reports an empty library. \
+             Nothing on this device was changed."
+        );
+        // The server's words stay out of the UI (ticket 04), and so does the
+        // generic not-found sentence this branch replaces.
+        assert!(
+            !msg.contains("Library not found or empty"),
+            "must not echo server_msg: {msg}"
+        );
+        assert!(!msg.contains("The requested data was not found"), "{msg}");
+        // offline_outbox's permanent-vs-transient classifier reads this shape.
+        assert!(msg.contains(" failed: "), "{msg}");
+        // The cache kept on this device (ticket 10) is why the second sentence
+        // is load-bearing: it is what tells a reader the albums are not current.
+        assert!(msg.contains("Nothing on this device was changed"), "{msg}");
+    }
+
+    #[test]
+    fn get_artists_other_failures_keep_the_generic_mapping() {
+        // Only 70 gets the empty-library reading: a refusal the server can name
+        // must still carry its own sentence and kind's branch.
+        let err = SubsonicError {
+            message: "Wrong password".into(),
+            code: Some(40),
+        };
+        let result = check_artists_status("failed", Some(&err));
+        let AppError::Network(msg) = result.unwrap_err() else {
+            panic!("Expected Network error");
+        };
+        assert_eq!(msg, "getArtists failed: Wrong username or password.");
+        assert!(!msg.contains("Wrong password"), "must not echo server_msg");
+    }
+
+    #[test]
+    fn get_artists_ok_still_passes() {
+        assert!(check_artists_status("ok", None).is_ok());
+    }
+
+    #[test]
+    fn get_artists_over_http_reads_a_navidrome_empty_library_as_an_empty_library() {
+        // The classification above is only worth something if the real client
+        // reaches it, so this drives `SubsonicClient::get_artists` against a
+        // stub answering exactly what Navidrome answered on 2026-10-16, when the
+        // owner's phone reported "sync is not working" (ticket 61).
+        use crate::test_helpers::http_mocks::{DownloadBehavior, DownloadServer};
+        use crate::test_helpers::shared::audio_test_runtime;
+        let server = DownloadServer::start(DownloadBehavior {
+            body: br#"{"subsonic-response":{"status":"failed","version":"1.16.1",
+                "type":"navidrome","serverVersion":"0.63.2","openSubsonic":true,
+                "error":{"code":70,"message":"Library not found or empty"}}}"#
+                .to_vec(),
+            content_type: Some("application/json".into()),
+            ..Default::default()
+        });
+        let auth = AuthConfig {
+            server_url: server.base_url(),
+            ..auth()
+        };
+        let err = audio_test_runtime()
+            .block_on(SubsonicClient::new().get_artists(&auth, None))
+            .expect_err("a failed status must not come back as an empty artist list");
+        let AppError::Network(msg) = err else {
+            panic!("Expected Network error, got {err:?}");
+        };
+        assert_eq!(
+            msg,
+            "getArtists failed: the server reports an empty library. \
+             Nothing on this device was changed."
+        );
+        assert!(!msg.contains("Library not found or empty"), "{msg}");
+        // The one call it took, and it is the artist index.
+        assert_eq!(server.hit_count(), 1);
+        assert!(
+            server.hits()[0].contains("/rest/getArtists"),
+            "{}",
+            server.hits()[0]
+        );
     }
 
     #[test]

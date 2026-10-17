@@ -1,7 +1,7 @@
 # 61 — an empty server reads as a broken sync, and the phone keeps 161 albums it cannot explain
 
 Type: task
-Status: needs-triage
+Status: in-progress — items 1–2 landed 2026-10-17; item 3 is the owner's decision
 Priority: P2
 Owner: engineering-senior-developer
 Blocked by: -
@@ -69,14 +69,30 @@ a library that existed on this server in August.
    server text in the UI). Code 70 from a *collection* endpoint is "this server has
    no <collection> to give me", not "the requested data was not found": a fixed
    client sentence that names an empty library, so the next person does not spend a
-   session on the wrong end of it.
+   session on the wrong end of it. **Landed 2026-10-17** in
+   `subsonic_client.rs::check_artists_status`, which `get_artists` now calls instead
+   of `check_status`, and the sentence is
+   `getArtists failed: the server reports an empty library. Nothing on this device was changed.`
+   The mapping table is untouched for every other code and endpoint (a test asserts
+    40 still reads `Wrong username or password.`), the `"<action> failed: …"` shape
+   is kept for `offline_outbox`'s classifier, and one test pins the two halves that
+   matter by name. Ticket 04 carries a note recording this as a scoped exception to
+   its rule, not a change to it.
 2. **Say what happened to the local library.** A sync that could not update the
    device should end by stating that nothing local was changed and when the library
    on disk dates from. A 161-album library that is 7 weeks old is legitimate; it is
-   only mysterious because the app is silent about it.
+   only mysterious because the app is silent about it. **Half landed** with item 1 —
+   the sentence says nothing on the device was changed, and a vitest case pins it
+   whole through `SyncProgressBar`'s failure line. **Still open: the date.** The
+   store has `lastSyncedAt` in memory only (`sync-progress.svelte.ts`), while the
+   durable value is Rust-side (`sync_state.last_sync_ts`, used for delta decisions),
+   so showing "your library is from <date>" needs either that value exposed to the
+   webview or the copy to stay vague — and where a staleness indicator belongs (the
+   failure alert, or the library header) is a design decision, not a cleanup.
 3. **Decide the semantics**: is an empty server a *failed* sync (today) or a
    *completed no-op*? Ticket 10's guard means neither deletes anything, so the only
-   difference is the sentence the owner reads.
+   difference is the sentence the owner reads. **Open — this is the item that needs
+   the owner.**
 
 Practical note for the report, not the code: the app deliberately does not delete
 the cache, and *Delete All Data* is the existing deliberate wipe if the old library
@@ -88,12 +104,21 @@ Putting music on the server. The `nm-staging` pipeline (the `build-agent`'s) own
 that, and its quarantine note is evidence it is refusing bad imports rather than
 importing them. No app change makes an empty server playable.
 
-## Evidence required
+## Evidence
 
-- A stub answering `getArtists` with `{"status":"failed","error":{"code":70,
-  "message":"Library not found or empty"}}` → the message names an empty library and
-  does not read as a generic not-found.
-- The sync outcome for that response states that local data was left unchanged.
-- One device run: syncing against the real (empty) server shows the new sentence.
-  The same path completing against a server that *has* music is already evidenced by
-  the phone's own 161-album cache, which this server produced on 2026-08-29.
+- **Satisfied (2026-10-17)** — a stub answering `getArtists` with
+  `{"status":"failed","error":{"code":70,"message":"Library not found or empty"}}`
+  drives the **real** `SubsonicClient::get_artists` over a real runtime
+  (`get_artists_over_http_reads_a_navidrome_empty_library_as_an_empty_library`):
+  one request, the empty-library sentence, none of the server's words in it.
+- **Satisfied (2026-10-17)** — the sentence states the device was left alone, and
+  no other code path changed meaning
+  (`get_artists_code_70_reads_as_an_empty_library_not_a_missing_entity`,
+  `get_artists_other_failures_keep_the_generic_mapping`), with the display boundary
+  pinned in
+  `SyncProgressBar.test.ts` → *shows the empty-library sentence whole…*.
+- **Outstanding** — one device run: syncing against the real (empty) server shows
+  the new sentence on the phone. The path completing against a server that *has*
+  music is already evidenced by the phone's own 161-album cache, which this server
+  produced on 2026-08-29 — so this run is a confirmation of the copy, not the proof
+  of the classification (the stub holds that).

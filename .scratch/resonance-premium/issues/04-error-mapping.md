@@ -36,3 +36,22 @@
     ## Evidence required
 
     test names; spec citation in code comment
+
+## Amendment — one scoped exception, for code 70 on the artist index (ticket 61, 2026-10-17)
+
+`getArtists` is the one place where code 70 cannot mean a missing entity: a server
+that refuses the artist *index* with 70 has no artists to list, and Navidrome says
+exactly that in its own words ("Library not found or empty") — which the UI never
+sees, by this ticket's rule. So `get_artists` calls `check_artists_status` instead of
+`check_status` and answers:
+
+> `getArtists failed: the server reports an empty library. Nothing on this device was changed.`
+
+The table itself is **unchanged** — 70 still maps to `NotFound` / "The requested data
+was not found." for every other code path and endpoint — the UI still receives a
+client-authored string and never `server_msg`, and a test asserts code 40 keeps its
+own sentence so the exception cannot widen. The second half of that sentence exists
+because the local library is deliberately kept when a server reports nothing (ticket
+10's empty-set guard), which is what makes a stale library look current; the whole
+story is ticket 61.
+

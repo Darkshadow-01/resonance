@@ -217,6 +217,20 @@ describe('SyncProgressBar (CS-3 phase 2 — phase-derived progress copy)', () =>
     expect(visibleText(container)).toContain('Dismiss');
   });
 
+  it('shows the empty-library sentence whole — its second half is what says the albums are not current (ticket 61)', () => {
+    // What the client sends when a server answers getArtists with code 70: the
+    // cached library is deliberately kept (ticket 10), so the sentence has to
+    // survive the display boundary intact for a stale library to be legible.
+    syncProgress.failSync(
+      'getArtists failed: the server reports an empty library. Nothing on this device was changed.',
+    );
+    const { container } = render(SyncProgressBar);
+
+    expect(visibleText(container)).toContain(
+      'Sync failed: getArtists failed: the server reports an empty library. Nothing on this device was changed.',
+    );
+  });
+
   it('ships a reduced-motion guard for the indeterminate animation', () => {
     const source = readFileSync(
       resolve(process.cwd(), 'src/lib/components/Common/SyncProgressBar.svelte'),
