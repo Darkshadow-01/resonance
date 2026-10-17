@@ -80,7 +80,16 @@ export function buildSubsonicUrl(
 }
 
 /**
- * Credential-free player URL: `stream://localhost/<id>[?maxBitRate=N]`.
+ * Bitrate the transcode fallback asks the server for (kbps). Mirrors
+ * `subsonic_client::TRANSCODE_FALLBACK_BITRATE` — the Rust side applies it on
+ * the `stream://` path, this constant on the non-Tauri fallback path only.
+ * The two must agree or a browser-fallback session would cap differently from a
+ * Tauri one.
+ */
+export const TRANSCODE_FALLBACK_BITRATE = 320;
+
+/**
+ * Credential-free player URL: `stream://localhost/<id>[?maxBitRate=N][&transcode=1]`.
  *
  * The webview only ever holds this form — `stream_protocol.rs` re-parses it,
  * takes the host from `AuthState` (never from the URL) and mints the
@@ -94,10 +103,19 @@ export function buildSubsonicUrl(
  * "original quality" and Rust then applies `format=raw` instead
  * (subsonic_client::mint_stream_url) — the two never ride together, because a
  * server that receives `format=raw` ignores `maxBitRate`.
+ *
+ * `transcode` is the playback fallback (a file this build cannot decode): the
+ * same track is re-requested as a decodable transcode. It is orthogonal to the
+ * cap — Rust lets it win at mint time — so it rides as its own flag rather than
+ * overloading `maxBitRate`.
  */
-export function buildStreamUrl(trackId: string, maxBitRate = 0): string {
+export function buildStreamUrl(trackId: string, maxBitRate = 0, transcode = false): string {
   const base = `stream://localhost/${encodeURIComponent(trackId)}`;
-  return maxBitRate > 0 ? `${base}?maxBitRate=${encodeURIComponent(String(maxBitRate))}` : base;
+  const params = new URLSearchParams();
+  if (maxBitRate > 0) params.set('maxBitRate', String(maxBitRate));
+  if (transcode) params.set('transcode', '1');
+  const query = params.toString();
+  return query ? `${base}?${query}` : base;
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { TrackRow } from '../services/types';
 import { QueueManager, type QueuedTrack, type RepeatMode } from './queue_manager';
-import { buildSubsonicUrl, buildStreamUrl } from '../services/subsonic';
+import { buildSubsonicUrl, buildStreamUrl, TRANSCODE_FALLBACK_BITRATE } from '../services/subsonic';
 import {
   NativeAudioController,
   type AudioController,
@@ -99,7 +99,17 @@ export function prefersReducedMotion(): boolean {
 const PREFETCH_LEAD_SEC = 20;
 
 export interface PlaybackRouter {
-  resolveSource(track: TrackRow): Promise<{ url: string; isLocal: boolean }>;
+  /**
+   * Resolve a playable source for a track.
+   *
+   * `opts.transcode` forces the *server* transcode path even for a downloaded
+   * file: the fallback exists because the bytes on disk could not be decoded, so
+   * the local copy is exactly what cannot be used.
+   */
+  resolveSource(
+    track: TrackRow,
+    opts?: { transcode?: boolean },
+  ): Promise<{ url: string; isLocal: boolean }>;
   toQueuedTrack(track: TrackRow): QueuedTrack;
 }
 
@@ -125,13 +135,24 @@ export function createDefaultRouter(
    * the URL; the `stream://` path carries `maxBitRate` alone and Rust applies
    * the identical rule when it mints
    * (subsonic_client::mint_stream_url → `&format=raw` iff maxBitRate absent).
+   *
+   * The transcode format is named (`mp3`) whenever a cap or a fallback is in
+   * play: a server asked for `maxBitRate` alone transcodes to *its own*
+   * configured default, which can be Opus — a codec this build cannot decode.
    */
-  const applyBitrate = (url: URL) => {
+  const applyBitrate = (url: URL, transcode = false) => {
     const max = getMaxBitRate();
     url.searchParams.delete('format');
     url.searchParams.delete('maxBitRate');
-    if (max > 0) url.searchParams.set('maxBitRate', String(max));
-    else url.searchParams.set('format', 'raw');
+    if (transcode) {
+      url.searchParams.set('format', 'mp3');
+      url.searchParams.set('maxBitRate', String(TRANSCODE_FALLBACK_BITRATE));
+    } else if (max > 0) {
+      url.searchParams.set('maxBitRate', String(max));
+      url.searchParams.set('format', 'mp3');
+    } else {
+      url.searchParams.set('format', 'raw');
+    }
     return url;
   };
 
@@ -146,10 +167,10 @@ export function createDefaultRouter(
    * URL survives only as the fallback for unit tests and plain browsers,
    * where no custom protocol is registered.
    */
-  const remoteStreamUrl = (trackId: string): string => {
+  const remoteStreamUrl = (trackId: string, transcode = false): string => {
     if (!authStore.serverUrl || !authStore.username || !authStore.token || !authStore.salt)
       return '';
-    if (isTauri()) return buildStreamUrl(trackId, getMaxBitRate());
+    if (isTauri()) return buildStreamUrl(trackId, getMaxBitRate(), transcode);
     const url = applyBitrate(
       buildSubsonicUrl(
         authStore.serverUrl,
@@ -158,16 +179,22 @@ export function createDefaultRouter(
         authStore.token,
         authStore.salt,
       ),
+      transcode,
     );
     url.searchParams.set('id', trackId);
     return url.toString();
   };
 
   return {
-    resolveSource: async (track: TrackRow) => {
-      const localPath = downloadStore.getFilePath(track.id);
-      if (localPath) return { url: `file://${localPath}`, isLocal: true };
-      return { url: remoteStreamUrl(track.id), isLocal: false };
+    resolveSource: async (track: TrackRow, opts: { transcode?: boolean } = {}) => {
+      const transcode = opts.transcode === true;
+      // A transcode fallback deliberately bypasses the local copy: the download
+      // is the very file that could not be decoded.
+      if (!transcode) {
+        const localPath = downloadStore.getFilePath(track.id);
+        if (localPath) return { url: `file://${localPath}`, isLocal: true };
+      }
+      return { url: remoteStreamUrl(track.id, transcode), isLocal: false };
     },
     toQueuedTrack: (track: TrackRow): QueuedTrack => {
       return {
@@ -252,6 +279,13 @@ export class PlayerStore {
    */
   private _prefetch: { id: string; url: string; server: string } | null = null;
   private _errorRetried = false;
+  /**
+   * The codec fallback budget, kept separate from `_errorRetried` on purpose: a
+   * network retry and a "this build cannot decode the file" retry are different
+   * attempts, and sharing one flag would let either consume the other. Cleared
+   * with the track context (`beginScrobbleSession`).
+   */
+  private _errorTranscoded = false;
   private _stalledToastShown = false;
   private _mediaSessionCleanup: (() => void) | null = null;
   /** MPRIS: unsubscribe from desktop media commands + the position tick. */
@@ -667,30 +701,36 @@ export class PlayerStore {
    * server switch / token rotation / restart). Falls back to stored URL
    * only for local file:// sources.
    */
-  private async resolvePlayUrl(track: QueuedTrack): Promise<string> {
-    if (track.url.startsWith('file://')) return track.url;
+  private async resolvePlayUrl(
+    track: QueuedTrack,
+    opts: { transcode?: boolean } = {},
+  ): Promise<string> {
+    if (track.url.startsWith('file://') && opts.transcode !== true) return track.url;
     try {
-      const { url } = await this.router.resolveSource({
-        id: track.id,
-        title: track.title,
-        duration: track.duration,
-        album: null,
-        artist: track.artist,
-        track: 0,
-        year: null,
-        genre: null,
-        cover_art: track.cover_art,
-        size: null,
-        bit_rate: null,
-        path: null,
-        album_id: null,
-        artist_id: null,
-        starred: null,
-        track_gain: null,
-        album_gain: null,
-        track_peak: null,
-        album_peak: null,
-      } as TrackRow);
+      const { url } = await this.router.resolveSource(
+        {
+          id: track.id,
+          title: track.title,
+          duration: track.duration,
+          album: null,
+          artist: track.artist,
+          track: 0,
+          year: null,
+          genre: null,
+          cover_art: track.cover_art,
+          size: null,
+          bit_rate: null,
+          path: null,
+          album_id: null,
+          artist_id: null,
+          starred: null,
+          track_gain: null,
+          album_gain: null,
+          track_peak: null,
+          album_peak: null,
+        } as TrackRow,
+        opts,
+      );
       if (url) {
         track.url = url;
         return url;
@@ -707,11 +747,11 @@ export class PlayerStore {
     await this.playAtCurrent(track);
   }
 
-  private async retryCurrentPlayback() {
+  private async retryCurrentPlayback(opts: { transcode?: boolean } = {}) {
     const track = this.currentTrack;
     if (!track || !this.audio) return;
     try {
-      const url = await this.resolvePlayUrl(track);
+      const url = await this.resolvePlayUrl(track, opts);
       if (!(await this.setAudioSrc(url))) return; // already toasted
       await this.audio?.play();
     } catch (e) {
@@ -753,8 +793,34 @@ export class PlayerStore {
       void this.retryCurrentPlayback();
       return;
     }
+    // A format the engine cannot decode is terminal for the *file*, not for the
+    // *track*: the server can almost always transcode it to something we can
+    // play. One attempt, from a budget of its own — see `_errorTranscoded`.
+    if (cause === 'unsupported' && !this._errorTranscoded && this.canTranscode(track)) {
+      this._errorTranscoded = true;
+      toast.showToast({
+        type: 'info',
+        title: 'Unsupported format',
+        message: track
+          ? `Retrying ${track.title} as a server transcode…`
+          : 'Retrying as a server transcode…',
+      });
+      void this.retryCurrentPlayback({ transcode: true });
+      return;
+    }
     this._errorRetried = false;
     this.failCurrentTrack(cause);
+  }
+
+  /**
+   * Whether a server transcode fallback is worth attempting. Only offline rules
+   * it out — there is no server to transcode for us, and the local copy is not
+   * an alternative (it is the file that just failed to decode).
+   */
+  private canTranscode(track: QueuedTrack | null): boolean {
+    if (!track) return false;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    return true;
   }
 
   /**
@@ -1424,6 +1490,7 @@ export class PlayerStore {
 
   private beginScrobbleSession(trackId: string) {
     this._errorRetried = false;
+    this._errorTranscoded = false;
     this._stalledToastShown = false;
     // New track context: a previously failed crossfade may be retried.
     this._crossfadeBlocked = false;

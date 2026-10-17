@@ -1834,7 +1834,6 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
 
   describe('error classification reaches the user as fixed copy (ticket 19)', () => {
     it.each([
-      ['Media error 3', "This format isn't supported"],
       ['HTTP 404 for this id', 'Track unavailable on server'],
       ['HTTP 403 forbidden', 'Not allowed on this server'],
     ])('fails once with the fixed copy for %s (no retry, visible skip)', async (raw, copy) => {
@@ -1846,6 +1845,47 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
       expect(store.skippedTrackIds).toContain('t1'); // skip is visible
       const msgs = playbackToasts('Playback failed');
       expect(msgs.at(-1)?.message).toBe(`${copy} — skipping A`);
+    });
+
+    it('retries an undecodable file once as a server transcode, then skips', async () => {
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitError('Media error 3'); // decode failure → server transcode fallback
+      await flush();
+
+      // Not skipped: the *file* is undecodable, the *track* is not given up on.
+      expect(store.currentTrack?.id).toBe('t1');
+      expect(store.skippedTrackIds).toEqual([]);
+      expect(playbackToasts('Unsupported format').at(-1)?.message).toContain(
+        'as a server transcode',
+      );
+
+      // The transcoded stream fails too → terminal for the track, visible skip.
+      audio.emitError('Media error 3');
+      await flush();
+      expect(store.currentTrack?.id).toBe('t2');
+      expect(store.skippedTrackIds).toContain('t1');
+      expect(playbackToasts('Playback failed').at(-1)?.message).toBe(
+        "This format isn't supported — skipping A",
+      );
+    });
+
+    it('does not attempt a transcode while offline (nothing can serve it)', async () => {
+      // node env: `navigator` exists but has no `onLine`; add one for this case
+      // and remove it after. (Not `vi.stubGlobal`/`unstubAllGlobals` — those
+      // would also tear down the globals the rest of this file relies on.)
+      const nav = globalThis.navigator as unknown as { onLine?: boolean };
+      const prior = Object.getOwnPropertyDescriptor(nav, 'onLine');
+      Object.defineProperty(nav, 'onLine', { configurable: true, value: false });
+      try {
+        await store.playQueuedTrack(trackA, [trackA, trackB]);
+        audio.emitError('Media error 3');
+        await flush();
+        expect(playbackToasts('Unsupported format')).toHaveLength(0);
+        expect(store.skippedTrackIds).toContain('t1');
+      } finally {
+        if (prior) Object.defineProperty(nav, 'onLine', prior);
+        else delete nav.onLine;
+      }
     });
 
     it('retries an unrecognised failure once, then skips with generic copy', async () => {
@@ -1913,7 +1953,9 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
 
     it('clears the skipped mark once the track plays again', async () => {
       await store.playQueuedTrack(trackA, [trackA, trackB]);
-      audio.emitError('Media error 3'); // unsupported → immediate skip + mark
+      audio.emitError('Media error 3'); // unsupported → one transcode retry
+      await flush();
+      audio.emitError('Media error 3'); // transcoded stream fails → skip + mark
       await flush();
       expect(store.skippedTrackIds).toContain('t1');
 

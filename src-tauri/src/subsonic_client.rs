@@ -77,18 +77,49 @@ fn append_music_folder(url: String, music_folder_id: Option<i32>) -> String {
 /// `format=raw` **ignores** `maxBitRate`. The two are therefore mutually
 /// exclusive, and `max_bit_rate` wins when both would apply:
 ///
-/// * `max_bit_rate > 0` → `maxBitRate=N`, **no** `format` param (transcoding on).
+/// * `transcode` → `format=mp3&maxBitRate=<TRANSCODE_FALLBACK_BITRATE>`.
+/// * `max_bit_rate > 0` → `maxBitRate=N&format=mp3` (transcoding on, format named).
 /// * `max_bit_rate == 0` → `format=raw`, no `maxBitRate` (original quality).
 ///
-/// This function is the single enforcement point; the webview only ever passes
-/// a numeric `maxBitRate` through `stream://…?maxBitRate=N`.
+/// Whenever a transcode is requested the format is **named** (`mp3`): a server
+/// asked for `maxBitRate` alone uses its own configured default codec, which can
+/// be one this build cannot decode (a Navidrome configured to transcode to Opus,
+/// which symphonia has no decoder for). Naming the format makes the response
+/// decodable by construction instead of server-dependent.
+///
+/// `transcode` is the playback *fallback*: the engine could not decode the stored
+/// file, so the same track is re-requested as a decodable transcode rather than
+/// being skipped. It outranks `max_bit_rate` (a fallback must produce audio, not
+/// respect a quality preference).
+///
+/// This function is the single enforcement point; the webview only ever passes a
+/// numeric `maxBitRate` through `stream://…?maxBitRate=N` and the flag
+/// `stream://…?transcode=1`.
 pub fn mint_stream_url(auth: &AuthConfig, track_id: &str, max_bit_rate: u32) -> String {
+    mint_stream_url_with(auth, track_id, max_bit_rate, false)
+}
+
+/// Bitrate the transcode fallback asks the server for (kbps). High enough that
+/// the fallback is not an audible downgrade for the common case.
+pub const TRANSCODE_FALLBACK_BITRATE: u32 = 320;
+
+/// [`mint_stream_url`] with the transcode-fallback flag — see its docs.
+pub fn mint_stream_url_with(
+    auth: &AuthConfig,
+    track_id: &str,
+    max_bit_rate: u32,
+    transcode: bool,
+) -> String {
     let mut url = build_url(auth, "stream");
     url.push_str("&id=");
     url.push_str(&urlencoding::encode(track_id));
-    if max_bit_rate > 0 {
+    if transcode {
+        url.push_str("&format=mp3&maxBitRate=");
+        url.push_str(&TRANSCODE_FALLBACK_BITRATE.to_string());
+    } else if max_bit_rate > 0 {
         url.push_str("&maxBitRate=");
         url.push_str(&max_bit_rate.to_string());
+        url.push_str("&format=mp3");
     } else {
         url.push_str("&format=raw");
     }
@@ -1776,7 +1807,35 @@ mod tests {
             let url = mint_stream_url(&auth(), "tr-1", rate);
             assert!(url.contains(&format!("maxBitRate={rate}")), "url: {url}");
             assert!(!url.contains("format=raw"), "url: {url}");
+            // The transcode format is named so the response is decodable by
+            // construction, not whatever default codec the server happens to
+            // have configured (which can be Opus, which this build cannot decode).
+            assert!(url.contains("format=mp3"), "url: {url}");
         }
+    }
+
+    #[test]
+    fn mint_stream_url_transcode_fallback_names_mp3_and_outranks_the_cap() {
+        // `transcode` is the "this build cannot decode the file" fallback: it must
+        // name a decodable format and must win over the user's quality cap, or a
+        // capped-but-undecodable track would retry into the same dead end.
+        let url = mint_stream_url_with(&auth(), "tr-1", 128, true);
+        assert!(url.contains("format=mp3"), "url: {url}");
+        assert!(
+            url.contains(&format!("maxBitRate={TRANSCODE_FALLBACK_BITRATE}")),
+            "url: {url}"
+        );
+        assert!(!url.contains("maxBitRate=128"), "url: {url}");
+        assert!(!url.contains("format=raw"), "url: {url}");
+    }
+
+    #[test]
+    fn mint_stream_url_transcode_fallback_also_covers_original_quality() {
+        // max_bit_rate == 0 would normally mean `format=raw`; the fallback must
+        // still ask for a transcode, because the raw file is exactly what failed.
+        let url = mint_stream_url_with(&auth(), "tr-1", 0, true);
+        assert!(url.contains("format=mp3"), "url: {url}");
+        assert!(!url.contains("format=raw"), "url: {url}");
     }
 
     #[test]

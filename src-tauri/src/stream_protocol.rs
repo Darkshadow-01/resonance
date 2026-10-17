@@ -65,6 +65,11 @@ const MAX_BIT_RATE_LIMIT: u32 = 1_000_000;
 pub struct StreamRequest {
     pub id: String,
     pub max_bit_rate: u32,
+    /// The playback fallback: the engine could not decode the stored file, so the
+    /// same track is re-requested as a decodable transcode (`format=mp3`). Parsed
+    /// from `stream://…?transcode=1`; mutually usable with `max_bit_rate` (the
+    /// fallback wins at mint time — see `mint_stream_url_with`).
+    pub transcode: bool,
 }
 
 /// Failure modes of the stream proxy, each mapping to an HTTP status.
@@ -156,7 +161,21 @@ pub fn parse_stream_target(uri: &str) -> Result<StreamRequest, StreamError> {
     Ok(StreamRequest {
         id,
         max_bit_rate: parse_max_bit_rate(parsed.query())?,
+        transcode: parse_transcode_flag(parsed.query()),
     })
+}
+
+/// `transcode` is optional; only `1`/`true` enable it, anything else is false
+/// (a malformed value must not be a 400 — the flag is an optimisation, and
+/// `maxBitRate` validation already guards the query shape).
+fn parse_transcode_flag(query: Option<&str>) -> bool {
+    let Some(query) = query else {
+        return false;
+    };
+    query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .any(|(k, v)| k == "transcode" && (v == "1" || v == "true"))
 }
 
 /// `maxBitRate` is optional; absent/`0` means original quality. Present values
@@ -280,7 +299,8 @@ pub(crate) async fn fetch_stream_with_cap(
 ) -> Result<ProxiedStream, StreamError> {
     // Credentialed URL exists only as a local binding — never logged, never
     // returned to the webview.
-    let url = crate::subsonic_client::mint_stream_url(auth, &req.id, req.max_bit_rate);
+    let url =
+        crate::subsonic_client::mint_stream_url_with(auth, &req.id, req.max_bit_rate, req.transcode);
     let mut upstream = stream_client().get(&url);
     if let Some(range) = range {
         upstream = upstream.header(reqwest::header::RANGE, range);
@@ -389,10 +409,11 @@ fn relay_response(stream: ProxiedStream) -> tauri::http::Response<Vec<u8>> {
 pub fn mint_for(auth: &AuthConfig, stream_url: &str) -> AppResult<String> {
     let req =
         parse_stream_target(stream_url).map_err(|e| AppError::System(e.message().to_string()))?;
-    Ok(crate::subsonic_client::mint_stream_url(
+    Ok(crate::subsonic_client::mint_stream_url_with(
         auth,
         &req.id,
         req.max_bit_rate,
+        req.transcode,
     ))
 }
 
@@ -878,7 +899,8 @@ mod tests {
             parse_stream_target("stream://localhost/tr-1?maxBitRate=320").unwrap(),
             StreamRequest {
                 id: "tr-1".into(),
-                max_bit_rate: 320
+                max_bit_rate: 320,
+                transcode: false
             }
         );
         // Windows/Android form: Tauri maps stream:// onto http://stream.localhost/.
@@ -886,7 +908,8 @@ mod tests {
             parse_stream_target("http://stream.localhost/tr-1?maxBitRate=320").unwrap(),
             StreamRequest {
                 id: "tr-1".into(),
-                max_bit_rate: 320
+                max_bit_rate: 320,
+                transcode: false
             }
         );
         // Absent maxBitRate means original quality (0 → format=raw at mint time).
@@ -894,9 +917,29 @@ mod tests {
             parse_stream_target("stream://localhost/tr-1").unwrap(),
             StreamRequest {
                 id: "tr-1".into(),
-                max_bit_rate: 0
+                max_bit_rate: 0,
+                transcode: false
             }
         );
+        // The playback fallback rides as a separate flag, with or without a cap.
+        assert_eq!(
+            parse_stream_target("stream://localhost/tr-1?transcode=1").unwrap(),
+            StreamRequest {
+                id: "tr-1".into(),
+                max_bit_rate: 0,
+                transcode: true
+            }
+        );
+        assert_eq!(
+            parse_stream_target("stream://localhost/tr-1?maxBitRate=320&transcode=1")
+                .unwrap()
+                .transcode,
+            true
+        );
+        // A malformed flag is false, not a rejection — it is an optimisation.
+        assert!(!parse_stream_target("stream://localhost/tr-1?transcode=0")
+            .unwrap()
+            .transcode);
         // Percent-encoded id survives decoding (and is re-encoded once by mint).
         assert_eq!(
             parse_stream_target("stream://localhost/tr%2D1").unwrap().id,
@@ -1150,6 +1193,7 @@ mod tests {
         let req = StreamRequest {
             id: "tr-1".into(),
             max_bit_rate: 0,
+            transcode: false,
         };
         let err = fetch_stream_with_cap(&auth, &req, None, 1024)
             .await
