@@ -30,8 +30,9 @@ let isPlaying = false;
 let reducedMotionPref = false;
 // Destination completeness (ticket 42): volume + playback-boundary readout.
 let supportsVolume = true;
-// Ticket 57 / 19f-d-3: the destination reads this to decide between a working
-// speed chip and a disabled one that states the engine's limitation.
+// Ticket 57 / slice 20: the destination reads this to decide between a working
+// speed chip and **no** control at all — the native engine has no time-stretch,
+// and a disabled chip is dead furniture rather than an honest state.
 let supportsPlaybackRate = true;
 let volume = 0.8;
 let nextTrackWarmed = false;
@@ -350,21 +351,19 @@ describe('FullPlayer', () => {
     expect(btn).toHaveTextContent('1.5x');
   });
 
-  it('disables the speed chip on a controller that cannot change rate, and says so', async () => {
-    // Ticket 57 / 19f-d-3: the native engine has no rate control. The honest
-    // control is a disabled one rather than a chip that cycles a value nothing
-    // applies — and it reads the rate that is actually playing, not a stored
-    // preference for a platform that can apply it.
+  it('renders no speed control at all on a controller that cannot change rate', async () => {
+    // Ticket 57 / slice 20: the native engine has no time-stretch. The honest
+    // state is absence — not a disabled 1x chip that reads like a value, takes
+    // the transport row's space, and explains itself only via a `title` a touch
+    // user can never see. The stored preference must not leak either: it is a
+    // preference for a platform that *can* apply it.
     supportsPlaybackRate = false;
     playbackRate = 1.5;
     render(FullPlayer, { props: { onClose: vi.fn() } });
 
-    const btn = screen.getByRole('button', { name: 'Playback speed unavailable' });
-    expect(btn).toBeDisabled();
-    expect(btn).toHaveTextContent('1x');
-    expect(btn).toHaveAttribute('title', expect.stringContaining('ticket 57'));
-
-    await fireEvent.click(btn);
+    expect(screen.queryByRole('button', { name: 'Playback speed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Playback speed unavailable' })).toBeNull();
+    expect(screen.queryByText('1.5x')).toBeNull();
     expect(mockSetPlaybackRate).not.toHaveBeenCalled();
   });
 

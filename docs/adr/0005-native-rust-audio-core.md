@@ -864,6 +864,37 @@ controller before knowing whether it can make a sound.
     inert (`appliesReplayGain`, `handlesTransitions`, the rate flag are all absent), so what plays on a
     fallback machine is behaviour-identical to the release before this slice.
 
+## Amendment — slice 20 (2026-10-17): playback rate, and the fallback that is measured rather than guessed
+
+Two decisions this ADR owed the app, both about *not* building the wrong thing.
+
+1. **Playback rate is absent on the engine, and the UI now says so by omission.** The engine has no
+   time-stretch: `RustAudioController.supportsPlaybackRate` is `false` (item 19f-d-2), and the only
+   rate control `cpal` could offer is varispeed — a resample, which shifts pitch. Shipping varispeed
+   under a "playback speed" label would be a lie the user hears immediately, and pitch-preserving
+   time-stretch is not a flag: it is a DSP dependency (WSOLA/SOLA or a phase vocoder), a mode in the
+   resampler, its own CPU budget, and its own latency story. So the real slice is deliberately not
+   started here. What changed is the affordance: the transport row used to render a **disabled 1x
+   chip** whose only explanation was a `title` attribute — unreachable on touch, and reading like a
+   value that is in effect. It is now **not rendered at all** when the controller cannot change rate.
+   Absence over dead furniture: a greyed control claims the feature exists and is merely unavailable
+   *here*, which is exactly the misreading to avoid on a controller where it can never be available.
+   The stored 1.25x/1.5x preference stays a preference for controllers that can apply it (the HTML
+   fallback, Android's native player) and is never displayed on a controller that cannot.
+
+2. **The buffered browser fallback is instrumented before anything is built to replace it.** The
+   desktop engine is the default path; `HtmlAudioController` is reached only when the engine refuses
+   to open a device, and that path fetches each stream **whole-body** through `stream://` (capped at
+   64 MB) instead of streaming ranges — the worst playback path in the app, and the reason the
+   review's "add a loopback streaming server" item existed. Building that server first would be
+   speculative: nobody has measured how often the engine fails to open a device, and the failure
+   could be a rarity on one exotic ALSA setup. `recordEngineStartFailure()` now counts it, surfaced in
+   the diagnostics panel and export (`engineStartFailures`). **The gate is the number:** a loopback
+   server (engine-owned decode feeding a local HTTP stream, so the webview element gets ranges again)
+   is worth building when this count is non-negligible across real machines, and not before. Until
+   then the fallback keeps its 64 MB cap and its honest behaviour.
+
+
 ## Amendment — Android packaging (2026-10-16): the `.so` ships its own C++ runtime
 
 Written after verifying the Android package the 19f-e track depends on, and revised the same day by

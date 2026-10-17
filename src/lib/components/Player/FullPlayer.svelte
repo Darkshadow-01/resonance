@@ -586,41 +586,38 @@
             type="track"
             starred={!!player.currentTrack.starred}
           />
-          {#if !player.supportsPlaybackRate}
-            <!--
-              Ticket 57 / 19f-d-3: the native engine has no rate control, so the
-              honest control is a disabled one that says why — not a chip that
-              cycles a value nothing applies. It reads 1x because 1x is what is
-              playing: a speed stored for the other platform is not in effect here.
-            -->
-            <button
-              disabled
-              class="meta font-medium touch-44"
-              style="color: var(--text-muted); opacity: 0.5;"
-              aria-label="Playback speed unavailable"
-              title="Playback speed needs the native engine's time-stretch (ticket 57)"
-            >
-              1x
-            </button>
-          {:else if player.playbackRate !== 1}
-            <button
-              onclick={cycleSpeed}
-              class="meta font-medium px-2 py-0.5 rounded touch-44"
-              style="color: var(--accent); background: var(--accent-muted);"
-              aria-label="Playback speed"
-            >
-              {player.playbackRate}x
-            </button>
-          {:else}
-            <button
-              onclick={cycleSpeed}
-              class="meta font-medium transition-colors touch-44"
-              style="color: var(--text-muted);"
-              aria-label="Playback speed"
-            >
-              {player.playbackRate}x
-            </button>
+          {#if player.supportsPlaybackRate}
+            {#if player.playbackRate !== 1}
+              <button
+                onclick={cycleSpeed}
+                class="meta font-medium px-2 py-0.5 rounded touch-44"
+                style="color: var(--accent); background: var(--accent-muted);"
+                aria-label="Playback speed"
+              >
+                {player.playbackRate}x
+              </button>
+            {:else}
+              <button
+                onclick={cycleSpeed}
+                class="meta font-medium transition-colors touch-44"
+                style="color: var(--text-muted);"
+                aria-label="Playback speed"
+              >
+                {player.playbackRate}x
+              </button>
+            {/if}
           {/if}
+          <!--
+            Ticket 57 / slice 20: when the controller cannot change rate (the
+            native engine has no time-stretch), there is **no** control here —
+            not a disabled chip. A greyed-out 1x in the transport row is dead
+            furniture: it reads like a value, occupies the row the real controls
+            share, and its `title` is unreachable on touch, where the limitation
+            matters most. Pitch-preserving time-stretch is a real DSP slice (a
+            dependency, a resampler mode and its own ambience), so the honest
+            state until then is absence, documented in ADR-0005 — not varispeed
+            dressed up as a feature.
+          -->
         </div>
 
         <!-- Volume (ticket 42) — §7 requires it on the destination, not only
