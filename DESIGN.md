@@ -306,9 +306,10 @@ rgba(232,164,58,0.3)` + white) — at 30% alpha over the `#141210` canvas it com
   overlap tucked behind the sleeve). The disc carries repeating-radial grooves, a centre label
   tinted from the extracted ambient cover colour, and a spindle hole — decorative only
   (`aria-hidden`), purely CSS.
-- **Motion**: the disc turns — one fixed **6s linear** loop, the only speed that ships today
-  (the variable vocabulary is §9) — under `full` only, and only while a track is actually
-  playing _and_ the OS allows motion; `simplified` and paused both render it static. Reduced
+- **Motion**: the disc turns under `full` only, and only while a track is actually
+  playing _and_ the OS allows motion; `simplified` and paused both render it static. The speed is
+  one of three named tokens (§9.2) — `spin-slow` by default, `spin-fast` or the eccentric `wobble`
+  by preference. Reduced
   motion is cut twice: the JS gate (`prefersReducedMotion()`, shared with the crossfade) keeps
   the `.vinyl-spinning` class off, and `.vinyl-disc { animation: none }` under
   `@media (prefers-reduced-motion: reduce)` backs it up.
@@ -445,12 +446,12 @@ env(…))`), with tap-to-expand into the full-screen modal player sheet.
   for springs/layout/gestures, none of which this page uses).
 - **Prefers-Reduced-Motion**: Mandatory suppression of all transform/height/scale animations for users requesting reduced motion — the global rule in `src/app.css` zeroes `animation-duration`, `animation-delay`, `transition-duration`, `transition-delay` and `animation-iteration-count`, so staggered reveals (`.stagger-1…8`) cannot hold their start frame before snapping.
 - **No autoplaying ambient motion**: there is no visualiser/`AudioContext` in the codebase; the only loops are the 3-bar VU indicator (runs while a track plays), the ambient colour transition (runs on track change), and the vinyl-mode record spin (runs only while a track plays, and is killed outright under `prefers-reduced-motion`) — all user-action gated (decision 12). View transitions and skeleton shimmer have their own reduced-motion overrides.
-- **Vinyl motion vocabulary (Specified — §9)**: the disc's speed is one fixed `6s linear` loop
-  today, but the reference names rotation as a _set of speeds_ rather than a single loop, so the
-  canon adopts three CSS-only tokens — `spin-fast`, `spin-slow`, `wobble` — with values recorded
-  from the reference as numbers in evidence, never its code or art. Nothing here needs a runtime
-  (a rotation is a `@keyframes` and a duration), and all three stay gated by the reduced-motion
-  rule and the vinyl `full`/`simplified` preference.
+- **Vinyl motion vocabulary (Shipped — §9.2)**: the disc's speed is one of three named, CSS-only
+  tokens (`spin-fast` / `spin-slow` / `wobble`), chosen by the _Record motion_ preference and
+  defaulting to `spin-slow` — the value that shipped. Nothing here needs a runtime (a rotation is a
+  `@keyframes` and a duration), and all three stay gated by the reduced-motion rule and the vinyl
+  `full`/`simplified` preference. The eccentric `wobble` is a warped-record read, not a second
+  animation: it is the same turn on an off-axis orbit.
 
 ---
 
@@ -530,34 +531,54 @@ The rules above are executable, not prose. CI gate = `npm run lint` + `npm run t
 
 ---
 
-## 9. Canon v3 — Specifications (not yet built)
+## 9. Canon v3 — Specifications
 
-Four items the new reference set carries. **None of these is in `src/` today** — the canon has
-decided them so their slices can be built against a settled target, and each lands as its own
-change with a probe and a test (ADR-0007). This section is deliberately status-labelled: do not
-describe these as shipped in PRs, release notes or the UI.
+Four items the new reference set carries. The canon has decided them so their slices can be built
+against a settled target, and each lands as its own change with a probe and a test (ADR-0007).
+Status is labelled **per item**: do not describe an item as shipped until its heading says so.
 
-### 9.1 Accent system (Specified)
+**Shipped in slice 20:** §9.1 (accent presets) and §9.2 (vinyl motion vocabulary), each with its
+ratchet test. **Specified, not built:** the §9.1 custom picker, §9.3, §9.4. §9.5's two rules are
+enforced by `docs-claims.test.ts` and the copy sweep rather than by a slice of their own.
+
+### 9.1 Accent system (Shipped: presets — custom picker still Specified)
 
 **Amber is the accent today and it is the default, not a placeholder.** `--accent` aliases
 `--color-amber-400`, with the tint/muted/light family (`--accent-tint`, `--accent-tint-quiet`,
 `--accent-tint-border`, `--accent-muted`, `--accent-light`) and the one-accent-per-view rule (§4)
 already enforced.
 
-**To add:** a small preset set plus a custom picker, so a listener can tune the room's glow.
+**Shipped:** three presets — **Amber** (default; byte-identical to the shipped token), **Coral**,
+**Teal** — the three §2 already names. `src/lib/services/accent.ts` holds the base colours and
+derives the whole family from the chosen base: the alpha ramp, the thumb glow, the focus halo,
+and the ink on the accent fill. `applyAccentPreference()` writes them onto `<html>` before first
+paint, so a non-default preset never flashes amber on load.
+
+The slice also closed a latent drift it exposed: a dozen components wrote `var(--color-amber-400)`
+_directly_ instead of `var(--accent)`, so the accent role and one literal colour had become the
+same thing — a preset that moved only `--accent` would have moved half the UI. Those now read
+`var(--accent)`. Deliberate exceptions: the brand mark (`Sidebar`'s amber→coral logo gradient) and
+the rating stars — a gold star is a _rating_ colour, not the accent role.
+
+**Still Specified (to add):** the **custom picker**.
 
 - **The foreground is derived, never chosen.** Whatever fills with the accent takes its
   foreground from a computed contrast check: white on amber measures **2.1:1** (fails AA) while
   `#141210` measures **8.8:1**. The flip is black/white _by measurement_ — the automatic
-  consequence of the AA rule in §4, not a second colour decision.
-- **An inaccessible accent is not shipped.** The picker must clamp to AA or state its own warning
-  in the UI. Tinting something unreadable would be an accessibility regression dressed as a
-  preference.
-- **Ratchet obligation:** a token assertion over **every palette the picker can produce** — the
-  contrast maths in `src/lib/utils/contrast.ts` is already extracted for exactly this, so the
-  check is a loop, not a new harness.
+  consequence of the AA rule in §4, not a second colour decision. `accentForeground()` picks
+  whichever candidate wins by _measured_ ratio, so a preset added later cannot ship an unreadable
+  label: there is nowhere to type the wrong answer.
+- **An inaccessible accent is not shipped.** A closed preset set is what makes this hold: an
+  arbitrary hex is not, so the custom picker needs a clamp-or-warn step (and UI for the warning)
+  that is its own slice. Presets-only is the honest boundary — shipping a picker that could emit
+  `#ff00ff` while this line stands would not be.
+- **Ratchet obligation:** a token assertion over **every palette the picker can produce** — met
+  today by `accent.test.ts`, which walks `ACCENT_PRESETS` and asserts each base clears AA as small
+  text on the _lightest_ surface of §2's ladder plus the derived foreground on the accent fill.
+  The contrast maths in `src/lib/utils/contrast.ts` was extracted for exactly this, so adding a
+  preset is one array entry and the check is a loop, not a new harness.
 
-### 9.2 Vinyl motion vocabulary (Specified)
+### 9.2 Vinyl motion vocabulary (Shipped)
 
 Three named CSS-only speed tokens — **`spin-fast`**, **`spin-slow`**, **`wobble`** — replacing
 the single fixed `6s linear` loop (§4, §6). The reference treats rotation as a state machine with
@@ -567,7 +588,16 @@ animators or art — `replica/` is the record).
 Implemented with a `@keyframes` and a duration, no motion library (a rotation is not a reason to
 wrap a runtime — same rule that rejected `motion-svelte` in §6). All three stay gated twice: the
 `prefersReducedMotion()` JS gate that withholds `.vinyl-spinning`, and the
-`@media (prefers-reduced-motion: reduce)` override that kills the animation outright.
+`@media (prefers-reduced-motion: reduce)` override that kills the animation outright — the media
+rule is deliberately written after the three variant classes so a fourth variant cannot outrank
+the accessibility rule.
+
+`--motion-spin-*` / `--ease-*` live in `design-tokens.css`; the whole `animation` shorthand lives
+in the variant class (`app.css`) because the shorthand resets `animation-play-state`, so a
+separate pause rule would be silently overridden. `spin-slow` keeps the shipped 6s, so the default
+experience does not move; the chosen variant is a preference (Settings → Playback → _Record
+motion_), not a state derived from playback — see `prefs.ts` for why inventing a state machine
+over signals the app does not have would be motion for its own sake.
 
 ### 9.3 Configurable surfaces (Specified)
 

@@ -560,6 +560,27 @@ describe('FullPlayer vinyl mode (ticket 26)', () => {
     expect(document.querySelector('.vinyl-stage')!.className).toContain('vinyl-spinning');
   });
 
+  it('carries exactly one §9.2 speed class, defaulting to the shipped value', () => {
+    // DESIGN.md §9.2: the disc's speed is one of three named tokens, and the
+    // default must be the value that shipped (slow), so enabling the vocabulary
+    // does not move the default experience.
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const disc = document.querySelector('.vinyl-disc')!;
+    expect(disc.classList.contains('vinyl-spin-slow')).toBe(true);
+    expect(disc.classList.contains('vinyl-spin-fast')).toBe(false);
+    expect(disc.classList.contains('vinyl-wobble')).toBe(false);
+  });
+
+  it('follows the stored record-motion preference, one class only', () => {
+    localStorage.setItem('resonance.vinyl_motion', 'wobble');
+    render(FullPlayer, { props: { onClose: vi.fn() } });
+
+    const classes = document.querySelector('.vinyl-disc')!.className.split(/\s+/);
+    const speeds = classes.filter((c) => c.startsWith('vinyl-spin-') || c === 'vinyl-wobble');
+    expect(speeds).toEqual(['vinyl-wobble']);
+  });
+
   it('does not spin while playing when the OS asks for reduced motion', () => {
     localStorage.setItem('resonance.vinyl_mode', 'true');
     isPlaying = true;
@@ -594,16 +615,30 @@ describe('FullPlayer vinyl mode (ticket 26)', () => {
   });
 
   it('ships the stylesheet: paused by default, running under the class, cut for reduced motion', () => {
-    // The class gate is JS; these are the CSS lines of defense.
+    // The class gate is JS; these are the CSS lines of defense. Slice 20 moved
+    // the pause into the speed class's `animation` shorthand — the shorthand
+    // resets `animation-play-state`, so a separate pause rule on `.vinyl-disc`
+    // would be silently overridden by whichever variant landed. The contract is
+    // therefore: the disc declares no animation at rest, each variant pauses
+    // itself, and `.vinyl-spinning` (higher specificity) is the only starter.
     const discBlock = appCss.match(/\.vinyl-disc\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(discBlock).toContain('animation-play-state: paused');
+    expect(discBlock).not.toMatch(/animation\s*:/);
     expect(appCss).toContain('@keyframes vinyl-spin');
+    expect(appCss).toContain('@keyframes vinyl-wobble');
+
+    // Each of the three §9.2 variants carries the full shorthand *and* its pause.
+    for (const variant of ['.vinyl-spin-slow', '.vinyl-spin-fast', '.vinyl-wobble']) {
+      const block =
+        appCss.match(new RegExp(`${variant.replace('.', '\\.')}\\s*\\{[^}]*\\}`))?.[0] ?? '';
+      expect(block, variant).toMatch(/animation:[^;]*paused;/);
+    }
 
     const running = appCss.match(/\.vinyl-spinning \.vinyl-disc\s*\{[^}]*\}/)?.[0] ?? '';
     expect(running).toContain('animation-play-state: running');
 
-    // Everything after the vinyl block — keyframes then the media rule.
-    const fromVinyl = appCss.slice(appCss.indexOf('.vinyl-spinning'));
+    // Everything after the vinyl block — keyframes then the media rule, which
+    // must come last because it ties on specificity with the variants.
+    const fromVinyl = appCss.slice(appCss.indexOf('.vinyl-wobble'));
     const reducedCut = fromVinyl.match(
       /@media \(prefers-reduced-motion: reduce\)\s*\{[^}]*\.vinyl-disc\s*\{[^}]*\}/,
     )?.[0];

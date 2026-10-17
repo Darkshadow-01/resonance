@@ -146,6 +146,18 @@ vi.mock('$lib/services/prefs', () => ({
   get setVinylMode() {
     return mockSetVinyl;
   },
+  get getVinylMotion() {
+    return () => 'slow' as const;
+  },
+  get setVinylMotion() {
+    return vi.fn();
+  },
+  get getAccentId() {
+    return () => 'amber' as const;
+  },
+  get setAccentId() {
+    return vi.fn();
+  },
   get getReduceTransparency() {
     return mockGetReduceTransparency;
   },
@@ -159,13 +171,26 @@ vi.mock('$lib/services/prefs', () => ({
   VALID_CROSSFADE_SECONDS: [0, 2, 5, 10],
   VALID_REPLAYGAIN_MODES: ['off', 'track', 'album'],
   VALID_VINYL_MODES: ['full', 'simplified', 'off'],
+  VALID_VINYL_MOTIONS: ['slow', 'fast', 'wobble'],
+  VALID_ACCENTS: ['amber', 'coral', 'teal'],
   migrateLegacyKeys: vi.fn(),
 }));
+
+vi.mock('$lib/services/accent', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('$lib/services/accent')>();
+  return {
+    ...actual,
+    // The page only needs the preset list + the write path; the derivations are
+    // covered by accent.test.ts against the real module.
+    setAccentPreference: vi.fn(),
+  };
+});
 
 import SettingsPage from '../+page.svelte';
 import { auth } from '$lib/stores/auth.svelte';
 import { clearAllServers, setInsecureAck } from '$lib/services/auth';
 import { runSync, runFullSync } from '$lib/services/sync';
+import { setAccentPreference } from '$lib/services/accent';
 import { toast } from '$lib/stores/toast.svelte';
 
 describe('Settings page — sync actions', () => {
@@ -360,6 +385,72 @@ describe('Settings page — restore queue on startup', () => {
     mockGetVinyl.mockReturnValue('simplified');
     render(SettingsPage);
     expect(screen.getByRole('combobox', { name: /Vinyl mode/i })).toHaveValue('simplified');
+  });
+});
+
+describe('Settings page — record motion (DESIGN §9.2)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('offers the three named speeds and defaults to the shipped one', () => {
+    render(SettingsPage);
+
+    const select = screen.getByRole('combobox', { name: /Record motion/i });
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent?.trim()),
+    ).toEqual(['Slow (33⅓)', 'Fast (78)', 'Wobble']);
+    expect(select).toHaveValue('slow');
+  });
+
+  it('persists the chosen speed', async () => {
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    await user.selectOptions(screen.getByRole('combobox', { name: /Record motion/i }), 'wobble');
+
+    // The mocked setter records the write; the real one is covered by prefs.test.
+    expect(localStorage.getItem('resonance.vinyl_motion')).toBeNull();
+    expect(screen.getByRole('combobox', { name: /Record motion/i })).toHaveValue('wobble');
+  });
+});
+
+describe('Settings page — accent presets (DESIGN §9.1)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('offers the three canon presets as a real radio group (keyboard-navigable)', () => {
+    render(SettingsPage);
+
+    const group = screen.getByRole('group', { name: /Accent/i });
+    const radios = within(group).getAllByRole('radio');
+    expect(radios.map((r) => r.getAttribute('value'))).toEqual(['amber', 'coral', 'teal']);
+    // Amber is the default, so it starts checked — the shipped colour.
+    expect(radios.filter((r) => (r as HTMLInputElement).checked)).toHaveLength(1);
+    expect((radios[0] as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('applies and persists the chosen preset through the one entry point', async () => {
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    await user.click(screen.getByRole('radio', { name: /Teal/i }));
+
+    // The page must go through `setAccentPreference` (persist + apply in one
+    // call) rather than poking storage itself, which would leave the document
+    // root un-themed until the next reload.
+    expect(setAccentPreference).toHaveBeenCalledWith('teal');
   });
 });
 

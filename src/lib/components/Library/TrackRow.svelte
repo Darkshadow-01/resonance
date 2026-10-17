@@ -210,16 +210,14 @@
   <!-- Track number / playing indicator -->
   <div
     class="w-8 text-center meta transition-colors duration-fast"
-    style={isCurrent
-      ? 'color: var(--color-amber-400); font-weight: 500;'
-      : 'color: var(--text-muted);'}
+    style={isCurrent ? 'color: var(--accent); font-weight: 500;' : 'color: var(--text-muted);'}
   >
     {#if isCurrent && player.isPlaying}
-      <div class="now-playing-indicator mx-auto" style="--accent: var(--color-amber-400);">
-        <span style="background: var(--color-amber-400);"></span>
-        <span style="background: var(--color-amber-400);"></span>
-        <span style="background: var(--color-amber-400);"></span>
-        <span style="background: var(--color-amber-400);"></span>
+      <div class="now-playing-indicator mx-auto">
+        <span></span>
+        <span></span>
+        <span></span>
+        <span></span>
       </div>
     {:else}
       <span class="group-hover:hidden">{index !== undefined ? index + 1 : track.track || '—'}</span>
@@ -246,7 +244,7 @@
       <p
         class="text-sm truncate leading-snug transition-colors duration-fast"
         style={isCurrent
-          ? 'color: var(--color-amber-400); font-weight: 500;'
+          ? 'color: var(--accent); font-weight: 500;'
           : 'color: var(--text-primary);'}
       >
         {track.title}

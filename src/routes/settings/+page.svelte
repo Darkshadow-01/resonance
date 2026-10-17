@@ -42,10 +42,17 @@
     setVinylMode,
     VALID_VINYL_MODES,
     type VinylMode,
+    getVinylMotion,
+    setVinylMotion,
+    VALID_VINYL_MOTIONS,
+    type VinylMotion,
+    getAccentId,
+    type AccentId,
     getReduceTransparency,
     setReduceTransparency,
     applyTransparencyPreference,
   } from '$lib/services/prefs';
+  import { ACCENT_PRESETS, setAccentPreference } from '$lib/services/accent';
   import { player } from '$lib/stores/player.svelte';
   import {
     clearOfflineMutations,
@@ -78,6 +85,8 @@
   let restoreQueue = $state(getRestoreQueueOnStartup());
   let scrobbleEnabled = $state(getScrobbleEnabled());
   let vinylMode = $state<VinylMode>(getVinylMode());
+  let vinylMotion = $state<VinylMotion>(getVinylMotion());
+  let accent = $state<AccentId>(getAccentId());
   let reduceTransparency = $state(getReduceTransparency());
   let maxBitRate = $state<MaxBitRate>(getMaxBitRate());
   let crossfade = $state(getCrossfadeSeconds());
@@ -686,6 +695,79 @@
           </select>
         </div>
       </label>
+      <!-- Record motion (DESIGN.md §9.2) — the named rotation vocabulary. Only
+           `Full` spins, so this is inert in the other two modes; it is kept
+           visible rather than hidden so the three speeds are discoverable
+           (a control that vanishes with another control is worse than one that
+           does nothing yet, and the label says which mode it applies to). -->
+      <label class="flex items-start gap-3 cursor-pointer mt-4">
+        <div class="w-full">
+          <span class="text-sm font-medium" style="color: var(--text-primary);">
+            Record motion
+          </span>
+          <p class="text-sm mt-1 mb-2" style="color: var(--text-tertiary);">
+            How the record turns in Full vinyl mode. Slow is a 33, Fast a 78, Wobble is off-centre —
+            the warped-record read.
+          </p>
+          <select
+            bind:value={vinylMotion}
+            onchange={() => setVinylMotion(vinylMotion)}
+            class="w-full rounded-lg px-3 py-3 text-sm"
+            style="background: var(--color-surface-3); color: var(--text-primary); border: var(--border-w) solid var(--border);"
+            aria-label="Record motion"
+          >
+            {#each VALID_VINYL_MOTIONS as motion (motion)}
+              <option value={motion}>
+                {motion === 'slow' ? 'Slow (33⅓)' : motion === 'fast' ? 'Fast (78)' : 'Wobble'}
+              </option>
+            {/each}
+          </select>
+        </div>
+      </label>
+      <!-- Accent (DESIGN.md §9.1) — the three the canon names, as a real radio
+           group: arrow keys move between swatches because the inputs are
+           native radios, not divs with click handlers. The family (tints, halo,
+           glow, and the ink on the accent fill) is *derived* from the chosen
+           base in accent.ts — this control picks one colour and nothing else. -->
+      <fieldset class="mt-4">
+        <legend class="text-sm font-medium" style="color: var(--text-primary);"> Accent </legend>
+        <p class="text-sm mt-1 mb-2" style="color: var(--text-tertiary);">
+          The room's glow: active tabs, the playing row, the primary button. Contrast is checked for
+          every option, so none of them is unreadable.
+        </p>
+        <div class="flex flex-wrap gap-2">
+          {#each ACCENT_PRESETS as preset (preset.id)}
+            <label
+              class="flex items-center gap-2 rounded-lg px-3 py-2 cursor-pointer transition-colors"
+              style="background: {accent === preset.id
+                ? 'var(--accent-tint)'
+                : 'var(--color-surface-3)'}; border: var(--border-w) solid {accent === preset.id
+                ? 'var(--accent-tint-border)'
+                : 'var(--border)'};"
+              title={preset.blurb}
+            >
+              <input
+                type="radio"
+                name="accent"
+                value={preset.id}
+                checked={accent === preset.id}
+                onchange={() => {
+                  accent = preset.id;
+                  setAccentPreference(preset.id);
+                }}
+                class="h-4 w-4"
+                style="accent-color: {preset.base};"
+              />
+              <span
+                aria-hidden="true"
+                class="inline-block h-3 w-3 rounded-full"
+                style="background: {preset.base};"
+              ></span>
+              <span class="text-sm" style="color: var(--text-primary);">{preset.label}</span>
+            </label>
+          {/each}
+        </div>
+      </fieldset>
       <!-- Glass tier opt-out (ADR-0008) — the treatment ships ON; this is the
            switch off. `applyTransparencyPreference` flips `<html
            data-transparency>` so the stylesheet decides, never the component. -->

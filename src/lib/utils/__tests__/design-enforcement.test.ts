@@ -329,3 +329,105 @@ describe('T28: glass is an overlay material, not a surface colour', () => {
     ]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// §9.1 — the accent is a role, not a literal colour
+// ---------------------------------------------------------------------------
+
+/**
+ * The accent slice found that the accent *role* and one literal colour had
+ * drifted into the same thing: a dozen components wrote
+ * `var(--color-amber-400)` directly, so a preset that moved only `--accent`
+ * would have moved half the UI. These two checks make the separation durable —
+ * `--accent` (plus its derived family) is the only way a component asks for the
+ * accent, and the only literal-accent survivors are the two the canon keeps.
+ */
+describe('T20: components use the accent role, never the amber literal', () => {
+  /** Files allowed to name the palette entry, each for a stated reason. */
+  const LITERAL_ACCENT_EXCEPTIONS: Record<string, string> = {
+    // The brand mark: a fixed amber→coral gradient, not a themeable accent.
+    'src/lib/components/Common/Sidebar.svelte': 'brand mark gradient',
+    // A gold star is a *rating* colour, not the accent role. Making it follow a
+    // teal preset would be the wrong kind of consistency (and users read gold
+    // as "rated", not as "this app's highlight").
+    'src/lib/components/Common/RatingStars.svelte': 'rating stars are gold by meaning',
+  };
+
+  it('no component reads --color-amber-400 outside the brand-mark exception', () => {
+    const offenders = svelteFiles
+      .filter((f) => {
+        const src = blankComments(read(f));
+        // The rating stars are the other deliberate exclusion — a gold star is
+        // a rating colour, not the accent role — so only the *sidebar* literal
+        // is expected; everything else that wants amber uses `--accent`.
+        return /var\(--color-amber-400\)/.test(src) && !(rel(f) in LITERAL_ACCENT_EXCEPTIONS);
+      })
+      .map(rel)
+      .sort();
+    expect(offenders).toEqual([]);
+  });
+
+  it('the accent family is consumed through its own tokens', () => {
+    // Every derived token has a consumer, so a preset cannot write a value
+    // nothing reads — the "no orphan tokens" rule, stated for the new family.
+    for (const token of [
+      '--accent-tint',
+      '--accent-tint-border',
+      '--accent-tint-quiet',
+      '--accent-muted',
+      '--accent-light',
+      '--accent-glow',
+      '--accent-halo',
+    ]) {
+      const used = allFiles
+        .filter((f) => /\.(svelte|css|ts)$/.test(f))
+        .some((f) => blankComments(read(f)).includes(`var(${token})`));
+      expect(used, `${token} has no consumer`).toBe(true);
+    }
+    // The halo and glow are wired to the accent rather than to amber literals,
+    // so a preset carries them (the tokens sheet holds the no-JS fallback).
+    expect(tokensCss()).toContain('--focus-halo: var(--accent-halo)');
+    expect(tokensCss()).toContain('--range-thumb-glow: 0 0 6px var(--accent-glow)');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// §9.2 — the vinyl motion vocabulary
+// ---------------------------------------------------------------------------
+
+describe('T20: the vinyl motion vocabulary is three named tokens, gated twice', () => {
+  it('defines exactly the three speeds, each on a token duration', () => {
+    const css = blankComments(appCss());
+    expect(css).toMatch(/\.vinyl-spin-slow\s*\{[^}]*var\(--motion-spin-slow\)/);
+    expect(css).toMatch(/\.vinyl-spin-fast\s*\{[^}]*var\(--motion-spin-fast\)/);
+    expect(css).toMatch(/\.vinyl-wobble\s*\{[^}]*var\(--motion-wobble\)/);
+    // No bare duration survives in the variant declarations.
+    expect(css).not.toMatch(/animation:\s*vinyl-spin\s+6s/);
+  });
+
+  it('pins the shipped default to the value that shipped (6s)', () => {
+    // The vocabulary must not move the default experience: `slow` is 6s.
+    expect(tokensCss()).toMatch(/--motion-spin-slow:\s*6s/);
+  });
+
+  it('the reduced-motion override comes after the variants (same specificity)', () => {
+    const css = blankComments(appCss());
+    const wobble = css.indexOf('.vinyl-wobble');
+    expect(wobble).toBeGreaterThan(-1);
+    // Same specificity as the variants, so source order is the only thing that
+    // makes the accessibility rule win — assert it sits after all three, or a
+    // fourth variant could silently outrank it.
+    expect(css.slice(wobble)).toMatch(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\.vinyl-disc\s*\{\s*animation:\s*none/,
+    );
+  });
+
+  it('the disc carries no animation without a speed class (pause is in the shorthand)', () => {
+    const css = blankComments(appCss());
+    const base = /\.vinyl-disc\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    // A bare `animation:` here would run regardless of the speed class.
+    expect(base).not.toMatch(/animation\s*:/);
+    // And each variant pauses itself, since the shorthand resets play-state.
+    expect(css.match(/animation:[^;]*paused;/g)?.length).toBe(3);
+  });
+});

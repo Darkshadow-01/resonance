@@ -1,7 +1,7 @@
 <script lang="ts">
   import { player, prefersReducedMotion } from '$lib/stores/player.svelte';
   import { getCoverArtUrl } from '$lib/services/coverart';
-  import { getCrossfadeSeconds, getVinylMode } from '$lib/services/prefs';
+  import { getCrossfadeSeconds, getVinylMode, getVinylMotion } from '$lib/services/prefs';
   import { auth } from '$lib/stores/auth.svelte';
   import { formatDuration } from '$lib/utils/format';
   import { applySeekKeys } from '$lib/utils/seek_keys';
@@ -31,11 +31,13 @@
 
   let { onClose, isMobile = false }: { onClose: () => void; isMobile?: boolean } = $props();
 
-  // Ticket 26 → 42 — the record treatment is Full / Simplified / Off
-  // (Settings → Playback). Read at mount: the settings route closes the
-  // player, so the next open re-reads. Only `full` gets rotation; the
-  // reduced-motion check is the second line of defense behind the CSS rule.
+  // Ticket 26 → 42 → slice 20 — the record treatment is Full / Simplified /
+  // Off (Settings → Playback), and `full` additionally uses one of the three
+  // §9.2 speed tokens. Read at mount: the settings route closes the player, so
+  // the next open re-reads. Only `full` gets rotation; the reduced-motion
+  // check is the second line of defense behind the CSS rule.
   const vinylMode = getVinylMode();
+  const vinylMotion = getVinylMotion();
   const reducedMotion = prefersReducedMotion();
 
   let showQueue = $state(false);
@@ -401,9 +403,12 @@
             : 'width: min(20rem, 45vh); height: min(20rem, 45vh);'}
         >
           {#if vinylMode !== 'off'}
-            <!-- Ticket 26 → 42 — the record object. `simplified` keeps the
-                 composition and drops the motion (the middle of Full /
-                 Simplified / Off); rotation also needs the OS to allow it. -->
+            <!-- Ticket 26 → 42 → slice 20 — the record object. `simplified`
+                 keeps the composition and drops the motion (the middle of Full
+                 / Simplified / Off); rotation also needs the OS to allow it.
+                 The speed class is the §9.2 vocabulary: exactly one of
+                 spin-slow / spin-fast / wobble, from the stored preference
+                 (default `slow`, which is the value that shipped). -->
             <div
               class="vinyl-stage"
               class:vinyl-spinning={vinylMode === 'full' && player.isPlaying && !reducedMotion}
@@ -416,7 +421,13 @@
                   className="w-full h-full rounded-[var(--artwork-radius-hero)] shadow-2xl"
                 />
               </div>
-              <div class="vinyl-disc" aria-hidden="true">
+              <div
+                class="vinyl-disc"
+                class:vinyl-spin-slow={vinylMotion === 'slow'}
+                class:vinyl-spin-fast={vinylMotion === 'fast'}
+                class:vinyl-wobble={vinylMotion === 'wobble'}
+                aria-hidden="true"
+              >
                 <span class="vinyl-label" style={ambient ? `background-color: ${ambient};` : ''}
                 ></span>
                 <span class="vinyl-hole"></span>

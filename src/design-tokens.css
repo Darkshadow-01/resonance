@@ -139,8 +139,10 @@
      inputs/selects/kbds where an offset outline would collide with the pill
      toolbar around them (DESIGN.md §4 "Search & Inputs"). Everything else
      takes the global `:focus-visible` outline in src/app.css. Declared once
-     here; the five inline copies this replaces are gone. */
-  --focus-halo: rgba(232, 164, 58, 0.2);
+     here; the five inline copies this replaces are gone.
+     Derived from the accent so a preset carries its halo (§9.1): the value in
+     `accent.ts` is `--accent-halo`, and this alias is the no-JS fallback. */
+  --focus-halo: var(--accent-halo);
 }
 
 /* The three durations + Tailwind's implicit default, registered as theme
@@ -153,6 +155,28 @@
   /* Tailwind's stock default is a hard 150ms — a duration outside the scale.
      Point every duration-less `transition-*` utility at the scale instead. */
   --default-transition-duration: var(--transition-duration-fast);
+}
+
+/* Vinyl motion vocabulary (DESIGN.md §9.2) — the three named rotation speeds
+   that replace the single fixed `6s linear` loop. These are *animation*
+   durations and curves, not transition-scale entries: §6 allows raw times in
+   `animation`/`@keyframes` declarations, and a platter rotation is not a
+   micro-interaction, so it does not borrow `--transition-duration-*`.
+
+   The durations are ours — the reference's exact values are evidence, not a
+   spec (mdvinyl-stage §8). `spin-slow` keeps today's 6s, so the default
+   experience does not move; `spin-fast` is that period compressed to 2.4s
+   (78 vs 33⅓ rpm) and `wobble` runs at 3.2s on an eased curve, because the
+   eccentric variant's interest is in the sway, not a constant angular rate. */
+:root {
+  --motion-spin-slow: 6s;
+  --motion-spin-fast: 2.4s;
+  --motion-wobble: 3.2s;
+  /* A rotation is linear (a platter has constant angular velocity); the
+     eccentric sway is not, so it gets the one curve that reads as a physical
+     wobble rather than a metronome. */
+  --ease-spin: linear;
+  --ease-wobble: cubic-bezier(0.45, 0, 0.55, 1);
 }
 
 /* ============================================================
@@ -203,12 +227,19 @@
        0.15 = --accent-muted        (bottom-nav active pill)
        0.12 = --accent-tint         (Home view tabs)
        0.10 = --sidebar-item-bg-active (rail nav active row)
-       0.08 = --accent-tint-quiet   (current track row, full width) */
+       0.08 = --accent-tint-quiet   (current track row, full width)
+       0.40 = --accent-glow         (range thumb glow)
+       0.20 = --accent-halo         (focus halo, aliased by --focus-halo)
+     These are the *fallback* values: `accent.ts` derives the same ramp from
+     whichever preset is active and writes it onto <html> (§9.1), so the shape
+     above stays defined once and only the base colour varies. */
   --accent-tint: rgba(232, 164, 58, 0.12);
   --accent-tint-border: rgba(232, 164, 58, 0.25);
   --accent-tint-quiet: rgba(232, 164, 58, 0.08);
   --accent-light: var(--color-amber-300);
   --accent-muted: rgba(232, 164, 58, 0.15);
+  --accent-glow: rgba(232, 164, 58, 0.4);
+  --accent-halo: rgba(232, 164, 58, 0.2);
 
   /* Secondary accent (coral) */
 
@@ -237,7 +268,7 @@
   /* Input range */
   --range-track: rgba(255, 255, 255, 0.12);
   --range-thumb: var(--color-white);
-  --range-thumb-glow: 0 0 6px rgba(232, 164, 58, 0.4);
+  --range-thumb-glow: 0 0 6px var(--accent-glow);
 }
 
 /* ============================================================

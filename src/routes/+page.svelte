@@ -763,7 +763,7 @@
             onkeydown={tabKeydown}
             class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 min-h-11 rounded-full whitespace-nowrap btn-tactile"
             style={activeTab === tab.id
-              ? 'background: var(--accent-tint); color: var(--color-amber-400); border: var(--border-w) solid var(--accent-tint-border);'
+              ? 'background: var(--accent-tint); color: var(--accent); border: var(--border-w) solid var(--accent-tint-border);'
               : 'color: var(--text-tertiary); border: var(--border-w) solid transparent;'}
           >
             <tab.icon size={14} />

@@ -41,6 +41,15 @@ import {
   setVinylMode,
   VALID_VINYL_MODES,
   DEFAULT_VINYL_MODE,
+  getVinylMotion,
+  setVinylMotion,
+  VALID_VINYL_MOTIONS,
+  DEFAULT_VINYL_MOTION,
+  type VinylMotion,
+  getAccentId,
+  setAccentId,
+  VALID_ACCENTS,
+  DEFAULT_ACCENT_ID,
 } from '../prefs';
 
 describe('prefs', () => {
@@ -208,6 +217,67 @@ describe('vinyl mode pref (tickets 26, 42)', () => {
 
   it('SSR-safe: the default is a shipped state, not a boolean flag', () => {
     expect(DEFAULT_VINYL_MODE).toBe('full');
+  });
+});
+
+describe('vinyl motion pref (DESIGN §9.2)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('exposes exactly the three named tokens', () => {
+    expect(VALID_VINYL_MOTIONS).toEqual(['slow', 'fast', 'wobble']);
+  });
+
+  it('defaults to slow — the value that shipped, so the default does not move', () => {
+    expect(getVinylMotion()).toBe('slow');
+    expect(DEFAULT_VINYL_MOTION).toBe('slow');
+  });
+
+  it('persists and re-reads each token', () => {
+    for (const motion of VALID_VINYL_MOTIONS) {
+      setVinylMotion(motion);
+      expect(localStorage.getItem('resonance.vinyl_motion')).toBe(motion);
+      expect(getVinylMotion()).toBe(motion);
+    }
+  });
+
+  it('degrades an unrecognized value to the default, never to an unlabelled state', () => {
+    localStorage.setItem('resonance.vinyl_motion', 'sideways');
+    expect(getVinylMotion()).toBe('slow');
+  });
+
+  it('clamps an out-of-union write to the default', () => {
+    setVinylMotion('sideways' as unknown as VinylMotion);
+    expect(localStorage.getItem('resonance.vinyl_motion')).toBe('slow');
+  });
+});
+
+describe('accent pref (DESIGN §9.1)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('exposes exactly the three canon presets', () => {
+    expect(VALID_ACCENTS).toEqual(['amber', 'coral', 'teal']);
+  });
+
+  it('defaults to amber — the shipped colour, not a placeholder', () => {
+    expect(getAccentId()).toBe('amber');
+    expect(DEFAULT_ACCENT_ID).toBe('amber');
+  });
+
+  it('persists and re-reads each preset', () => {
+    for (const id of VALID_ACCENTS) {
+      setAccentId(id);
+      expect(localStorage.getItem('resonance.accent')).toBe(id);
+      expect(getAccentId()).toBe(id);
+    }
+  });
+
+  it('degrades an unrecognized stored value to the default', () => {
+    localStorage.setItem('resonance.accent', 'chartreuse');
+    expect(getAccentId()).toBe('amber');
   });
 });
 

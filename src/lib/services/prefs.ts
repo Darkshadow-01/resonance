@@ -137,6 +137,66 @@ export function setVinylMode(value: VinylMode): void {
   localStorage.setItem(PREF_VINYL_MODE, value);
 }
 
+/**
+ * Accent preset (DESIGN.md §9.1). Storage only — the palette, the derived
+ * foreground and the ratchet live in `accent.ts`; this module just remembers
+ * which id was chosen, like every other preference here.
+ */
+export const VALID_ACCENTS = ['amber', 'coral', 'teal'] as const;
+export type AccentId = (typeof VALID_ACCENTS)[number];
+
+/** Amber is the shipped colour; the default is not a placeholder. */
+export const DEFAULT_ACCENT_ID: AccentId = 'amber';
+
+export function getAccentId(): AccentId {
+  if (typeof localStorage === 'undefined') return DEFAULT_ACCENT_ID;
+  const raw = localStorage.getItem(STORAGE_PREFIX + 'accent');
+  return (VALID_ACCENTS as readonly string[]).includes(raw ?? '')
+    ? (raw as AccentId)
+    : DEFAULT_ACCENT_ID;
+}
+
+export function setAccentId(value: AccentId): void {
+  if (typeof localStorage === 'undefined') return;
+  const clamped = (VALID_ACCENTS as readonly string[]).includes(value) ? value : DEFAULT_ACCENT_ID;
+  localStorage.setItem(STORAGE_PREFIX + 'accent', clamped);
+}
+
+/**
+ * Which named rotation token the full-player record uses (DESIGN.md §9.2).
+ *
+ * `slow` is the default and is the value that ships today (`6s linear`), so the
+ * default experience does not move. The vocabulary exists because the reference
+ * treats rotation as a *set of speeds* rather than one loop, and the eccentric
+ * `wobble` is the off-centre variant.
+ *
+ * It is a preference rather than a state derived from playback on purpose: the
+ * app has no per-frame signal (buffering, seeking) for which a *different*
+ * speed would mean something distinct, and inventing a state machine over
+ * signals we do not have would be motion for its own sake — §6's rule that any
+ * second animation must justify itself.
+ */
+export const VALID_VINYL_MOTIONS = ['slow', 'fast', 'wobble'] as const;
+export type VinylMotion = (typeof VALID_VINYL_MOTIONS)[number];
+
+export const DEFAULT_VINYL_MOTION: VinylMotion = 'slow';
+
+export function getVinylMotion(): VinylMotion {
+  if (typeof localStorage === 'undefined') return DEFAULT_VINYL_MOTION;
+  const raw = localStorage.getItem(STORAGE_PREFIX + 'vinyl_motion');
+  return (VALID_VINYL_MOTIONS as readonly string[]).includes(raw ?? '')
+    ? (raw as VinylMotion)
+    : DEFAULT_VINYL_MOTION;
+}
+
+export function setVinylMotion(value: VinylMotion): void {
+  if (typeof localStorage === 'undefined') return;
+  const clamped = (VALID_VINYL_MOTIONS as readonly string[]).includes(value)
+    ? value
+    : DEFAULT_VINYL_MOTION;
+  localStorage.setItem(STORAGE_PREFIX + 'vinyl_motion', clamped);
+}
+
 /** Subsonic maxBitRate kbps. 0 = original (no param). */
 export const VALID_BITRATES = [0, 128, 192, 256, 320] as const;
 export type MaxBitRate = (typeof VALID_BITRATES)[number];

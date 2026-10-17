@@ -143,7 +143,7 @@
   /* Amber tint = a filter is ON (DESIGN §4: amber marks the current
      selection within a list). */
   .fc-select[data-active='true'] {
-    color: var(--color-amber-400);
+    color: var(--accent);
     background: var(--accent-tint);
     border-color: var(--accent-tint-border);
   }

@@ -37,7 +37,7 @@
   }
 
   .src-badge[data-source='server'] {
-    color: var(--color-amber-400);
+    color: var(--accent);
     border-color: var(--accent-tint-border);
     background: var(--accent-tint);
   }

@@ -288,6 +288,12 @@ input[type='search']::-webkit-search-cancel-button {
 }
 
 .vinyl-disc {
+  /* The disc is inert until a speed class and `.vinyl-spinning` both apply.
+     The speed class (below) carries the whole animation shorthand — name,
+     duration, curve and the initial `paused` — because the shorthand resets
+     `animation-play-state`, so a separate pause rule here would be silently
+     overridden by whichever variant landed. `.vinyl-spinning .vinyl-disc`
+     (higher specificity) is the single thing that starts it. */
   position: relative;
   z-index: 0;
   flex: 0 0 auto;
@@ -300,8 +306,22 @@ input[type='search']::-webkit-search-cancel-button {
   box-shadow:
     0 8px 24px rgb(0 0 0 / 0.45),
     inset 0 0 0 1px rgb(255 255 255 / 0.06);
-  animation: vinyl-spin 6s linear infinite;
-  animation-play-state: paused;
+}
+
+/* Speed vocabulary (DESIGN.md §9.2). Exactly one of these lands on the disc,
+   chosen by the stored preference; `--motion-*`/`--ease-*` live in
+   design-tokens.css. A platter has constant angular velocity, so the two spin
+   tokens are linear; `wobble` is the off-centre variant and eases. */
+.vinyl-spin-slow {
+  animation: vinyl-spin var(--motion-spin-slow) var(--ease-spin) infinite paused;
+}
+
+.vinyl-spin-fast {
+  animation: vinyl-spin var(--motion-spin-fast) var(--ease-spin) infinite paused;
+}
+
+.vinyl-wobble {
+  animation: vinyl-wobble var(--motion-wobble) var(--ease-wobble) infinite paused;
 }
 
 .vinyl-spinning .vinyl-disc {
@@ -340,6 +360,25 @@ input[type='search']::-webkit-search-cancel-button {
   }
 }
 
+/* The eccentric variant: the same full turn, with the whole disc carried on a
+   small off-axis orbit, so the label traces a circle rather than staying put —
+   a warped record rather than a metronome. `translate` follows the `rotate`,
+   so the offset rides in the rotating frame (the physical cause), and the
+   radius is a percentage of the disc so it holds at any stage size. */
+@keyframes vinyl-wobble {
+  from {
+    transform: rotate(0deg) translate(0.7%, 0);
+  }
+  to {
+    transform: rotate(360deg) translate(0.7%, 0);
+  }
+}
+
+/* Reduced motion is cut twice, as DESIGN.md §9.2 requires: the JS gate
+   (`prefersReducedMotion()`, shared with the crossfade) withholds
+   `.vinyl-spinning`, and this rule kills the rotation outright. It is written
+   after the three speed classes on purpose — same specificity, later wins — so
+   adding a fourth variant cannot silently outrank the accessibility rule. */
 @media (prefers-reduced-motion: reduce) {
   .vinyl-disc {
     animation: none;

@@ -22,6 +22,7 @@
   import { initKeyboardShortcuts } from '$lib/services/keyboardShortcuts';
   import { installGlobalErrorHandlers } from '$lib/services/errorLog';
   import { applyTransparencyPreference, migrateLegacyKeys } from '$lib/services/prefs';
+  import { applyAccentPreference } from '$lib/services/accent';
   import { flushScrobbles } from '$lib/services/scrobble';
   import { flushOfflineMutations } from '$lib/services/offline-outbox';
   import { applySyncProgress, onSyncProgress } from '$lib/services/sync';
@@ -35,6 +36,10 @@
   // `<html data-transparency>` before first paint of any glass surface, so the
   // tier never flashes frosted on a reload where the user opted out.
   applyTransparencyPreference();
+  // DESIGN.md §9.1 — write the stored accent preset onto `<html>` as custom
+  // properties, for the same reason and at the same point: before any surface
+  // paints, so a non-default preset never flashes amber on load.
+  applyAccentPreference();
   // Ticket 23F: global unhandledrejection/error handlers — installed here
   // because the root layout's script is the earliest client-side code that
   // can import modules (before onMount/effects). Idempotent + SSR-guarded.

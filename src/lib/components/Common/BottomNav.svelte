@@ -45,7 +45,7 @@
       aria-current={active ? 'page' : undefined}
       class="relative flex min-w-[44px] flex-1 flex-col items-center gap-0.5 rounded-full px-1 py-2 transition-colors duration-fast no-underline btn-tactile"
       style={active
-        ? 'background: var(--accent-muted); color: var(--color-amber-400);'
+        ? 'background: var(--accent-muted); color: var(--accent);'
         : 'color: var(--text-tertiary);'}
     >
       <item.icon size={21} strokeWidth={active ? 2.2 : 1.7} />
