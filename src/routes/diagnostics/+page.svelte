@@ -20,7 +20,6 @@
     metricsSnapshot,
     p95,
     startFrameSampler,
-    stopFrameSampler,
     type MetricsSnapshot,
   } from '$lib/services/metrics';
   import { getErrorLog, type ErrorLogEntry } from '$lib/services/errorLog';
