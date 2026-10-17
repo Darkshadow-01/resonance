@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -134,8 +134,16 @@ const REQUIRED: Record<string, string[]> = {
   ],
   'CHANGELOG.md': ['Credential-free playback protocol', 'ci-success'],
   'CONTEXT.md': ['stream://localhost'],
-  'RELEASE.md': ['**Status: not enabled.**', 'NOT YET ENABLED'],
-  'PRIVACY.md': [
+  'RELEASE.md': [
+    '**Status: not enabled.**',
+    'NOT YET ENABLED',
+    // Slice 20 — the checkable integrity path is documented and points at a
+    // real script, so it cannot be described as done while the file is absent.
+    'SHA256SUMS.txt.asc',
+    'scripts/verify-release.sh',
+    // and it must keep stating the limit: the binaries themselves are not signed.
+    'Does not prove',
+  ],  'PRIVACY.md': [
     // ticket 45 — plaintext-on-disk disclosure is the truth about the DB
     'plaintext on disk',
   ],
@@ -163,5 +171,14 @@ describe('docs do not repeat claims reconciled in tickets 41 and 45', () => {
     const body = read(file);
     const missing = phrases.filter((p) => !body.includes(p));
     expect(missing, `corrected claim missing from ${file}`).toEqual([]);
+  });
+
+  // Slice 20 — the release-integrity doc names a verification script; that
+  // script must exist and be runnable, or the promise is unverified prose.
+  it('scripts/verify-release.sh exists and is executable', () => {
+    const path = join(ROOT, 'scripts/verify-release.sh');
+    const mode = statSync(path).mode;
+    expect(mode & 0o111, 'verify-release.sh must be executable').not.toBe(0);
+    expect(readFileSync(path, 'utf8')).toContain('sha256sum -c');
   });
 });

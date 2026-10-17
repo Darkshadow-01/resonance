@@ -7,10 +7,11 @@ Steps to cut a public beta release of Resonance.
 | Property | Status |
 |---|---|
 | SHA-256 checksums | **Enabled** — `.github/workflows/release.yml` builds the frontend + Rust release binary and emits `SHA256SUMS.txt` on `v*` tag push and manual dispatch (downloaded from the run's artifacts). |
+| Checksum-file signature (GPG) | **Optional / off by default** — the workflow also emits `SHA256SUMS.txt.asc` (a detached signature) *when* the `RELEASE_GPG_PRIVATE_KEY` repository secret is set. Unset today, so releases ship checksums whose origin is not cryptographically proven. |
 | Code signing (Linux / macOS / Windows) | **DEFERRED** — no signing credentials exist in this environment or in repository secrets. Builds are unsigned / ad-hoc. |
 | Tauri updater | **NOT READY / NOT ENABLED** — no signing keypair, no `createUpdaterArtifacts`, no pinned `pubkey`, no `latest.json` endpoint. Auto-update must not be advertised; see “Tauri updater” below for the exact enablement steps. |
 
-Until signing credentials exist, publish only as an explicitly **unsigned** beta with checksums attached.
+Until signing credentials exist, publish only as an explicitly **unsigned** beta with checksums attached. The one integrity property that *can* be turned on today is the detached GPG signature over `SHA256SUMS.txt` — it costs one secret and no code change, and it upgrades “the digests match” to “the digests came from the release key”.
 
 ## Pre-release checks
 
@@ -31,6 +32,7 @@ cargo check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all
 cargo audit
+cargo deny check licenses bans sources
 ```
 
 Also confirm:
@@ -70,20 +72,48 @@ Then on GitHub:
 5. Publish SHA-256 checksums next to every attached artifact (see below).
 6. Never attach artifacts containing credentials, development databases, or local configuration.
 
-## Checksums
+## Checksums and verification
 
-After building, generate and publish checksums so users can verify downloads:
+The release workflow generates `SHA256SUMS.txt` over every collected artifact,
+and — when `RELEASE_GPG_PRIVATE_KEY` is set — an armored detached signature
+`SHA256SUMS.txt.asc` over that file.
+
+Users verify a download with the script in this repository:
 
 ```bash
-# From the directory that holds the release artifacts:
-sha256sum * > SHA256SUMS
-# Or on macOS:
-shasum -a 256 * > SHA256SUMS
+# In the directory holding the downloaded files:
+scripts/verify-release.sh
 ```
 
-- Attach `SHA256SUMS` to the GitHub release alongside the binaries.
-- Publish the same digest string in the release notes body (optional but recommended).
-- Users verify with `sha256sum -c SHA256SUMS` (Linux) or `shasum -a 256 -c SHA256SUMS` (macOS).
+It checks the signature (refusing to fall back to digests-only when a `.asc` is
+present, because a silent downgrade is the failure mode worth preventing), then
+checks every artifact digest, reporting how many listed files were not
+downloaded. Exit codes: `0` verified, `1` mismatch, `2` cannot verify.
+
+To enable the signature, set the repository secret:
+
+```bash
+gpg --armor --export-secret-keys <KEY_ID>   # → RELEASE_GPG_PRIVATE_KEY
+# publish the matching public key in the release notes / SECURITY.md
+gpg --armor --export <KEY_ID>               # ← what users import to verify
+```
+
+### What the signature does and does not prove
+
+- **Proves:** the `SHA256SUMS.txt` in your hands was produced by whoever holds
+  the release key, and every artifact you downloaded matches a digest in it.
+- **Does not prove:** that the *binary* is signed — it is not (see above). A
+  matching digest means "this is the file the release key vouched for", not
+  "the OS trusts this code". That is the honest state of an unsigned beta, and
+  it is why the app must keep saying so rather than implying otherwise.
+
+Manual verification, without the script:
+
+```bash
+sha256sum -c SHA256SUMS.txt      # Linux
+shasum -a 256 -c SHA256SUMS.txt  # macOS
+gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+```
 
 ## Code signing — DEFERRED (env-based, no secrets in repo)
 
@@ -192,6 +222,6 @@ All of the above is **not yet enabled** — releases today are plain artifacts +
 ### CI notes
 
 - `.github/workflows/ci.yml` runs frontend checks, Rust checks, and dependency audits on every PR/push to `master`. It publishes nothing.
-- `.github/workflows/release.yml` runs on `v*` tag push and manual dispatch: builds the frontend + Rust release binary, collects artifacts (including any `src-tauri/target/release/bundle/**` output a future `tauri build` produces), and uploads `SHA256SUMS.txt` with them. It does **not** sign or publish — signing env vars belong in repository secrets when signing is enabled per the sections above.
+- `.github/workflows/release.yml` runs on `v*` tag push and manual dispatch: builds the frontend + Rust release binary, collects artifacts (including any `src-tauri/target/release/bundle/**` output a future `tauri build` produces), generates `SHA256SUMS.txt`, and — when `RELEASE_GPG_PRIVATE_KEY` is set — signs it into `SHA256SUMS.txt.asc`. It does **not** publish. Code-signing env vars belong in repository secrets when signing is enabled per the sections above.
 - Verify unsigned builds locally before wiring CI: `npm run tauri build` with no signing env should still succeed (ad-hoc).
 - Release artifacts must never contain credentials, keystores, or local config (see pre-release checklist above).

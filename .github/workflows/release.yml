@@ -3,9 +3,16 @@ name: Release Integrity
 # Checksums for release artifacts (ticket 10). Builds the frontend + Rust
 # release binary and emits SHA256SUMS.txt over everything collected.
 #
-# This is groundwork: it deliberately does NOT sign or publish anything
-# (signing/updater are deferred — see RELEASE.md). When Tauri bundling is
-# enabled later (`npm run tauri build`), its bundles land under
+# Signing: the *checksum file* can be signed (detached armored GPG, emitted as
+# SHA256SUMS.txt.asc) when the RELEASE_GPG_PRIVATE_KEY repository secret is set.
+# That is the only integrity upgrade available without code-signing
+# credentials, and it is skipped — not failed — when the secret is absent, so an
+# unsigned beta remains a documented state (RELEASE.md) rather than a broken
+# build. The binaries themselves stay unsigned, and the app must not claim
+# otherwise.
+#
+# This deliberately does NOT publish anything. When Tauri bundling is enabled
+# later (`npm run tauri build`), its bundles land under
 # src-tauri/target/release/bundle/ and are picked up by the collect step
 # automatically — no workflow change needed to start checksumming them.
 
@@ -67,11 +74,43 @@ jobs:
 
       - name: Generate SHA256SUMS.txt
         working-directory: dist-artifacts
-        run: sha256sum -- * | tee SHA256SUMS.txt
+        run: |
+          # Remove any pre-existing checksum files before globbing, or a rerun in
+          # a dirty workspace records SHA256SUMS.txt's own (old) digest and then
+          # overwrites it — the file then fails its own check forever.
+          rm -f SHA256SUMS.txt SHA256SUMS.txt.asc
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Sign the checksum file (optional; skipped when no key is configured)
+        # A detached GPG signature over SHA256SUMS.txt is the trust anchor this
+        # project can provide *today*: it proves the checksum file was produced
+        # by the release key, so a tampered download is detectable even though
+        # the binary itself is unsigned. Absent the secret this is skipped, not
+        # failed — an unsigned beta with checksums is a documented state
+        # (RELEASE.md), not a broken build. Never make this step required until
+        # the key exists in repository secrets.
+        env:
+          RELEASE_GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
+        working-directory: dist-artifacts
+        run: |
+          if [ -z "${RELEASE_GPG_PRIVATE_KEY:-}" ]; then
+            echo "::notice::RELEASE_GPG_PRIVATE_KEY is not set — publishing unsigned SHA256SUMS.txt (see RELEASE.md)."
+            exit 0
+          fi
+          printf '%s' "$RELEASE_GPG_PRIVATE_KEY" | gpg --batch --quiet --import
+          gpg --batch --yes --armor --detach-sign --output SHA256SUMS.txt.asc SHA256SUMS.txt
+          gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+          echo "::notice::Signed SHA256SUMS.txt.asc — verify with scripts/verify-release.sh"
 
       - name: Show checksums
         working-directory: dist-artifacts
-        run: cat SHA256SUMS.txt
+        run: |
+          cat SHA256SUMS.txt
+          if [ -f SHA256SUMS.txt.asc ]; then
+            echo "--- SHA256SUMS.txt.asc (detached signature) ---"
+            head -c 200 SHA256SUMS.txt.asc; echo
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
