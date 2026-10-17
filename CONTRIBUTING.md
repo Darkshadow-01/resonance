@@ -84,6 +84,9 @@ cd src-tauri && cargo fmt
 
 # Rust linting
 cd src-tauri && cargo clippy -- -D warnings
+
+# Licence + supply-chain policy (needs cargo-deny; see deny.toml)
+cargo deny --manifest-path src-tauri/Cargo.toml check licenses bans sources
 ```
 
 ## Code Style
@@ -251,5 +254,5 @@ mean a C++ symbol left to fail at load time on the phone.
 
 1. Create a feature branch from `master`.
 2. Make your changes with tests.
-3. Ensure all checks pass locally: `npm run lint && npm run check && npm run test && npm run format:check && cd src-tauri && cargo fmt -- --check && cargo clippy -- -D warnings && cargo test`. `ci.yml` is configured to run these checks on pull requests once a remote and branch protection exist — neither does today, so **local runs are the only gate right now**.
+3. Ensure all checks pass locally: `npm run lint && npm run check && npm run test && npm run format:check && cd src-tauri && cargo fmt -- --check && cargo clippy -- -D warnings && cargo test && cargo deny check licenses bans sources`. `ci.yml` is configured to run these checks on pull requests once a remote and branch protection exist — neither does today, so **local runs are the only gate right now**.
 4. Open a PR with a clear description of the change.

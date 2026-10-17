@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Resonance's Android media session — a Media3 MediaSessionService fed by the Rust engine (ADR-0006)"
 authors = ["you"]
 edition = "2021"
+license = "MIT"
 
 # `links` plus the build script's `android_library_path` metadata is the whole discovery
 # mechanism for a plugin's Gradle module: `tauri-build` scans the app's build environment

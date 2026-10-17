@@ -18,13 +18,14 @@ name: CI
 #       e2e
 #       cargo-audit
 #       npm-audit
+#       cargo-deny
 #       build
 #       secret-scan
 #       ci-success
 #
 #   These are the job ids below; no job overrides `name:`, so GitHub reports
 #   each check under its job id. Ticking only `ci-success` is sufficient — it
-#   fails unless every job above succeeds — but ticking all 13 also gives
+#   fails unless every job above succeeds — but ticking all 14 also gives
 #   per-gate visibility in the PR checks list. Every job runs on every PR
 #   (no path filters), so a required check can never sit "pending" forever.
 #   Jobs from other workflows are intentionally NOT required: mobile.yml is
@@ -54,6 +55,12 @@ name: CI
 #     gitleaks config file: there are no test-fixture false positives to
 #     silence. If it ever flags a REAL secret: rotate the secret, do not
 #     narrow the config.
+#   - cargo-deny runs the licence + supply-chain policy in `deny.toml`, pinned
+#     to cargo-deny 0.18.3 (the config schema is that version's). It is a
+#     *separate* job from cargo-audit on purpose: audit owns vulnerabilities,
+#     deny owns licences/bans/sources — the licence list ADR-0005 recorded in
+#     prose that nothing executed, now a gate. `advisories` is not run here
+#     (audit already fetches the same RustSec database).
 #
 # E2E: playwright.config.ts owns the webServer (`npm run dev`, strictPort
 # 1420, 180s cold-start budget) — the job must not start its own server.
@@ -302,6 +309,23 @@ jobs:
       - name: npm audit (high+)
         run: npm audit --audit-level=high
 
+  cargo-deny:
+    # Licence + supply-chain policy (`deny.toml`) — the machine-readable form of
+    # the licence set ADR-0005 records in prose. Version-pinned: the config
+    # schema is cargo-deny 0.18.3's, so a floating tool would break the job on
+    # a config format change rather than on a policy change. `advisories` is
+    # deliberately not checked here — cargo-audit above owns vulnerabilities.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.18.3
+
+      - name: cargo deny (licences, bans, sources)
+        run: cargo deny --manifest-path src-tauri/Cargo.toml check licenses bans sources
+
   build:
     # Frontend production bundle: vite build runs the SvelteKit
     # adapter-static prerender, a genuinely different failure mode from
@@ -360,6 +384,7 @@ jobs:
       - e2e
       - cargo-audit
       - npm-audit
+      - cargo-deny
       - build
       - secret-scan
     runs-on: ubuntu-latest

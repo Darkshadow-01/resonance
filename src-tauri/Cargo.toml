@@ -14,6 +14,9 @@ version = "0.1.0"
 description = "Resonance — Premium Navidrome client"
 authors = ["you"]
 edition = "2021"
+# The repository is MIT (see /LICENSE); declaring it here is what lets
+# `deny.toml` check the license graph without a per-crate exception.
+license = "MIT"
 
 [lib]
 name = "resonance_lib"
@@ -44,7 +47,7 @@ tauri-plugin-native-audio = "1"
 # crate (see media-session/Cargo.toml for the discovery mechanism). A plain dependency
 # rather than an Android-only one, to match the three plugins above: on desktop it is a
 # registered no-op, and its Gradle module only exists in an Android build.
-tauri-plugin-media-session = { path = "media-session" }
+tauri-plugin-media-session = { path = "media-session", version = "0.1.0" }
 tauri-plugin-secure-storage = "1.5.0"
 tokio = { version = "1.53.1", features = ["full"] }
 futures-util = "0.3"
@@ -104,7 +107,7 @@ mpris-server = "0.10"
 # registered from Kotlin (`MainActivity.onCreate`) through this crate's single JNI
 # entry point. Android-only: on every other platform nothing initialises it because
 # nothing asks for it. See src-tauri/android-context/src/lib.rs and ADR-0005 item 80.
-resonance-android-context = { path = "android-context" }
+resonance-android-context = { path = "android-context", version = "0.1.0" }
 
 [lints.rust]
 unsafe_code = "forbid"

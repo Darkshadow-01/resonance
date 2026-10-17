@@ -10,9 +10,10 @@
 > - There are **three** workflow files — `ci.yml`, `mobile.yml`, **`release.yml`**
 >   (release job publishes `SHA256SUMS.txt`; signing/updater keys remain deferred
 >   per RELEASE.md).
-> - `ci.yml` now runs **12 jobs + a `ci-success` aggregate required check**:
+> - `ci.yml` now runs **13 jobs + a `ci-success` aggregate required check**:
 >   fmt, clippy, ts-check, lint, vitest, cargo-test, migration-test, **e2e**
->   (Playwright), cargo-audit, npm-audit, build, secret-scan (gitleaks) — with
+>   (Playwright), cargo-audit, npm-audit, **cargo-deny** (licence +
+>   supply-chain policy from `deny.toml`), build, secret-scan (gitleaks) — with
 >   branch-protection guidance documented in the workflow header. The job tables
 >   in §2 describe the old `frontend`/`rust`/`security-audit` shape.
 > - The ⚠️ findings are stale: `format:check` is **clean**, `npm audit` reports

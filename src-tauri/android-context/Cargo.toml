@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "The Android JNI boundary: the NDK context cpal's oboe backend needs before it can open a device"
 edition = "2021"
 publish = false
+license = "MIT"
 
 # This crate exists so the app crate can keep its guarantee. `resonance` sets
 # `unsafe_code = "forbid"` (a deliberate 19c decision), and `forbid` cannot be

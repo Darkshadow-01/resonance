@@ -104,6 +104,12 @@ rather than assurances. Every figure here is a test assertion in that file.
    F-Droid: all three are OSI-approved and FSF-listed free-software licences, and MPL-2.0's
    file-level copyleft obligations attach only if we modify symphonia's files — we depend on
    it unmodified. Recording it here rather than leaving the tidy-but-false claim standing.
+   **The list is now enforced, not merely recorded** (slice 20, 2026-10-17): `deny.toml` at
+   the repo root carries these as `cargo deny check licenses`'s allow list, and CI runs it as
+   the `cargo-deny` job. The allow list stays permissive-only — `LGPL-2.1-or-later` appears in
+   two crates' `MIT OR Apache-2.0 OR LGPL-2.1-or-later` expressions and cargo-deny satisfies
+   the `OR` with the MIT branch, so a future crate offering *only* LGPL fails the gate rather
+   than silently joining the graph.
 
 2. **No Opus (corrected).** `decode.rs` cannot decode Opus, and neither symphonia 0.5.5
    (pinned) nor 0.6.1 ships a `symphonia-codec-opus`. The concrete consequence: a Navidrome
@@ -111,7 +117,16 @@ rather than assurances. Every figure here is a test assertion in that file.
    transcode target on a client that uses it. Adding Opus means a different decoder
    (`libopus`/`opus` bindings) or a future symphonia release; it is its own decision, not a
    feature flag. The previously listed "Opus, AIFF" set was aspirational and is corrected
-   above to the codecs the build actually contains.
+   above to the codecs the build actually contains. **Slice 20 (2026-10-17) makes the
+   consequence survivable without adding a decoder:** a track whose bytes this build cannot
+   decode is re-requested from the server as `format=mp3` — the `stream://…?transcode=1`
+   flag, parsed in `stream_protocol.rs` and honoured by `mint_stream_url_with` in
+   `subsonic_client.rs` — so an Opus library plays through the server's transcoder while Opus
+   stays a non-native, unadvertised format (`src/lib/services/formats.ts` derives the
+   advertised list from the engine's decoded set, so re-advertising Opus is now a type error).
+   The client also *names* the format whenever it asks for a transcode: a server given
+   `maxBitRate` alone transcodes to its own configured default, which can be Opus — the one
+   codec we cannot play.
 
 3. **AAC-in-MP4 is not gapless (corrected).** `enable_gapless: true` is set on the format
    options and it works: the MP3 fixture's 1105 samples of encoder delay and 542 of padding
