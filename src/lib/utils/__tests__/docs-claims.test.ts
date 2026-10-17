@@ -143,7 +143,8 @@ const REQUIRED: Record<string, string[]> = {
     'scripts/verify-release.sh',
     // and it must keep stating the limit: the binaries themselves are not signed.
     'Does not prove',
-  ],  'PRIVACY.md': [
+  ],
+  'PRIVACY.md': [
     // ticket 45 — plaintext-on-disk disclosure is the truth about the DB
     'plaintext on disk',
   ],

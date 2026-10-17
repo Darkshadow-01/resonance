@@ -55,11 +55,11 @@ in CI, because a frame budget or an RSS figure read in a headless container is
 not the user's machine (the same reason the glass probe reports rather than
 asserts a budget):
 
-| in-app metric        | source                              | what it measures                        |
-| -------------------- | ----------------------------------- | --------------------------------------- |
-| `coldStartMs`        | `markInteractive` (root layout)     | bootstrap → interactive shell           |
-| `firstPaintMs`       | `markFirstPaint` (library route)    | bootstrap → first albums page resolved  |
-| `streamStartMs`      | `recordStreamStart` (player)        | source set → first `onPlay` (audible)   |
+| in-app metric   | source                           | what it measures                       |
+| --------------- | -------------------------------- | -------------------------------------- |
+| `coldStartMs`   | `markInteractive` (root layout)  | bootstrap → interactive shell          |
+| `firstPaintMs`  | `markFirstPaint` (library route) | bootstrap → first albums page resolved |
+| `streamStartMs` | `recordStreamStart` (player)     | source set → first `onPlay` (audible)  |
 
 `app.launch_ms`, `library.first_paint_ms` and `audio.stream_start_ms` therefore
 have a real measurement today; the remaining four (`scroll_fps`, `rss_mb`,

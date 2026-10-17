@@ -39,7 +39,7 @@
     {
       icon: Waves,
       title: 'Originals by default',
-      body: `Streams the very file your server stores — ${formatProse()} — with ReplayGain applied at playback. Prefer smaller streams? Cap the bitrate and only that changes.`
+      body: `Streams the very file your server stores — ${formatProse()} — with ReplayGain applied at playback. Prefer smaller streams? Cap the bitrate and only that changes.`,
     },
     {
       icon: Lock,

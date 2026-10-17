@@ -108,7 +108,7 @@ rather than assurances. Every figure here is a test assertion in that file.
    the repo root carries these as `cargo deny check licenses`'s allow list, and CI runs it as
    the `cargo-deny` job. The allow list stays permissive-only — `LGPL-2.1-or-later` appears in
    two crates' `MIT OR Apache-2.0 OR LGPL-2.1-or-later` expressions and cargo-deny satisfies
-   the `OR` with the MIT branch, so a future crate offering *only* LGPL fails the gate rather
+   the `OR` with the MIT branch, so a future crate offering _only_ LGPL fails the gate rather
    than silently joining the graph.
 
 2. **No Opus (corrected).** `decode.rs` cannot decode Opus, and neither symphonia 0.5.5
@@ -124,7 +124,7 @@ rather than assurances. Every figure here is a test assertion in that file.
    `subsonic_client.rs` — so an Opus library plays through the server's transcoder while Opus
    stays a non-native, unadvertised format (`src/lib/services/formats.ts` derives the
    advertised list from the engine's decoded set, so re-advertising Opus is now a type error).
-   The client also *names* the format whenever it asks for a transcode: a server given
+   The client also _names_ the format whenever it asks for a transcode: a server given
    `maxBitRate` alone transcodes to its own configured default, which can be Opus — the one
    codec we cannot play.
 
@@ -866,7 +866,7 @@ controller before knowing whether it can make a sound.
 
 ## Amendment — slice 20 (2026-10-17): playback rate, and the fallback that is measured rather than guessed
 
-Two decisions this ADR owed the app, both about *not* building the wrong thing.
+Two decisions this ADR owed the app, both about _not_ building the wrong thing.
 
 1. **Playback rate is absent on the engine, and the UI now says so by omission.** The engine has no
    time-stretch: `RustAudioController.supportsPlaybackRate` is `false` (item 19f-d-2), and the only
@@ -878,7 +878,7 @@ Two decisions this ADR owed the app, both about *not* building the wrong thing.
    chip** whose only explanation was a `title` attribute — unreachable on touch, and reading like a
    value that is in effect. It is now **not rendered at all** when the controller cannot change rate.
    Absence over dead furniture: a greyed control claims the feature exists and is merely unavailable
-   *here*, which is exactly the misreading to avoid on a controller where it can never be available.
+   _here_, which is exactly the misreading to avoid on a controller where it can never be available.
    The stored 1.25x/1.5x preference stays a preference for controllers that can apply it (the HTML
    fallback, Android's native player) and is never displayed on a controller that cannot.
 
@@ -893,7 +893,6 @@ Two decisions this ADR owed the app, both about *not* building the wrong thing.
    server (engine-owned decode feeding a local HTTP stream, so the webview element gets ranges again)
    is worth building when this count is non-negligible across real machines, and not before. Until
    then the fallback keeps its 64 MB cap and its honest behaviour.
-
 
 ## Amendment — Android packaging (2026-10-16): the `.so` ships its own C++ runtime
 
