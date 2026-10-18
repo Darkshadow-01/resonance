@@ -7,20 +7,12 @@
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
+  import CollectionTransport from '$lib/components/Library/CollectionTransport.svelte';
   import VirtualList from '$lib/components/Library/VirtualList.svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
   import RatingStars from '$lib/components/Common/RatingStars.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
-  import {
-    ArrowLeft,
-    Play,
-    Pause,
-    Shuffle,
-    Music,
-    CloudDownload,
-    Check,
-    Disc3,
-  } from '@lucide/svelte';
+  import { ArrowLeft, Music, CloudDownload, Check, Disc3 } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import { toast } from '$lib/stores/toast.svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
@@ -246,27 +238,14 @@
                      flex-wrap: the five-star strip (5×44px, ticket 35) joins
                      the row and would otherwise push it off a narrow hero. -->
                 <div class="flex flex-wrap items-center gap-4 mt-6">
-                  <button
-                    onclick={togglePlay}
-                    class="flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold hover:scale-[1.02] active:scale-[0.98] btn btn-primary touch-44"
-                    aria-label={isAlbumPlaying && player.isPlaying ? 'Pause album' : 'Play album'}
-                  >
-                    {#if isAlbumPlaying && player.isPlaying}
-                      <Pause size={16} fill="currentColor" />
-                    {:else}
-                      <Play size={16} fill="currentColor" class="ml-0.5" />
-                    {/if}
-                    Play
-                  </button>
-
-                  <button
-                    onclick={shufflePlay}
-                    class="btn btn-secondary flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold hover:scale-[1.02] active:scale-[0.98] touch-44"
-                    aria-label="Shuffle play album"
-                  >
-                    <Shuffle size={16} />
-                    Shuffle
-                  </button>
+                  <CollectionTransport
+                    playLabel="Play album"
+                    pauseLabel="Pause album"
+                    shuffleLabel="Shuffle play album"
+                    playing={!!isAlbumPlaying && player.isPlaying}
+                    onPlay={togglePlay}
+                    onShuffle={shufflePlay}
+                  />
 
                   <button
                     onclick={moreLikeThis}

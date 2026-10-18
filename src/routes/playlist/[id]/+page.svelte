@@ -17,10 +17,10 @@
   import { toast } from '$lib/stores/toast.svelte';
   import { auth } from '$lib/stores/auth.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
+  import CollectionTransport from '$lib/components/Library/CollectionTransport.svelte';
   import VirtualList from '$lib/components/Library/VirtualList.svelte';
   import {
     ArrowLeft,
-    Play,
     ListMusic,
     CloudDownload,
     Check,
@@ -34,6 +34,7 @@
   import SmartBadge from '$lib/components/Common/SmartBadge.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
+  import { shuffle } from '$lib/utils/shuffle';
 
   let playlistId = $page.params.id;
   let playlist: PlaylistRow | null = $state(null);
@@ -56,6 +57,20 @@
     if (!playlist.owner || !auth.username) return true;
     return playlist.owner === auth.username;
   });
+
+  /** Start the playlist from the top, in order. */
+  function playPlaylist() {
+    const first = tracks[0];
+    if (first) player.playTrack(first, tracks);
+  }
+
+  /** Start the playlist on a shuffled copy (Fisher–Yates helper); `tracks` itself
+      — and therefore the visible order — is left untouched. */
+  function shufflePlay() {
+    const shuffled = shuffle(tracks);
+    const first = shuffled[0];
+    if (first) player.playTrack(first, shuffled);
+  }
 
   async function reload() {
     if (!playlistId) return;
@@ -355,17 +370,13 @@
         {#if playlist.comment}
           <p class="text-sm mt-1" style="color: var(--text-secondary);">{playlist.comment}</p>
         {/if}
-        <div class="mt-4 flex items-center gap-3 flex-wrap">
-          <button
-            onclick={() => {
-              const first = tracks[0];
-              if (first) player.playTrack(first, tracks);
-            }}
-            class="rounded-full p-3 hover:scale-[1.02] active:scale-[0.98] flex items-center justify-center btn btn-primary"
-            aria-label="Play playlist"
-          >
-            <Play size={20} fill="currentColor" />
-          </button>
+        <div class="mt-6 flex flex-wrap items-center gap-4">
+          <CollectionTransport
+            playLabel="Play playlist"
+            shuffleLabel="Shuffle play playlist"
+            onPlay={playPlaylist}
+            onShuffle={shufflePlay}
+          />
           <button
             onclick={downloadPlaylist}
             disabled={isDownloading}

@@ -4,8 +4,11 @@ import { render, cleanup, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
 
-vi.mock('$lib/components/Player/QueuePanel.svelte', async () => ({
-  default: (await import('./QueuePanelStub.svelte')).default,
+vi.mock('$lib/components/Player/QueueList.svelte', async () => ({
+  default: (await import('./QueueListStub.svelte')).default,
+}));
+vi.mock('$lib/components/Player/QueueHeader.svelte', async () => ({
+  default: (await import('./QueueHeaderStub.svelte')).default,
 }));
 vi.mock('$lib/components/CommandPalette/CommandPalette.svelte', async () => ({
   default: (await import('../../now-playing/__tests__/CommandPaletteStub.svelte')).default,
@@ -24,17 +27,21 @@ afterEach(() => {
 });
 
 describe('/queue route (ticket 25)', () => {
-  it('renders the queue panel under a titled header, scroll-pinned to the viewport', async () => {
+  it('renders the shared queue list under a titled header, scroll-pinned to the viewport', async () => {
     render(QueuePage);
     await tick();
 
     expect(screen.getByRole('heading', { name: 'Queue' })).toBeInTheDocument();
-    const panel = screen.getByTestId('queue-panel');
-    // The page column owns a fixed height so the panel's list — not the page —
+    // Item 8: the page composes the shared list + controls under its own title
+    // bar — it is not the sheet, so there is no "Up Next" heading here.
+    expect(screen.queryByText('Up Next')).toBeNull();
+    const list = screen.getByTestId('queue-list');
+    // The page column owns a fixed height so the list — not the page —
     // scrolls on small viewports.
-    const column = panel.parentElement!;
+    const column = list.parentElement!;
     expect(column.className).toContain('min-h-0');
     expect(column.className).toContain('flex-1');
+    expect(screen.getByTestId('queue-header')).toBeInTheDocument();
     expect(screen.getByTestId('palette-host')).toBeInTheDocument();
   });
 

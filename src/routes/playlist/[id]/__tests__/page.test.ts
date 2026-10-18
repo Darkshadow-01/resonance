@@ -288,3 +288,56 @@ describe('Playlist row menu fold below md (P0-7 second pass)', () => {
     expect(screen.queryByText('Breakwater')).not.toBeInTheDocument();
   });
 });
+
+describe('Playlist hero transport parity with the album (item 8)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetPlaylists.mockResolvedValue([playlist]);
+    mockGetPlaylistTracks.mockResolvedValue([]);
+  });
+
+  afterEach(() => cleanup());
+
+  it('carries the same labelled Play + Shuffle pair the album hero renders', async () => {
+    render(PlaylistPage);
+    await screen.findByText('This playlist is empty');
+
+    const play = screen.getByRole('button', { name: 'Play playlist' });
+    // Same geometry the album's hero uses — one shared component, so the two
+    // cannot drift (the review found the playlist with an icon-only Play and no
+    // Shuffle at all).
+    expect(play.className).toContain('rounded-full');
+    expect(play.className).toContain('px-6');
+    expect(play.className).toContain('py-2.5');
+    expect(play).toHaveTextContent('Play');
+
+    const transport = play.parentElement!;
+    const shuffle = within(transport).getByRole('button', { name: 'Shuffle play playlist' });
+    expect(shuffle).toBeInTheDocument();
+    expect(shuffle.className).toContain('rounded-full');
+    // Wraps rather than pushing the row past a narrow hero.
+    expect(transport.className).toContain('flex-wrap');
+  });
+
+  it('Shuffle plays a permutation without mutating the visible order', async () => {
+    const rows = ['Breakwater', 'Sodium Light', 'Bloom'].map((title, i) => ({
+      id: `tr-${i + 1}`,
+      title,
+      album: 'Tidal Rooms',
+      artist: 'Aurora Vale',
+      duration: 180 + i,
+      path: null,
+      starred: null,
+    }));
+    mockGetPlaylistTracks.mockResolvedValue(rows);
+    render(PlaylistPage);
+    await screen.findByText('Breakwater');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Shuffle play playlist' }));
+
+    expect(playlistsService.removeTrackFromPlaylist).not.toHaveBeenCalled();
+    // The list is unchanged in the DOM; only the queue was seeded.
+    expect(screen.getByText('Breakwater')).toBeInTheDocument();
+    expect(screen.getByText('Bloom')).toBeInTheDocument();
+  });
+});

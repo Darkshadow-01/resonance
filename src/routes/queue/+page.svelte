@@ -5,7 +5,8 @@
    * chrome (mini dock, bottom nav) stays visible around it.
    */
   import { handleBackClick } from '$lib/utils/navigation';
-  import QueuePanel from '$lib/components/Player/QueuePanel.svelte';
+  import QueueList from '$lib/components/Player/QueueList.svelte';
+  import QueueHeader from '$lib/components/Player/QueueHeader.svelte';
   import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
 </script>
 
@@ -39,11 +40,16 @@
       >
     </a>
     <h1 class="text-lg font-semibold">Queue</h1>
+    <div class="ml-auto">
+      <QueueHeader />
+    </div>
   </div>
 
-  <!-- min-h-0 so the panel's internal list scrolls instead of the page. -->
-  <div class="min-h-0 flex-1">
-    <QueuePanel />
+  <!-- min-h-0 so the list scrolls instead of the page. The page's chrome is the
+       back link + title above; the shared list/header carry no "Up Next" — that
+       heading belongs to the in-player sheet (QueuePanel). -->
+  <div class="min-h-0 flex-1 flex flex-col">
+    <QueueList />
   </div>
 </div>
 
