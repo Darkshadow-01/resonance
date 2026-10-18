@@ -150,6 +150,15 @@ const FORBIDDEN: Record<string, string[]> = {
     'Re-sync metadata button', // the button is "Full Resync"
     'Opt-in/out of crash reporting', // no crash reporter exists at all
   ],
+  'docs/design-references/sites.md': [
+    // The set grew to six with one deliberate exception to the protocol rule.
+    // The old count would mean the exception row and its stated rule were
+    // dropped while the table kept looking complete.
+    'Five references, chosen because',
+    // BitChord is GPL-3.0 and this repo is MIT — the one-way door is the point
+    // of the entry, so an edit that quietly re-licenses it must fail.
+    'MIT-licensed reference',
+  ],
 };
 
 /** file → phrases that must appear (positive proof of the fix). */
@@ -206,6 +215,12 @@ const REQUIRED: Record<string, string[]> = {
     'docs/eval.md',
     'SHA256SUMS.txt',
   ],
+  // The reference set gained a copyleft member. This project may take measured
+  // values from it and nothing else, and that constraint has to travel with the
+  // notes — a deleted sentence is how a GPL reference becomes a copied asset.
+  'docs/design-references/sites.md': ['BitChord', 'GPL-3.0', 'never code or assets'],
+  'docs/design-references/extracted/bit-chord.md': ['GPL-3.0', 'backdrop-filter', 'refraction'],
+  'replica/bit-chord.md': ['GPL-3.0', 'Clean-room'],
 };
 
 describe('docs do not repeat claims reconciled in tickets 41 and 45', () => {
