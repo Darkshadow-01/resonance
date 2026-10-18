@@ -171,6 +171,43 @@ test.describe('glass surfaces (slice 18d)', () => {
   });
 
   /**
+   * The sticky page headers — the third arrangement the allow-list's *property*
+   * admits. Home's shelf header and the signed-out landing nav are both
+   * `sticky top-0` children of `#main-content`, so their content scrolls beneath
+   * them; the probe measured that (pinned + live backdrop) and asserts it, so
+   * this test only has to prove the *shipped* class renders the material with no
+   * inline `background` still fighting it.
+   */
+  test('the Home shelf header wears the envelope over moving content', async ({
+    page,
+    captureScreenshot,
+  }) => {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    const header = page.locator('#main-content header.sticky').first();
+    await expect(header).toBeVisible();
+
+    const style = await header.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { backdropFilter: s.backdropFilter, backgroundColor: s.backgroundColor };
+    });
+    expect(style.backdropFilter, 'the Home header applies the material').toContain('blur');
+    expect(style.backgroundColor, 'the Home header fill is the calibrated 0.82').toMatch(
+      /rgba\(28, 26, 23, 0\.82\)/,
+    );
+
+    // Scroll the real scroller so shelf rows actually sit under the header —
+    // glass with nothing behind it has nothing to show.
+    await page.evaluate(() => {
+      const scroller = document.getElementById('main-content');
+      if (scroller) scroller.scrollTop = 600;
+    });
+    await captureScreenshot('glass-sticky-header', 'desktop');
+    await page.setViewportSize(PHONE_VIEWPORT);
+    await captureScreenshot('glass-sticky-header', 'phone');
+  });
+
+  /**
    * The geometry half of the ambient contract. `ambient-contrast.test.ts`
    * proves the scrim keeps text readable *given* the text is inside the
    * plateau; this proves it actually is, in the rendered layout, at both
@@ -240,5 +277,31 @@ test.describe('glass surfaces (slice 18d)', () => {
 
     await page.setViewportSize(PHONE_VIEWPORT);
     await captureScreenshot('glass-opt-out', 'phone');
+  });
+
+  // The signed-out landing nav is the same arrangement as the shelf header —
+  // a `sticky top-0` child of the scroller — but it renders only when there is
+  // no session, so it needs its own test (and its own auth fixture).
+  test.describe('the signed-out landing nav', () => {
+    test.use({ tauriMock: { authenticated: false } });
+
+    test('wears the same envelope', async ({ page, captureScreenshot }) => {
+      await page.goto('/');
+      const nav = page.locator('#main-content header.sticky').first();
+      await expect(nav).toBeVisible();
+
+      const style = await nav.evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { backdropFilter: s.backdropFilter, backgroundColor: s.backgroundColor };
+      });
+      expect(style.backdropFilter, 'the landing nav applies the material').toContain('blur');
+      expect(style.backgroundColor, 'the landing nav fill is the calibrated 0.82').toMatch(
+        /rgba\(28, 26, 23, 0\.82\)/,
+      );
+
+      await captureScreenshot('glass-landing-nav', 'desktop');
+      await page.setViewportSize(PHONE_VIEWPORT);
+      await captureScreenshot('glass-landing-nav', 'phone');
+    });
   });
 });

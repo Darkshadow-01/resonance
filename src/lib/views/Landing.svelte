@@ -152,9 +152,14 @@
 
 <div class="min-h-full bg-[var(--bg)]">
   <!-- ── Nav ─────────────────────────────────────────────── -->
+  <!-- `glass` (ADR-0008 addendum): a sticky child of the scroller, so the
+       landing sections scroll beneath it — the same property the shelf header
+       qualifies on. The opaque `background` is deleted; `.glass` owns the fill
+       (its opaque fallback is the *same* surface-1 this carried before, so
+       degradation is a no-op). The hairline edge is kept. -->
   <header
-    class="sticky top-0 z-40"
-    style="background: var(--bg-surface); border-bottom: var(--border-w) solid var(--border-subtle); top: env(safe-area-inset-top, 0);"
+    class="glass sticky top-0 z-40"
+    style="border-bottom: var(--border-w) solid var(--border-subtle); top: env(safe-area-inset-top, 0);"
   >
     <div class="mx-auto max-w-6xl px-5 sm:px-8 h-14 flex items-center justify-between">
       <a href="/" class="flex items-center gap-2.5 no-underline btn-tactile group touch-44">

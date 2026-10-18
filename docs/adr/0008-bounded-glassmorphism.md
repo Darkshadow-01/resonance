@@ -166,6 +166,22 @@ scroll:
   frames rather than as a slower average** — p50 stays pinned at ~16.7 ms (vsync) while p95 climbs
   with radius: **18.3 ms shipped → 26.3 at 20 px → 27.5 at 30 px → 34.6 at 40 px**. One run broke
   the p50 budget as well (30 px +76 %, 40 px +114 %).
+- **The two sticky page headers have one, but the overlap figure cannot say so.** Home's shelf
+  header (`+page.svelte`) and the signed-out landing nav (`Landing.svelte`) are `sticky top-0`
+  **children of the scroller** — inside `#main-content` by definition — so their boxes overlap it
+  with or without a backdrop and that number is true and worthless. The probe therefore applies a
+  **second notion**: _pinned_ — after the scroller advances 3 000 px, does the bar's viewport top
+  stay put (within 1 px) while `scrollTop` moved? An in-flow element rides up with the content; a
+  sticky one does not. Measured at both viewports: **pinned yes** (top 0 → 0 px while `scrollTop`
+  went 0 → 2 117 px desktop and 0 → 2 916 px phone), **pixels changed → the backdrop is live**. That
+  pair — pinned _and_ a live backdrop — is what admits the arrangement, and the probe now **asserts**
+  it (unlike the nav bars, whose cost is report-only), because it is the evidence the allow-list is
+  held to. Cost over the real shell, alpha 0.82, one run: desktop (header 1056×139) p50 21.5 ms
+  shipped → **+122 % / +47 % / +72 %** at 20/30/40 px, p95 28.0 → 80.2 ms; phone (390×120) p50
+  17.8 ms → **+60 % / +96 % / +31 %**, p95 48.4 → 55.8 ms. The radius ordering is **not monotonic**
+  in either run, so — exactly as with the sidebar — the series supports "a blurred area this large
+  costs materially more" and **not** a ranking of radii; the header is the largest blurred region in
+  the app and therefore the figure most in need of the device checks owed below.
 
 ### Decision
 
@@ -177,6 +193,14 @@ the desktop sidebar is not glassed — not because bars are forbidden, but becau
 behind it to blur. The advantage of a property over a list is that it is checkable: the probe's
 overlap figure _is_ the check, and a layout change that moves content under (or out from under) a
 bar changes the evidence rather than silently invalidating it.
+
+**Applied 2026-10-18 to the whole admitted set.** The phone dock landed first (`BottomNav.svelte`);
+Home's shelf header and the signed-out landing nav follow in the same wave, each deleting its
+opaque `background` rather than repainting it. The landing nav's opaque fallback is the _same_
+surface (`--bg-surface` = `--color-surface-1` = `--glass-bg-solid`), so its degradation is a
+no-op; the shelf header previously sat on `--color-surface-0`, so where an engine has no
+`backdrop-filter` it now takes the envelope's `surface-1` instead — one step lighter, the price of
+one envelope rather than a per-surface exception, and measured against nothing that depends on it.
 
 **The measured envelope is unchanged on the new surfaces: 20 px, `saturate(180%)`, fill
 `--color-surface-1` at 0.82.** The probe measured 30 px and 40 px as _not reliably affordable_ on a
@@ -197,8 +221,14 @@ mechanism that makes it legible there.
 ### Consequences
 
 - `design-enforcement.test.ts` keeps `backdrop-filter` confined to `src/app.css`; the new surfaces
-  consume the same `--glass-*` tokens and join the exact `consumers` allow-list there, so a fifth
-  surface still has to edit this ADR to pass.
+  consume the same `--glass-*` tokens and join the exact `consumers` allow-list there (now six
+  files: the shelf header and the landing nav were added to the four), so a seventh surface still
+  has to edit this ADR to pass.
+- `glass-surfaces.spec.ts` asserts the **rendered** headers at both viewports — Home's via the
+  authenticated fixture and the landing nav via a signed-out one — so the shipped class, not just
+  the stylesheet, is what is checked. The stale "overlay surfaces only" surface list in the
+  `app.css` header comment (missed when the dock landed) is corrected to the property in the same
+  commit.
 - `BottomNav.test.ts` asserted "no glass on the dock — explicitly off ADR-0008's allow-list". That
   assertion is the allow-list's other half and is replaced by the positive assertion in the same
   commit that applies the treatment.

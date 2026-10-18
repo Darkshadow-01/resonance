@@ -712,11 +712,14 @@
     <!-- `top` (inline) = same env() as `#main-content`'s padding-top: a sticky
          child sticks to the scrollport edge, above the scroller's padding, so
          it would otherwise slide under the status bar on an edge-to-edge
-         WebView (0px — i.e. `top-0` — everywhere else). -->
-    <header
-      class="sticky top-0 z-30"
-      style="background: var(--color-surface-0); top: env(safe-area-inset-top, 0);"
-    >
+         WebView (0px — i.e. `top-0` — everywhere else).
+         `glass` (ADR-0008 addendum): the header is a sticky child of the
+         scroller, so shelf rows scroll beneath it — measured pinned with a live
+         backdrop, which is the property the allow-list names. The opaque
+         `background` is deleted, not repainted: `.glass` owns the fill now
+         (surface-1 @ 0.82 with blur; solid `--glass-bg-solid` where the engine
+         has no `backdrop-filter`). -->
+    <header class="glass sticky top-0 z-30" style="top: env(safe-area-inset-top, 0);">
       <div class="flex items-center justify-between px-4 sm:px-8 py-4">
         <div class="flex items-center gap-3">
           <h1 class="heading heading-1 heading-serif">

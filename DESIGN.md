@@ -526,7 +526,13 @@ The rules above are executable, not prose. CI gate = `npm run lint` + `npm run t
     whether its box intersects the scroller's box **and** whether its pixels change while the
     content beneath scrolls — so "does content pass beneath it" is a figure the allow-list is
     held to rather than a reading of the markup. Measured cost of the phone bar at the shipped
-    envelope: p50 unchanged, p95 18.3 → 26.3 ms; at 30–40 px the bar is not affordable.
+    envelope: p50 unchanged, p95 18.3 → 26.3 ms; at 30–40 px the bar is not affordable. **A
+    sticky child of the scroller needs a second notion** — its box overlaps the scroller by
+    definition, so the probe adds _pinned_ (does the bar's viewport top hold still while
+    `scrollTop` moves?) and **asserts** pinned + live backdrop for Home's shelf header and the
+    landing nav at both viewports, because that pair is the evidence admitting them. Measured
+    header cost: desktop p50 21.5 ms → +122/+47/+72 % at 20/30/40 px; phone 17.8 ms →
+    +60/+96/+31 % — non-monotonic, so it supports "materially more" and not a radius ranking.
   - **glass + ambient contrast**: `glass-contrast.test.ts` pins the shipped envelope over both
     worst-case artworks, including the measured fact that secondary text _cannot_ clear AA on
     the fill; `ambient-contrast.test.ts` pins the wash and scrim envelope — all four audited
@@ -657,8 +663,10 @@ Copy for both lives **in this spec**, not inline in components.
 - **v3.1 (2026-10-18)** — the glass allow-list stops naming surfaces and names a **property**:
   glass may appear on a bar that scrolling content passes beneath (§2, §7). Nav bars and page
   sticky headers come into scope; the desktop sidebar is excluded **by measurement** (0 px²
-  overlap — nothing is painted under it). Envelope, fallback and opt-outs unchanged; the bar
-  probe (§8) is the evidence.
+  overlap — nothing is painted under it). The property is then **applied to the whole admitted
+  set** — the phone dock, Home's shelf header and the signed-out landing nav — with the sticky
+  case checked by a second notion (_pinned_) because the overlap figure cannot read a child of the
+  scroller (§8, ADR-0008 addendum). Envelope, fallback and opt-outs unchanged.
 - **v3 (2026-10-15)** — glass tier (§2 Surface materials) with the measured envelope, allow-list
   and three opt-out axes; the ambient backdrop + scrim contrast contract; the vinyl motion
   vocabulary (§6); the bounded glassmorphism rule replacing the blanket ban (§7); the T28

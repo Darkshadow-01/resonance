@@ -961,13 +961,17 @@ input[type='search']::-webkit-search-cancel-button {
 }
 
 /* ---------------------------------------------------------------------------
-   Glass tier (ADR-0008) — OVERLAY SURFACES ONLY.
+   Glass tier (ADR-0008) — a PROPERTY, not a surface list.
 
-   The allow-list is: the now-playing bar, the ambient art backdrop and the
-   full-screen player, the queue sheet, dialogs and their scrims, and toasts.
+   The allow-list is "a bar that scrolling content passes beneath": the
+   now-playing bar, the phone's bottom nav, the full-screen player's header, the
+   queue sheet, dialogs and their scrims, toasts, and a page's own sticky header.
    It is never a card, a list row, or a list/page background — a blurred overlay
    measured +46–85% frame time in the slice-18a probe, which is a price worth
-   paying for transient chrome and not for the content plane.
+   paying for transient chrome and not for the content plane. A bar nothing
+   scrolls under is excluded by the property, which is why the desktop sidebar
+   is not glassed (measured 0 px² overlap, byte-identical pixels — nothing
+   behind it to blur).
 
    Never load-bearing: the opaque fill is the *base* rule, and the blur is added
    only where the engine proves it supports `backdrop-filter`. `backdrop-filter`
