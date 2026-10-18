@@ -197,6 +197,15 @@ export function tauriShimMain(cfg: ShimConfig): void {
       return { album, tracks: tracksOfAlbum(album.id) };
     },
     get_tracks_by_album: (args) => tracksOfAlbum(str(args?.albumId)),
+    // The standalone track route's one read (`commands/sync.rs` `get_song`, which
+    // asks the server and maps the song). Unmodelled it returned `[]`, so `/track/<id>` rendered its "not found" branch and the
+    // route could not be reached by any spec — the aria labels on its action row
+    // were the last ones the a11y gate found.
+    get_song: (args) => {
+      const song = lib.tracks.find((t) => t.id === str(args?.songId));
+      if (!song) throw { message: `song ${str(args?.songId)} not found` };
+      return song;
+    },
     get_albums_by_artist: (args) => lib.albums.filter((a) => a.artist_id === str(args?.artistId)),
     // Paged contract (AlbumPage { albums, has_more }) — mirrors
     // src-tauri/src/queries/albums.rs; the browse/genre grids read `.albums`.
@@ -357,6 +366,16 @@ export function tauriShimMain(cfg: ShimConfig): void {
       conflicts: [],
       touchedPlaylists: [],
     }),
+
+    // --- diagnostics ------------------------------------------------------
+    // The diagnostics page reads both on mount. Modelled here because leaving
+    // them out failed the unmatched-IPC guard the first time the route was
+    // swept (ticket 40 shipped the panel, nothing had walked it): a hole in the
+    // fixture is a hole in the coverage claim.
+    get_panic_count: () => 0,
+    // Linux-only in the app (`/proc/self/status`); the shim answers with a
+    // plausible MiB figure so the row renders a value rather than "unavailable".
+    get_process_rss_mb: () => 184,
   };
 
   // ------------------------------------------------- plugin (namespaced) commands
@@ -509,6 +528,131 @@ export function tauriShimMain(cfg: ShimConfig): void {
     }
   }
 
+  // ----------------------------------------------- native engine (desktop layout)
+  // At 768px and up the layout starts the Rust engine (`RustAudioController`) and
+  // keeps the `<audio>` element only as the fallback for a device it cannot open.
+  // Those commands are *not* plugin-scoped, and they were never modelled here: from
+  // the commit that made the engine the desktop default, every desktop test failed
+  // the `afterEach` unmatched-command guard while the phone half stayed green (it
+  // goes through the channel model above). The gate found the hole; this closes it.
+  //
+  // Model the protocol the controller actually speaks — an idempotent `start`, a
+  // `load`/`queue_next` that answer with the fixture track's duration, transport
+  // commands that move the state and push it back as the engine's own events, and
+  // the `status` poll. Events are pushed only when something *changes* (like the
+  // channel model), never on a free-running timer: a ticking position would make
+  // every desktop assertion a race against the clock.
+  let engineGeneration = 0;
+  let engineState = {
+    state: 'idle',
+    positionSeconds: 0,
+    durationSeconds: null as number | null,
+    hasNext: false,
+  };
+  /** Test-only command timeline — exposed through the `engine` getter. */
+  const engineLog: string[] = [];
+
+  /** The fixture track a stream URL names: `stream://localhost/<id>`, or `?id=`. */
+  function engineTrackId(url: string): string | null {
+    try {
+      const parsed = new URL(url);
+      const fromPath = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+      return fromPath || parsed.searchParams.get('id');
+    } catch {
+      // Not a parseable URL — the engine would refuse the load; answer "unknown".
+      return null;
+    }
+  }
+
+  function engineDuration(url: string): number | null {
+    const id = engineTrackId(url);
+    if (!id) return null;
+    return lib.tracks.find((t) => t.id === id)?.duration ?? null;
+  }
+
+  /**
+   * Push the current state as both the progress tick and the state event.
+   * Deferred to a task like the channel model: on a real engine the event lands
+   * *after* the command resolves, and pushing it mid-`invoke` would mutate the
+   * controller while its own bookkeeping is still open.
+   */
+  function pushEngineState(): void {
+    const payload = { ...engineState, trackGeneration: engineGeneration, underruns: 0 };
+    setTimeout(() => {
+      emitEvent('audio-progress', payload);
+      emitEvent('audio-state', payload);
+    }, 0);
+  }
+
+  function engineCommand(command: string, args: Args): unknown {
+    engineLog.push(command);
+    switch (command) {
+      case 'audio_engine_start':
+        return { sampleRate: 44100, channels: 2 };
+      case 'audio_engine_load': {
+        // A load is a new track, and the engine's generation counter is monotonic
+        // (`fetch_add` on the Rust side) — that is what tells the controller a
+        // different track is playing, so it is bumped here and nowhere else.
+        engineGeneration += 1;
+        engineState = {
+          state: 'ready',
+          positionSeconds: 0,
+          durationSeconds: engineDuration(str(args?.url)),
+          hasNext: false,
+        };
+        pushEngineState();
+        return {
+          sampleRate: 44100,
+          channels: 2,
+          durationSeconds: engineState.durationSeconds,
+          // ReplayGain is per-track and comes from the settings the caller just
+          // set; 0 dB is the unmodified case the seeded library uses.
+          gainDb: 0,
+        };
+      }
+      case 'audio_engine_play':
+        engineState = { ...engineState, state: 'playing' };
+        pushEngineState();
+        return null;
+      case 'audio_engine_pause':
+        engineState = { ...engineState, state: 'paused' };
+        pushEngineState();
+        return null;
+      case 'audio_engine_seek':
+        engineState = { ...engineState, positionSeconds: num(args?.seconds) };
+        pushEngineState();
+        return null;
+      case 'audio_engine_stop':
+        engineState = { state: 'idle', positionSeconds: 0, durationSeconds: null, hasNext: false };
+        pushEngineState();
+        return null;
+      case 'audio_engine_queue_next':
+        // Staged, not started: the seam is announced when it opens, not when it
+        // is queued, so the generation does not move here.
+        engineState = { ...engineState, hasNext: true };
+        pushEngineState();
+        return {
+          sampleRate: 44100,
+          channels: 2,
+          durationSeconds: engineDuration(str(args?.url)),
+          gainDb: 0,
+        };
+      case 'audio_engine_clear_next':
+        engineState = { ...engineState, hasNext: false };
+        pushEngineState();
+        return null;
+      case 'audio_engine_status':
+        // The poll answers the same shape the events carry.
+        return { ...engineState, trackGeneration: engineGeneration, underruns: 0 };
+      case 'audio_engine_shutdown':
+        engineState = { state: 'idle', positionSeconds: 0, durationSeconds: null, hasNext: false };
+        return true;
+      default:
+        // set_volume / set_eq_bands: applied in the engine, read by nobody.
+        return null;
+    }
+  }
+
   async function invoke(cmd: string, args?: Args): Promise<unknown> {
     if (cmd.startsWith('plugin:')) {
       const [plugin, command] = cmd.slice('plugin:'.length).split('|');
@@ -523,6 +667,7 @@ export function tauriShimMain(cfg: ShimConfig): void {
       console.warn(`[tauri-shim] unmatched command: ${cmd}`, args ?? {});
       return [];
     }
+    if (cmd.startsWith('audio_engine_')) return engineCommand(cmd, args);
     const handler = handlers[cmd];
     if (!handler) {
       state.unmatchedCommands.push(cmd);
@@ -561,6 +706,11 @@ export function tauriShimMain(cfg: ShimConfig): void {
         state: { ...nativeState },
         log: [...nativeLog],
       };
+    },
+    // Test-only introspection: the desktop engine's command timeline and the
+    // state it last reported (what the Rust side would hold).
+    get engine() {
+      return { state: { ...engineState }, generation: engineGeneration, log: [...engineLog] };
     },
   };
 }
