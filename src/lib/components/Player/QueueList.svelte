@@ -14,12 +14,23 @@
   import { formatDuration } from '$lib/utils/format';
   import { X, Music, ChevronUp, ChevronDown } from '@lucide/svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
+  import EmptyState from '$lib/components/Common/EmptyState.svelte';
 </script>
 
 {#if player.queue.length === 0}
-  <div class="flex-1 flex flex-col items-center justify-center" style="color: var(--text-muted);">
-    <Music size={32} class="mb-3" />
-    <p class="text-sm">Queue is empty</p>
+  <!-- A hand-rolled version of this lived here: an icon, a muted `<p>`, and no
+       `role="status"`, so the one moment a screen-reader user most needs to be
+       told what happened went unannounced. It is now the same component the
+       routes use, which announces, and offers the remedy rather than only the
+       diagnosis. -->
+  <div class="flex-1 flex items-center justify-center min-h-0 w-full">
+    <EmptyState
+      size="section"
+      icon={Music}
+      title="Queue is empty"
+      description="Tracks you play from your library land here."
+      action={{ label: 'Browse your library', href: '/' }}
+    />
   </div>
 {:else}
   <div class="flex-1 overflow-y-auto space-y-0.5 min-h-0" role="list" aria-label="Queue">

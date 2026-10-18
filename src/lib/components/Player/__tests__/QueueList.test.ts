@@ -72,6 +72,20 @@ describe('QueueList', () => {
     expect(screen.queryByRole('list', { name: 'Queue' })).toBeNull();
   });
 
+  it('announces the empty queue and offers the way out of it (designed empty states)', () => {
+    // The hand-rolled empty state this replaced had no `role="status"`, so the
+    // one moment a screen-reader user needed telling went unannounced — and it
+    // offered nothing to do about it.
+    render(QueueList);
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('Queue is empty');
+    expect(status).toHaveAttribute('aria-live', 'polite');
+
+    const browse = screen.getByRole('link', { name: 'Browse your library' });
+    expect(browse).toHaveAttribute('href', '/');
+  });
+
   it('renders the queue as an ordered list and plays a row on click', async () => {
     queue = [
       { id: 't1', title: 'First', artist: 'A', duration: 60, cover_art: null },

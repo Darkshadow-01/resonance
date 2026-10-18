@@ -18,27 +18,44 @@
     icon: IconComponent,
     action,
     secondaryAction,
+    size = 'page',
   }: {
     title: string;
     description?: string;
     icon?: Component;
     action?: EmptyStateAction;
     secondaryAction?: EmptyStateAction;
+    /**
+     * Density, not voice. A route whose whole content is absent is a page-level
+     * event (`'page'`, the default: `py-24`, a 64px halo, a 28px icon); a
+     * section that is empty inside an otherwise-populated page is a note
+     * (`'section'`: `py-10`, a 44px halo, a 20px icon). Everything that makes
+     * the states recognisable as one family — the centred column, the serif
+     * title, the quiet description, the functional action — is identical, and
+     * so is the `role="status"`/`aria-live="polite"` announcement below.
+     */
+    size?: 'page' | 'section';
   } = $props();
+
+  const page = $derived(size === 'page');
 </script>
 
 <div
   role="status"
   aria-live="polite"
-  class="flex flex-col items-center justify-center py-24 px-6 text-center mx-auto max-w-md motion-safe:animate-fade-in"
+  class="flex flex-col items-center justify-center {page
+    ? 'py-24 px-6'
+    : 'py-10 px-4'} text-center mx-auto max-w-md motion-safe:animate-fade-in"
 >
   {#if IconComponent}
     <div
-      class="mb-6 flex items-center justify-center w-16 h-16 rounded-full"
+      class="{page
+        ? 'mb-6 w-16 h-16'
+        : 'mb-4 w-11 h-11'} flex items-center justify-center rounded-full"
       style="background: var(--accent-muted); color: var(--accent);"
       aria-hidden="true"
     >
-      <IconComponent size={28} strokeWidth={1.5} />
+      <IconComponent size={page ? 28 : 20} strokeWidth={1.5} />
     </div>
   {/if}
 
@@ -47,7 +64,10 @@
   </h2>
 
   {#if description}
-    <p class="text-sm leading-relaxed mb-6" style="color: var(--text-tertiary);">
+    <p
+      class="text-sm leading-relaxed {page ? 'mb-6' : 'mb-4'}"
+      style="color: var(--text-tertiary);"
+    >
       {description}
     </p>
   {/if}

@@ -17,7 +17,17 @@
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
   import VirtualList from '$lib/components/Library/VirtualList.svelte';
-  import { RefreshCw, Heart, Sparkles, Disc3, Users, X, Play, Shuffle } from '@lucide/svelte';
+  import {
+    RefreshCw,
+    Heart,
+    Sparkles,
+    Disc3,
+    Users,
+    X,
+    Play,
+    Shuffle,
+    History,
+  } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import Landing from '$lib/views/Landing.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
@@ -977,12 +987,16 @@
             <section class="mb-10 animate-fade-in" aria-label="Listening History">
               <SectionHeader title="Listening History" count={playHistory.length} />
               {#if playHistory.length === 0}
-                <div
-                  class="rounded-xl border border-dashed p-6 text-center"
-                  style="border-color: var(--album-card-border); color: var(--text-tertiary);"
-                >
-                  <p class="text-sm">Nothing played yet — plays show up here as you listen.</p>
-                </div>
+                <!-- Was a one-off dashed box: a third visual dialect for the
+                     same idea, and silent to assistive tech like the others.
+                     The section density of the shared component keeps it a
+                     quiet note — the same note every other section makes. -->
+                <EmptyState
+                  size="section"
+                  icon={History}
+                  title="Nothing played yet"
+                  description="Plays show up here as you listen."
+                />
               {:else}
                 <ul class="space-y-0.5" role="list">
                   {#each playHistory as row (row.id)}

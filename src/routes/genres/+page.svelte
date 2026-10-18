@@ -302,9 +302,12 @@
                 <span class="sr-only">Loading albums...</span>
               </div>
             {:else if yearAlbums.length === 0}
-              <p class="text-sm" style="color: var(--text-tertiary);">
-                No albums from {selectedYear}.
-              </p>
+              <EmptyState
+                size="section"
+                icon={Calendar}
+                title={`No albums from ${selectedYear}.`}
+                description="Try another year."
+              />
             {:else}
               <div class="mb-4 flex flex-wrap items-center justify-end gap-3">
                 <SortControl

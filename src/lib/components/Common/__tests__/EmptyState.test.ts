@@ -110,6 +110,40 @@ describe('EmptyState', () => {
     expect(screen.getByRole('status')).toBeInTheDocument();
   });
 
+  // Density, not voice. A route whose whole content is absent is a page-level
+  // event; a section that is empty inside an otherwise-populated page is a
+  // note. These pin that the difference is only the air around it.
+  it('is a page-level event by default', () => {
+    render(EmptyState, { props: { title: 'Empty' } });
+    const status = screen.getByRole('status');
+    expect(status.className).toContain('py-24');
+  });
+
+  it('is a quiet note at section density and still announces', () => {
+    render(EmptyState, { props: { title: 'Empty', size: 'section' } });
+    const status = screen.getByRole('status');
+    expect(status.className).toContain('py-10');
+    expect(status.className).not.toContain('py-24');
+    expect(status).toHaveAttribute('aria-live', 'polite');
+  });
+
+  it('keeps the same voice at section density as at page density', () => {
+    render(EmptyState, { props: { title: 'Nothing played yet', size: 'section' } });
+    const title = screen.getByText('Nothing played yet');
+    expect(title.tagName).toBe('H2');
+    expect(title.className).toContain('heading-3');
+    expect(title.className).toContain('heading-serif');
+  });
+
+  it('scales the icon down with the density', () => {
+    const { container } = render(EmptyState, {
+      props: { title: 'Empty', icon: MockIcon, size: 'section' },
+    });
+    const iconContainer = container.querySelector('[aria-hidden="true"]');
+    expect(iconContainer!.className).toContain('w-11');
+    expect(iconContainer!.className).not.toContain('w-16');
+  });
+
   it('icon has aria-hidden="true"', () => {
     const { container } = render(EmptyState, {
       props: {
