@@ -58,6 +58,7 @@ default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; media-src 'sel
 
 ## Data Storage
 
+- **Credentials (per server: username, token, salt):** the **OS keyring** — Secret Service (D-Bus) on Linux, Keychain on macOS, Credential Manager on Windows — through `tauri-plugin-secure-storage`. This is the app's entire credential surface (nothing else stores a secret), so the dependency is pinned exactly and audited in [`docs/adr/0010-secure-storage-dependency.md`](docs/adr/0010-secure-storage-dependency.md); the app never writes these to a file. A keychain read that fails is reported as a failure, never as "signed out".
 - **Library metadata:** Local SQLite (artist/album/track/playlist data, sync state). No credentials. File mode `0600` on Unix (DB + WAL/SHM sidecars).
 - **Queue state:** SQLite `queue_state.track_json` — track id/metadata only; **no stream URLs or auth params**.
 - **Downloads:** OS cache directory (`~/.cache/resonance/downloads/`). Directory `0700`, files `0600` on Unix. Global size cap (default 5 GB, configurable in Settings → Storage) and retention TTL (default 30 days, configurable) are enforced by the Rust download manager; download records are scoped per server.
@@ -95,7 +96,7 @@ Settings → Storage → **Delete All Data**:
 - Minimal Tauri capabilities: `core:default`, `opener:default`, `secure-storage:default`, `native-audio:default`.
 - Rust: `unsafe_code = "forbid"`; `clippy -- -D warnings` is a CI job (`ci.yml`), which has never executed against a remote — no origin is configured, so treat local runs as the current gate.
 - TypeScript: strict mode with `noUncheckedIndexedAccess`.
-- Dependencies pinned via `Cargo.lock` and `package-lock.json`. `ci.yml` defines `npm audit --audit-level=high` and `cargo audit` jobs; as above, they are configured rather than observed on a remote.
+- Dependencies pinned via `Cargo.lock` and `package-lock.json`. `ci.yml` defines `npm audit --audit-level=high` and `cargo audit` jobs; as above, they are configured rather than observed on a remote. `deny.toml` gates the licence set and the registry (`cargo-deny` job); the one dependency that holds credentials — `tauri-plugin-secure-storage` — is additionally pinned **exactly** and audited ([ADR-0010](docs/adr/0010-secure-storage-dependency.md)).
 - Release artifacts: `.github/workflows/release.yml` emits `SHA256SUMS.txt` over the build artifacts on tag push / manual dispatch (checksums only — **no code signing or updater yet**; see `RELEASE.md`).
 
 ## Supported versions

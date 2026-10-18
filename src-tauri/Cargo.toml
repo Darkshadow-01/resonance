@@ -48,7 +48,12 @@ tauri-plugin-native-audio = "1"
 # rather than an Android-only one, to match the three plugins above: on desktop it is a
 # registered no-op, and its Gradle module only exists in an Android build.
 tauri-plugin-media-session = { path = "media-session", version = "0.1.0" }
-tauri-plugin-secure-storage = "1.5.0"
+# Every user's `u`/`t`/`s` lives here and nowhere else, so this one is pinned
+# exactly (`=`, not a caret): the credential path is audited against 1.5.0 and
+# recorded in docs/adr/0010-secure-storage-dependency.md, and a floating patch
+# bump must be a deliberate, re-audited change rather than a `cargo update`
+# side effect. The three plugins above are not credential owners; this is.
+tauri-plugin-secure-storage = "=1.5.0"
 tokio = { version = "1.53.1", features = ["full"] }
 futures-util = "0.3"
 urlencoding = "2"
