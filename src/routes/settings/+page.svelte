@@ -20,6 +20,7 @@
   import { getMusicFolders, setMusicFolder, type MusicFolder } from '$lib/services/music-folders';
   import { toast } from '$lib/stores/toast.svelte';
   import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
+  import InlineError from '$lib/components/Common/InlineError.svelte';
   import {
     getRestoreQueueOnStartup,
     setRestoreQueueOnStartup,
@@ -482,7 +483,7 @@
             </div>
           {/each}
           {#if switchError}
-            <p class="text-sm" style="color: var(--error-light);" role="alert">{switchError}</p>
+            <InlineError message={switchError} />
           {/if}
         </div>
       {/if}
@@ -614,7 +615,7 @@
             library.
           </p>
           {#if folderError}
-            <p class="text-sm" style="color: var(--error-light);" role="alert">{folderError}</p>
+            <InlineError message={folderError} />
           {/if}
         </div>
       </section>
@@ -964,7 +965,7 @@
           </p>
         {/if}
         {#if limitError}
-          <p class="text-sm mt-3" style="color: var(--error-light);" role="alert">{limitError}</p>
+          <InlineError message={limitError} class="mt-3" />
         {/if}
       </div>
       <button
@@ -1056,7 +1057,7 @@
             </button>
           </div>
           {#if wipeError}
-            <p class="text-sm mt-3" style="color: var(--error-light);" role="alert">{wipeError}</p>
+            <InlineError message={wipeError} class="mt-3" />
           {/if}
         </div>
       {/if}
@@ -1113,7 +1114,7 @@
             </p>
           {/if}
           {#if ackError}
-            <p class="text-sm mt-2" style="color: var(--error-light);" role="alert">{ackError}</p>
+            <InlineError message={ackError} class="mt-2" />
           {/if}
         </div>
       {/if}
