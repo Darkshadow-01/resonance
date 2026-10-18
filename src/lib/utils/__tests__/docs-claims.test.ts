@@ -61,6 +61,22 @@ const FORBIDDEN: Record<string, string[]> = {
     // verification" is gone because it is no longer true
     'no physical-device verification',
     'Android is supported',
+    // brand-guidelines §5 "Resolved Contradictions" — the README may describe
+    // Opus honestly (the server transcodes it), but must not advertise it as a
+    // natively supported format, and must not claim parity with a commercial
+    // product.
+    'Opus support',
+    'supports Opus',
+    'Apple Music-level',
+  ],
+  'src/lib/views/Landing.svelte': [
+    // brand-guidelines §5 rule 2 — the canon is not a claim. The canon products
+    // are cited in ADR-0007/0008 and docs/design-references/ and must not be
+    // named on the marketing surface, where naming them reads as parity.
+    // (Rule 1, no unclaimed codec, is enforced structurally instead: the format
+    // list is rendered from formats.ts, and formats.test.ts pins the exclusion.)
+    'Apple Music',
+    'Spotify',
   ],
   'RELEASE.md': [
     // ticket 45 — both the signing and the updater rows read "not enabled"
@@ -111,7 +127,14 @@ const FORBIDDEN: Record<string, string[]> = {
     'remain unverified on physical devices',
   ],
   'docs/implementation-plan.md': ['current: 482 TS + 167 Rust'],
-  'docs/PRD.md': ['482 TypeScript + 167 Rust'],
+  'docs/PRD.md': [
+    '482 TypeScript + 167 Rust',
+    // brand-guidelines §5 rule 2 — the exact retracted parity phrasings must not
+    // come back. Naming the canon inside an internal doc is allowed (and the new
+    // wording does); *promising its experience* in the goal is not.
+    'brings flagship commercial app quality',
+    'the premium, fluid experience of top-tier commercial streaming apps',
+  ],
   'docs/operations/CI_AND_RELEASE.md': [
     'exactly two workflow files', // ci.yml + mobile.yml + release.yml
   ],
@@ -174,6 +197,15 @@ const REQUIRED: Record<string, string[]> = {
   // the public claim is bound to it at the site a user actually reads
   'docs/adr/0009-android-support-status.md': ['development target'],
   'src/lib/views/Landing.svelte': ['Android in the works'],
+  // brand-guidelines §5 "Resolved Contradictions" must keep the decision, and
+  // keep naming the artifacts that enforce it — otherwise the resolutions
+  // become prose that drifted from the mechanisms again.
+  'docs/brand-guidelines.md': [
+    'Resolved Contradictions',
+    'formats.ts',
+    'docs/eval.md',
+    'SHA256SUMS.txt',
+  ],
 };
 
 describe('docs do not repeat claims reconciled in tickets 41 and 45', () => {

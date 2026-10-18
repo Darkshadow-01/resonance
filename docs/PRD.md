@@ -14,11 +14,11 @@
 - **Working Name:** Resonance
 - **Client Identifier:** `resonance` (used as the `c` parameter in all Subsonic API requests)
 - **Tagline:** Premium, local-first music for your self-hosted library.
-- **Description:** A cross-platform Navidrome client that brings flagship commercial app quality to the self-hosted music ecosystem.
+- **Description:** A cross-platform Navidrome client that brings top-tier player craft to the self-hosted music ecosystem.
 
 ## 1. Product Vision
 
-To build the most beautifully crafted, high-performance, and privacy-respecting music client for self-hosted libraries. We are bringing the premium, fluid experience of top-tier commercial streaming apps (Spotify, Apple Music) to the self-hosted ecosystem, starting with a world-class Navidrome client.
+To build the most beautifully crafted, high-performance, and privacy-respecting music client for self-hosted libraries. The quality bar is a **canon**, not a claim: we study the craft of top-tier commercial players — ADR-0007, ADR-0008 and `docs/design-references/` name them and are where they belong — and matching them is a direction rather than a current state. The motion and latency gaps are tracked in `DESIGN.md` §9, and performance is described as a number beside the eval baseline (`docs/eval.md`), never as an adjective; where a number is unmeasured, the docs say so. The first target is a world-class Navidrome client on the self-hosted ecosystem's own terms.
 
 ## 2. Problem Statement
 

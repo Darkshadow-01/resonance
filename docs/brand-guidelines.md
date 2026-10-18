@@ -231,6 +231,29 @@ Resonance is the music client for listeners who want full ownership of their lib
 | Fast and light          | Performance   | Tauri 2 + Rust, <50MB                        |
 | Works offline           | Reliability   | SQLite cache, offline playback               |
 
+### Resolved Contradictions
+
+The audit behind v2.0 found three places where the **copy** disagreed with the
+**product**. All three were messaging failures rather than feature gaps, so they
+are settled here rather than in a ticket — and the first two can no longer recur
+structurally.
+
+| #   | Contradiction                                                                                                                                                                                                      | Resolution                                                                                                                                                                                                                                                                                                                                                                                                                        | Enforced by                                                                                      |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 1   | **Opus was advertised while the engine has no Opus decoder.** The brand says "honest"; the landing page said otherwise, and a power user with an Opus library hit a hard failure the copy had promised would work. | The advertised format list is **derived, never written**: `formatBadges()` / `formatProse()` render `ADVERTISED_CODECS` from `src/lib/services/formats.ts`, and that list carries only codecs the engine itself claims. Opus is deliberately absent, and an Opus library still plays — via the server-transcode retry an undecodable track triggers.                                                                              | `src/lib/services/formats.ts` + `formats.test.ts` (pins the membership _and_ the Opus exclusion) |
+| 2   | **"Apple Music-level polish" as a project goal, printable where a reader takes it as a measured claim.** Apple Music is named in the recon as a canon; a _latency_ claim is not a canon.                           | Canon and claim are separated by audience. MD Vinyl and Apple Music are the **design canon** — an internal source of truth about craft, cited by ADR-0007/ADR-0008 and `docs/design-references/`. They are **not** a comparison: no user-facing surface names a commercial product or claims parity with one, and where performance is described it is a _number beside the eval baseline_ in `docs/eval.md`, never an adjective. | ADR-0007, ADR-0008, `docs/design-references/`; the guards in `docs-claims.test.ts`               |
+| 3   | **An unsigned binary offered to an audience that self-hosts precisely because it distrusts hidden behaviour.** Trust was implied where it had not been earned.                                                     | Say it where the decision is made, and name the one check that exists. Onboarding states _pre-1.0 beta · unsigned builds · verify `SHA256SUMS.txt`_; `README.md` says the artifacts are **unsigned**; `RELEASE.md` marks signing and the updater **not enabled**; and `scripts/verify-release.sh` states what it **does not prove** — a checksum shows the download matches the published bytes, not who published them.          | the login-page test, `docs-claims.test.ts`, `RELEASE.md`                                         |
+
+**The rules, in the shortest form that generalises:**
+
+1. **Never advertise a codec the engine does not claim.** If a codec needs the
+   server, that belongs in help text — never in the feature list.
+2. **The canon is not a claim.** Reference products may shape the design and are
+   cited in ADRs; user-facing copy describes Resonance on its own terms.
+3. **Where the product is weak, copy is the first thing that says so.** A limit
+   that cannot be overcome — unsigned artifacts, an unmeasurable number — sits
+   next to the promise it qualifies, not in a footnote.
+
 ---
 
 ## 6. Imagery
@@ -414,8 +437,9 @@ docs/
 
 ## Changelog
 
-| Version | Date       | Changes                                                                                                                                                                                                                                           |
-| ------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1.0     | 2026-09-15 | Initial brand guidelines — dark editorial, glassmorphic, gold/amber identity (superseded)                                                                                                                                                         |
-| 3.0     | 2026-10-15 | `DESIGN.md` **v3**: bounded glass tier for overlay surfaces (measured envelope, allow-list, three opt-out axes) + ambient backdrop/scrim; §7's blanket ban became the bounded rule. Brand surfaces below unchanged — no blur on the content plane |
-| 2.0     | 2026-09-27 | Realigned to `DESIGN.md` + `src/design-tokens.css`: Instrument Serif/DM Sans/JetBrains Mono, amber `#e8a43a`, hairline elevation (glass removed), 12/16px art radii, evidence-backed card & type rules from `docs/design-references/`             |
+| Version | Date       | Changes                                                                                                                                                                                                                                                                                         |
+| ------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1.0     | 2026-09-15 | Initial brand guidelines — dark editorial, glassmorphic, gold/amber identity (superseded)                                                                                                                                                                                                       |
+| 3.0     | 2026-10-15 | `DESIGN.md` **v3**: bounded glass tier for overlay surfaces (measured envelope, allow-list, three opt-out axes) + ambient backdrop/scrim; §7's blanket ban became the bounded rule. Brand surfaces below unchanged — no blur on the content plane                                               |
+| 2.0     | 2026-09-27 | Realigned to `DESIGN.md` + `src/design-tokens.css`: Instrument Serif/DM Sans/JetBrains Mono, amber `#e8a43a`, hairline elevation (glass removed), 12/16px art radii, evidence-backed card & type rules from `docs/design-references/`                                                           |
+| 2.1     | 2026-10-18 | §5 gains **Resolved Contradictions**: the audit's three copy-vs-product disagreements (advertised Opus; "Apple Music-level" as a printable goal; an unsigned binary sold to a distrust-driven audience) settled in writing, with the rule that generalises and the mechanism that enforces each |
