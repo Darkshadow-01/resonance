@@ -17,6 +17,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "test:a11y": "playwright test tests/e2e/a11y.spec.ts",
     "eval": "node scripts/eval/run.mjs",
     "eval:update": "node scripts/eval/run.mjs --update",
     "tauri": "tauri"
@@ -33,6 +34,7 @@
     "tauri-plugin-secure-storage-api": "^1.5.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.45.0",
     "@sveltejs/adapter-static": "^3.0.10",

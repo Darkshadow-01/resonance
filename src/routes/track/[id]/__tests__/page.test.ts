@@ -165,16 +165,14 @@ describe('Track route (ticket 38 — /track/:id deep link)', () => {
 
   it('queues the song without starting playback', async () => {
     render(TrackPage);
-    await fireEvent.click(await screen.findByRole('button', { name: 'Add track to queue' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add to queue' }));
     expect(mockAddToQueue).toHaveBeenCalledWith(expect.objectContaining({ id: 't1' }));
     expect(mockPlayTrack).not.toHaveBeenCalled();
   });
 
   it('hands the song to the shared more-like-this helper', async () => {
     render(TrackPage);
-    await fireEvent.click(
-      await screen.findByRole('button', { name: 'Play tracks similar to this track' }),
-    );
+    await fireEvent.click(await screen.findByRole('button', { name: /More like this/ }));
     expect(mockPlayMoreLikeThis).toHaveBeenCalledWith('t1');
   });
 

@@ -238,7 +238,7 @@
       <button
         type="button"
         class="search-kbd meta focus-halo"
-        aria-label="Open command palette"
+        aria-label="Open command palette, {paletteShortcutLabel()}"
         title="Open command palette ({paletteShortcutLabel()})"
         onclick={() => commandPalette.open()}
       >

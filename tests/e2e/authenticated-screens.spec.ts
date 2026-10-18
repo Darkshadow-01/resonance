@@ -40,13 +40,14 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
       // Recently Played, Most Played, Random, Favorites) — assert it renders
       // somewhere rather than pinning the shelf composition.
       await expect(
-        page.getByRole('link', { name: 'Open album Tidal Rooms by Aurora Vale' }).first(),
+        page.getByRole('link', { name: /^Tidal Rooms Aurora Vale/ }).first(),
       ).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Artists' })).toBeVisible();
       // Artist cards carry the album count in the accessible name
       // ("Aurora Vale 2 albums"); anchor the match so album links that merely
-      // *mention* the artist ("Open album Tidal Rooms by Aurora Vale") don't
-      // satisfy it.
+      // *mention* the artist ("Tidal Rooms Aurora Vale · 2024") don't satisfy
+      // it. Album links take their name from their content, so they lead with
+      // the album title, never the artist's.
       await expect(page.getByRole('link', { name: /^Aurora Vale/ })).toBeVisible();
 
       await captureScreenshot('home', viewportName);
@@ -113,15 +114,9 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
       await page.goto('/genres/Jazz');
 
       await expect(page.getByRole('heading', { name: 'Jazz', exact: true })).toBeVisible();
-      await expect(
-        page.getByRole('link', { name: 'Open album Harbor Lights by Neon Harbor' }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole('link', { name: 'Open album Midnight Ferry by Neon Harbor' }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole('link', { name: 'Open album Tidal Rooms by Aurora Vale' }),
-      ).toHaveCount(0);
+      await expect(page.getByRole('link', { name: /^Harbor Lights Neon Harbor/ })).toBeVisible();
+      await expect(page.getByRole('link', { name: /^Midnight Ferry Neon Harbor/ })).toBeVisible();
+      await expect(page.getByRole('link', { name: /^Tidal Rooms Aurora Vale/ })).toHaveCount(0);
 
       await captureScreenshot('genre-detail', viewportName);
       expectNoAppConsoleErrors(consoleErrors);
@@ -174,12 +169,8 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
           'Aurora Vale records slow-burning electronic music between two coastal towns.',
         ),
       ).toBeVisible();
-      await expect(
-        page.getByRole('link', { name: 'Open album Tidal Rooms by Aurora Vale' }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole('link', { name: 'Open album Glass Hours by Aurora Vale' }),
-      ).toBeVisible();
+      await expect(page.getByRole('link', { name: /^Tidal Rooms Aurora Vale/ })).toBeVisible();
+      await expect(page.getByRole('link', { name: /^Glass Hours Aurora Vale/ })).toBeVisible();
 
       await captureScreenshot('artist', viewportName);
       expectNoAppConsoleErrors(consoleErrors);

@@ -31,6 +31,9 @@ npm run test
 # End-to-end (Playwright)
 npm run test:e2e
 
+# Accessibility gate only (axe, WCAG 2.1 A/AA) — a subset of the run above
+npm run test:a11y
+
 # Rust unit tests
 cd src-tauri && cargo test
 

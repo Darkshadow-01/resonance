@@ -307,7 +307,7 @@ describe('Search field clear button (replaces the suppressed native cancel)', ()
     const user = userEvent.setup();
     render(SearchPage);
     // Idle field advertises the palette…
-    expect(screen.getByRole('button', { name: 'Open command palette' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Open command palette/ })).toBeInTheDocument();
 
     await typeQuery(user, 'blue');
 
@@ -317,7 +317,7 @@ describe('Search field clear button (replaces the suppressed native cancel)', ()
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Clear query' })).toBeInTheDocument(),
     );
-    expect(screen.queryByRole('button', { name: 'Open command palette' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Open command palette/ })).not.toBeInTheDocument();
   });
 
   it('clearing empties the field, restores the chip and keeps focus in the input', async () => {
@@ -332,7 +332,7 @@ describe('Search field clear button (replaces the suppressed native cancel)', ()
     expect((input as HTMLInputElement).value).toBe('');
     // Focus returns to the field so typing continues without another tap.
     expect(input).toHaveFocus();
-    expect(screen.getByRole('button', { name: 'Open command palette' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Open command palette/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clear query' })).not.toBeInTheDocument();
   });
 });

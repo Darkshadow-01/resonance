@@ -334,12 +334,12 @@ describe('FullPlayer', () => {
 
   it('renders speed button with default 1x', () => {
     render(FullPlayer, { props: { onClose: vi.fn() } });
-    expect(screen.getByRole('button', { name: 'Playback speed' })).toHaveTextContent('1x');
+    expect(screen.getByRole('button', { name: /Playback speed/ })).toHaveTextContent('1x');
   });
 
   it('calls setPlaybackRate on speed button click', async () => {
     render(FullPlayer, { props: { onClose: vi.fn() } });
-    const btn = screen.getByRole('button', { name: 'Playback speed' });
+    const btn = screen.getByRole('button', { name: /Playback speed/ });
     await fireEvent.click(btn);
     expect(mockSetPlaybackRate).toHaveBeenCalled();
   });
@@ -347,7 +347,7 @@ describe('FullPlayer', () => {
   it('highlights speed button when non-default', () => {
     playbackRate = 1.5;
     render(FullPlayer, { props: { onClose: vi.fn() } });
-    const btn = screen.getByRole('button', { name: 'Playback speed' });
+    const btn = screen.getByRole('button', { name: /Playback speed/ });
     expect(btn).toHaveTextContent('1.5x');
   });
 
@@ -361,8 +361,7 @@ describe('FullPlayer', () => {
     playbackRate = 1.5;
     render(FullPlayer, { props: { onClose: vi.fn() } });
 
-    expect(screen.queryByRole('button', { name: 'Playback speed' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Playback speed unavailable' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Playback speed/ })).toBeNull();
     expect(screen.queryByText('1.5x')).toBeNull();
     expect(mockSetPlaybackRate).not.toHaveBeenCalled();
   });

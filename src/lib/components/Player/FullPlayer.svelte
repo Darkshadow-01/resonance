@@ -603,7 +603,7 @@
                 onclick={cycleSpeed}
                 class="meta font-medium px-2 py-0.5 rounded touch-44"
                 style="color: var(--accent); background: var(--accent-muted);"
-                aria-label="Playback speed"
+                aria-label={`Playback speed ${player.playbackRate}x`}
               >
                 {player.playbackRate}x
               </button>
@@ -612,7 +612,7 @@
                 onclick={cycleSpeed}
                 class="meta font-medium transition-colors touch-44"
                 style="color: var(--text-muted);"
-                aria-label="Playback speed"
+                aria-label={`Playback speed ${player.playbackRate}x`}
               >
                 {player.playbackRate}x
               </button>

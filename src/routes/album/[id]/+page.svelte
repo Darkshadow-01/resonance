@@ -272,7 +272,7 @@
                     onclick={moreLikeThis}
                     disabled={tracks.length === 0}
                     class="btn btn-secondary flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 touch-44"
-                    aria-label="Play tracks similar to this album"
+                    aria-label="More like this: play tracks similar to this album"
                   >
                     <Sparkles size={16} />
                     More like this

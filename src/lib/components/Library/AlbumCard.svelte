@@ -37,11 +37,15 @@
 <article
   class="group relative flex flex-col w-full min-w-0 rounded-[var(--album-card-radius)] border border-[color:var(--album-card-border)] hover:border-[color:var(--album-card-border-hover)] transition-colors duration-base ease-out hover:bg-[var(--album-card-bg-hover)]"
 >
-  <a
-    href="/album/{album.id}"
-    class="block rounded-[var(--album-card-radius)]"
-    aria-label="Open album {album.name} by {album.artist}"
-  >
+  <!-- No `aria-label` here on purpose. The link's name comes from its content
+       (album, artist, year, and the date line when the card shows one), which
+       is the only form that satisfies WCAG 2.5.3: the accessible name must
+       *contain* the visible label, and the visible label varies by shelf. A
+       fixed "Open album X by Y" broke the rule twice over — it omitted the
+       year/date the card renders, and axe's check compares the two as token
+       subsequences, so the "by" also split "Tidal Rooms" from "Aurora Vale".
+       `a11y.spec.ts` fails if a label is reintroduced here. -->
+  <a href="/album/{album.id}" class="block rounded-[var(--album-card-radius)]">
     <div class="relative mb-2.5 overflow-hidden rounded-[var(--artwork-radius)]">
       <Artwork
         src={coverUrl}

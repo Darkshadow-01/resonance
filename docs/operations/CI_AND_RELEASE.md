@@ -114,8 +114,10 @@ none of them require GitHub.
 | `mobile.yml` / `build-ios`                | no local equivalent on Linux — requires macOS + Xcode                                                  | **GitHub-only** (see §4)                                                |
 | `mobile.yml` / `build-android`            | no local equivalent wired — requires Android SDK/NDK + JDK toolchain                                   | **GitHub-only** (see §4)                                                |
 
-Other package scripts available locally but not invoked as CI gates: `dev`, `preview`, `check:watch`,
-`lint:fix`, `format`, `test:watch`, `test:coverage`, `test:e2e`, `tauri`.
+Other package scripts available locally: `dev`, `preview`, `check:watch`, `lint:fix`, `format`,
+`test:watch`, `test:coverage`, `test:a11y`, `tauri`. `test:e2e` is what the `e2e` job runs (a
+required check), and `test:a11y` is a focused subset of it — `tests/e2e/a11y.spec.ts` walks the
+rendered app with axe-core and is part of the same job rather than a second one.
 
 ### Lockfiles and quality-gate wiring
 

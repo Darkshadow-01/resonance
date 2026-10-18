@@ -71,10 +71,16 @@ describe('AlbumCard', () => {
     expect(link.getAttribute('href')).toBe('/album/album-1');
   });
 
-  it('link has correct aria-label', () => {
+  it('takes its accessible name from its content, not from an aria-label', () => {
+    // WCAG 2.5.3 (Label in Name): the accessible name must *contain* the visible
+    // label. The card renders the album, the artist and — on shelves that ask for
+    // it — a date line, so the old fixed `aria-label="Open album X by Y"` could
+    // never contain what it rendered. Name from content is the only form that
+    // cannot drift; `tests/e2e/a11y.spec.ts` fails if a label is reintroduced.
     render(AlbumCard, { props: { album: makeAlbum() } });
     const link = screen.getByRole('link');
-    expect(link.getAttribute('aria-label')).toBe('Open album Test Album by Test Artist');
+    expect(link.getAttribute('aria-label')).toBeNull();
+    expect(link).toHaveAccessibleName(/^Test Album Test Artist/);
   });
 
   it('renders download button with accessible name', () => {

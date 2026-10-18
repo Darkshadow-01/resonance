@@ -196,10 +196,18 @@
           class="flex items-baseline justify-between gap-4 px-4 py-3 {i > 0 ? 'border-t' : ''}"
           style="border-color: var(--border);"
         >
-          <div class="min-w-0">
-            <dt class="text-sm" style="color: var(--text-primary);">{label}</dt>
-            <dd class="meta" style="color: var(--text-tertiary);">{note}</dd>
-          </div>
+          <!--
+            The label and its explanatory note are one *term*, not a term plus a
+            second description: a `<div>` grouping the `<dt>`/`<dd>` pair would sit
+            between `<dl>` and the elements it must contain directly, which is what
+            axe reports as `definition-list` + `dlitem` (the a11y gate in
+            tests/e2e/a11y.spec.ts caught exactly this). The value below is the
+            single description.
+          -->
+          <dt class="min-w-0">
+            <span class="block text-sm" style="color: var(--text-primary);">{label}</span>
+            <span class="block meta" style="color: var(--text-tertiary);">{note}</span>
+          </dt>
           <dd
             class="font-mono-num text-sm shrink-0"
             style="color: var(--text-secondary);"

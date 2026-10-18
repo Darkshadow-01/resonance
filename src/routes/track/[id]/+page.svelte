@@ -203,7 +203,6 @@
                   <button
                     onclick={addToQueue}
                     class="btn btn-secondary flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold hover:scale-[1.02] active:scale-[0.98] touch-44"
-                    aria-label="Add track to queue"
                   >
                     <ListPlus size={16} />
                     Add to queue
@@ -214,7 +213,7 @@
                       if (track) void playMoreLikeThis(track.id);
                     }}
                     class="btn btn-secondary flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold hover:scale-[1.02] active:scale-[0.98] touch-44"
-                    aria-label="Play tracks similar to this track"
+                    aria-label="More like this: play tracks similar to this track"
                   >
                     <Sparkles size={16} />
                     More like this

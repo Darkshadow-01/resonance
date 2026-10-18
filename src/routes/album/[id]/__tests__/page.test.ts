@@ -198,9 +198,7 @@ describe('Album page', () => {
     render(AlbumPage);
     await screen.findByRole('heading', { name: 'Blue Train' });
 
-    await fireEvent.click(
-      screen.getByRole('button', { name: 'Play tracks similar to this album' }),
-    );
+    await fireEvent.click(screen.getByRole('button', { name: /More like this/ }));
 
     // Similar-tracks commands are track-scoped: the album seeds from track 1.
     expect(mockPlayMoreLikeThis).toHaveBeenCalledTimes(1);
