@@ -219,6 +219,19 @@ const AUTH_SCREENS: Screen[] = [
       });
     },
   },
+  {
+    // The folder browser is the one screen whose content is fetched from the
+    // server rather than the library, so it is also the one that can render a
+    // *different* set of rows (folders are links, songs are rows) — worth a scan
+    // at both viewports rather than an assumption.
+    name: 'folders (root)',
+    path: '/folders',
+    settle: async (page) => {
+      await expect(page.getByRole('heading', { name: 'Folders', exact: true })).toBeVisible({
+        timeout: SETTLE_TIMEOUT,
+      });
+    },
+  },
 ];
 
 /**
@@ -269,6 +282,18 @@ const LONG_TAIL_SCREENS: Screen[] = [
     path: '/diagnostics',
     settle: async (page) => {
       await expect(page.getByRole('heading', { name: 'Diagnostics' })).toBeVisible({
+        timeout: SETTLE_TIMEOUT,
+      });
+    },
+  },
+  {
+    // A folder listing mixes an anchor row with the same TrackRow the album page
+    // uses, which is exactly the arrangement worth checking at desktop (the
+    // shell — rail vs dock — is what changes on a phone, and /folders covers it).
+    name: 'folder detail',
+    path: '/folders/al-tidal',
+    settle: async (page) => {
+      await expect(page.getByRole('heading', { name: 'Tidal Rooms', exact: true })).toBeVisible({
         timeout: SETTLE_TIMEOUT,
       });
     },

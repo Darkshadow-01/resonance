@@ -25,6 +25,7 @@ import {
   RefreshCw,
   RotateCcw,
   Activity,
+  FolderTree,
 } from '@lucide/svelte';
 
 export type CommandCategory = 'Navigation' | 'Playback' | 'Queue' | 'Sync';
@@ -107,6 +108,14 @@ export const COMMANDS: Command[] = [
     keywords: ['genre', 'year', 'tags', 'browse'],
     icon: Tag,
     run: () => goto(resolve('/genres')),
+  },
+  {
+    id: 'go-folders',
+    title: 'Browse folders',
+    category: 'Navigation',
+    keywords: ['folder', 'directory', 'files', 'tree', 'server', 'path'],
+    icon: FolderTree,
+    run: () => goto(resolve('/folders')),
   },
   {
     id: 'go-playlists',

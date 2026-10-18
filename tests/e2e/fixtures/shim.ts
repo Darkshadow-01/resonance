@@ -299,6 +299,63 @@ export function tauriShimMain(cfg: ShimConfig): void {
     },
     // single library by default → the settings picker stays hidden in e2e
     get_music_folders: () => ({ folders: [{ id: 1, name: 'Music' }], selectedId: 1 }),
+    // Folder browsing. The tree is built from the same artists/albums/tracks the
+    // library fixtures use — root = artists, an artist id = its albums, an album
+    // id = its songs — which is how Navidrome answers getIndexes +
+    // getMusicDirectory, so a test can walk a real path rather than a stub.
+    get_music_directory: (args) => {
+      const id = args?.id == null ? '' : str(args.id);
+      const folderEntry = (fid: string, title: string) => ({
+        is_dir: true,
+        track: {
+          id: fid,
+          title,
+          album: null,
+          artist: null,
+          track: null,
+          year: null,
+          genre: null,
+          cover_art: null,
+          size: null,
+          duration: 0,
+          bit_rate: null,
+          path: null,
+          album_id: null,
+          artist_id: null,
+          starred: null,
+        },
+      });
+      if (!id) {
+        return {
+          id: '',
+          name: 'Folders',
+          entries: lib.artists
+            .map((a) => folderEntry(a.id, a.name))
+            .sort((x, y) => x.track.title.localeCompare(y.track.title)),
+        };
+      }
+      const artist = lib.artists.find((a) => a.id === id);
+      if (artist) {
+        return {
+          id,
+          name: artist.name,
+          entries: lib.albums
+            .filter((a) => a.artist_id === artist.id)
+            .map((a) => folderEntry(a.id, a.name)),
+        };
+      }
+      const album = lib.albums.find((a) => a.id === id);
+      if (album) {
+        return {
+          id,
+          name: album.name,
+          entries: tracksOfAlbum(album.id).map((t) => ({ is_dir: false, track: t })),
+        };
+      }
+      // An unknown id is an empty folder, not a failure: the real command only
+      // fails when the server does not answer.
+      return { id, name: id, entries: [] };
+    },
     download_track: (args) => {
       const trackId = str(args?.trackId);
       const track = lib.tracks.find((t) => t.id === trackId);

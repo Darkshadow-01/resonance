@@ -237,6 +237,10 @@ pub trait SyncApiClient: Send + Sync {
         if_modified_since: Option<i64>,
         music_folder_id: Option<i32>,
     ) -> AppResult<Indexes>;
+    /// Folder browsing (`getMusicDirectory`): the children of one directory —
+    /// sub-folders in `is_dir`, songs otherwise. The one browse verb with no
+    /// local mirror behind it (a directory tree only exists on the server).
+    async fn get_music_directory(&self, auth: &AuthConfig, id: &str) -> AppResult<Directory>;
     async fn get_starred2(&self, auth: &AuthConfig) -> AppResult<Starred2>;
 }
 
@@ -791,6 +795,25 @@ impl SyncApiClient for SubsonicClient {
             .subsonic_response
             .data
             .map(|d| d.indexes)
+            .unwrap_or_default())
+    }
+
+    async fn get_music_directory(&self, auth: &AuthConfig, id: &str) -> AppResult<Directory> {
+        let url = format!(
+            "{}&id={}",
+            build_url(auth, "getMusicDirectory"),
+            urlencoding::encode(id)
+        );
+        let res: SubsonicResponse<DirectoryData> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "getMusicDirectory",
+        )?;
+        Ok(res
+            .subsonic_response
+            .data
+            .map(|d| d.directory)
             .unwrap_or_default())
     }
 
@@ -1780,6 +1803,37 @@ pub struct IndexChild {
     pub starred: Option<String>,
 }
 
+/// One folder listing (`getMusicDirectory`). `child` uses the same `Child`
+/// shape as `song`/`album.song`, which is why a song inside a folder listing
+/// deserialises into the existing [`AlbumSong`] rather than a parallel type —
+/// and the one attribute only folder listings carry (`isDir`) sits alongside it
+/// in [`DirectoryChild`].
+#[derive(Deserialize, Debug, Default, Clone)]
+pub struct Directory {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub child: Vec<DirectoryChild>,
+}
+
+/// A `Child` in a folder listing. The Song fields are flattened from
+/// [`AlbumSong`] so there is exactly one definition of what a Subsonic child
+/// looks like; `is_dir` is the addition a folder listing makes, kept here
+/// rather than on `AlbumSong` so a plain `song` response can never carry a
+/// folder flag it has no meaning for.
+#[derive(Deserialize, Debug, Clone)]
+pub struct DirectoryChild {
+    #[serde(flatten)]
+    pub song: AlbumSong,
+    #[serde(rename = "isDir", default)]
+    pub is_dir: bool,
+}
+
+#[derive(Deserialize, Debug)]
+struct DirectoryData {
+    pub directory: Directory,
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -2623,6 +2677,39 @@ mod tests {
         assert_eq!(folders.len(), 2);
         assert_eq!(folders[0].id, 1);
         assert_eq!(folders[1].name, "Audiobooks");
+    }
+
+    #[test]
+    fn music_directory_payload_separates_folders_from_songs() {
+        // A `getMusicDirectory` listing mixes both: `isDir` children are
+        // folders to open, the rest are songs. They share the `Child` shape,
+        // which is why the same `AlbumSong` parses both — and why the folder
+        // flag has to be read off the child before `map_remote_song` drops it.
+        let json = r#"{"subsonic-response": {"status":"ok","version":"1.16.1",
+            "directory": {"id":"ar-1","name":"Radiohead","child":[
+                {"id":"al-1","title":"OK Computer","isDir":true,"artist":"Radiohead"},
+                {"id":"tr-1","title":"Airbag","artist":"Radiohead","album":"OK Computer",
+                 "albumId":"al-1","artistId":"ar-1","duration":284,"suffix":"flac","track":1}
+            ]}}}"#;
+        let res: SubsonicResponse<DirectoryData> = serde_json::from_str(json).unwrap();
+        let dir = res.subsonic_response.data.unwrap().directory;
+        assert_eq!(dir.id.as_deref(), Some("ar-1"));
+        assert_eq!(dir.name.as_deref(), Some("Radiohead"));
+        assert_eq!(dir.child.len(), 2);
+        assert!(dir.child[0].is_dir, "isDir child must read as a folder");
+        assert!(!dir.child[1].is_dir, "a song must never read as a folder");
+        assert_eq!(dir.child[1].song.album_id.as_deref(), Some("al-1"));
+        assert_eq!(dir.child[1].song.artist_id.as_deref(), Some("ar-1"));
+        assert_eq!(dir.child[1].song.duration, Some(284));
+    }
+
+    #[test]
+    fn a_directory_with_no_children_is_empty_not_an_error() {
+        let json = r#"{"subsonic-response": {"status":"ok","version":"1.16.1",
+            "directory": {"id":"al-9","name":"Empty"}}}"#;
+        let res: SubsonicResponse<DirectoryData> = serde_json::from_str(json).unwrap();
+        let dir = res.subsonic_response.data.unwrap().directory;
+        assert!(dir.child.is_empty());
     }
 
     // --- ticket 36: smart playlist detection (Navidrome's emission) --------

@@ -286,6 +286,7 @@ pub fn run() {
             crate::commands::search::get_album_list_remote,
             crate::commands::search::get_artist_info,
             crate::commands::search::get_album_fallback,
+            crate::commands::folders::get_music_directory,
             crate::commands::cover::clear_cover_cache,
             crate::commands::cover::get_cover_cache_size,
             crate::commands::privacy::wipe_all_data,

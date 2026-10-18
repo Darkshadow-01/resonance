@@ -42,7 +42,7 @@ test.describe('Sidebar', () => {
   test('sidebar shows all navigation links', async ({ page }) => {
     await page.goto('/');
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
-    for (const label of ['Home', 'Search', 'Browse', 'Playlists', 'Downloads']) {
+    for (const label of ['Home', 'Search', 'Browse', 'Folders', 'Playlists', 'Downloads']) {
       await expect(nav.getByRole('link', { name: label, exact: true })).toBeVisible();
     }
     // Settings sits in the sidebar's footer block, *outside* the navigation

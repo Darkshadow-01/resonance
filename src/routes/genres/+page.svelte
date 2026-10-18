@@ -8,7 +8,7 @@
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
   import Heading from '$lib/components/Common/Heading.svelte';
   import FilterPills from '$lib/components/Common/FilterPills.svelte';
-  import { Tag, Calendar } from '@lucide/svelte';
+  import { Tag, Calendar, FolderTree } from '@lucide/svelte';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
   import SortControl from '$lib/components/Controls/SortControl.svelte';
@@ -170,7 +170,19 @@
 </script>
 
 <div class="px-8 py-6 max-w-5xl mx-auto">
-  <Heading level={1} class="mb-8">Browse</Heading>
+  <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 mb-8">
+    <Heading level={1}>Browse</Heading>
+    <!-- The mobile route to folder browsing: the dock is capped at six
+         destinations (BottomNav), so this is where a phone user reaches it. -->
+    <a
+      href="/folders"
+      class="inline-flex items-center gap-1.5 text-sm no-underline transition-colors btn-tactile touch-44"
+      style="color: var(--text-tertiary);"
+    >
+      <FolderTree size={15} />
+      Browse by folder
+    </a>
+  </div>
 
   {#if isLoading}
     <div class="flex flex-col gap-8" role="status" aria-busy="true" aria-label="Loading genres">

@@ -2,6 +2,7 @@ pub mod audio_engine;
 pub mod cover;
 pub mod discovery;
 pub mod download;
+pub mod folders;
 pub mod lyrics;
 pub mod offline_outbox;
 pub mod perf;

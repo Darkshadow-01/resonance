@@ -94,7 +94,14 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
     }) => {
       await page.setViewportSize(size);
 
-      for (const path of ['/search', '/settings', '/downloads', '/playlists', '/genres']) {
+      for (const path of [
+        '/search',
+        '/settings',
+        '/downloads',
+        '/playlists',
+        '/genres',
+        '/folders',
+      ]) {
         await page.goto(path);
         await expect(page).toHaveURL(/\/login/);
       }

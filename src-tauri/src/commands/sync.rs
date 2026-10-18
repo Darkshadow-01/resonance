@@ -381,6 +381,13 @@ mod tests {
         ) -> crate::error::AppResult<crate::subsonic_client::Indexes> {
             Ok(Default::default())
         }
+        async fn get_music_directory(
+            &self,
+            _auth: &AuthConfig,
+            _id: &str,
+        ) -> crate::error::AppResult<crate::subsonic_client::Directory> {
+            Ok(Default::default())
+        }
         async fn get_starred2(
             &self,
             _auth: &AuthConfig,

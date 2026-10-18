@@ -44,6 +44,11 @@ pub mod sync_mocks {
         pub last_music_folder_id: Mutex<Option<Option<i32>>>,
         /// Fixtures returned by `get_music_folders`.
         pub music_folders: Vec<MusicFolder>,
+        /// Fixture returned by `get_music_directory` (folder browsing).
+        pub music_directory: Directory,
+        /// `id` argument the last `get_music_directory` received — `None` means
+        /// the call went to the root (`get_indexes`) instead.
+        pub last_music_directory_id: Mutex<Option<String>>,
         /// Make `get_playlist` fail (ticket 36 offline-fallback tests).
         pub fail_get_playlist: bool,
         /// Optional hook fired at the start of every `get_album` (tests use it
@@ -73,6 +78,8 @@ pub mod sync_mocks {
                 last_indexes_since: Mutex::new(None),
                 last_music_folder_id: Mutex::new(None),
                 music_folders: vec![],
+                music_directory: Directory::default(),
+                last_music_directory_id: Mutex::new(None),
                 fail_get_playlist: false,
                 on_get_album: None,
             }
@@ -192,6 +199,10 @@ pub mod sync_mocks {
                 ));
             }
             Ok(self.indexes.clone())
+        }
+        async fn get_music_directory(&self, _auth: &AuthConfig, id: &str) -> AppResult<Directory> {
+            *self.last_music_directory_id.lock().unwrap() = Some(id.to_string());
+            Ok(self.music_directory.clone())
         }
         async fn get_starred2(&self, _auth: &AuthConfig) -> AppResult<Starred2> {
             if self.fail_starred2 {

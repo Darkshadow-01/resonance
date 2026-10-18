@@ -85,6 +85,7 @@ describe('navigation commands', () => {
   const routes: Array<[string, string]> = [
     ['go-home', '/'],
     ['go-browse', '/genres'],
+    ['go-folders', '/folders'],
     ['go-playlists', '/playlists'],
     ['go-downloads', '/downloads'],
     ['go-settings', '/settings'],
@@ -192,6 +193,7 @@ describe('command list matches the implemented set (ticket 32)', () => {
       'go-browse',
       'go-diagnostics',
       'go-downloads',
+      'go-folders',
       'go-home',
       'go-playlists',
       'go-settings',

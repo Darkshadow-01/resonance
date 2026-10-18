@@ -1,12 +1,27 @@
 <script lang="ts">
   import { page } from '$app/stores';
-  import { Home, Search, ListMusic, CloudDownload, Settings, Music, Tag } from '@lucide/svelte';
+  import {
+    Home,
+    Search,
+    ListMusic,
+    CloudDownload,
+    Settings,
+    Music,
+    Tag,
+    FolderTree,
+  } from '@lucide/svelte';
   import InsecureHttpWarning from '$lib/components/Common/InsecureHttpWarning.svelte';
 
+  // Folder browsing is a desktop destination only. The mobile dock has a hard
+  // six-destination budget (BottomNav: 6 × 44px must fit a 360px pill), so a
+  // seventh item would either wrap "Downloads" or shrink the touch targets below
+  // the 44px floor. On a phone the same route is one tap from Browse, which
+  // links it for that reason.
   const navItems = [
     { href: '/', label: 'Home', icon: Home },
     { href: '/search', label: 'Search', icon: Search },
     { href: '/genres', label: 'Browse', icon: Tag },
+    { href: '/folders', label: 'Folders', icon: FolderTree },
     { href: '/playlists', label: 'Playlists', icon: ListMusic },
     { href: '/downloads', label: 'Downloads', icon: CloudDownload },
   ];
