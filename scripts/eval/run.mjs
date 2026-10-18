@@ -28,12 +28,19 @@ const DEFAULT_THRESHOLD = 0.25; // 25% worse than baseline = regression
 const THRESHOLDS = {
   'library.seed_50k_ms': 0.4,
   'library.db_bytes': 0.05,
+  // Wall-clock for an asynchronous pipeline (fetch → probe → decode → ring),
+  // not a single-threaded loop like the library metrics, so the useful signal
+  // is a hang or an order-of-magnitude regression, not a 25 % wobble from a
+  // scheduler hiccup on a shared runner.
+  'audio.stream_start_ms': 1.0,
 };
 
 function runRustEval() {
   const result = spawnSync(
     'cargo',
-    ['test', '--release', 'eval_library_scale', '--', '--nocapture'],
+    // `eval_` matches every eval case in `src-tauri/src/eval.rs`, so a new
+    // metric is added to the baseline by adding a case there — no runner edit.
+    ['test', '--release', 'eval_', '--', '--nocapture'],
     { cwd: join(repo, 'src-tauri'), encoding: 'utf8' },
   );
   if (result.status !== 0) {

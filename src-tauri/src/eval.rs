@@ -190,3 +190,68 @@ fn eval_library_scale() {
     assert!(artists_ms < 1_000.0, "artists page: {artists_ms:.1}ms");
     assert!(search_ms < 1_000.0, "search: {search_ms:.1}ms");
 }
+
+/// Audio: how long the engine takes to go from "play this URL" to the first
+/// decoded sample reaching the device ring.
+///
+/// This is the one audio number the harness can measure **deterministically**,
+/// which is why it is the one that is gated: the server is a local
+/// `DownloadServer` (no network) and the output is the same `NullOutput` every
+/// engine test uses (no sound card, so CI can run it), leaving the engine's own
+/// fetch → probe → decode → ring latency as the measured quantity. The other
+/// audio numbers the Diagnostics page reports — `eq_cpu_pct` above all — are
+/// host-dependent by nature and stay reported, not asserted; see `docs/eval.md`.
+///
+/// A gapless seam is deliberately **not** a metric here: this engine's seam
+/// inserts zero samples (it is bit-identical to one continuous stream, asserted
+/// in `audio::engine`), so expressing it in milliseconds would measure the
+/// fixture, not the engine. The property is carried by that test, not a number.
+#[test]
+fn eval_audio_stream_start() {
+    use std::thread;
+    use std::time::Duration;
+
+    use crate::audio::dsp::ReplayGainSettings;
+    use crate::audio::engine::tests::{eval_fake_engine, fixture_bytes};
+    use crate::test_helpers::http_mocks::{DownloadBehavior, DownloadServer};
+    use crate::test_helpers::shared::test_auth;
+
+    let server = DownloadServer::start(DownloadBehavior {
+        body: fixture_bytes("tone.wav"),
+        ..Default::default()
+    });
+
+    let mut auth = test_auth();
+    auth.server_url = server.base_url();
+
+    let mut samples = Vec::with_capacity(RUNS);
+    for _ in 0..RUNS {
+        // A fresh engine per run: engine start is the setup cost, not the
+        // measurement, so it sits outside the clock.
+        let (engine, ring) = eval_fake_engine();
+
+        let start = Instant::now();
+        engine
+            .load(
+                auth.clone(),
+                "stream://localhost/tr-1",
+                ReplayGainSettings::NONE,
+            )
+            .unwrap();
+        engine.play();
+        while ring.available() == 0 {
+            thread::sleep(Duration::from_micros(200));
+        }
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let stream_start_ms = samples[samples.len() / 2];
+
+    emit("audio.stream_start_ms", "ms", stream_start_ms);
+
+    // Loose ceiling — a hang or a dead order of magnitude, never a blip.
+    assert!(
+        stream_start_ms < 2_000.0,
+        "stream start: {stream_start_ms:.1}ms"
+    );
+}

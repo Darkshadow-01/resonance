@@ -1679,7 +1679,7 @@ impl Drop for Engine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
@@ -1692,7 +1692,7 @@ mod tests {
 
     /// The same fixture the other modules use, so a number measured here means the
     /// same thing as there: 44.1 kHz, mono, 11025 frames, 440 Hz at half scale.
-    fn fixture_bytes(name: &str) -> Vec<u8> {
+    pub(crate) fn fixture_bytes(name: &str) -> Vec<u8> {
         std::fs::read(format!(
             "{}/tests/fixtures/audio/{name}",
             env!("CARGO_MANIFEST_DIR")
@@ -2224,6 +2224,12 @@ mod tests {
         .unwrap();
         let ring = engine.ring();
         (engine, ring)
+    }
+
+    /// `start_fake` for the eval harness (`crate::eval`), which measures a stream
+    /// start on the same device-free engine every other test here uses.
+    pub(crate) fn eval_fake_engine() -> (Engine, Arc<RingBuffer>) {
+        start_fake(48_000, 2)
     }
 
     /// An `AudioOutput` that hands its producer back to the test.

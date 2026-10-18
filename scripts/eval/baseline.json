@@ -20,6 +20,10 @@
     "library.search_top_ms": {
       "unit": "ms",
       "value": 16.082
+    },
+    "audio.stream_start_ms": {
+      "unit": "ms",
+      "value": 7.294
     }
   }
 }
