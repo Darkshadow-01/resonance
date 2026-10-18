@@ -21,7 +21,11 @@ test.describe('Login Page', () => {
   });
 
   test('shows Beta badge', async ({ page }) => {
-    await expect(page.getByText('Beta')).toBeVisible();
+    // Exact: the pre-alpha honesty line below the header also contains "beta"
+    // ("Pre-1.0 beta · unsigned builds · …"), so a substring match is two
+    // elements and strict mode fails.
+    await expect(page.getByText('Beta', { exact: true })).toBeVisible();
+    await expect(page.getByText(/unsigned builds/)).toBeVisible();
   });
 
   // STALE (repaired): the old expectation asserted the app's own banner
