@@ -53,6 +53,8 @@ vi.mock('$lib/stores/downloads.svelte', () => ({
   },
 }));
 
+const DEFAULT_DOWNLOADS_DIR = '/home/user/.cache/resonance/downloads';
+
 const {
   mockWipeAllData,
   mockGetMaxCacheSize,
@@ -60,6 +62,9 @@ const {
   mockGetDownloadTtl,
   mockSetDownloadTtl,
   mockCleanupDownloads,
+  mockGetDownloadsDir,
+  mockSetDownloadsDir,
+  mockResetDownloadsDir,
 } = vi.hoisted(() => ({
   mockWipeAllData: vi.fn().mockResolvedValue(undefined),
   mockGetMaxCacheSize: vi.fn().mockResolvedValue(5 * 1024 * 1024 * 1024),
@@ -67,6 +72,17 @@ const {
   mockGetDownloadTtl: vi.fn().mockResolvedValue(30),
   mockSetDownloadTtl: vi.fn().mockResolvedValue(undefined),
   mockCleanupDownloads: vi.fn().mockResolvedValue(0),
+  // Review: the page now reads/writes the downloads folder too. Unmocked it
+  // rejects, which renders a second `role="alert"` and breaks every test that
+  // asserts on a single alert. Default them here: `vi.clearAllMocks()` clears
+  // call history but keeps an implementation, so this survives every describe.
+  mockGetDownloadsDir: vi.fn().mockResolvedValue({
+    path: '/home/user/.cache/resonance/downloads',
+    default_path: '/home/user/.cache/resonance/downloads',
+    is_default: true,
+  }),
+  mockSetDownloadsDir: vi.fn(),
+  mockResetDownloadsDir: vi.fn(),
 }));
 
 vi.mock('$lib/services/download', () => ({
@@ -76,6 +92,9 @@ vi.mock('$lib/services/download', () => ({
   getDownloadTtl: mockGetDownloadTtl,
   setDownloadTtl: mockSetDownloadTtl,
   cleanupDownloads: mockCleanupDownloads,
+  getDownloadsDir: mockGetDownloadsDir,
+  setDownloadsDir: mockSetDownloadsDir,
+  resetDownloadsDir: mockResetDownloadsDir,
 }));
 
 vi.mock('$lib/services/auth', () => ({
@@ -617,6 +636,84 @@ describe('Settings page — download limits (ticket 15)', () => {
       expect(screen.getByLabelText('Storage usage')).toHaveAttribute('aria-valuenow', '25'),
     );
     expect(await screen.findByText('4 GB max')).toBeInTheDocument();
+  });
+});
+
+describe('Settings page — downloads folder (review: the default is a cache path)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetDownloadsDir.mockResolvedValue({
+      path: '/home/user/.cache/resonance/downloads',
+      default_path: '/home/user/.cache/resonance/downloads',
+      is_default: true,
+    });
+    mockSetDownloadsDir.mockResolvedValue({
+      path: '/home/user/Music/resonance',
+      default_path: '/home/user/.cache/resonance/downloads',
+      is_default: false,
+    });
+    mockResetDownloadsDir.mockResolvedValue({
+      path: '/home/user/.cache/resonance/downloads',
+      default_path: '/home/user/.cache/resonance/downloads',
+      is_default: true,
+    });
+  });
+
+  afterEach(() => cleanup());
+
+  it('shows the folder in use and the cache consequence of the default', async () => {
+    render(SettingsPage);
+
+    expect(await screen.findByText('Downloads folder')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Folder')).toHaveValue(DEFAULT_DOWNLOADS_DIR));
+    // The consequence a path cannot convey: the default is a cache the system
+    // may clear, so an offline download there can vanish.
+    expect(screen.getByText(/which your system may clear/)).toBeInTheDocument();
+    // No override yet → no way back to the default.
+    expect(screen.queryByRole('button', { name: 'Use default' })).not.toBeInTheDocument();
+  });
+
+  it('adopts a folder, switches the caveat to backups, and offers a way back', async () => {
+    const user = userEvent.setup();
+    render(SettingsPage);
+    await waitFor(() => expect(screen.getByLabelText('Folder')).toHaveValue(DEFAULT_DOWNLOADS_DIR));
+
+    const input = screen.getByLabelText('Folder');
+    await user.clear(input);
+    await user.type(input, '/home/user/Music/resonance');
+    await user.click(screen.getByRole('button', { name: 'Save folder' }));
+
+    await waitFor(() =>
+      expect(mockSetDownloadsDir).toHaveBeenCalledWith('/home/user/Music/resonance'),
+    );
+    expect(await screen.findByText('New downloads will be saved there.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Folder')).toHaveValue('/home/user/Music/resonance');
+    // An override is outside the app's normal data — say so, do not imply it.
+    expect(screen.getByText(/no backup is made of it/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Use default' }));
+    await waitFor(() => expect(mockResetDownloadsDir).toHaveBeenCalled());
+    expect(await screen.findByText('Back to the default folder.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Folder')).toHaveValue(DEFAULT_DOWNLOADS_DIR);
+  });
+
+  it('surfaces a rejected folder without adopting it', async () => {
+    mockSetDownloadsDir.mockRejectedValueOnce(
+      new Error('downloads directory must be an absolute path'),
+    );
+    const user = userEvent.setup();
+    render(SettingsPage);
+    await waitFor(() => expect(screen.getByLabelText('Folder')).toHaveValue(DEFAULT_DOWNLOADS_DIR));
+
+    const input = screen.getByLabelText('Folder');
+    await user.clear(input);
+    await user.type(input, 'relative/downloads');
+    await user.click(screen.getByRole('button', { name: 'Save folder' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/absolute path/);
+    // The field keeps what the user typed so they can correct it.
+    expect(screen.getByLabelText('Folder')).toHaveValue('relative/downloads');
   });
 });
 

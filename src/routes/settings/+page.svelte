@@ -12,6 +12,10 @@
     getDownloadTtl,
     setDownloadTtl,
     cleanupDownloads,
+    getDownloadsDir,
+    setDownloadsDir,
+    resetDownloadsDir,
+    type DownloadsDirInfo,
   } from '$lib/services/download';
   import { clearAllServers, makeServerId, setInsecureAck } from '$lib/services/auth';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
@@ -117,6 +121,43 @@
   let limitError = $state('');
   let isCleaning = $state(false);
 
+  // --- Downloads folder (review: the default is a cache path) --------------
+  // The default is `app_cache_dir()/downloads`; a cache directory is one the OS
+  // or a cleaner may remove, so an offline download kept there can vanish. The
+  // override fixes that, and the copy names the two things it cannot do: move
+  // files already downloaded, or back anything up.
+  let downloadsDir = $state<DownloadsDirInfo | null>(null);
+  let dirInput = $state('');
+  let dirMessage = $state('');
+  let dirError = $state('');
+
+  function applyDir(next: DownloadsDirInfo) {
+    downloadsDir = next;
+    dirInput = next.path;
+  }
+
+  async function saveDownloadsDir() {
+    dirMessage = '';
+    dirError = '';
+    try {
+      applyDir(await setDownloadsDir(dirInput));
+      dirMessage = 'New downloads will be saved there.';
+    } catch (e) {
+      dirError = sanitizeErrorMessage(e, 'Could not use that folder.');
+    }
+  }
+
+  async function resetDownloadsDirToDefault() {
+    dirMessage = '';
+    dirError = '';
+    try {
+      applyDir(await resetDownloadsDir());
+      dirMessage = 'Back to the default folder.';
+    } catch (e) {
+      dirError = sanitizeErrorMessage(e, 'Could not reset the folder.');
+    }
+  }
+
   /** Storage-bar fill against the *configured* cap (not a hardcoded 5 GB). */
   function cachePercent(): number {
     const used = downloads.storageUsage?.cache_size_bytes ?? 0;
@@ -193,6 +234,11 @@
         ttlInput = String(await getDownloadTtl());
       } catch (e) {
         limitError = sanitizeErrorMessage(e, 'Could not load the retention period.');
+      }
+      try {
+        applyDir(await getDownloadsDir());
+      } catch (e) {
+        dirError = sanitizeErrorMessage(e, 'Could not load the downloads folder.');
       }
     })();
   });
@@ -966,6 +1012,60 @@
         {/if}
         {#if limitError}
           <InlineError message={limitError} class="mt-3" />
+        {/if}
+      </div>
+
+      <!-- Downloads folder (review: the default is a cache path the OS may
+           clear). Only *new* downloads use the folder — earlier files keep the
+           absolute paths recorded for them — and Resonance keeps no backup of
+           either, which the copy states rather than implies. -->
+      <div class="pt-4" style="border-top: var(--border-w) solid var(--border);">
+        <span class="text-sm font-medium" style="color: var(--text-primary);">
+          Downloads folder
+        </span>
+        <p class="text-sm mt-1" style="color: var(--text-tertiary);">
+          {#if downloadsDir && !downloadsDir.is_default}
+            You chose this folder. It sits outside the app's normal data and <strong
+              >no backup is made of it</strong
+            > — keep your own copy of anything you want to be able to restore.
+          {:else}
+            The default sits inside the app's <em>cache</em> folder, which your system may clear automatically
+            — an offline download kept there can disappear. Choose a folder you keep to avoid that.
+          {/if}
+          Changing it does not move music you already downloaded; only new downloads use the new folder.
+        </p>
+
+        <div class="flex flex-wrap items-end gap-3 mt-3">
+          <div class="min-w-0 flex-1">
+            <label class="meta block mb-1" for="downloads-dir">Folder</label>
+            <input
+              id="downloads-dir"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              value={dirInput}
+              oninput={(e) => (dirInput = e.currentTarget.value)}
+              class="w-full rounded-lg px-3 py-2.5 text-sm font-mono"
+              style="background: var(--color-surface-3); color: var(--text-primary); border: var(--border-w) solid var(--border);"
+            />
+          </div>
+          <button type="button" onclick={saveDownloadsDir} class="btn btn-secondary">
+            Save folder
+          </button>
+          {#if downloadsDir && !downloadsDir.is_default}
+            <button type="button" onclick={resetDownloadsDirToDefault} class="btn btn-secondary">
+              Use default
+            </button>
+          {/if}
+        </div>
+
+        {#if dirMessage}
+          <p class="text-sm mt-3" style="color: var(--text-secondary);" role="status">
+            {dirMessage}
+          </p>
+        {/if}
+        {#if dirError}
+          <InlineError message={dirError} class="mt-3" />
         {/if}
       </div>
       <button

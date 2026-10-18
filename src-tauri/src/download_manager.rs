@@ -50,9 +50,26 @@ pub struct DownloadManager {
     /// callback below updates it and must never hold a guard across an await.
     active: Arc<std::sync::Mutex<HashMap<String, DownloadTask>>>,
     emit: ProgressSink,
-    downloads_dir: PathBuf,
+    /// The directory new downloads are written to. A `std` mutex, not a tokio
+    /// one: every read is a short clone with no `await` inside the guard (the
+    /// settings command swaps it while downloads may be reading it). An
+    /// `Arc` so the setting applies to the state Tauri holds, not a copy.
+    downloads_dir: Arc<std::sync::Mutex<PathBuf>>,
+    /// The directory the app would use with no override — an application
+    /// *cache* directory. Kept so "Reset to default" and the settings copy can
+    /// name it, and so an override is recognisably an override.
+    default_downloads_dir: PathBuf,
     max_cache_size: Arc<Mutex<i64>>,
     download_ttl_days: Arc<Mutex<u64>>,
+}
+
+/// The downloads-directory setting as the settings UI needs it: what is in use,
+/// what the default would be, and whether they differ.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct DownloadsDirInfo {
+    pub path: String,
+    pub default_path: String,
+    pub is_default: bool,
 }
 
 struct DownloadTask {
@@ -97,6 +114,49 @@ fn safe_download_path(downloads_dir: &Path, server_id: &str, track_id: &str) -> 
         .join(format!("{track_id}.mp3")))
 }
 
+/// Validate a user-chosen downloads directory before it is adopted.
+///
+/// The base directory is now user input, so it is checked here rather than at
+/// the first download: it must be non-empty and **absolute** (a process's
+/// working directory is not something a user can reason about, and a relative
+/// path would silently resolve elsewhere on the next launch), and if something
+/// already exists at the path it must be a directory. The traversal guard that
+/// matters — the untrusted `track_id` in `safe_download_path` — is unchanged and
+/// still applies under any base.
+fn validate_downloads_dir(path: &str) -> AppResult<PathBuf> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Storage(
+            "downloads directory must not be empty".to_string(),
+        ));
+    }
+    let dir = Path::new(trimmed);
+    if !dir.is_absolute() {
+        return Err(AppError::Storage(format!(
+            "downloads directory must be an absolute path: {trimmed}"
+        )));
+    }
+    if dir.exists() && !dir.is_dir() {
+        return Err(AppError::Storage(format!(
+            "downloads directory is an existing file: {trimmed}"
+        )));
+    }
+    Ok(dir.to_path_buf())
+}
+
+/// Create the directory if needed and, on Unix, restrict it to the owner —
+/// the same posture `ensure_downloads_dir` takes for the default.
+fn prepare_downloads_dir(dir: &Path) -> AppResult<()> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| AppError::Storage(format!("could not create {}: {e}", dir.display())))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
 /// The one HTTP client every download uses — production and tests share it,
 /// so the configuration under test is the shipped one.
 fn build_client() -> reqwest::Client {
@@ -127,7 +187,11 @@ fn build_client() -> reqwest::Client {
 
 impl DownloadManager {
     pub fn new(app_handle: tauri::AppHandle) -> Self {
-        let downloads_dir = app_handle
+        // Default to an application *cache* directory. That is a deliberate
+        // choice with a consequence the settings UI states: a cache directory
+        // is one the OS (or a cleaner) may remove, so an offline download kept
+        // under it can vanish. The user-facing fix is the override below.
+        let default_downloads_dir = app_handle
             .path()
             .app_cache_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
@@ -143,7 +207,8 @@ impl DownloadManager {
             semaphore: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT)),
             active: Arc::new(std::sync::Mutex::new(HashMap::new())),
             emit,
-            downloads_dir,
+            downloads_dir: Arc::new(std::sync::Mutex::new(default_downloads_dir.clone())),
+            default_downloads_dir,
             max_cache_size: Arc::new(Mutex::new(DEFAULT_MAX_CACHE_SIZE)),
             download_ttl_days: Arc::new(Mutex::new(DEFAULT_DOWNLOAD_TTL_DAYS)),
         }
@@ -158,10 +223,60 @@ impl DownloadManager {
             semaphore: Arc::new(Semaphore::new(DEFAULT_MAX_CONCURRENT)),
             active: Arc::new(std::sync::Mutex::new(HashMap::new())),
             emit,
-            downloads_dir,
+            default_downloads_dir: downloads_dir.clone(),
+            downloads_dir: Arc::new(std::sync::Mutex::new(downloads_dir)),
             max_cache_size: Arc::new(Mutex::new(DEFAULT_MAX_CACHE_SIZE)),
             download_ttl_days: Arc::new(Mutex::new(DEFAULT_DOWNLOAD_TTL_DAYS)),
         }
+    }
+
+    /// The directory in use right now (a short clone; no lock held across call).
+    pub fn current_downloads_dir(&self) -> PathBuf {
+        self.downloads_dir
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The directory in use, the default, and whether an override is active.
+    pub fn downloads_dir_info(&self) -> DownloadsDirInfo {
+        let path = self.current_downloads_dir();
+        DownloadsDirInfo {
+            is_default: path == self.default_downloads_dir,
+            path: path.to_string_lossy().into_owned(),
+            default_path: self.default_downloads_dir.to_string_lossy().into_owned(),
+        }
+    }
+
+    /// Validate, create and adopt a user-chosen downloads directory. Existing
+    /// downloads keep their recorded absolute paths, so changing this does not
+    /// move or orphan anything already on disk — only new files land here.
+    pub fn set_downloads_dir(&self, path: &str) -> AppResult<PathBuf> {
+        let dir = validate_downloads_dir(path)?;
+        prepare_downloads_dir(&dir)?;
+        *self.downloads_dir.lock().unwrap_or_else(|e| e.into_inner()) = dir.clone();
+        Ok(dir)
+    }
+
+    /// Persist + apply a downloads-directory override.
+    pub async fn configure_downloads_dir(
+        &self,
+        path: &str,
+        conn: &std::sync::Mutex<Connection>,
+    ) -> AppResult<()> {
+        let dir = self.set_downloads_dir(path)?;
+        Self::with_conn(conn, |c| {
+            write_app_setting(c, KEY_DOWNLOADS_DIR, &dir.to_string_lossy())
+        })?;
+        Ok(())
+    }
+
+    /// Drop any override: back to the default directory and forget the setting.
+    pub async fn reset_downloads_dir(&self, conn: &std::sync::Mutex<Connection>) -> AppResult<()> {
+        *self.downloads_dir.lock().unwrap_or_else(|e| e.into_inner()) =
+            self.default_downloads_dir.clone();
+        Self::with_conn(conn, |c| delete_app_setting(c, KEY_DOWNLOADS_DIR))?;
+        Ok(())
     }
 
     /// Download one track into `dest_path`, resuming a sibling `.part` file
@@ -224,17 +339,7 @@ impl DownloadManager {
     }
 
     pub fn ensure_downloads_dir(&self) -> AppResult<()> {
-        std::fs::create_dir_all(&self.downloads_dir)
-            .map_err(|e| AppError::Storage(e.to_string()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(
-                &self.downloads_dir,
-                std::fs::Permissions::from_mode(0o700),
-            );
-        }
-        Ok(())
+        prepare_downloads_dir(&self.current_downloads_dir())
     }
 
     /// Startup + periodic sweep of partial downloads (ticket 15):
@@ -249,7 +354,16 @@ impl DownloadManager {
     /// would unlink it and the download would fail on rename. Acceptable.
     pub async fn cleanup_orphaned_files(&self) -> AppResult<()> {
         let ttl_days = *self.download_ttl_days.lock().await;
-        sweep_partial_files(&self.downloads_dir, Duration::from_secs(ttl_days * 86_400))
+        let stale_after = Duration::from_secs(ttl_days * 86_400);
+        let current = self.current_downloads_dir();
+        sweep_partial_files(&current, stale_after)?;
+        // An override leaves the default directory behind; a `.part` stranded
+        // there by the switch would otherwise never be swept (finished files are
+        // recorded absolutely, so only partials are at risk).
+        if current != self.default_downloads_dir {
+            sweep_partial_files(&self.default_downloads_dir, stale_after)?;
+        }
+        Ok(())
     }
 
     /// Evict cached tracks when the total cache size exceeds the configured
@@ -331,10 +445,11 @@ impl DownloadManager {
     /// eviction pass so a cap persisted smaller than the current cache
     /// applies even before any download runs.
     pub async fn hydrate_settings(&self, conn: &std::sync::Mutex<Connection>) -> AppResult<()> {
-        let (max_size, ttl_days) = Self::with_conn(conn, |c| {
+        let (max_size, ttl_days, downloads_dir) = Self::with_conn(conn, |c| {
             Ok((
                 read_app_setting(c, KEY_MAX_CACHE_SIZE)?,
                 read_app_setting(c, KEY_DOWNLOAD_TTL_DAYS)?,
+                read_app_setting(c, KEY_DOWNLOADS_DIR)?,
             ))
         })?;
 
@@ -352,6 +467,18 @@ impl DownloadManager {
                     *self.download_ttl_days.lock().await = v;
                 }
                 _ => tracing::warn!(target: "download", "ignoring invalid persisted download TTL"),
+            }
+        }
+
+        // A persisted downloads directory may be gone (a removable drive) or
+        // still be a file; either way, fall back to the default rather than
+        // failing every future download against a directory that cannot exist.
+        if let Some(raw) = downloads_dir {
+            if let Err(error) = self.set_downloads_dir(&raw) {
+                tracing::warn!(
+                    target: "download",
+                    "ignoring persisted downloads directory: {error}"
+                );
             }
         }
 
@@ -386,7 +513,7 @@ impl DownloadManager {
         conn: &std::sync::Mutex<Connection>,
     ) -> AppResult<()> {
         let server_id = auth.server_id();
-        let dest_path = safe_download_path(&self.downloads_dir, &server_id, track_id)?;
+        let dest_path = safe_download_path(&self.current_downloads_dir(), &server_id, track_id)?;
         if let Some(parent) = dest_path.parent() {
             fs::create_dir_all(parent)
                 .await
@@ -745,10 +872,14 @@ fn sweep_partial_files(dir: &Path, stale_after: Duration) -> AppResult<()> {
 /// can never collide with a real server id — those always contain `::` —
 /// and `backfill_legacy_server_id` only claims the empty scope. Accepted
 /// consequence: `wipe_all_data` clears `sync_state`, so Delete All Data
-/// resets the configured cap/TTL to their defaults.
+/// resets the configured cap, TTL and downloads directory to their defaults
+/// **on the next hydration** — the live `DownloadManager` keeps the values it
+/// is holding until then, exactly as it already did for the cap and TTL.
 const APP_SETTINGS_SCOPE: &str = "__app__";
 const KEY_MAX_CACHE_SIZE: &str = "max_cache_size_bytes";
 const KEY_DOWNLOAD_TTL_DAYS: &str = "download_ttl_days";
+/// A user-chosen downloads directory. Absent = use the default cache dir.
+const KEY_DOWNLOADS_DIR: &str = "downloads_dir";
 
 fn read_app_setting(conn: &Connection, key: &str) -> AppResult<Option<String>> {
     let value = conn.query_row(
@@ -767,6 +898,14 @@ fn write_app_setting(conn: &Connection, key: &str, value: &str) -> AppResult<()>
     conn.execute(
         "INSERT OR REPLACE INTO sync_state (server_id, key, value) VALUES (?1, ?2, ?3)",
         rusqlite::params![APP_SETTINGS_SCOPE, key, value],
+    )?;
+    Ok(())
+}
+
+fn delete_app_setting(conn: &Connection, key: &str) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM sync_state WHERE server_id = ?1 AND key = ?2",
+        rusqlite::params![APP_SETTINGS_SCOPE, key],
     )?;
     Ok(())
 }
@@ -1095,6 +1234,129 @@ mod tests {
             safe_download_path(&dir, "srv", "123-abc_DEF").unwrap(),
             dir.join(server_dir_name("srv")).join("123-abc_DEF.mp3")
         );
+    }
+
+    /// The base directory is user input now, so it is validated before it is
+    /// adopted — and the traversal guard on the untrusted `track_id` under it is
+    /// unchanged.
+    #[test]
+    fn test_validate_downloads_dir_rules() {
+        assert!(validate_downloads_dir("").is_err(), "empty is not a folder");
+        assert!(
+            validate_downloads_dir("   ").is_err(),
+            "whitespace is not a folder"
+        );
+        assert!(
+            validate_downloads_dir("relative/downloads").is_err(),
+            "a relative path would resolve differently on the next launch"
+        );
+
+        let dir = temp_downloads_dir("validate");
+        let ok = dir.to_string_lossy().into_owned();
+        assert_eq!(validate_downloads_dir(&ok).unwrap(), dir);
+        assert_eq!(
+            validate_downloads_dir(&format!("  {ok}  ")).unwrap(),
+            dir,
+            "surrounding whitespace is trimmed, not fatal"
+        );
+
+        // A path that is an existing *file* is rejected rather than adopted.
+        let file = dir.join("not-a-dir");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(
+            validate_downloads_dir(file.to_str().unwrap()).is_err(),
+            "an existing file is not a downloads folder"
+        );
+
+        // ...and the traversal guard still holds under any base.
+        assert!(safe_download_path(&dir, "srv", "../escape").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The review's finding: the default is an application *cache* directory,
+    /// so an offline download kept there can be cleared by the OS. An override
+    /// must move new files, survive a restart, and be reversible — while
+    /// leaving already-recorded paths alone.
+    #[tokio::test]
+    async fn downloads_dir_override_applies_to_new_downloads_and_persists() {
+        let default_dir = temp_downloads_dir("dir-default");
+        let chosen_dir = temp_downloads_dir("dir-chosen");
+        let body = patterned_body(500);
+        let server = DownloadServer::start(DownloadBehavior {
+            body: body.clone(),
+            ..Default::default()
+        });
+        let auth = auth_to(server.addr);
+        let conn = setup_album_db(&auth.server_id(), "al1", &["t1"]);
+        let mutex = std::sync::Mutex::new(conn);
+
+        let dm = DownloadManager::for_test(default_dir.clone(), null_sink());
+        assert!(dm.downloads_dir_info().is_default, "starts on the default");
+
+        dm.configure_downloads_dir(chosen_dir.to_str().unwrap(), &mutex)
+            .await
+            .unwrap();
+        let info = dm.downloads_dir_info();
+        assert!(!info.is_default);
+        assert_eq!(dm.current_downloads_dir(), chosen_dir);
+
+        dm.download_track_recorded(&auth, "t1", &mutex)
+            .await
+            .unwrap();
+
+        let expected = safe_download_path(&chosen_dir, &auth.server_id(), "t1").unwrap();
+        assert!(
+            expected.exists(),
+            "the new download must land in the chosen directory ({})",
+            expected.display()
+        );
+        assert_eq!(std::fs::read(&expected).unwrap(), body);
+        assert!(
+            !default_dir
+                .join(server_dir_name(&auth.server_id()))
+                .exists(),
+            "nothing new may be written under the abandoned default"
+        );
+
+        // A restart hydrates the persisted override from the DB.
+        let restarted = DownloadManager::for_test(default_dir.clone(), null_sink());
+        restarted.hydrate_settings(&mutex).await.unwrap();
+        assert_eq!(restarted.current_downloads_dir(), chosen_dir);
+        assert!(!restarted.downloads_dir_info().is_default);
+
+        // Reset returns to the default AND forgets the setting — proven by a
+        // third manager hydrating after the reset.
+        restarted.reset_downloads_dir(&mutex).await.unwrap();
+        assert!(restarted.downloads_dir_info().is_default);
+        let after_reset = DownloadManager::for_test(default_dir.clone(), null_sink());
+        after_reset.hydrate_settings(&mutex).await.unwrap();
+        assert!(
+            after_reset.downloads_dir_info().is_default,
+            "the reset must be persisted, not just applied in memory"
+        );
+
+        let _ = std::fs::remove_dir_all(&default_dir);
+        let _ = std::fs::remove_dir_all(&chosen_dir);
+    }
+
+    /// A persisted directory that cannot be used (gone, a file, or nonsense)
+    /// must fall back to the default rather than fail every future download.
+    #[tokio::test]
+    async fn hydrate_ignores_an_unusable_persisted_downloads_dir() {
+        let dir = temp_downloads_dir("dir-bad");
+        let conn = db::in_memory_db();
+        write_app_setting(&conn, KEY_DOWNLOADS_DIR, "not/absolute").unwrap();
+        let mutex = std::sync::Mutex::new(conn);
+
+        let dm = DownloadManager::for_test(dir.clone(), null_sink());
+        dm.hydrate_settings(&mutex).await.unwrap();
+        assert!(
+            dm.downloads_dir_info().is_default,
+            "an unusable persisted directory must be ignored"
+        );
+        assert_eq!(dm.current_downloads_dir(), dir);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn setup_db() -> Connection {

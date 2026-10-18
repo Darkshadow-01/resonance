@@ -387,6 +387,17 @@ Tauri v2 provides cross-platform path resolution:
 
 **Recommendation:** Use `app_cache_dir()` for downloaded audio files.
 
+> **Reviewed 2026-10-18 — the recommendation stands as the _default_, and is now
+> overridable.** The review's finding is not that the rationale above is wrong, but that
+> it was never surfaced: "cache directories are expected to be disposable per XDG spec"
+> means an _offline_ download — the whole point of the feature — can be purged by the
+> system or a cleaner with no warning and no backup. Settings → Storage therefore shows
+> the folder in use, states that consequence for the default, and lets the user point
+> downloads at a directory they keep. The default is unchanged (still a cache path);
+> what changed is that the trade-off is the user's to make rather than implicit, and an
+> override is a recorded absolute path per download, so switching folders moves nothing
+> and orphan nothing.
+
 Rationale:
 
 - Downloads are **re-fetchable** — if the user deletes them, they can be re-downloaded from the server

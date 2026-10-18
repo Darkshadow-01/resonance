@@ -115,3 +115,37 @@ pub async fn cleanup_downloads(
 ) -> AppResult<u64> {
     dm.cleanup_expired(&db.conn).await
 }
+
+// --- Downloads directory (review: the default is a cache path) -------------
+
+/// The directory new downloads are written to, the app's default, and whether
+/// the user has overridden it (Settings → Storage).
+#[tauri::command]
+pub async fn get_downloads_dir(
+    dm: State<'_, DownloadManager>,
+) -> AppResult<crate::download_manager::DownloadsDirInfo> {
+    Ok(dm.downloads_dir_info())
+}
+
+/// Adopt a user-chosen downloads directory: absolute, created if absent, and
+/// persisted. Files already downloaded keep their recorded paths, so this
+/// moves nothing.
+#[tauri::command]
+pub async fn set_downloads_dir(
+    dm: State<'_, DownloadManager>,
+    db: State<'_, DbState>,
+    path: String,
+) -> AppResult<crate::download_manager::DownloadsDirInfo> {
+    dm.configure_downloads_dir(&path, &db.conn).await?;
+    Ok(dm.downloads_dir_info())
+}
+
+/// Drop the override and return to the default (cache) directory.
+#[tauri::command]
+pub async fn reset_downloads_dir(
+    dm: State<'_, DownloadManager>,
+    db: State<'_, DbState>,
+) -> AppResult<crate::download_manager::DownloadsDirInfo> {
+    dm.reset_downloads_dir(&db.conn).await?;
+    Ok(dm.downloads_dir_info())
+}

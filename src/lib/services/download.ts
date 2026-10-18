@@ -86,6 +86,31 @@ export async function cleanupDownloads(): Promise<number> {
   return await invoke<number>('cleanup_downloads');
 }
 
+/**
+ * Where new downloads are written, the app's default, and whether the user has
+ * overridden it. The default is an application *cache* directory, which an OS
+ * or cleaner may remove — that is what the override exists for.
+ */
+export interface DownloadsDirInfo {
+  path: string;
+  default_path: string;
+  is_default: boolean;
+}
+
+export async function getDownloadsDir(): Promise<DownloadsDirInfo> {
+  return await invoke<DownloadsDirInfo>('get_downloads_dir');
+}
+
+/** Adopt an absolute directory for new downloads (created if absent). */
+export async function setDownloadsDir(path: string): Promise<DownloadsDirInfo> {
+  return await invoke<DownloadsDirInfo>('set_downloads_dir', { path });
+}
+
+/** Drop the override and return to the default directory. */
+export async function resetDownloadsDir(): Promise<DownloadsDirInfo> {
+  return await invoke<DownloadsDirInfo>('reset_downloads_dir');
+}
+
 /** Wipe all local library/queue/cache data on the Rust side. */
 export async function wipeAllData(): Promise<void> {
   await invoke('wipe_all_data');

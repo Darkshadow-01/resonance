@@ -64,6 +64,35 @@ test.describe('Settings Page', () => {
   test('storage usage shows 5 GB max label', async ({ page }) => {
     await expect(page.getByText('5 GB max')).toBeVisible({ timeout: 5000 });
   });
+
+  // Review: the default downloads directory is an application *cache* path, so
+  // the row must name the folder actually in use and state the consequence a
+  // user cannot see from a path (`--workspace`-style caches get cleared).
+  test('names the downloads folder and warns that the default is a cache', async ({ page }) => {
+    await expect(page.getByText('Downloads folder')).toBeVisible();
+    await expect(page.getByLabel('Folder', { exact: true })).toHaveValue(
+      '/home/user/.cache/resonance/downloads',
+    );
+    await expect(
+      page.getByText(/cache folder, which your system may clear automatically/),
+    ).toBeVisible();
+  });
+
+  // The override must be adoptable, must immediately change the stated
+  // consequence (now "no backup"), and must be reversible.
+  test('adopting a folder states the backup caveat and can be undone', async ({ page }) => {
+    const input = page.getByLabel('Folder', { exact: true });
+    await input.fill('/home/user/Music/resonance');
+    await page.getByRole('button', { name: 'Save folder' }).click();
+
+    await expect(page.getByText('New downloads will be saved there.')).toBeVisible();
+    await expect(input).toHaveValue('/home/user/Music/resonance');
+    await expect(page.getByText(/no backup is made of it/)).toBeVisible();
+
+    await page.getByRole('button', { name: 'Use default' }).click();
+    await expect(page.getByText('Back to the default folder.')).toBeVisible();
+    await expect(input).toHaveValue('/home/user/.cache/resonance/downloads');
+  });
 });
 
 // STALE (repaired): this used to expect /settings to render partially while

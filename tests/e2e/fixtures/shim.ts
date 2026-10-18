@@ -85,6 +85,8 @@ export function tauriShimMain(cfg: ShimConfig): void {
     unmatchedCommands: [] as string[],
     storage: new Map<string, string>(Object.entries(cfg.storage)),
     downloads: [...lib.downloads],
+    defaultDownloadsDir: '/home/user/.cache/resonance/downloads',
+    downloadsDir: '/home/user/.cache/resonance/downloads',
   };
 
   // -------------------------------------------------------- helper queries
@@ -271,6 +273,30 @@ export function tauriShimMain(cfg: ShimConfig): void {
     // six settings tests went red on the first run that shipped the reads.
     get_max_cache_size: () => 5 * 1024 * 1024 * 1024,
     get_download_ttl: () => 30,
+    // Settings → Storage also reads/writes the downloads folder (review: the
+    // default is a cache path). Unmatched they would trip the afterEach
+    // unmatched-IPC guard, the same way the cap/TTL reads did.
+    get_downloads_dir: () => ({
+      path: state.downloadsDir,
+      default_path: state.defaultDownloadsDir,
+      is_default: state.downloadsDir === state.defaultDownloadsDir,
+    }),
+    set_downloads_dir: (args) => {
+      state.downloadsDir = str(args?.path);
+      return {
+        path: state.downloadsDir,
+        default_path: state.defaultDownloadsDir,
+        is_default: false,
+      };
+    },
+    reset_downloads_dir: () => {
+      state.downloadsDir = state.defaultDownloadsDir;
+      return {
+        path: state.downloadsDir,
+        default_path: state.defaultDownloadsDir,
+        is_default: true,
+      };
+    },
     // single library by default → the settings picker stays hidden in e2e
     get_music_folders: () => ({ folders: [{ id: 1, name: 'Music' }], selectedId: 1 }),
     download_track: (args) => {
