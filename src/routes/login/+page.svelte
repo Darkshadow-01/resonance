@@ -288,6 +288,13 @@
         </span>
       </h1>
       <p class="text-sm" style="color: var(--text-secondary);">Connect to your Navidrome server</p>
+      <!-- Honest onboarding (review item 4 / the "unsigned binary vs a
+           distrust-driven audience" finding): a beta that is also unsigned must
+           say both, and point at the one integrity check the project can
+           offer today. RELEASE.md is the long form. -->
+      <p class="text-xs mt-2" style="color: var(--text-tertiary);">
+        Pre-1.0 beta · unsigned builds · verify <code>SHA256SUMS.txt</code> before running
+      </p>
     </div>
 
     {#if errorMessage}

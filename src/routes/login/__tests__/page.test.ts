@@ -120,6 +120,13 @@ describe('Login page', () => {
     cleanup();
   });
 
+  it('says it is an unsigned beta and points at the checksum (item 4)', () => {
+    render(LoginPage);
+
+    expect(screen.getByText(/unsigned builds/)).toBeInTheDocument();
+    expect(screen.getByText('SHA256SUMS.txt')).toBeInTheDocument();
+  });
+
   it('renders server URL, username, password inputs and Connect button', () => {
     render(LoginPage);
 
