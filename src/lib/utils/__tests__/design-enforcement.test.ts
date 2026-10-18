@@ -317,13 +317,14 @@ describe('T28: glass is an overlay material, not a surface colour', () => {
   });
 
   it('only allow-listed surfaces consume the material', () => {
-    // A third surface has to edit this list — and therefore ADR-0008 — to pass.
+    // A new surface has to edit this list — and therefore ADR-0008 — to pass.
     const consumers = svelteFiles
       .filter((f) => /\bclass="[^"]*\b(?:glass|scrim)\b/.test(blankComments(read(f))))
       .map(rel)
       .sort();
     expect(consumers).toEqual([
       'src/lib/components/CommandPalette/ShortcutHelp.svelte',
+      'src/lib/components/Common/BottomNav.svelte',
       'src/lib/components/Player/FullPlayer.svelte',
       'src/lib/components/Player/NowPlaying.svelte',
     ]);

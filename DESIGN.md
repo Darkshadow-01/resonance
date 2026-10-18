@@ -361,11 +361,13 @@ viewport-fit=cover`, so the WebView draws _under_ the notch / gesture bar and th
   (`left/right: calc(0.75rem + env(safe-area-inset-<side>, 0))`,
   `bottom: calc(0.75rem + env(safe-area-inset-bottom, 0))`), five focused destinations
   (`Home`, `Search`, `Browse`, `Playlists`, `Downloads`) with an amber chip for the active
-  item. Surface-1 fill + 1px hairline + soft `--shadow-lg`. **Glass — decided 2026-10-18, lands with
-  the code** (ADR-0008 addendum): the dock is `fixed` over the scroller, so content genuinely
-  passes beneath it, which is what the property admits; the bar probe measured the cost as
-  affordable at the shipped 20px (p50 unchanged, p95 18.3 → 26.3 ms) and not affordable at
-  30–40 px. The rule that made it a `NO` before was the surface list, and the list is gone. _Evidence:
+  item. Glass + hairline + soft `--shadow-lg` (ADR-0008 addendum, 2026-10-18): the dock is `fixed`
+  over the scroller, so content genuinely passes beneath it — the property the allow-list now names
+  — and the bar probe measured the cost as affordable at the shipped 20px (p50 unchanged, p95
+  18.3 → 26.3 ms) and not affordable at 30–40 px. The opaque fallback is the colour this dock wore
+  before the tier (`--player-bg` and `--bg-surface` are both `--color-surface-1`), so degrading is a
+  no-op rather than a near-miss. The rule that used to make this a `NO` was the surface list, and
+  the list is gone. _Evidence:
   floating pill navs on four of the ten sites in the 2026-09 gallery sample (decision 11,
   confirmed 2026-09-27);
   reserve content space with `main { padding-bottom: 5.5rem + env(…) }` and park the

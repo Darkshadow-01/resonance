@@ -14,9 +14,11 @@ import { DESKTOP_VIEWPORT, PHONE_VIEWPORT, expect, test } from './fixtures/test'
  *
  * Covered:
  *   1. the now-playing bar (the surface the probe priced),
- *   2. the full player — glass header, the ambient cover wash behind it, and
+ *   2. the nav dock — added by ADR-0008's addendum, admissible because it is
+ *      `fixed` over the scroller rather than because it is a bar,
+ *   3. the full player — glass header, the ambient cover wash behind it, and
  *      the queue sheet,
- *   3. the "Reduce transparency" opt-out, which must render the *same* layout
+ *   4. the "Reduce transparency" opt-out, which must render the *same* layout
  *      with no `backdrop-filter` at all.
  *
  * Deliberately NOT asserted here: frame cost. Chromium's numbers are not the
@@ -121,6 +123,22 @@ test.describe('glass surfaces (slice 18d)', () => {
       await page.setViewportSize(size);
       await captureScreenshot('glass-dock', name);
     }
+
+    // --- 1b. the nav dock (ADR-0008 addendum) ----------------------------
+    // Rendered only at phone width. It is the surface the bar probe measured,
+    // and it is admissible because it is `fixed` over the scroller — content
+    // really passes beneath it — not because it is a bar.
+    await page.setViewportSize(PHONE_VIEWPORT);
+    const dock = page.locator('nav[aria-label="Bottom navigation"]');
+    await expect(dock).toBeVisible();
+    const dockStyle = await dock.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { backdropFilter: style.backdropFilter, backgroundColor: style.backgroundColor };
+    });
+    expect(dockStyle.backdropFilter, 'the dock applies the material').toContain('blur');
+    expect(dockStyle.backgroundColor, 'the dock fill is the calibrated 0.82').toMatch(
+      /rgba\(28, 26, 23, 0\.82\)/,
+    );
 
     // --- 2. the full player ---------------------------------------------
     await page.setViewportSize(PHONE_VIEWPORT);

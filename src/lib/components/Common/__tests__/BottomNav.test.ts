@@ -51,8 +51,14 @@ describe('BottomNav (floating pill)', () => {
     expect(style).toContain('env(safe-area-inset-left, 0)');
     expect(style).toContain('env(safe-area-inset-right, 0)');
     expect(style).toContain('box-shadow: var(--shadow-lg)');
-    expect(style).toContain('background: var(--bg-surface)');
-    // No glass on the dock — explicitly off ADR-0008's allow-list (DESIGN.md §7).
+    // Glass since ADR-0008's addendum: the dock is `fixed` over the shell's
+    // scroller, so content genuinely passes beneath it — the *property* the
+    // allow-list now names, and the reason it is admissible where the desktop
+    // sidebar is not (measured 0px² of overlap: nothing is painted under it).
+    expect(nav.className).toContain('glass');
+    // The fill is deliberately NOT inline: an inline `background` would beat the
+    // material's and leave the blur invisible behind an opaque pill.
+    expect(nav.style.background).toBe('');
     expect(style).not.toContain('backdrop-filter');
   });
 
