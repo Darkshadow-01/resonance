@@ -219,6 +219,8 @@ Or use `signtool` manually after `tauri build`.
 
 All of the above is **not yet enabled** — releases today are plain artifacts + `SHA256SUMS.txt` only.
 
+**Why exactly it is still unset, and what is machine-checked.** Steps 2–4 are deliberately *not* pre-applied with placeholders, and the reason is a hard prerequisite, not inertia: a `.sig` artifact needs `TAURI_SIGNING_PRIVATE_KEY` (so `createUpdaterArtifacts: true` makes an unsigned `tauri build` **fail**), and the `pubkey` is the trust anchor for the whole update channel — committing a placeholder would configure the app to trust a key no one holds, which is strictly worse than no updater. The enable is therefore gated on a keypair only a maintainer can create (step 1). What *is* landed is the fail-closed guard, `src/lib/utils/__tests__/updater-config.test.ts`: it reads `src-tauri/tauri.conf.json` and refuses the dangerous half-states — an `endpoints` list with no real pinned `pubkey`, a `pubkey` that is empty or a placeholder, `createUpdaterArtifacts: true` with no `pubkey` — and it keeps this section's "not enabled" wording in sync with the config. So the flip (step 1 → steps 2–4 → step 5 secrets → step 7 verification) cannot be done partially: either the config is untouched, or it carries a real anchor and the guard passes.
+
 ### CI notes
 
 - `.github/workflows/ci.yml` runs frontend checks, Rust checks, and dependency audits on every PR/push to `master`. It publishes nothing.
