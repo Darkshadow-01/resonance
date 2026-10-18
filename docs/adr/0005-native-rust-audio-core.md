@@ -1142,3 +1142,37 @@ initialized`. cpal's oboe backend calls `ndk_context::android_context()` for the
     made: loading the id whose file the server has lost returns the server's own words
     (`the server answered HTTP 200 without audio: Internal Server Error: open /music/_smoketest/test_song.flac: no such file or directory`)
     with the engine left `failed`, where before this work the same call reported `Unsupported audio format`.
+
+## Amendment — the load's own generation move (2026-10-17): the move the caller asked for
+
+Written after the e2e fixture was taught the engine's protocol (see the CHANGELOG's _Fixed_ entries for
+2026-10-17) and the desktop suite went red on two full-player tests. Items 62 and 67 both describe the
+**seam**; the engine reports a track change for a **load** as well, and item 67's sentence about what
+the engine reports was incomplete in a way that had a user-visible cost. Measured, not reasoned: the two
+failures were the evidence, and the same run through the fixture reproduced the desync on demand.
+
+1. **A `trackchange` is a boundary the engine chose, and an explicit load is not one (corrects item 62,
+   completes item 67).** The engine bumps `track_generation` in `Applied::Load`'s `Ok` arm — the same
+   `fetch_add`-only counter a gapless seam and the end of a crossfade move — and `reports()` reads
+   atomics only, so it cannot tell the caller's own load from a seam; its comment is explicit that it
+   does not try ("whether the caller asked for it (a load) or not"). Item 62's rule ("announced once, and
+   only forwards") therefore filtered repeats and the reset-to-0 and still announced the caller's own
+   load, and item 67's handler — _the advance without the load_: `maybeRecordPlay`, then `qm.next()` —
+   reads an announcement as "the engine joined a track by itself". Two costs follow, both measured
+   through the fixture on 2026-10-17: `qm.next()` **mutates** `currentIndex` (it is not a peek), so the
+   player bar showed the successor's title — "Harbour Glass" — over the track that was actually playing
+   (Slow Tide), with the loaded track's own duration beside it; and when nothing follows the loaded
+   track, item 67's own refusal branch takes it, so playback **paused the moment it started**. The
+   controller is the layer that knows the caller asked, so it now records the generation its load is
+   about to make and `setGeneration` consumes that expectation and stays silent for that one move — so
+   `trackchange` keeps the meaning every consumer reads into it. A refused load never reaches the bump
+   (the `fetch_add` is in the `Ok` arm), so its expectation is dropped with the failure instead of
+   sitting there to swallow the next real seam. Both halves are pinned in
+   `src/lib/stores/__tests__/rust_audio_controller.test.ts`, and the two e2e tests that caught it are
+   green. The expectation is a **prediction** (`_generation + 1`) armed _before_ the command, because
+   the reporter can carry the move inside the same 200 ms interval the load answers in — a value read
+   back afterwards would lose that race and announce the very move this exists to withhold. One window
+   can therefore be wrong, and it is recorded rather than left to be found: a seam that completed
+   inside that same interval has the same value, so its move is withheld and the load's announced,
+   which costs one early queue step in a moment when the player is loading anyway. The alternative is
+   the failure above on **every** load.

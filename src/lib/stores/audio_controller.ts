@@ -594,6 +594,36 @@ export class RustAudioController implements AudioController {
   private _starting: Promise<void> | null = null;
   /** The in-flight load, so a `play()` that beat its own `setSrc` waits for it. */
   private _loaded: Promise<void> = Promise.resolve();
+  /**
+   * The generation the engine's next report will carry *because of a load this
+   * controller asked for*, or `null` when there is none to expect.
+   *
+   * The engine bumps its counter for an explicit load exactly as it does for a
+   * seam (`fetch_add` in its `Load` arm), and the reporter — which only sees
+   * atomics — cannot tell the two apart. This layer can: the caller asked for
+   * this move. Announcing it as a `trackchange` is not a naming quibble, because
+   * the player reads that event as "the engine joined a track by itself", moves
+   * the queue pointer (`qm.next()` mutates; it is not a peek) and starts a
+   * scrobble session for the successor — so over a plain load it shows the *next*
+   * track's title in the player bar while the loaded one is what is playing, and
+   * pauses outright when the queue has nothing after it. Measured, not reasoned:
+   * the desktop e2e pass of 2026-10-17 rendered the successor over the loaded
+   * track's own duration until this expectation existed.
+   *
+   * The value is **expected, not read back**: the counter is `fetch_add(1)` per
+   * successful load and nothing else resets it while this controller is bound
+   * (that is the same monotonicity `setGeneration` already relies on), so
+   * `_generation + 1` is what the load's report will carry. It has to be recorded
+   * *before* the command, because the reporter can emit the move in the same
+   * 200 ms interval that the load answers in — a value read back afterwards would
+   * lose that race and announce the very move this exists to withhold. The one
+   * window where the expectation can be wrong is a seam that completed inside
+   * that same interval: its move (also `_generation + 1`) is withheld and the
+   * load's announced, which costs one early queue step in a moment where the
+   * player is loading anyway — the alternative is the failure above on every
+   * single load.
+   */
+  private _ownLoadGeneration: number | null = null;
   private _unlisten: UnlistenFn[] = [];
 
   /**
@@ -647,6 +677,8 @@ export class RustAudioController implements AudioController {
   }
 
   private async load(url: string): Promise<void> {
+    /** The expectation *this* call armed, so a failure clears only its own. */
+    let expected: number | null = null;
     try {
       await this.start();
       // A new source is a new track: the element reports 0/0 the moment `src` is
@@ -654,6 +686,11 @@ export class RustAudioController implements AudioController {
       this._currentTime = 0;
       this._duration = 0;
       this._paused = true;
+      // Armed before the command, because the bump happens *inside* it. A load
+      // that fails never reaches the bump, so the expectation goes with it
+      // rather than sitting there waiting to swallow the next real boundary.
+      expected = this._generation + 1;
+      this._ownLoadGeneration = expected;
       const info = await invoke<EngineTrackPayload>(ENGINE_COMMANDS.load, {
         url,
         replayGain: this._gain,
@@ -661,6 +698,9 @@ export class RustAudioController implements AudioController {
       this.setDuration(info.durationSeconds);
       this.emit('gain', info.gainDb);
     } catch (e) {
+      if (expected !== null && this._ownLoadGeneration === expected) {
+        this._ownLoadGeneration = null;
+      }
       const message = sanitizeErrorMessage(e, 'Could not load audio source');
       console.error('setSrc failed:', message);
       this.emit('error', message);
@@ -841,6 +881,13 @@ export class RustAudioController implements AudioController {
   private setGeneration(generation: number) {
     if (!Number.isFinite(generation) || generation <= this._generation) return;
     this._generation = generation;
+    if (generation === this._ownLoadGeneration) {
+      // The move the load *we* just made caused — see `_ownLoadGeneration`. The
+      // caller asked for it, so it is not the boundary this event means: consume
+      // the expectation and stay silent. The engine's own seams still announce.
+      this._ownLoadGeneration = null;
+      return;
+    }
     this.emit('trackchange', generation);
   }
 

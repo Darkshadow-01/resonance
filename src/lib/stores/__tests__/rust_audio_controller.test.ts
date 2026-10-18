@@ -282,6 +282,47 @@ describe('RustAudioController transport', () => {
     expect(controller.trackGeneration).toBe(2);
   });
 
+  it('does not announce the generation move a load itself made', async () => {
+    const controller = await started();
+    const changes: number[] = [];
+    controller.onTrackChange((generation) => changes.push(generation));
+    const change = listeners().get(ENGINE_EVENTS.trackChange)!;
+
+    controller.setSrc('/rest/stream?id=1');
+    await controller.play();
+
+    // The engine bumps its counter for an explicit load exactly as it does for a
+    // seam (`fetch_add` in its `Load` arm) and the reporter sees only atomics. The
+    // player reads this event as "the engine joined a track by itself", moves the
+    // queue pointer and opens a scrobble session for the successor — so over a
+    // load it shows the *next* track's title over the one that is playing.
+    change({ payload: { trackGeneration: 1, durationSeconds: 180 } });
+    expect(changes).toEqual([]);
+
+    // The next move is the engine's own: a seam, announced.
+    change({ payload: { trackGeneration: 2, durationSeconds: 90 } });
+    expect(changes).toEqual([2]);
+  });
+
+  it('drops the expectation when the load fails, so the next seam still announces', async () => {
+    const controller = await started();
+    const changes: number[] = [];
+    controller.onTrackChange((generation) => changes.push(generation));
+    mockInvoke.mockImplementation(async (command: string) => {
+      if (command === ENGINE_COMMANDS.load) throw { type: 'Network', message: 'nope' };
+      return undefined;
+    });
+    const change = listeners().get(ENGINE_EVENTS.trackChange)!;
+
+    controller.setSrc('/rest/stream?id=1');
+    await controller.play();
+
+    // A refused load never reached the bump, so generation 1 is the engine's own
+    // move — and an expectation left behind would swallow it silently.
+    change({ payload: { trackGeneration: 1, durationSeconds: 180 } });
+    expect(changes).toEqual([1]);
+  });
+
   it('reports an underrun as a stall, once per new underrun', async () => {
     const controller = await started();
     const stalls: number[] = [];
