@@ -299,8 +299,12 @@ pub(crate) async fn fetch_stream_with_cap(
 ) -> Result<ProxiedStream, StreamError> {
     // Credentialed URL exists only as a local binding — never logged, never
     // returned to the webview.
-    let url =
-        crate::subsonic_client::mint_stream_url_with(auth, &req.id, req.max_bit_rate, req.transcode);
+    let url = crate::subsonic_client::mint_stream_url_with(
+        auth,
+        &req.id,
+        req.max_bit_rate,
+        req.transcode,
+    );
     let mut upstream = stream_client().get(&url);
     if let Some(range) = range {
         upstream = upstream.header(reqwest::header::RANGE, range);
@@ -930,16 +934,17 @@ mod tests {
                 transcode: true
             }
         );
-        assert_eq!(
+        assert!(
             parse_stream_target("stream://localhost/tr-1?maxBitRate=320&transcode=1")
                 .unwrap()
-                .transcode,
-            true
+                .transcode
         );
         // A malformed flag is false, not a rejection — it is an optimisation.
-        assert!(!parse_stream_target("stream://localhost/tr-1?transcode=0")
-            .unwrap()
-            .transcode);
+        assert!(
+            !parse_stream_target("stream://localhost/tr-1?transcode=0")
+                .unwrap()
+                .transcode
+        );
         // Percent-encoded id survives decoding (and is re-encoded once by mint).
         assert_eq!(
             parse_stream_target("stream://localhost/tr%2D1").unwrap().id,
