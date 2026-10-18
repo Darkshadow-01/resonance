@@ -40,6 +40,12 @@ pub fn wipe_library_rows(conn: &rusqlite::Connection) -> AppResult<()> {
 /// SQLite file. VACUUM refuses to run inside a transaction (we never are
 /// here) and can fail if another connection holds a read lock — callers treat
 /// it as best-effort: the rows are already gone.
+///
+/// **Not a secure erase.** This plus `PRAGMA secure_delete` removes the rows
+/// from the file's live pages, but flash wear-levelling and copy-on-write file
+/// systems can leave the old blocks recoverable, so the app says exactly that
+/// in the wipe confirmation and in `PRIVACY.md` — the latter guarded by
+/// `privacy_docs_state_the_erase_limit`.
 pub fn vacuum_after_wipe(conn: &rusqlite::Connection) -> AppResult<()> {
     conn.execute("VACUUM", [])?;
     Ok(())
@@ -217,6 +223,25 @@ mod tests {
                     "{doc} must not imply at-rest encryption: found {claim:?}"
                 );
             }
+        }
+    }
+
+    /// The wipe's own limit must be stated where the claim lives. VACUUM +
+    /// `secure_delete` raise the bar; flash wear-levelling and copy-on-write
+    /// file systems mean they are not a guarantee, and copies outside the
+    /// app's directories are out of reach entirely. A wipe that implies
+    /// otherwise is the finding this guards against.
+    #[test]
+    fn privacy_docs_state_the_erase_limit() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../PRIVACY.md");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read PRIVACY.md: {e}"))
+            .to_lowercase();
+        for phrase in ["secure erase", "wear-levelling", "recoverable"] {
+            assert!(
+                text.contains(phrase),
+                "PRIVACY.md must state the erase limit: missing {phrase:?}"
+            );
         }
     }
 

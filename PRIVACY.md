@@ -239,7 +239,12 @@ Users can control their data through the following actions:
 - **Local database at rest:** rows removed by a deletion (including
   **Delete All Data**) are overwritten in the database file rather than left
   behind as free pages — every connection is opened with
-  `PRAGMA secure_delete = ON`, and the wipe path VACUUMs afterwards. Database
+  `PRAGMA secure_delete = ON`, and the wipe path VACUUMs afterwards. **Neither
+  is a secure erase.** On flash storage (wear-levelling) and copy-on-write file
+  systems the old blocks may remain recoverable, and anything you copied,
+  backed up or synced outside the app's own data, cache and download
+  directories is outside its reach: the wipe deletes what the app owns, not
+  every trace of it on the machine. Database
   files are created owner-only (`0600`). The library database is stored in
   plaintext on disk, protected by OS file permissions rather than an
   encryption layer, and it never holds credentials.

@@ -761,3 +761,33 @@ describe('Settings page — reduce transparency (ADR-0008)', () => {
     expect(mockApplyTransparency).toHaveBeenCalled();
   });
 });
+
+describe('Settings page — Delete All Data states its own limits', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    auth.serverUrl = 'https://navidrome.example.com';
+    auth.username = 'alice';
+  });
+
+  afterEach(() => {
+    auth.serverUrl = null;
+    auth.username = null;
+    cleanup();
+  });
+
+  it('says the wipe is not a secure erase, and cannot reach backups', async () => {
+    const user = userEvent.setup();
+    render(SettingsPage);
+
+    await user.click(screen.getByRole('button', { name: /Delete All Data/ }));
+
+    const dialog = await screen.findByRole('alertdialog');
+    // The confirm dialog must carry both halves: what it deletes, and the two
+    // limits it cannot overcome (physical erasure; anything outside the app).
+    expect(dialog).toHaveTextContent(/no undo in the app/i);
+    expect(dialog).toHaveTextContent(/not a secure erase/i);
+    expect(dialog).toHaveTextContent(/backed up or synced elsewhere/i);
+    // Both paragraphs are described to assistive tech, not just the first.
+    expect(dialog).toHaveAttribute('aria-describedby', 'wipe-desc wipe-limits');
+  });
+});

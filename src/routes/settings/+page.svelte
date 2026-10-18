@@ -1021,12 +1021,22 @@
           style="background: var(--color-surface-3);"
           role="alertdialog"
           aria-labelledby="wipe-title"
-          aria-describedby="wipe-desc"
+          aria-describedby="wipe-desc wipe-limits"
         >
           <p id="wipe-title" class="sr-only">Confirm delete all data</p>
-          <p id="wipe-desc" class="text-sm mb-4" style="color: var(--text-secondary);">
-            Permanently delete library cache, downloads, queue, saved servers, and preferences. This
-            cannot be undone. You will be signed out.
+          <p id="wipe-desc" class="text-sm mb-2" style="color: var(--text-secondary);">
+            Permanently delete library cache, downloads, queue, saved servers, and preferences. You
+            will be signed out. There is no undo in the app.
+          </p>
+          <!-- The limit the app cannot overcome, stated before the button rather
+               than discovered afterwards: VACUUM + `secure_delete` raise the bar,
+               they do not guarantee the old blocks are unrecoverable (flash
+               wear-levelling, copy-on-write file systems), and nothing outside the
+               app's own directories is in reach. Mirrors PRIVACY.md. -->
+          <p id="wipe-limits" class="text-xs mb-4" style="color: var(--text-tertiary);">
+            Not a secure erase: the database is rewritten and downloads are removed, but the app
+            cannot guarantee the old data is unrecoverable from the disk, and it cannot reach
+            anything you backed up or synced elsewhere.
           </p>
           <div class="flex gap-2">
             <button
