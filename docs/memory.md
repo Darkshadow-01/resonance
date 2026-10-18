@@ -2,7 +2,8 @@
 
 ## Architecture & Decisions
 
-- **Phase 1 Goal**: Premium, local-first Subsonic (Navidrome) client for Desktop. Mobile was originally deferred to Phase 2 to derisk Tauri native audio first; Android/iOS debug builds now exist (`mobile.yml`) but remain unverified on physical devices.
+- **Android support status**: **A development target, not a supported platform** — Linux desktop is the only supported platform ([ADR-0009](adr/0009-android-support-status.md)).
+- **Phase 1 Goal**: Premium, local-first Subsonic (Navidrome) client for Desktop. Mobile was originally deferred to Phase 2 to derisk Tauri native audio first; Android/iOS debug builds now exist (`mobile.yml`). Since then the Rust engine has been measured playing a real track on a physical Android device (ticket 59), while Android logins still do not survive a restart (ticket 49), background playback does not exist, and no asserted test covers on-device execution — hence ADR-0009, which names the four criteria before any support claim.
 - **Frontend Stack**: Tauri v2, Svelte 5 (Runes), TypeScript, TailwindCSS v4. No heavy component frameworks.
 - **Backend Stack**: Rust, rusqlite (bundled feature) for SQLite.
 - **State Management**: SQLite is the single source of truth for library metadata. Svelte reads via IPC. Network calls only fetch raw streams or delta sync data to DB.

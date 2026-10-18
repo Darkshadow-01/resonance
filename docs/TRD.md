@@ -140,7 +140,7 @@ Error responses use `status: "failed"` with an `error` object containing `code` 
 
 ### 6.2 Mobile (iOS/Android)
 
-**Shipped to the "builds exist" bar:** `tauri-plugin-native-audio` is wired (`NativeAudioController` — the mobile path asks Rust to mint a signed URL via `mint_stream_url` because the native player can't resolve custom protocols), OS media keys/lock-screen metadata go through the standard web **Media Session API** (`navigator.mediaSession`, installed by `PlayerStore` — a no-op where the webview doesn't support it), and `mobile.yml` produces debug builds for Android (iOS advisory, `continue-on-error`). **No physical-device verification has been performed**, and background playback is not implemented.
+**Shipped to the "builds exist" bar:** `tauri-plugin-native-audio` is wired (`NativeAudioController` — the mobile path asks Rust to mint a signed URL via `mint_stream_url` because the native player can't resolve custom protocols), OS media keys/lock-screen metadata go through the standard web **Media Session API** (`navigator.mediaSession`, installed by `PlayerStore` — a no-op where the webview doesn't support it), and `mobile.yml` produces debug builds for Android (iOS advisory, `continue-on-error`). Background playback is not implemented, Android logins do not survive a restart (ticket 49), and no asserted test covers on-device execution — **the Rust engine has since been measured playing a real track on a physical device (ticket 59), and [ADR-0009](../adr/0009-android-support-status.md) is the authority on what may be claimed: a development target, not a supported platform.**
 
 ## 7. Search & Indexing
 

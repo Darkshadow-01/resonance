@@ -55,6 +55,12 @@ const FORBIDDEN: Record<string, string[]> = {
     'Release artifacts are **signed**',
     // ticket 45 — mobile.yml is advisory; no device has ever run the build
     'verified on a physical device',
+    // ADR-0009 — Android is a development target; the engine *has* been
+    // measured on a phone (tickets 59/60), but nothing about Android may be
+    // claimed as supported, and the old blanket "no physical-device
+    // verification" is gone because it is no longer true
+    'no physical-device verification',
+    'Android is supported',
   ],
   'RELEASE.md': [
     // ticket 45 — both the signing and the updater rows read "not enabled"
@@ -94,11 +100,15 @@ const FORBIDDEN: Record<string, string[]> = {
     // this literal under src/ — see auth.test.ts)
     'spark' + '-md5`, ~5KB',
     'audio_engine.rs', // file deleted
+    // ADR-0009 — the engine has been measured on a device since this line was written
+    'No physical-device verification has been performed',
   ],
   'docs/memory.md': [
     '`spark' + '-md5` to generate',
     'exists in Rust but is not the active path',
     'No system media controls yet',
+    // ADR-0009 — corrected to what the device passes actually measured
+    'remain unverified on physical devices',
   ],
   'docs/implementation-plan.md': ['current: 482 TS + 167 Rust'],
   'docs/PRD.md': ['482 TypeScript + 167 Rust'],
@@ -130,7 +140,11 @@ const REQUIRED: Record<string, string[]> = {
   'README.md': [
     'npm run lint',
     'Release artifacts are **unsigned**',
-    'no physical-device verification',
+    // ADR-0009 — the Android bullet states the decision and links its source,
+    // instead of the blanket "no physical-device verification" it carried while
+    // nobody had run the build (true then, false once tickets 59/60 measured it)
+    'not a supported platform',
+    'docs/adr/0009-android-support-status.md',
   ],
   'CHANGELOG.md': ['Credential-free playback protocol', 'ci-success'],
   'CONTEXT.md': ['stream://localhost'],
@@ -155,7 +169,11 @@ const REQUIRED: Record<string, string[]> = {
   'docs/app-flow.html': ['Accuracy note (2026-10-05'],
   'docs/memory.md': ['derive_subsonic_token'],
   // ticket 45 — the signed verified/unverified matrix exists
-  'docs/evidence-matrix.md': ['Not verified in this environment'],
+  'docs/evidence-matrix.md': ['Not verified in this environment', 'ADR-0009'],
+  // ADR-0009 — the decision document exists and still says what it decided, and
+  // the public claim is bound to it at the site a user actually reads
+  'docs/adr/0009-android-support-status.md': ['development target'],
+  'src/lib/views/Landing.svelte': ['Android in the works'],
 };
 
 describe('docs do not repeat claims reconciled in tickets 41 and 45', () => {

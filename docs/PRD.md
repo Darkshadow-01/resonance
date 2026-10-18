@@ -36,7 +36,7 @@ A premium, local-first music client that treats your self-hosted Navidrome libra
 
 ## 5. Scope for MVP (Phase 1)
 
-- **Platform Support:** Linux desktop (primary). iOS and Android deferred to Phase 2 (Tauri mobile native audio requires platform-specific plugins). macOS and Windows deferred to Phase 2.
+- **Platform Support:** Linux desktop (primary). iOS and Android deferred to Phase 2 (Tauri mobile native audio requires platform-specific plugins). macOS and Windows deferred to Phase 2. **Android's status today — what is measured on a device and what is still missing — is [ADR-0009](../adr/0009-android-support-status.md): a development target, not a supported platform.**
 - **Auth:** Direct Subsonic API authentication (Server URL, Username, Password). No email or third-party accounts required. Token-based auth using `md5(password + salt)` — plaintext password is never stored after token generation.
 - **Playback:** Lossless playback of FLAC, ALAC, MP3, AAC, and OGG via HTML5 Audio streaming. Gapless playback deferred to Phase 4 (requires Symphonia+cpal dual-buffer architecture).
 - **Library Management:** Albums, Artists, Tracks, Navidrome-synced Playlists, and Starred/Favorites.
@@ -53,7 +53,7 @@ A premium, local-first music client that treats your self-hosted Navidrome libra
 - Complex multi-server unified search (one active server at a time for MVP).
 - Light mode / theme switching (dark mode only for MVP).
 - macOS or Windows builds (deferred to Phase 2 — bundle targets exist; not regularly tested on this machine).
-- iOS or Android builds (deferred to Phase 2 — **now have debug workflow builds** via `mobile.yml`, but no physical-device verification).
+- iOS or Android builds (deferred to Phase 2 — **now have debug workflow builds** via `mobile.yml`; the Android engine has since been measured on a physical device, while Android logins still do not survive a restart and no asserted test covers on-device execution — see [ADR-0009](../adr/0009-android-support-status.md)).
 - Gapless playback (deferred to Phase 4 — requires Symphonia+cpal dual-buffer architecture). _Still not shipped._
 - ~~Offline downloads (deferred to Phase 3 — requires DownloadManager and local file caching).~~ **Shipped** (DownloadManager, resume, TTL, configurable cap).
 - System media controls / lock screen integration (deferred to Phase 2). _Desktop **MPRIS** shipped; mobile lock-screen/background controls still not shipped._
