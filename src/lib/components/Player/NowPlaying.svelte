@@ -54,6 +54,19 @@
   });
 </script>
 
+<!-- A track change is announced (item 9 of the launch review): the dock is the
+     one always-present surface while audio plays, and re-reading the title by
+     eye is not available to a screen-reader user. Mounted unconditionally, and
+     outside the `{#if}` below, because a live region created *with* its content
+     is not reliably announced — only a change to an existing region is. -->
+<div class="sr-only" role="status" aria-live="polite">
+  {player.currentTrack
+    ? `Now playing: ${player.currentTrack.title}${
+        player.currentTrack.artist ? ` by ${player.currentTrack.artist}` : ''
+      }`
+    : ''}
+</div>
+
 {#if player.currentTrack}
   <div
     class="glass fixed left-0 right-0 z-50"

@@ -109,6 +109,27 @@ describe('NowPlaying', () => {
     expect(screen.getByText('Test Artist')).toHaveAttribute('title', 'Test Artist');
   });
 
+  it('announces the current track in a live region (item 9)', () => {
+    render(NowPlaying, { props: { onExpand: vi.fn() } });
+
+    const region = screen.getByRole('status');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    expect(region).toHaveTextContent('Now playing: Test Song by Test Artist');
+  });
+
+  it('mounts the live region even with nothing playing, so a later change can be announced', () => {
+    currentTrack = null;
+    render(NowPlaying, { props: { onExpand: vi.fn() } });
+
+    // The region is created *before* its content: a region that appears
+    // together with its text is not reliably announced, only a change to an
+    // existing one is. The dock itself is still absent with no track.
+    const region = screen.getByRole('status');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    expect(region.textContent?.trim()).toBe('');
+    expect(screen.queryByLabelText('Open full player')).toBeNull();
+  });
+
   it('renders seek bar with role slider', () => {
     render(NowPlaying, { props: { onExpand: vi.fn() } });
     const sliders = screen.getAllByRole('slider');
