@@ -100,14 +100,15 @@ primary text at **9.05:1** in the worst measured case.
   darker fill (`rgba(0,0,0,0.55)`) and a much smaller blur (2px), because a scrim separates
   rather than carries content.
 
-**Allow-list — where `.glass*` may appear, and nowhere else:** the now-playing bar; the
-full-screen player's chrome (header + queue sheet); dialogs and their scrims; toasts.
-**Never** the content plane (lists, cards, tables, routes), never a scrollable list's
-background, never two blurred layers stacked in one region. The floating pill nav is
-**explicitly not on it** — it stays Surface 1 + hairline + `--shadow-lg` (§5, §7). The queue
-_sheet_ carries its glass on a wrapper in `FullPlayer.svelte`, not inside `QueuePanel.svelte`,
-because the `/queue` route reuses that component as a page — a content-plane use. This is
-enforced, not prose: see §8.
+**Allow-list — the rule is a property, not a list (ADR-0008 addendum, 2026-10-18):** glass may
+appear on a **bar that scrolling content passes beneath**, and nowhere else. That admits the
+now-playing bar, the phone's bottom nav and a page's own sticky header; it **excludes the desktop
+sidebar**, which is a flex sibling of the scroller — measured at **0 px² overlap** with
+byte-identical pixels, i.e. nothing is behind it to blur. **Never** the content plane (lists,
+cards, tables, routes), never a scrollable list's background, never two blurred layers stacked in
+one region. The queue _sheet_ carries its glass on a wrapper in `FullPlayer.svelte`, not inside
+`QueuePanel.svelte`, because the `/queue` route reuses that component as a page — a content-plane
+use. This is enforced, not prose: see §8.
 
 **Contrast contract — and its stated limit.** Primary text clears AA over **any** artwork on
 the fill alone. **Secondary text cannot**: no alpha that still reads as glass can carry a
@@ -360,8 +361,11 @@ viewport-fit=cover`, so the WebView draws _under_ the notch / gesture bar and th
   (`left/right: calc(0.75rem + env(safe-area-inset-<side>, 0))`,
   `bottom: calc(0.75rem + env(safe-area-inset-bottom, 0))`), five focused destinations
   (`Home`, `Search`, `Browse`, `Playlists`, `Downloads`) with an amber chip for the active
-  item. Surface-1 fill + 1px hairline + soft `--shadow-lg` — **no glass** (the dock is
-  explicitly off ADR-0008's allow-list; see §2). _Evidence:
+  item. Surface-1 fill + 1px hairline + soft `--shadow-lg`. **Glass — decided 2026-10-18, lands with
+  the code** (ADR-0008 addendum): the dock is `fixed` over the scroller, so content genuinely
+  passes beneath it, which is what the property admits; the bar probe measured the cost as
+  affordable at the shipped 20px (p50 unchanged, p95 18.3 → 26.3 ms) and not affordable at
+  30–40 px. The rule that made it a `NO` before was the surface list, and the list is gone. _Evidence:
   floating pill navs on four of the ten sites in the 2026-09 gallery sample (decision 11,
   confirmed 2026-09-27);
   reserve content space with `main { padding-bottom: 5.5rem + env(…) }` and park the
@@ -466,8 +470,12 @@ env(…))`), with tap-to-expand into the full-screen modal player sheet.
   file** (`src/app.css`), never on the content plane, never as a scrollable list's background,
   and never two blurred layers stacked in one region. Frosting an opaque dark div to make it
   look expensive is the anti-pattern; the allow-list is not a licence to do it.
-- **NO glass on the nav dock**: the floating pill nav stays Surface 1 + hairline + `--shadow-lg`
-  (§5). Floating is not the same as being on the allow-list.
+- **Glass belongs to a bar that content scrolls under, and to nothing else**: the rule is a
+  layout **property**, not a surface list (ADR-0008 addendum, 2026-10-18). The phone nav dock and
+  a page's own sticky header qualify on the same terms as the now-playing bar. **The desktop
+  sidebar does not** — it is a flex sibling of the scroller, so nothing is ever painted under it
+  and a blur there spends frame time to show nothing (measured: 0 px² overlap, byte-identical
+  pixels). "It is a bar" is not the test; "does content pass beneath it" is.
 - **NO Inter Font**: Use `DM Sans` + `Instrument Serif` + `JetBrains Mono`.
 - **NO Symmetrical 3-Card Columns**: Vary visual rhythm with asymmetric featured tiles.
 - **NO Emojis as UI Icons**: Standardized Lucide audio icons with 1.8 to 2.2 stroke weight.
@@ -512,6 +520,11 @@ The rules above are executable, not prose. CI gate = `npm run lint` + `npm run t
     fails a test instead of quietly shipping. **This ratchet caught a real bug on its first
     run**: the command palette's dialog scrim blurred outside the material _and_ ignored
     `prefers-reduced-transparency` entirely.
+  - **bar-glass property (e2e)**: `tests/e2e/glass-probe.spec.ts` measures, for each nav bar,
+    whether its box intersects the scroller's box **and** whether its pixels change while the
+    content beneath scrolls — so "does content pass beneath it" is a figure the allow-list is
+    held to rather than a reading of the markup. Measured cost of the phone bar at the shipped
+    envelope: p50 unchanged, p95 18.3 → 26.3 ms; at 30–40 px the bar is not affordable.
   - **glass + ambient contrast**: `glass-contrast.test.ts` pins the shipped envelope over both
     worst-case artworks, including the measured fact that secondary text _cannot_ clear AA on
     the fill; `ambient-contrast.test.ts` pins the wash and scrim envelope — all four audited
@@ -639,6 +652,11 @@ Copy for both lives **in this spec**, not inline in components.
 
 ## 10. Version history
 
+- **v3.1 (2026-10-18)** — the glass allow-list stops naming surfaces and names a **property**:
+  glass may appear on a bar that scrolling content passes beneath (§2, §7). Nav bars and page
+  sticky headers come into scope; the desktop sidebar is excluded **by measurement** (0 px²
+  overlap — nothing is painted under it). Envelope, fallback and opt-outs unchanged; the bar
+  probe (§8) is the evidence.
 - **v3 (2026-10-15)** — glass tier (§2 Surface materials) with the measured envelope, allow-list
   and three opt-out axes; the ambient backdrop + scrim contrast contract; the vinyl motion
   vocabulary (§6); the bounded glassmorphism rule replacing the blanket ban (§7); the T28

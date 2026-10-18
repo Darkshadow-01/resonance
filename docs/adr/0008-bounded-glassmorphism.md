@@ -5,6 +5,11 @@
 Accepted (2026-10-15) — direction chosen by the project owner; the shipping envelope
 calibrated by the slice-18a probe (`tests/e2e/glass-probe.spec.ts`).
 
+**Amended (2026-10-18)** — the allow-list is widened from a component list to a _property_
+("a bar that scrolling content passes beneath"), on the evidence of the bar-glass probe; see
+[the addendum](#addendum--bar-glass-widened-by-a-property-not-a-list-2026-10-18) below. The
+measured envelope, the fallback and the opt-out are unchanged.
+
 Amends [ADR-0007](0007-design-canon-v3.md) (the glassmorphism ban), openly and in place.
 
 ## Context
@@ -68,6 +73,11 @@ sheet; dialogs and their scrims; and toasts. It must **never** appear on the con
 cards, list rows, or any list or page background. This is the canon's existing "transient
 surfaces come forward" idea, with translucency as the mechanism instead of a surface step.
 
+> **Amended 2026-10-18 — read the addendum before applying this paragraph.** The surface list
+> above is replaced by a property (_a bar that scrolling content passes beneath_), so nav bars
+> and page sticky headers are in scope and the desktop sidebar is explicitly out. The envelope
+> (20 px, `saturate(180%)`, 0.82), the fallback and the opt-out are unchanged.
+
 **The envelope is measured, not chosen by eye:**
 
 - fill `--color-surface-1` (not `surface-2` — the probe shows darker wins);
@@ -119,3 +129,81 @@ probe justifies more); glass as the background of any scrollable list.
 - **Risk — mobile GPU variance.** A full-width blur over a scrolling list is the expensive
   case, and the probe quantifies it only on desktop-class headless compositing. On-device
   numbers are owed alongside the Android evidence row.
+
+## Addendum — bar glass, widened by a property not a list (2026-10-18)
+
+### Why it was reopened
+
+The Decision above allows glass on "the now-playing bar" and forbids it on "the content plane".
+The reference set has since gained a sixth member, **BitChord**
+(`docs/design-references/extracted/bit-chord.md`; **GPL-3.0 — values and structure only, no code
+or assets**), which ships the arrangement this ADR never considered: **glass on the navigation
+bars**. Its own numbers sit on the far side of our envelope (≈0.40 tint at 8 dp against our 0.82
+at 20 px), and that is only safe there because a scrim, a luminance-chosen content colour and an
+inverted selection indicator carry contrast in the same design. So the number is not the lesson —
+the _arrangement_ is, and the question it forces is whether this ADR's allow-list was drawn in the
+right place: it names surfaces, and the thing that actually determines whether glass has anything
+to show is a layout property.
+
+### The measurement, taken before anything was widened
+
+`tests/e2e/glass-probe.spec.ts` gained a second probe asking the only two questions that can
+decide it — **does the bar have a backdrop at all**, and **what does blurring it cost** — and it
+answers the first twice, geometrically (does the bar's box intersect the scroller's box?) and in
+pixels (does the bar's own rendering change when the content beneath it scrolls?), because the
+markup is exactly what the last envelope was argued from and should not have been. Headless
+Chromium, 1280×720 and 390×844, fill `--color-surface-1` at 0.82 with `saturate(180%)`, scripted
+scroll:
+
+- **The desktop `Sidebar` has no backdrop.** `+layout.svelte` places it as a flex sibling of
+  `<main>`, and `main` is its own scroll container, so the overlap is **exactly 0 px²** and the
+  sidebar's pixels are **byte-identical** after scrolling the content 3 000 px. A
+  `backdrop-filter` there samples a static background. It nevertheless cost frame time
+  (+31 %/+57 %/−3 % in one run; +43 %/+57 %/+85 % in the next, the 40 px figure disagreeing in
+  sign) — the whole price of a blurred pane for none of the effect.
+- **The phone `BottomNav` does have one.** It is `fixed` and floats over `main`: ~24 800 px² of
+  overlap, and its pixels change when the content beneath moves. Its cost arrives **as dropped
+  frames rather than as a slower average** — p50 stays pinned at ~16.7 ms (vsync) while p95 climbs
+  with radius: **18.3 ms shipped → 26.3 at 20 px → 27.5 at 30 px → 34.6 at 40 px**. One run broke
+  the p50 budget as well (30 px +76 %, 40 px +114 %).
+
+### Decision
+
+**The surface list is replaced by a property: glass may appear on a bar that scrolling content
+passes beneath.** That is the now-playing bar, the phone bottom navigation, and a page's own
+sticky header (Home's shelf header; the signed-out landing nav). It still may **never** appear on
+the content plane. A bar that nothing scrolls under is excluded **by the property**, which is why
+the desktop sidebar is not glassed — not because bars are forbidden, but because there is nothing
+behind it to blur. The advantage of a property over a list is that it is checkable: the probe's
+overlap figure _is_ the check, and a layout change that moves content under (or out from under) a
+bar changes the evidence rather than silently invalidating it.
+
+**The measured envelope is unchanged on the new surfaces: 20 px, `saturate(180%)`, fill
+`--color-surface-1` at 0.82.** The probe measured 30 px and 40 px as _not reliably affordable_ on a
+bar, so the widening inherits 20 px instead of reaching for a larger radius. The solid fallback,
+the "Reduce transparency" opt-out and `prefers-reduced-transparency` apply to every surface added
+here, and the one-blurred-layer cap is unchanged.
+
+**A stated limit on fidelity.** The part of the reference's glass that reads as _liquid_ is an
+**edge-refraction lens** — the backdrop is displaced at the rim, not merely blurred. CSS
+`backdrop-filter` has blur and saturation and no displacement, so our rim is a hairline plus a
+highlight standing in for refraction. That is an approximation and is to be named as one; the
+"vibrancy" gap recorded above stands beside it.
+
+**Reject:** glass on the desktop sidebar (measured to have no backdrop); a radius above 20 px on
+any bar (measured, above); and taking the reference's 0.40 fill without the scrim-and-content-colour
+mechanism that makes it legible there.
+
+### Consequences
+
+- `design-enforcement.test.ts` keeps `backdrop-filter` confined to `src/app.css`; the new surfaces
+  consume the same `--glass-*` tokens and join the exact `consumers` allow-list there, so a fifth
+  surface still has to edit this ADR to pass.
+- `BottomNav.test.ts` asserted "no glass on the dock — explicitly off ADR-0008's allow-list". That
+  assertion is the allow-list's other half and is replaced by the positive assertion in the same
+  commit that applies the treatment.
+- The probe is the standing evidence for the property; `docs/design-references/sites.md` records
+  #6 as a deliberate, provisional exception to that set's protocol rule (it speaks YouTube Music),
+  admitted because it answers a _material_ question with readable values.
+- Still owed and unchanged: **on-device numbers** for the bar case, and WebKitGTK paint cost for
+  the desktop.
