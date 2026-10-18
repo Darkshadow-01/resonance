@@ -73,8 +73,10 @@ const FORBIDDEN: Record<string, string[]> = {
     // brand-guidelines §5 rule 2 — the canon is not a claim. The canon products
     // are cited in ADR-0007/0008 and docs/design-references/ and must not be
     // named on the marketing surface, where naming them reads as parity.
-    // (Rule 1, no unclaimed codec, is enforced structurally instead: the format
-    // list is rendered from formats.ts, and formats.test.ts pins the exclusion.)
+    // Rule 1, no unclaimed codec, is enforced structurally instead: the format
+    // list is rendered from formats.ts, formats.test.ts pins the exclusion, and
+    // (capability invariant) it now reads the engine's own `DECODED_FORMATS` out
+    // of src-tauri/src/audio/decode.rs so the two cannot drift.
     'Apple Music',
     'Spotify',
   ],

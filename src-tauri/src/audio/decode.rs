@@ -47,6 +47,29 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::TimeBase;
 
+/// The codecs this build can decode.
+///
+/// This is the engine's own declaration of the fact, and it lives next to the
+/// decoder that owns it (`symphonia` with `all-codecs`/`all-formats`, ADR-0005)
+/// rather than in the frontend, which could only ever assert it.
+///
+/// **Nothing in the engine branches on it.** An unsupported container is
+/// discovered by probing the bytes, and a *proactive* transcode decision — "the
+/// engine says it cannot read this, so ask the server for mp3 up front" — is
+/// deliberately not made here. What the constant is for is the one consumer that
+/// cannot be a compile-time check: `ENGINE_DECODED_FORMATS` in
+/// `src/lib/services/formats.ts`, which the landing copy and the playback
+/// fallback read. `src/lib/services/__tests__/formats.test.ts` reads *this* list
+/// out of *this* file and fails if the two differ, so the mirror is checked
+/// against the engine instead of against itself.
+///
+/// Opus is absent by fact, not by omission: symphonia 0.5.5 has no Opus decoder,
+/// so an Opus transcode is the one format this engine cannot play. That limit is
+/// recorded in ADR-0005 and pinned by the test below.
+pub const DECODED_FORMATS: &[&str] = &[
+    "flac", "alac", "mp3", "aac", "vorbis", "wav", "aiff", "pcm", "adpcm",
+];
+
 /// Why decoding failed.
 ///
 /// Deliberately not `AppError`: the audio core is used from the output callback,
@@ -528,6 +551,39 @@ mod tests {
             .windows(2)
             .filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0))
             .count()
+    }
+
+    // -----------------------------------------------------------------------
+    // The codec declaration: owned here, mirrored by the frontend, guarded
+    // -----------------------------------------------------------------------
+
+    /// The Rust half of the capability invariant. The frontend guard
+    /// (`src/lib/services/__tests__/formats.test.ts`) reads `DECODED_FORMATS`
+    /// out of this file and holds `ENGINE_DECODED_FORMATS` equal to it; this test
+    /// owns the facts that must not be edited away here — the membership the
+    /// landing copy relies on, and Opus's absence.
+    #[test]
+    fn decoded_formats_declare_the_codecs_and_exclude_opus() {
+        for codec in [
+            "flac", "alac", "mp3", "aac", "vorbis", "wav", "aiff", "pcm", "adpcm",
+        ] {
+            assert!(DECODED_FORMATS.contains(&codec), "missing {codec}");
+        }
+        assert!(
+            !DECODED_FORMATS.contains(&"opus"),
+            "symphonia 0.5.5 has no Opus decoder, so an Opus transcode is \
+             unplayable by this engine (ADR-0005): do not add `opus` here"
+        );
+        // The list is compared by equality on the frontend side, so a duplicate
+        // would silently change what "equal" means.
+        let mut sorted = DECODED_FORMATS.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(
+            sorted.len(),
+            DECODED_FORMATS.len(),
+            "duplicate codec id in DECODED_FORMATS"
+        );
     }
 
     // -----------------------------------------------------------------------

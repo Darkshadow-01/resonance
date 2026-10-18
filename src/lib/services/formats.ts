@@ -15,7 +15,14 @@
  *     label for a codec the engine does not claim — advertising Opus is now a
  *     type error, not a review miss.
  *   * `formats.test.ts` pins both the membership and the Opus exclusion, and
- *     cross-checks the list against the engine's own declarations.
+ *     cross-checks this list against the engine's **own declaration**: it reads
+ *     `DECODED_FORMATS` out of `src-tauri/src/audio/decode.rs` — where the codec
+ *     fact is owned, next to the decoder — and fails if the two lists differ.
+ *     Without that read the "cross-check" would compare the list to itself.
+ *
+ * `ENGINE_DECODED_FORMATS` is a *mirror*, and the only reason it is not the
+ * single definition is that the marketing copy renders before any engine call
+ * exists. Edit it in lockstep with the Rust constant, or the guard fails.
  *
  * Opus is deliberately absent: symphonia has no Opus decoder in the pinned
  * version, and a Navidrome `format=opus` transcode is therefore unplayable by
