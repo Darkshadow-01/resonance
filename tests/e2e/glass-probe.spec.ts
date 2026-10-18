@@ -103,6 +103,14 @@ test.describe('glass probe (slice 18a)', () => {
     page,
     captureScreenshot,
   }) => {
+    // Four 120-frame paint runs of an identical 200-row scroller, plus the
+    // contrast sweep and the evidence shots. That sits exactly on the suite's
+    // 30s UI budget and has been observed to fail at 31s on a contended box —
+    // flaky rather than slow. Marking it slow triples the budget without
+    // touching what it measures; the alternative (fewer frames) would change
+    // the sample the numbers come from.
+    test.slow();
+
     await page.setViewportSize(DESKTOP_VIEWPORT);
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
@@ -375,5 +383,288 @@ test.describe('glass probe (slice 18a)', () => {
     }
 
     await page.evaluate((id: string) => document.getElementById(id)?.remove(), barId);
+  });
+
+  /**
+   * Bar glass — the widening question, measured before anything is widened.
+   *
+   * ADR-0008's allow-list is "overlays only, and exactly one bar: the
+   * now-playing one". BitChord ships the *other* arrangement — glass on the
+   * navigation bars — so this test asks the two questions that decide whether
+   * the allow-list can follow it:
+   *
+   *   1. **Does the bar have a backdrop at all?** This is a fact about *our*
+   *      shell, not about the idea, and it is not the same on both breakpoints.
+   *      `+layout.svelte` puts the desktop `Sidebar` in a flex row *beside*
+   *      `<main>`, and `main` is its own scroll container — so nothing is ever
+   *      painted under the sidebar, and a `backdrop-filter` there samples a
+   *      static background: the whole cost of a blurred pane for none of the
+   *      effect. The phone `BottomNav` is `fixed` and floats over `main`, so
+   *      content really does pass beneath it. The test measures that asymmetry
+   *      two ways — geometrically (does the bar's box intersect the scroller's
+   *      box?) and in pixels (does the bar's rendering change when the content
+   *      beneath it scrolls?) — because reasoning from the markup is exactly
+   *      what the last envelope got away with and shouldn't have.
+   *
+   *   2. **What does blurring it cost?** Same scripted scroll as the synthetic
+   *      probe above, but over the *real* shell: the shipped bar versus the
+   *      candidate treatment, on the real compositing stack rather than a
+   *      detached 200-row div.
+   *
+   * Only sample arrival is asserted. Frame intervals from headless Chromium are
+   * not the WebKitGTK or Android figure — they are the transferable *delta*, and
+   * they are reported for the ADR rather than pinned as a budget.
+   */
+  test('bar glass: does each nav bar have a backdrop, and what does blurring it cost', async ({
+    page,
+    captureScreenshot,
+  }) => {
+    // Two breakpoints, a scroll-and-photograph pass and five 120-frame paint
+    // runs each: this is a measurement, not a UI assertion, and it cannot fit
+    // the suite's 30s UI budget without being flaky rather than slow.
+    test.slow();
+
+    const lines: string[] = [];
+    lines.push('');
+    lines.push('BAR GLASS — backdrop presence and paint cost (the widening question)');
+
+    for (const [name, size, barSelector] of [
+      ['desktop', DESKTOP_VIEWPORT, 'aside'],
+      ['phone', PHONE_VIEWPORT, 'nav[aria-label="Bottom navigation"]'],
+    ] as const) {
+      await page.setViewportSize(size);
+      await page.goto('/');
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+      // --- setup: guaranteed scrollable content + the candidate treatment ----
+      // A tall filler guarantees something to scroll on both breakpoints: the
+      // seeded fixture library is far too small, and a "static backdrop" result
+      // would otherwise be an artefact of an empty page rather than a fact
+      // about the shell.
+      const geometry = await page.evaluate(
+        ({
+          sel,
+          alpha,
+          saturate,
+          blur,
+        }: {
+          sel: string;
+          alpha: number;
+          saturate: number;
+          blur: number;
+        }) => {
+          const bar = document.querySelector(sel);
+          const main = document.getElementById('main-content');
+          if (!(bar instanceof HTMLElement) || !(main instanceof HTMLElement)) {
+            throw new Error(`missing ${sel} or #main-content`);
+          }
+
+          const style = document.createElement('style');
+          style.id = 'gp-bar-style';
+          style.textContent = [
+            '#main-content { scroll-behavior: auto !important; }',
+            '#gp-filler { height: 6000px;',
+            '  background: linear-gradient(180deg, #141414, #b0b0b0, #262626, #d0d0d0); }',
+          ].join('\n');
+          document.head.appendChild(style);
+
+          const filler = document.createElement('div');
+          filler.id = 'gp-filler';
+          main.appendChild(filler);
+
+          // The candidate treatment, from the real token — so the bar's pixels
+          // become a function of its backdrop. An opaque bar can never differ
+          // between two frames, which would make the pixel test vacuous.
+          const hex = getComputedStyle(document.documentElement)
+            .getPropertyValue('--color-surface-1')
+            .trim();
+          const r = parseInt(hex.slice(1, 3), 16);
+          const g = parseInt(hex.slice(3, 5), 16);
+          const b = parseInt(hex.slice(5, 7), 16);
+          bar.dataset.gpPriorBackground = bar.style.background;
+          bar.dataset.gpPriorFilter = bar.style.backdropFilter;
+          bar.style.background = `rgba(${r},${g},${b},${alpha})`;
+          bar.style.backdropFilter = `blur(${blur}px) saturate(${saturate}%)`;
+
+          // The geometric half, independent of pixels: does the bar's box
+          // intersect the scroller's box at all? Zero area means no scroll
+          // frame is ever composited underneath it.
+          const barRect = bar.getBoundingClientRect();
+          const mainRect = main.getBoundingClientRect();
+          const overlapW = Math.max(
+            0,
+            Math.min(barRect.right, mainRect.right) - Math.max(barRect.left, mainRect.left),
+          );
+          const overlapH = Math.max(
+            0,
+            Math.min(barRect.bottom, mainRect.bottom) - Math.max(barRect.top, mainRect.top),
+          );
+
+          return {
+            barW: Math.round(barRect.width),
+            barH: Math.round(barRect.height),
+            barX: Math.round(barRect.left),
+            mainW: Math.round(mainRect.width),
+            mainH: Math.round(mainRect.height),
+            scrollable: main.scrollHeight - main.clientHeight,
+            overlapArea: Math.round(overlapW * overlapH),
+          };
+        },
+        { sel: barSelector, alpha: PROBE_ALPHA, saturate: SATURATE, blur: BLURS[0] ?? 20 },
+      );
+
+      // --- pixel half: does the bar's rendering move when content scrolls? ---
+      const settle = () =>
+        page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            ),
+        );
+      const scrollTo = (top: number) =>
+        page.evaluate((y: number) => {
+          const main = document.getElementById('main-content');
+          if (main) main.scrollTop = y;
+        }, top);
+
+      const bar = page.locator(barSelector).first();
+      await scrollTo(0);
+      await settle();
+      const unscrolled = await bar.screenshot();
+      await scrollTo(3000);
+      await settle();
+      const scrolled = await bar.screenshot();
+      const backdropMoved = !unscrolled.equals(scrolled);
+
+      // --- evidence, with the candidate treatment live and content under it --
+      await captureScreenshot('glass-candidate-navbar', name);
+
+      // --- cost: shipped bar vs the candidate, over the real shell -----------
+      const cost = await page.evaluate(
+        async (opts: {
+          sel: string;
+          blurs: number[];
+          saturate: number;
+          alpha: number;
+          frames: number;
+        }) => {
+          const barEl = document.querySelector(opts.sel);
+          const main = document.getElementById('main-content');
+          if (!(barEl instanceof HTMLElement) || !(main instanceof HTMLElement)) {
+            throw new Error('missing bar or #main-content');
+          }
+          const hex = getComputedStyle(document.documentElement)
+            .getPropertyValue('--color-surface-1')
+            .trim();
+          const r = parseInt(hex.slice(1, 3), 16);
+          const g = parseInt(hex.slice(3, 5), 16);
+          const b = parseInt(hex.slice(5, 7), 16);
+
+          const setBar = (blur: number | null) => {
+            barEl.style.backdropFilter =
+              blur === null ? 'none' : `blur(${blur}px) saturate(${opts.saturate}%)`;
+            barEl.style.background =
+              blur === null ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${opts.alpha})`;
+          };
+
+          const run = (blur: number | null) =>
+            new Promise<number[]>((resolve) => {
+              setBar(blur);
+              main.scrollTop = 0;
+              const deltas: number[] = [];
+              let last = performance.now();
+              let n = 0;
+              const tick = () => {
+                const now = performance.now();
+                deltas.push(now - last);
+                last = now;
+                main.scrollTop += 8;
+                n += 1;
+                if (n < opts.frames) requestAnimationFrame(tick);
+                else resolve(deltas);
+              };
+              requestAnimationFrame(tick);
+            });
+
+          const stats = (samples: number[]) => {
+            const sorted = [...samples].sort((x, y) => x - y);
+            const at = (q: number) =>
+              sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+            return { p50: at(0.5) ?? 0, p95: at(0.95) ?? 0 };
+          };
+
+          // Discard one warm-up run so layer creation isn't charged to a sample.
+          await run(null);
+          const solid = stats(await run(null));
+          const glass: Array<{ blur: number; p50: number; p95: number }> = [];
+          for (const blur of opts.blurs) glass.push({ blur, ...stats(await run(blur)) });
+          return { solid, glass };
+        },
+        { sel: barSelector, blurs: BLURS, saturate: SATURATE, alpha: PROBE_ALPHA, frames: FRAMES },
+      );
+
+      lines.push('');
+      lines.push(
+        `  ${name.padEnd(8)} bar ${geometry.barW}×${geometry.barH} at x=${geometry.barX}` +
+          ` · scroller ${geometry.mainW}×${geometry.mainH} · scrollable ${geometry.scrollable}px`,
+      );
+      lines.push(
+        `           overlap with the scroller: ${geometry.overlapArea}px²` +
+          (geometry.overlapArea === 0
+            ? '  → nothing is ever painted under this bar'
+            : '  → content does pass beneath it'),
+      );
+      lines.push(
+        `           pixels after scrolling content 3000px: ${backdropMoved ? 'changed' : 'unchanged'}` +
+          (backdropMoved
+            ? '  → the backdrop is live'
+            : '  → the backdrop is static; blur costs and shows nothing here'),
+      );
+      lines.push(
+        `           paint over the real shell, alpha ${PROBE_ALPHA}:` +
+          ` shipped p50 ${cost.solid.p50.toFixed(2)}ms  p95 ${cost.solid.p95.toFixed(2)}ms`,
+      );
+      for (const g of cost.glass) {
+        const delta = g.p50 - cost.solid.p50;
+        lines.push(
+          `             glass ${String(g.blur).padStart(2)}px: p50 ${g.p50.toFixed(2)}ms` +
+            `  p95 ${g.p95.toFixed(2)}ms   (delta p50 ${delta.toFixed(2)}ms,` +
+            ` +${((delta / cost.solid.p50) * 100).toFixed(0)}%)`,
+        );
+      }
+      if (geometry.overlapArea === 0) {
+        lines.push(
+          '             (this bar has no moving backdrop, so a delta here is cost with' +
+            ' no visible effect; the 40px figure disagreed in sign between runs, so read the' +
+            ' series as "costs something, shows nothing" rather than as a measured slope)',
+        );
+      }
+
+      // --- restore the shell to exactly what shipped -------------------------
+      await page.evaluate(
+        ({ sel }: { sel: string }) => {
+          const barEl = document.querySelector(sel);
+          if (barEl instanceof HTMLElement) {
+            barEl.style.background = barEl.dataset.gpPriorBackground ?? '';
+            barEl.style.backdropFilter = barEl.dataset.gpPriorFilter ?? '';
+            delete barEl.dataset.gpPriorBackground;
+            delete barEl.dataset.gpPriorFilter;
+          }
+          document.getElementById('gp-filler')?.remove();
+          document.getElementById('gp-bar-style')?.remove();
+        },
+        { sel: barSelector },
+      );
+
+      // Reported, not asserted as a budget — same contract as the synthetic
+      // probe above. What must hold is that the samples arrived.
+      expect(cost.solid.p50).toBeGreaterThan(0);
+      expect(cost.glass.length).toBe(BLURS.length);
+      for (const g of cost.glass) {
+        expect(pct([g.p50, g.p95], 0.5)).toBeGreaterThan(0);
+      }
+    }
+
+    console.log(lines.join('\n'));
   });
 });
