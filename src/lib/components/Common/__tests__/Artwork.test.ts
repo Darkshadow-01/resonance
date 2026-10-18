@@ -61,6 +61,43 @@ describe('Artwork', () => {
     expect(artwork.className).toContain('bg-[var(--bg-elevated)]');
   });
 
+  // The reserved slot: a cover must occupy its box before its bytes arrive, or
+  // the grid reflows around it and the fallback icon renders in a zero-height
+  // box. `aspect` is the guarantee; the guards below are what stop a future
+  // call site from relying on a parent that happens to be sized.
+  it('reserves a square slot by default', () => {
+    const { container } = render(Artwork, { props: {} });
+    const artwork = container.firstChild as HTMLElement;
+    expect(artwork.className).toContain('aspect-square');
+  });
+
+  it('reserves a 16:9 slot when aspect is "video"', () => {
+    const { container } = render(Artwork, { props: { aspect: 'video' } });
+    const artwork = container.firstChild as HTMLElement;
+    expect(artwork.className).toContain('aspect-video');
+    expect(artwork.className).not.toContain('aspect-square');
+  });
+
+  it('opts out of the reserved slot only when explicitly asked', () => {
+    const { container } = render(Artwork, { props: { aspect: 'none' } });
+    const artwork = container.firstChild as HTMLElement;
+    expect(artwork.className).not.toContain('aspect-square');
+    expect(artwork.className).not.toContain('aspect-video');
+  });
+
+  it('keeps a caller-supplied fixed size alongside the reserved aspect', () => {
+    // A resolved width *and* height win over `aspect-ratio`, so pairing them is
+    // a no-op rather than a conflict — which is why the default could be
+    // added without touching any existing call site.
+    const { container } = render(Artwork, {
+      props: { className: 'w-9 h-9 rounded-lg' },
+    });
+    const artwork = container.firstChild as HTMLElement;
+    expect(artwork.className).toContain('w-9');
+    expect(artwork.className).toContain('h-9');
+    expect(artwork.className).toContain('aspect-square');
+  });
+
   it('image has opacity transition when fadeIn is true', () => {
     const { container } = render(Artwork, {
       props: { src: 'https://example.com/cover.jpg', fadeIn: true },
