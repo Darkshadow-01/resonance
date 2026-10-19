@@ -138,7 +138,8 @@ rather than assurances. Every figure here is a test assertion in that file.
    UI overstates the duration (made worse by the container declaring 12049 frames, itself
    short of the 12288 decoded). Fixing it requires parsing the MP4 gapless/priming boxes,
    which is its own slice; the current behaviour is pinned by a test that names it a
-   documented limit so it cannot drift silently.
+   documented limit so it cannot drift silently. (Fixed — see the ticket 47, part 1 amendment at the
+   end of this document.)
 
 4. **Gapless trimming validated on the formats that support it.** WAV and FLAC decode to the
    source's 11025 frames and the FLAC output is **bit-identical** to the WAV output; MP3 is
@@ -179,11 +180,13 @@ the HTTP implementation is placed with the controller for the reason in item 5.
    because the container declares 12049 where the decoder produces 12288 — the same
    under-declaration as item 3. And a seek into AAC **rings for one frame**: the timeline is
    right and the output is bit-exact from 1024 samples in, but the first ~768 samples are not
-   the source's and they **overshoot** it — peak **0.6109** against the tone's **0.5000** — so a
+   the source's and they **overshoot** it — peak **0.6109** against the tone's **0.5000** (0.87 on the
+   current fixture, re-measured after part 1's head trim shifted the tone's phase at the seam) — so a
    seek is audible as a click on AAC. The fix is to discard the first codec frame after an AAC
    seek, not to distrust the reported position. Both are pinned by tests that fail on purpose
    when fixed, and both are in ticket 47 with the priming defect, since one piece of work
-   addresses all three.
+   addresses all three. (Both are fixed — see the ticket 47, part 1 amendment for the priming defect and
+   the part 2 amendment for the seek warm-up, at the end of this document.)
 
 9. **A short read is not an end of stream (hardening).** `BlockSource` rejects a range response
    that is shorter than requested unless it reaches the declared end, returning
@@ -1176,3 +1179,82 @@ failures were the evidence, and the same run through the fixture reproduced the 
    inside that same interval has the same value, so its move is withheld and the load's announced,
    which costs one early queue step in a moment when the player is loading anyway. The alternative is
    the failure above on **every** load.
+
+## Amendment — ticket 47, part 1 (2026-10-19): MP4/AAC priming is trimmed
+
+Items 3 and 8 recorded the same defect from two sides — AAC in MP4 carries its encoder delay in the
+container, not the bitstream, so nothing trimmed it. That half of ticket 47 has landed, and it lands
+where the defect did: `decode.rs`, not a new module.
+
+1. **The container is the metadata, and this reader is the one that finds it (fixes item 3).** MP4
+   declares the encoder's delay and the presented length in one of two places, and `TrackDecoder::open`
+   now reads both, preferring the edit list. **The edit list** (`moov/trak/edts/elst`, what ffmpeg and
+   every ISO-BMFF muxer this repo can produce writes) gives `media_time` — the media samples to drop from
+   the head — and `segment_duration` (in the movie timescale) — the length the listener hears. **The
+   `iTunSMPB` freeform tag** (`moov/udta/meta/ilst/----`, what iTunes writes) gives the delay, the
+   padding and the original sample count directly, in hex. symphonia reads neither, so the reader walks
+   the top-level boxes to `moov`, then either `trak` → `mdia` (sound track only) → `mdhd`/`edts`, or
+   `udta` → `meta` → `ilst` → the freeform atom, and converts the numbers to frames once the decoder has
+   reported the sample rate. On the committed edit-list fixture that is `media_time = 1024` and a
+   presented length of 11025, so `tone.m4a` decodes to the source's **11025 frames** with the tone at the
+   head, instead of 12288 with ~23 ms of priming in front of it. The container's own 12049-frame count is
+   no longer what the engine reports.
+
+2. **Trimming is a head discard and a tail clamp, and the seek path follows (fixes item 8).** `open`
+   discards `head_frames` through a new `discard_frames`, which consumes decoded frames **without**
+   advancing `position_frames` — the priming was never part of the track, so the public position still
+   starts at zero. `decode_into` stops at `presented_frames`, which is also what `total_frames` and
+   `duration_seconds` now return. A seek asks the container in *media* frames (adding the head back) and
+   subtracts it from where the container landed, so track-frame positions are unchanged: "seek past the
+   end" now lands exactly at 11025 with nothing left to play rather than 239 frames short.
+
+3. **A container without priming metadata is untouched, and the reader cannot fail an open.** Every step
+   of the parse returns `Option` and falls back to the previous behaviour on anything unexpected — not an
+   MP4, no `moov`, no edit list and no tag, a video/cover track, an empty edit (`media_time == -1`), or
+   numbers that do not describe a trimmable track. It reads at most 16 MB of `moov` and rewinds the
+   source before the probe sees it. Three fixtures pin the three outcomes: `tone.m4a` (edit list, trimmed
+   to 11025), `tone-itunsmpb.m4a` (no edit list, `iTunSMPB` tag, trimmed to 11025) and
+   `tone-noeditlist.m4a` (neither, left at the encoder's 12288) — all three derived deterministically by
+   `scripts/audio-fixtures.sh` and asserted both on disk and over the HTTP byte layer in
+   `subsonic_source.rs`. The two tests items 3 and 8 named were rewritten to assert the fix
+   (`aac_in_mp4_is_trimmed_to_the_source_length`, `seeking_past_the_end_of_aac_lands_on_the_tracks_real_end`).
+   **Both decoders agree, independently:** ffmpeg's own edit-list-applied output matches this reader to
+   the sample, and ffmpeg's demuxer also honours the `iTunSMPB` fixture (12288 → 11264 on the head trim),
+   so the tag's box layout is verified against a third-party reader rather than only against this one.
+
+4. **The seek warm-up is the rest of ticket 47** — a property of the decoder's overlap-add after a jump,
+   not of the priming — **and landed as part 2; see the amendment below.**
+
+5. **What the fixture measured that the tone alone would not.** The AAC decode overshoots the source in
+   its onset region — peak ~0.76 against the tone's 0.50 — and ffmpeg reproduces it exactly, so it is the
+   encoding rather than this decoder. The trim test therefore pins length, onset and pitch rather than
+   level: asserting the exact amplitude would have pinned the codec's ringing as if it were the source's.
+
+## Amendment — ticket 47, part 2 (2026-10-19): an AAC seek no longer plays its warm-up frame
+
+The second half of ticket 47. A seek into AAC used to play one ringing frame: AAC reconstructs each frame
+from overlapping MDCT windows, so the first packet decoded after a jump has no predecessor to overlap-add
+with and its **whole** output rings. Measured on the fixtures, the ringing *overshoots* the source — peak
+0.87 against the tone's 0.50 — which is exactly the click a seek can cause. A packet decoded *after* that
+one is exact. Still `decode.rs`.
+
+1. **The fix is where the container lands, not a filter.** The container's accurate seek lands on the
+   packet *containing* the requested frame, so the ringing packet always straddles it and its tail would be
+   played. `seek_to_seconds` now asks the container for a position one codec frame **earlier** (a
+   `seek_pre_roll_frames` of two AAC-LC frames — which is also one SBR frame — set at open from the track's
+   codec, `CODEC_TYPE_AAC`). The ringing packet then falls inside the gap the accurate seek already decodes
+   and discards, and the first *played* sample is the source's. The cost is one extra packet decoded per
+   seek, on AAC only.
+
+2. **The gap is now a media-frame distance, which also fixes a seek to zero.** The discard moved to the
+   existing `discard_frames` (now returning what it actually consumed) counted in *media* frames, rather
+   than going through `decode_into`, which stops at the presented end — the pre-rolled seek has to read past
+   it to reach the target. This is also why a seek to 0 now decodes and discards the priming packet instead
+   of playing inside it. The returned position is still the requested track frame; when a truncated stream
+   ends early it reports where it actually stopped, not the request.
+
+3. **The limit became a guarantee, and the test says so.** `an_aac_seek_carries_one_warm_up_frame` — which
+   pinned the overshoot — is replaced by `an_aac_seek_lands_on_the_source_not_on_a_ringing_frame`, which
+   asserts both that the seek no longer overshoots the tone *and* that the tail is **bit-exact** against a
+   linear decode from the requested frame (not merely from one frame in, as before). Reverting the pre-roll
+   to zero fails it (peak 0.87), so the test detects the defect rather than describing it.

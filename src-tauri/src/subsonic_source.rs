@@ -569,14 +569,18 @@ mod tests {
     // ------------------------------------------------------------------
 
     /// The committed fixtures and what a correct decode of each must produce. The
-    /// MP4 number is larger because AAC-in-MP4 carries untrimmed priming frames —
-    /// a measured limit with its own test in `decode.rs` (ticket 47), stated here
-    /// so a change in it cannot pass unnoticed.
-    const FIXTURES: [(&str, usize); 4] = [
+    /// Every fixture decodes to the source's exact 11025 frames: MP3 through
+    /// symphonia's `enable_gapless` and AAC-in-MP4 through the priming reader in
+    /// `decode.rs` (ticket 47) — from an edit list for `tone.m4a` and from an
+    /// `iTunSMPB` tag for `tone-itunsmpb.m4a`. `tone-noeditlist.m4a` carries
+    /// neither, so it stays at the encoder's 12288 raw frames.
+    const FIXTURES: [(&str, usize); 6] = [
         ("tone.wav", 11_025),
         ("tone.flac", 11_025),
         ("tone.mp3", 11_025),
-        ("tone.m4a", 12_288),
+        ("tone.m4a", 11_025),
+        ("tone-itunsmpb.m4a", 11_025),
+        ("tone-noeditlist.m4a", 12_288),
     ];
 
     fn fixture_bytes(name: &str) -> Vec<u8> {

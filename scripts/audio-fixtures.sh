@@ -51,3 +51,85 @@ echo "wrote $frames-frame reference tone to $out:"
 ls -l "$out"
 echo
 echo "decoded frame counts (source of truth for the tests): $frames for wav/flac"
+echo "(and for the two derived MP4s below — one untrimmed, one trimmed via iTunSMPB)"
+
+# Two derived MP4s for the priming reader in `audio/decode.rs`:
+#
+#   tone-noeditlist.m4a — `tone.m4a` with its `edts`/`elst` edit list removed: an
+#     MP4 carrying no priming metadata at all, so the reader must leave it
+#     untrimmed (12288 decoded frames) rather than invent an offset.
+#   tone-itunsmpb.m4a — the same, plus an `iTunSMPB` freeform tag in
+#     `moov/udta/meta/ilst/----` (delay 1024 = 0x400, padding 239 = 0xEF, original
+#     11025 = 0x2B11) — the layout iTunes writes for exactly this. It is verified
+#     against ffmpeg's own demuxer, which reads the tag: with it and no edit list
+#     ffmpeg trims the delay (12288 → 11264), so the box layout is real and not
+#     this repo's guess.
+#
+# No stock tool emits `iTunSMPB` (ffmpeg 8.1.3 writes only an edit list), so the
+# box is assembled here with the same bounded walk the decoder uses. Deterministic.
+python3 - "$out" <<'PY'
+import struct, sys
+
+out = sys.argv[1]
+
+
+def boxes(buf, start, end):
+    off = start
+    while off + 8 <= end:
+        size = struct.unpack('>I', buf[off:off + 4])[0]
+        typ = bytes(buf[off + 4:off + 8])
+        hdr = 8
+        if size == 1:
+            size = struct.unpack('>Q', buf[off + 8:off + 16])[0]
+            hdr = 16
+        elif size == 0:
+            size = end - off
+        yield off, size, hdr, typ
+        off += size
+
+
+def find(buf, start, end, name):
+    for off, size, hdr, typ in boxes(buf, start, end):
+        if typ == name:
+            return off, size, hdr
+    return None
+
+
+def box(typ, payload):
+    return struct.pack('>I', 8 + len(payload)) + typ + payload
+
+
+src = open(f'{out}/tone.m4a', 'rb').read()
+
+# Strip the edit list, shrinking its two ancestors.
+b = bytearray(src)
+moov_off, moov_sz, moov_h = find(b, 0, len(b), b'moov')
+trak_off, trak_sz, trak_h = find(b, moov_off + moov_h, moov_off + moov_sz, b'trak')
+edts_off, edts_sz, _ = find(b, trak_off + trak_h, trak_off + trak_sz, b'edts')
+del b[edts_off:edts_off + edts_sz]
+struct.pack_into('>I', b, trak_off, trak_sz - edts_sz)
+struct.pack_into('>I', b, moov_off, moov_sz - edts_sz)
+open(f'{out}/tone-noeditlist.m4a', 'wb').write(bytes(b))
+
+# Add the iTunSMPB freeform tag. `ilst` is the last child of the last `udta` and
+# `moov` ends the file, so this is a plain append plus four box-size bumps.
+value = b' 00000000 00000400 000000EF 0000000000002B11' + b' 00000000' * 8
+free = box(b'----',
+           box(b'mean', b'\x00\x00\x00\x00com.apple.iTunes')
+           + box(b'name', b'\x00\x00\x00\x00iTunSMPB')
+           + box(b'data', b'\x00\x00\x00\x00\x00\x00\x00\x00' + value))
+
+b = bytearray(b)
+moov_off, moov_sz, moov_h = find(b, 0, len(b), b'moov')
+udta_off, udta_sz, udta_h = find(b, moov_off + moov_h, moov_off + moov_sz, b'udta')
+meta_off, meta_sz, meta_h = find(b, udta_off + udta_h, udta_off + udta_sz, b'meta')
+ilst_off, ilst_sz, ilst_h = find(b, meta_off + meta_h + 4, meta_off + meta_sz, b'ilst')
+assert ilst_off + ilst_sz == len(b), 'ilst must end the file for a plain append'
+b += free
+for off, sz in ((ilst_off, ilst_sz), (meta_off, meta_sz), (udta_off, udta_sz), (moov_off, moov_sz)):
+    struct.pack_into('>I', b, off, sz + len(free))
+open(f'{out}/tone-itunsmpb.m4a', 'wb').write(bytes(b))
+print('wrote tone-noeditlist.m4a and tone-itunsmpb.m4a')
+PY
+
+ls -l "$out"
