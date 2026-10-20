@@ -55,7 +55,6 @@
       recentErrors = getErrorLog();
     };
     read();
-    const refresh = setTimeout(read, 0);
     // Frame sampling only while this panel is open: the user scrolls to
     // exercise it, and the numbers stay out of the normal playback path.
     const stopSampler = startFrameSampler();
@@ -73,7 +72,6 @@
       }
     })();
     return () => {
-      clearTimeout(refresh);
       clearInterval(samplerPoll);
       stopSampler();
     };

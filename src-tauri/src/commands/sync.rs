@@ -101,6 +101,10 @@ pub async fn update_auth(
     } else {
         auth.server_id()
     };
+    // shortcut: the id and the auth are two separate locks, so a command
+    // starting in this window can pair the new id with the old auth. Accepted
+    // as transient — one in-flight read can be mis-scoped, the next command
+    // sees both; making it atomic would put one lock on every hot path.
     db_state.set_active_server_id(sid.clone())?;
     if !sid.is_empty() {
         let conn = db_state

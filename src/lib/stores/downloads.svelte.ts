@@ -66,6 +66,8 @@ export class DownloadStore {
   sortChoice: SortChoice = $state({ ...DOWNLOAD_SORT_DEFAULT });
   private unlisten: (() => void) | null = null;
   private progressStart: Promise<void> | null = null;
+  /** Set by `destroy()`; a listener that resolves late must not be kept. */
+  private destroyed = false;
   private deps: DownloadsDependencies;
 
   constructor(deps: DownloadsDependencies) {
@@ -90,6 +92,7 @@ export class DownloadStore {
   async startProgress(): Promise<void> {
     if (this.unlisten) return;
     if (this.progressStart) return this.progressStart;
+    this.destroyed = false;
     this.progressStart = this.attachProgressListener();
     try {
       await this.progressStart;
@@ -107,6 +110,13 @@ export class DownloadStore {
         }),
         new Promise<() => void>((resolve) => setTimeout(() => resolve(() => {}), 3000)),
       ]);
+      // The 3 s timer can win while the real subscribe is still in flight.
+      // If the store was destroyed in the meantime, drop the late listener
+      // instead of parking it on a dead instance (it would never unlisten).
+      if (this.destroyed) {
+        unlisten();
+        return;
+      }
       // A second caller may have won the race while we awaited — keep one.
       if (!this.unlisten) this.unlisten = unlisten;
       else unlisten();
@@ -124,6 +134,8 @@ export class DownloadStore {
 
   /** Detach the progress listener (layout unmount / tests). */
   destroy(): void {
+    this.destroyed = true;
+    this.progressStart = null;
     if (this.unlisten) {
       this.unlisten();
       this.unlisten = null;

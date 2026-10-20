@@ -2,6 +2,7 @@ use crate::error::{AppError, AppResult};
 use crate::subsonic_client::{AuthConfig, SyncApiClient};
 use futures_util::stream::{self, StreamExt};
 use rusqlite::Connection;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -665,6 +666,23 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
         {
             let mut guard = lock_conn(conn)?;
             let tx = guard.transaction()?;
+            // One read of each id set, not one point query per row: the
+            // counters only need "was this id already local?" (the upsert
+            // writes either way). A 2,000-album delta is two queries, not 4,000.
+            let existing_artists: HashSet<String> = {
+                let mut stmt = tx.prepare("SELECT id FROM artists WHERE server_id = ?1")?;
+                let rows = stmt
+                    .query_map(rusqlite::params![sid], |row| row.get::<_, String>(0))?
+                    .collect::<Result<_, _>>()?;
+                rows
+            };
+            let existing_albums: HashSet<String> = {
+                let mut stmt = tx.prepare("SELECT id FROM albums WHERE server_id = ?1")?;
+                let rows = stmt
+                    .query_map(rusqlite::params![sid], |row| row.get::<_, String>(0))?
+                    .collect::<Result<_, _>>()?;
+                rows
+            };
             {
                 let mut artist_stmt = tx.prepare(
                     "INSERT INTO artists (server_id, id, name, album_count, cover_art)
@@ -685,15 +703,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
 
                 for index in &indexes.index {
                     for artist in &index.artist {
-                        let existing: Option<String> = tx
-                            .query_row(
-                                "SELECT id FROM artists WHERE server_id = ?1 AND id = ?2",
-                                rusqlite::params![sid, artist.id],
-                                |row| row.get(0),
-                            )
-                            .ok();
-
-                        if existing.is_some() {
+                        if existing_artists.contains(&artist.id) {
                             result.artists_updated += 1;
                         } else {
                             result.artists_added += 1;
@@ -707,15 +717,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                         ])?;
 
                         for album in &artist.album {
-                            let existing: Option<String> = tx
-                                .query_row(
-                                    "SELECT id FROM albums WHERE server_id = ?1 AND id = ?2",
-                                    rusqlite::params![sid, album.id],
-                                    |row| row.get(0),
-                                )
-                                .ok();
-
-                            if existing.is_some() {
+                            if existing_albums.contains(&album.id) {
                                 result.albums_updated += 1;
                             } else {
                                 result.albums_added += 1;

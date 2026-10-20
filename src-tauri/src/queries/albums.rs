@@ -178,41 +178,33 @@ pub(crate) fn get_discover_picks_inner(
         }
     }
 
-    // Fisher-Yates sample of album IDs
-    let mut all_ids: Vec<String> = {
-        let mut stmt = conn.prepare("SELECT id FROM albums WHERE server_id = ?1 ORDER BY id")?;
-        let rows = stmt.query_map([server_id], |r| r.get::<_, String>(0))?;
-        rows.collect::<Result<Vec<_>, _>>()?
+    // Sample in SQL: the id list is never materialised in Rust. The cache
+    // below still makes this one scan per invalidation, not one per open.
+    let ids: Vec<String> = {
+        let mut stmt =
+            conn.prepare("SELECT id FROM albums WHERE server_id = ?1 ORDER BY RANDOM() LIMIT ?2")?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![server_id, DISCOVER_PICKS_COUNT as i64],
+                |row| row.get::<_, String>(0),
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
     };
 
-    if all_ids.is_empty() {
+    if ids.is_empty() {
         return Ok(Vec::new());
     }
 
-    let mut rng_state: u64 = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x9E3779B97F4A7C15);
-    let take = DISCOVER_PICKS_COUNT.min(all_ids.len());
-    for i in 0..take {
-        // xorshift64*
-        rng_state ^= rng_state << 13;
-        rng_state ^= rng_state >> 7;
-        rng_state ^= rng_state << 17;
-        let j = i + (rng_state as usize) % (all_ids.len() - i);
-        all_ids.swap(i, j);
-    }
-    all_ids.truncate(take);
-
     // Cache
-    let json = serde_json::to_string(&all_ids)
-        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+    let json =
+        serde_json::to_string(&ids).map_err(|e| crate::error::AppError::System(e.to_string()))?;
     conn.execute(
         "INSERT OR REPLACE INTO sync_state (server_id, key, value) VALUES (?1, ?2, ?3)",
         rusqlite::params![server_id, DISCOVER_PICKS_KEY, json],
     )?;
 
-    load_albums_by_ids(conn, server_id, &all_ids)
+    load_albums_by_ids(conn, server_id, &ids)
 }
 
 fn load_albums_by_ids(

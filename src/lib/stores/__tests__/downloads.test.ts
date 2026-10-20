@@ -222,5 +222,25 @@ describe('DownloadStore', () => {
 
       expect(store['unlisten']).toBeNull();
     });
+
+    it('unlistens a late-resolving listener instead of keeping it', async () => {
+      let resolveListen!: (fn: () => void) => void;
+      mockListen.mockReturnValue(
+        new Promise<() => void>((resolve) => {
+          resolveListen = resolve;
+        }),
+      );
+      const unlistenFn = vi.fn();
+
+      const starting = store.startProgress();
+      store.destroy();
+      resolveListen(unlistenFn);
+      await starting;
+
+      // The 3 s race timer can lose after destroy; the late listener must be
+      // unlistened, not parked on the dead instance.
+      expect(unlistenFn).toHaveBeenCalled();
+      expect(store['unlisten']).toBeNull();
+    });
   });
 });

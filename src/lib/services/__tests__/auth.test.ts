@@ -33,6 +33,7 @@ import {
 } from '../auth';
 import * as authModule from '../auth';
 import { secureStorage } from 'tauri-plugin-secure-storage-api';
+import serverIdCases from '../../../../src-tauri/tests/fixtures/server_id.json';
 
 beforeEach(() => {
   store.clear();
@@ -573,5 +574,14 @@ describe('keychain read/write failure safety', () => {
       // Still actionable — names the subsystem the user must check:
       expect(msg).toMatch(/keychain|keyring/i);
     }
+  });
+});
+
+// Shared with `src-tauri/src/subsonic_client.rs::server_id_matches_the_cross_language_fixture`.
+// Rust `AuthConfig::server_id()` and this function are the same key; one
+// fixture, asserted from both sides, so a change to either cannot drift alone.
+describe('makeServerId cross-language parity', () => {
+  it.each(serverIdCases)('$url + $user → $id', ({ url, user, id }) => {
+    expect(makeServerId(url, user)).toBe(id);
   });
 });

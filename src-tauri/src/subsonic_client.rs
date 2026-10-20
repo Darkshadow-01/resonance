@@ -3187,4 +3187,31 @@ mod tests {
             .unwrap();
         assert!(entries.is_empty());
     }
+
+    /// The frontend's `makeServerId` must produce exactly these strings: the
+    /// id is the scope key for every local row, so a divergence mixes two
+    /// servers' libraries. One fixture, asserted from both languages
+    /// (`src/lib/services/__tests__/auth.test.ts`), so they can only drift
+    /// together.
+    #[test]
+    fn server_id_matches_the_cross_language_fixture() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            url: String,
+            user: String,
+            id: String,
+        }
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../tests/fixtures/server_id.json")).unwrap();
+        assert!(!cases.is_empty(), "fixture must not be empty");
+        for c in cases {
+            let auth = AuthConfig {
+                server_url: c.url.clone(),
+                username: c.user.clone(),
+                token: String::new(),
+                salt: String::new(),
+            };
+            assert_eq!(auth.server_id(), c.id, "url={} user={}", c.url, c.user);
+        }
+    }
 }

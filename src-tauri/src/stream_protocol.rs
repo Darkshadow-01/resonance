@@ -327,6 +327,10 @@ pub(crate) async fn fetch_stream_with_cap(
     let content_range = header_str(res.headers(), reqwest::header::CONTENT_RANGE);
     let accept_ranges = header_str(res.headers(), reqwest::header::ACCEPT_RANGES);
 
+    // shortcut: whole body buffered because Tauri's custom-scheme responder
+    // takes a complete body (module header). Accepted for the fallback path;
+    // the product path is the native engine's range fetcher. Upgrade = a
+    // loopback HTTP server.
     let mut body: Vec<u8> = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(|_| StreamError::NotFound)? {
         if body.len().saturating_add(chunk.len()) > cap {

@@ -97,7 +97,11 @@ impl RateLimitState {
             "PRAGMA foreign_keys = ON;
              PRAGMA secure_delete = ON;",
         );
-        let _ = conn.execute_batch(crate::db::RATE_LIMIT_DDL);
+        if let Err(e) = conn.execute_batch(crate::db::RATE_LIMIT_DDL) {
+            // The limiter degrades to a per-process brake without the table;
+            // say so once rather than failing `check()` with no explanation.
+            tracing::warn!(target: "rate_limit", "rate-limit DDL failed: {e}");
+        }
         Self {
             conn: Mutex::new(conn),
         }
