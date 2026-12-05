@@ -57,8 +57,8 @@ Differentiation claims (grounded in the above):
 | No desktop client offers offline downloads (Feishin request open since 2023, Sonixd archived) | Offline-first downloads with LRU eviction, per-server isolation, ownership-aware queues   |
 | Feishin ships Umami analytics (opt-out); Symfonium phones home for licensing                  | Zero telemetry by design — verifiable, not a setting                                      |
 | Multi-server switching without verified data isolation                                        | `server_id`-scoped local DB (ADR-0003): libraries, queues, scrobbles, downloads never mix |
-| Sonixd's "gapless" is a crossfade hack; Feishin leans on MPV                                  | Planned true gapless via Symphonia+cpal (Phase 4) — claim it only when measured           |
-| Linux desktop integration: Sonixd had partial MPRIS, Electron weight everywhere               | Tauri/Rust footprint; MPRIS deliberately post-beta                                        |
+| Sonixd's "gapless" is a crossfade hack; Feishin leans on MPV                                  | Native engine gapless seam via Symphonia+cpal (ADR-0005); HTML fallback is not gapless    |
+| Linux desktop integration: Sonixd had partial MPRIS, Electron weight everywhere               | Tauri/Rust footprint; MPRIS shipped (unit-tested; live session unverified)                |
 | Symfonium is paid + Android-only                                                              | Free, open source, Linux-first                                                            |
 
-Honest non-goals: mobile apps (Symfonium owns that), server-side scrobble submission (Navidrome already does it), competing with Feishin on breadth of OpenSubsonic surface today.
+Honest non-goals: Android/iOS as supported platforms (Symfonium owns mobile), server-side scrobble submission (Navidrome already does it), competing with Feishin on breadth of OpenSubsonic surface today.

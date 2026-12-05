@@ -1,198 +1,205 @@
 # CI and Release Operations
 
-**Status**: Superseded in part — read the accuracy note below before trusting any figure here
+**Status**: Current — reconciled against the workflow files on 2026-10-24
 **Scope**: `.github/workflows/ci.yml`, `.github/workflows/mobile.yml`, `.github/workflows/release.yml`
-**Last updated**: 2026-10-05 (accuracy note); body reflects the 2026-09-30 snapshot
+**Last updated**: 2026-10-24
 
-> **Accuracy note (2026-10-05, ticket 41):** the body of this document is a
-> point-in-time snapshot of the three-job CI of 2026-09-30. Since then:
->
-> - There are **three** workflow files — `ci.yml`, `mobile.yml`, **`release.yml`**
->   (release job publishes `SHA256SUMS.txt`; signing/updater keys remain deferred
->   per RELEASE.md).
-> - `ci.yml` now runs **13 jobs + a `ci-success` aggregate required check**:
->   fmt, clippy, ts-check, lint, vitest, cargo-test, migration-test, **e2e**
->   (Playwright), cargo-audit, npm-audit, **cargo-deny** (licence +
->   supply-chain policy from `deny.toml`), build, secret-scan (gitleaks) — with
->   branch-protection guidance documented in the workflow header. The job tables
->   in §2 describe the old `frontend`/`rust`/`security-audit` shape.
-> - The ⚠️ findings are stale: `format:check` is **clean**, `npm audit` reports
->   **0 high**, and the suite counts below (738 vitest / 228 cargo / 7 specs) are
->   now 1,400+ / 470+ / 129. **`ci.yml` itself is the source of truth.**
+> **Accuracy note (2026-10-05, ticket 41; revised 2026-10-24):** the body below
+> replaces the 2026-09-30 snapshot, which described the old three-job CI and
+> stale local results. The workflow files are the source of truth; re-read them
+> before changing any gate. Nothing here has been observed on GitHub — the
+> repository still has no remote.
 
 ---
 
 ## 1. Branch assumptions
 
-- The repository's working branch is **`master`** — not `main`. `git branch --show-current` returns `master`.
-- There is **no git remote configured** (`git remote -v` is empty). No push and no pull request has ever been
-  delivered to GitHub, so **neither workflow has ever executed remotely**. All CI status below is _static_
-  (triggers inspected, YAML parsed locally), never _observed_ on GitHub.
-- Both workflows are therefore written to trigger against **`master`** for `push` and, where filtered, for
-  `pull_request` (a `pull_request.branches` filter matches the **base** branch of the PR, so a PR from any
-  feature branch into `master` matches).
-- Workflow files are committed-tracked and unmodified relative to HEAD except for the trigger correction
-  described here.
+- The repository's default branch is **`master`** — not `main`. The working tree
+  may be on a feature branch (it is currently `feat/p0-hardening`); feature
+  branches are expected, and `ci.yml`'s `pull_request` trigger is unfiltered.
+- There is **no git remote configured** (`git remote -v` is empty). No push and
+  no pull request has ever been delivered to GitHub, so **none of the three
+  workflows has executed remotely**. Everything in §2 is static inspection of
+  the YAML, never observed CI evidence.
+- All workflows are tracked and committed. `push` triggers target `master`;
+  `mobile.yml`'s PR trigger is filtered to a `master` base (a
+  `pull_request.branches` filter matches the **base** branch).
 
 ---
 
 ## 2. Workflows and triggers
 
-There are three workflow files: `.github/workflows/ci.yml`, `.github/workflows/mobile.yml`, and
-`.github/workflows/release.yml` (release builds + `SHA256SUMS.txt`). _(On 2026-09-30 there were two —
-see the accuracy note; §2.1's job table is the old three-job shape.)_
+There are three workflow files: `.github/workflows/ci.yml`,
+`.github/workflows/mobile.yml`, and `.github/workflows/release.yml`.
 
 ### 2.1 `ci.yml` — name: `CI`
 
-| Trigger             | Configuration                                    | Runs when                                                                                                                                 |
-| ------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `pull_request`      | unfiltered (no `branches`)                       | Any PR opened/synchronized against **any** base branch. Not restricted to `main` — this trigger was already effective and was left as-is. |
-| `push`              | `branches: [master]` (**changed from `[main]`**) | A commit is pushed to `master`. Previously filtered to `main`, which does not exist here, so the push trigger never matched.              |
-| `workflow_dispatch` | unfiltered                                       | Manual run from the GitHub Actions UI.                                                                                                    |
+| Trigger             | Configuration        | Runs when                                           |
+| ------------------- | -------------------- | --------------------------------------------------- |
+| `pull_request`      | unfiltered           | Any PR opened/synchronized against any base branch. |
+| `push`              | `branches: [master]` | A commit is pushed to `master`.                     |
+| `workflow_dispatch` | unfiltered           | Manual run from the GitHub Actions UI.              |
 
-Top-level permissions: `contents: read` (least-privilege, unchanged).
+Top-level permissions: `contents: read`. Concurrency is keyed on
+`ci-${{ github.ref }}`; a newer push cancels in-flight PR runs, while runs on
+`master` are never cancelled mid-flight.
 
-Jobs:
+The workflow header also documents the exact status-check names to tick in
+branch protection: every job id below, or `ci-success` alone (it fails unless
+every dependency succeeded).
 
-| Job              | Runner          | Steps (in order)                                                                                                                                                                                                                                                   |
-| ---------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `frontend`       | `ubuntu-latest` | `actions/checkout@v4` → `actions/setup-node@v4` (node 22, `cache: npm`) → `npm ci` → `npm run check` → `npm run lint` → `npm run format:check` → `npm run test` → `npm run build` → `npm audit --audit-level=high`                                                 |
-| `rust`           | `ubuntu-latest` | checkout → `dtolnay/rust-toolchain@stable` (rustfmt, clippy) → `Swatinem/rust-cache@v2` (`workspaces: src-tauri`) → `cargo fmt -- --check` → `cargo check` → `cargo clippy --all-targets --all-features -- -D warnings` → `cargo test --all` (all in `src-tauri/`) |
-| `security-audit` | `ubuntu-latest` | checkout → setup-node (node 22, npm cache) → `npm ci` → `npm audit --audit-level=high` → rust toolchain → `cargo install cargo-audit --locked` → `cargo audit` (in `src-tauri/`)                                                                                   |
-
-Notes:
-
-- `npm audit --audit-level=high` runs **twice** (in `frontend` and in `security-audit`). This duplication is
-  pre-existing; it was not introduced or extended by this change set.
-- All three jobs trigger off the same `on:` block — fixing the `push` branch filter wires every job to `master`.
+| Job              | What it runs                                                                  | Notes                                                                                          |
+| ---------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `fmt`            | `cargo fmt -- --check` in `src-tauri/`, then `npm run format:check`           | Rust and Markdown/TS/JSON formatting share one gate.                                           |
+| `clippy`         | `cargo clippy --all-targets --all-features -- -D warnings`                    | Subsumes `cargo check`; compiles every target/feature.                                         |
+| `ts-check`       | `npm run check`                                                               | `svelte-kit sync` + `svelte-check`.                                                            |
+| `lint`           | `npm run lint`                                                                | ESLint.                                                                                        |
+| `vitest`         | `npm run test`                                                                | Vitest.                                                                                        |
+| `cargo-test`     | `cargo test --all` in `src-tauri/`                                            | Full Rust workspace.                                                                           |
+| `migration-test` | `cargo test --all migrat` in `src-tauri/`                                     | Re-runs the migration-filtered subset as its own red check.                                    |
+| `e2e`            | `npx playwright test`                                                         | Chromium + OS deps; uploads failure artifacts (14 days) and `evidence/screenshots/` (30 days). |
+| `cargo-audit`    | `cargo audit` in `src-tauri/`                                                 | Installed from the prebuilt release; warnings do not fail, vulnerabilities do.                 |
+| `npm-audit`      | `npm audit --audit-level=high`                                                | Reads `package-lock.json`; no `npm ci`.                                                        |
+| `cargo-deny`     | `cargo deny --manifest-path src-tauri/Cargo.toml check licenses bans sources` | Pinned to 0.18.3; advisories are owned by `cargo-audit`.                                       |
+| `build`          | `npm run build`                                                               | Production frontend bundle only; the release binary is built in `release.yml`.                 |
+| `secret-scan`    | `gitleaks detect` over full history (gitleaks 8.30.1)                         | `fetch-depth: 0`.                                                                              |
+| `ci-success`     | Verifies every job result is `success`                                        | `if: always()`; skipped/cancelled jobs also fail the aggregate.                                |
 
 ### 2.2 `mobile.yml` — name: `Mobile CI`
 
-| Trigger        | Configuration                                    | Runs when                                                                                                                                                                         |
-| -------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `push`         | `branches: [master]` (**changed from `[main]`**) | Commit pushed to `master`. Previously never matched.                                                                                                                              |
-| `pull_request` | `branches: [master]` (**changed from `[main]`**) | PR whose **base** is `master`. Previously restricted to a `main` base branch, which never exists — so this trigger was effectively dead, unlike `ci.yml`'s unfiltered PR trigger. |
+| Trigger        | Configuration        | Runs when                        |
+| -------------- | -------------------- | -------------------------------- |
+| `push`         | `branches: [master]` | A commit is pushed to `master`.  |
+| `pull_request` | `branches: [master]` | A PR whose **base** is `master`. |
 
-Top-level permissions: `contents: read` (**added** — the file previously had no `permissions:` block, leaving
-the `GITHUB_TOKEN` scope at the repository default. This is a _tightening_, not a widening; neither job
-publishes a release or uploads artifacts, so read-only contents access is sufficient).
+Top-level permissions: `contents: read`.
 
-Jobs:
+| Job             | Runner                                       | Steps (in order)                                                                                                                                            |
+| --------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build-ios`     | `macos-latest` (`continue-on-error: true`)   | checkout → setup-node 22 → `npm ci` → Rust with iOS targets → rust-cache → `tauri-apps/tauri-action@v1` (`mobile: ios`, `--target aarch64-apple-ios`)       |
+| `build-android` | `ubuntu-latest` (`continue-on-error: false`) | checkout → setup-node 22 → `npm ci` → Rust with four Android targets → rust-cache → JDK 17 → Android SDK → `tauri-apps/tauri-action@v1` (`mobile: android`) |
 
-| Job             | Runner                                                                         | Steps (in order)                                                                                                                                                                                      |
-| --------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `build-ios`     | `macos-latest` (`continue-on-error: true` — failures do not fail the workflow) | checkout → setup-node (node 22, npm cache) → `npm ci` → rust toolchain with iOS targets → rust-cache → `tauri-apps/tauri-action@v1` (`mobile: ios`, `--target aarch64-apple-ios`) with `GITHUB_TOKEN` |
-| `build-android` | `ubuntu-latest` (`continue-on-error: false` — failures fail the workflow)      | checkout → setup-node → `npm ci` → rust toolchain with Android targets → rust-cache → JDK 17 (temurin) → Android SDK setup → `tauri-apps/tauri-action@v1` (`mobile: android`) with `GITHUB_TOKEN`     |
+`GITHUB_TOKEN` here is GitHub's automatic per-run token. Neither job uploads or
+publishes an artifact; the iOS failure is visible but does not fail the workflow.
 
-`GITHUB_TOKEN` here is GitHub's automatic per-run token, not a repository secret — no `secrets.*` values were
-added, removed, or modified.
+### 2.3 `release.yml` — name: `Release Integrity`
 
-`ci.yml` and `mobile.yml` do **not** duplicate each other's jobs: `ci.yml` owns type-check/lint/format/unit
-test/build/audit gates; `mobile.yml` owns only the iOS/Android bundle builds.
+| Trigger             | Configuration  | Runs when                       |
+| ------------------- | -------------- | ------------------------------- |
+| `push`              | `tags: ['v*']` | A version tag is pushed.        |
+| `workflow_dispatch` | unfiltered     | Manual run from the Actions UI. |
+
+One job (`checksums`) builds the frontend and the release binary, collects the
+frontend tarball, the Linux binary, and any Tauri bundles that exist, writes
+`SHA256SUMS.txt`, optionally signs that checksum file with a detached GPG
+signature when `RELEASE_GPG_PRIVATE_KEY` is configured, and uploads the whole
+`dist-artifacts/` directory as a workflow artifact. It **does not publish a
+release** and does not sign the binaries.
 
 ---
 
 ## 3. Local commands equivalent to each CI gate
 
-These are the commands a developer runs locally to reproduce each CI step. All of them run on this machine;
-none of them require GitHub.
+These are the commands a developer runs locally to reproduce each CI step. All
+commands target this repository; none require GitHub.
 
-| CI gate (workflow / job / step)           | Local equivalent                                                                                       | Baseline result (2026-09-30)                                            |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| `ci.yml` / `frontend` / `npm ci`          | `npm ci`                                                                                               | lockfile `package-lock.json` is tracked and in sync (used for baseline) |
-| `ci.yml` / `frontend` / Type check        | `npm run check`                                                                                        | 0 errors / 0 warnings                                                   |
-| `ci.yml` / `frontend` / Lint              | `npm run lint`                                                                                         | clean — 0 problems                                                      |
-| `ci.yml` / `frontend` / Format check      | `npm run format:check`                                                                                 | ⚠️ 23 pre-existing files unformatted (see §5)                           |
-| `ci.yml` / `frontend` / Unit tests        | `npm run test`                                                                                         | 738 passed / 0 failed                                                   |
-| `ci.yml` / `frontend` / Build             | `npm run build`                                                                                        | build succeeds (used for baseline)                                      |
-| `ci.yml` / `rust` / Formatting            | `cd src-tauri && cargo fmt -- --check`                                                                 | clean                                                                   |
-| `ci.yml` / `rust` / Check                 | `cd src-tauri && cargo check`                                                                          | clean                                                                   |
-| `ci.yml` / `rust` / Clippy                | `cd src-tauri && cargo clippy --all-targets --all-features -- -D warnings`                             | clean                                                                   |
-| `ci.yml` / `rust` / Tests                 | `cd src-tauri && cargo test`                                                                           | 228 passed / 0 failed (baseline 215)                                    |
-| `ci.yml` / `security-audit` / npm audit   | `npm audit --audit-level=high`                                                                         | ⚠️ **exit 1 — 2 high** (`node_modules/devalue`), pre-existing (see §5)  |
-| `ci.yml` / `security-audit` / cargo audit | `cd src-tauri && cargo audit` (requires `cargo-audit` installed; reads tracked `src-tauri/Cargo.lock`) | not run locally in this pass                                            |
-| `mobile.yml` / `build-ios`                | no local equivalent on Linux — requires macOS + Xcode                                                  | **GitHub-only** (see §4)                                                |
-| `mobile.yml` / `build-android`            | no local equivalent wired — requires Android SDK/NDK + JDK toolchain                                   | **GitHub-only** (see §4)                                                |
+| CI gate (workflow / job)       | Local equivalent                                                                                   | Baseline (2026-10-24)                                   |
+| ------------------------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `ci.yml` / dependency install  | `npm ci`                                                                                           | lockfile is tracked and in sync                         |
+| `ci.yml` / `fmt`               | `cd src-tauri && cargo fmt -- --check`; `npm run format:check`                                     | clean (the only prior failure, ADR-0005, was formatted) |
+| `ci.yml` / `clippy`            | `cd src-tauri && cargo clippy --all-targets --all-features -- -D warnings`                         | clean                                                   |
+| `ci.yml` / `ts-check`          | `npm run check`                                                                                    | 0 errors / 0 warnings                                   |
+| `ci.yml` / `lint`              | `npm run lint`                                                                                     | clean — 0 problems                                      |
+| `ci.yml` / `vitest`            | `npm run test`                                                                                     | 1,726 passed / 115 files                                |
+| `ci.yml` / `cargo-test`        | `cd src-tauri && cargo test --all`                                                                 | 680 passed / 0 failed                                   |
+| `ci.yml` / `migration-test`    | `cd src-tauri && cargo test --all migrat`                                                          | subset of the suite above                               |
+| `ci.yml` / `e2e`               | `npm run test:e2e`                                                                                 | not run in this documentation pass (requires Chromium)  |
+| `ci.yml` / `cargo-audit`       | `cd src-tauri && cargo audit`                                                                      | exit 1 — 9 vulnerabilities, 11 warnings                 |
+| `ci.yml` / `npm-audit`         | `npm audit --audit-level=high`                                                                     | exit 1 — 2 high, 3 moderate, 2 low                      |
+| `ci.yml` / `cargo-deny`        | `cargo deny --manifest-path src-tauri/Cargo.toml check licenses bans sources`                      | requires `cargo-deny` 0.18.3 locally                    |
+| `ci.yml` / `build`             | `npm run build`                                                                                    | succeeds                                                |
+| `ci.yml` / `secret-scan`       | `gitleaks detect --source .` (gitleaks 8.30.1)                                                     | requires gitleaks locally                               |
+| `mobile.yml` / `build-ios`     | no local equivalent on Linux — requires macOS + Xcode                                              | **GitHub-only** (see §4)                                |
+| `mobile.yml` / `build-android` | requires Android SDK/NDK + JDK toolchain; see `CONTRIBUTING.md`                                    | local build possible, but not exercised in this pass    |
+| `release.yml` / `checksums`    | `npm run build`; `cd src-tauri && cargo build --release`; `sha256sum` over the collected artifacts | not run in this pass                                    |
 
-Other package scripts available locally: `dev`, `preview`, `check:watch`, `lint:fix`, `format`,
-`test:watch`, `test:coverage`, `test:a11y`, `tauri`. `test:e2e` is what the `e2e` job runs (a
-required check), and `test:a11y` is a focused subset of it — `tests/e2e/a11y.spec.ts` walks the
-rendered app with axe-core and is part of the same job rather than a second one.
-
-### Lockfiles and quality-gate wiring
-
-- `package-lock.json` is **tracked by git**, so `actions/setup-node`'s `cache: npm` resolves and `npm ci`
-  (which requires a lockfile) will succeed.
-- `src-tauri/Cargo.lock` is **tracked by git**, so `cargo audit` run with `working-directory: src-tauri`
-  finds its lockfile.
-- Every `npm run <x>` step in the workflows maps to an existing script in `package.json`
-  (`check`, `lint`, `format:check`, `test`, `build` all exist).
-- Every cargo step targets `working-directory: src-tauri`, where `Cargo.toml` lives.
-- After the trigger fix, these gates execute on every push to `master` and on every PR (per §2 filters).
+Other package scripts available locally: `dev`, `preview`, `check:watch`,
+`lint:fix`, `format`, `test:watch`, `test:coverage`, `test:a11y`, `eval`,
+`eval:update`, `tauri`. `test:a11y` is the axe subset of the `e2e` job.
 
 ---
 
 ## 4. Checks that require GitHub execution (unverified here)
 
-No remote exists, so **none of the following could be executed or verified**. Everything in this section is
-statically inspected only — do not treat it as CI evidence:
+No remote exists, so **none of the following could be executed or verified**.
+Everything in this section is statically inspected only — do not treat it as CI
+evidence:
 
-1. **Workflow dispatch acceptance** — GitHub must accept the `on:` blocks as written (PyYAML parsing locally
-   proves YAML validity, not GitHub's schema validation).
-2. **Actual trigger matching** — whether a push to `master` or a PR into `master` actually starts the runs.
-3. **Runner provisioning** — `ubuntu-latest`, `macos-latest` availability; macOS runner minutes for
-   `build-ios`.
-4. **Action availability/pinning** — `actions/checkout@v4`, `actions/setup-node@v4`,
-   `actions/setup-java@v4`, `dtolnay/rust-toolchain@stable`, `Swatinem/rust-cache@v2`,
-   `android-actions/setup-android@v3`, `tauri-apps/tauri-action@v1` resolving and behaving as expected.
-5. **`npm audit` / `cargo audit`** — both need network access to advisory databases; results are
+1. **Workflow dispatch acceptance** — GitHub's schema validation of the `on:`
+   blocks (local YAML parsing only proves YAML validity).
+2. **Actual trigger matching** — whether a push to `master`, a PR into `master`,
+   or a `v*` tag actually starts the expected run.
+3. **Runner provisioning** — `ubuntu-latest`, `macos-latest` availability;
+   macOS runner minutes for `build-ios`.
+4. **Action availability/pinning** — `actions/checkout@v4`,
+   `actions/setup-node@v4`, `actions/setup-java@v4`,
+   `dtolnay/rust-toolchain@stable`, `Swatinem/rust-cache@v2`,
+   `android-actions/setup-android@v3`, `tauri-apps/tauri-action@v1`,
+   `taiki-e/install-action@v2`.
+5. **Advisory databases** — `npm audit` and `cargo audit` results are
    time-dependent and environment-dependent.
-6. **`cargo install cargo-audit --locked`** — compile time and toolchain compatibility on a clean runner.
-7. **iOS/Android builds** — `tauri-action` mobile builds, Xcode/Android SDK availability, signing-less
-   archive success.
-8. **`security-audit` job overall** — never observed running.
+6. **iOS/Android builds** — `tauri-action` mobile builds, Xcode/Android SDK
+   availability, signing-less archive success.
+7. **Artifact upload** — the e2e failure/evidence artifacts, and the release
+   checksum artifact.
+8. **Branch protection** — required checks cannot be configured or verified
+   without a remote.
 
 ---
 
 ## 5. Local gate status and findings not owned by this change set
 
-Re-measured after the remediation pass (an earlier revision of this section described
-24 format failures, a `src/routes/+layout.svelte` entry, and 2 lint errors — all three
-are now **stale**; lint is clean and `+layout.svelte` is no longer in the list):
+Measured on 2026-10-24:
 
-- `npm run lint` → **exit 0**, no findings. The 2 `no-undef` errors previously listed
-  (`NowPlaying.svelte:22`, `+layout.svelte:32`) are fixed.
-- `npm run format:check` → **exit 1**: **23** files fail Prettier — all
-  `.agents/skills/**` (22) and `AGENTS.md`. `.github/workflows/*.yml` is **not** among
-  them (both pass `prettier --check`). No application source fails.
-- `npm audit --audit-level=high` → **exit 1: 2 high** vulnerabilities in
-  `node_modules/devalue`. `package.json` and `package-lock.json` are untouched by the
-  remediation pass, so these are pre-existing — but they will fail the `frontend` and
-  `security-audit` jobs on their first run.
-- Because `frontend` runs `format:check` and `npm audit` as hard steps, **CI will fail on
-  `master` for those two reasons** — the trigger fix makes the gates _reachable_, not
-  green. The 23 unformatted files are documentation/skill assets, not shipped code, so
-  the failure blocks nothing user-facing; it is a hygiene gate.
+- `npm run lint` → **exit 0**, no findings.
+- `npm run check` → **0 errors / 0 warnings**.
+- `npm run format:check` → **clean** after formatting
+  `docs/adr/0005-native-rust-audio-core.md` (the only file that failed; the diff
+  was emphasis-only). `.prettierignore` still excludes the listed documentation
+  and generated assets by design.
+- `npm test` → **1,726 passed across 115 files**.
+- `cargo fmt -- --check` → clean; `cargo test --all` → **680 passed**.
+- `npm audit --audit-level=high` → **exit 1: 2 high, 3 moderate, 2 low**.
+  `package.json`/`package-lock.json` were not changed in this pass.
+- `cargo audit` → **exit 1: 9 vulnerabilities, 11 warnings**.
+  `src-tauri/Cargo.lock` was not changed in this pass.
+
+The two audit gates are the only currently red checks. They are dependency
+findings, not documentation defects; remediating them requires lockfile and
+possibly dependency-major changes, which are outside this cleanup.
 
 ---
 
 ## 6. Release, signing, and updater limitations
 
-- **Release workflow exists but is unsigned.** `release.yml` builds on tag push / manual dispatch and
-  publishes `SHA256SUMS.txt`; it deliberately does **not** sign or upload an updater artifact (see
-  `RELEASE.md` for the enablement steps). No `bundle.signingIdentity`, no `plugins.updater`.
-- **No code signing configuration.** `src-tauri/tauri.conf.json` has no `bundle.signingIdentity` and no
-  macOS/Windows signing material; no signing secrets exist (and none may be invented).
-- **No updater.** The Tauri config declares no `plugins.updater`, no `createUpdaterArtifacts`, and no
-  updater endpoint/public key. Adding an updater workflow (signature keys, manifest generation, artifact
-  hosting) was **explicitly excluded from this change set** and remains an open item.
-- **No mobile artifact publishing.** `tauri-action` in `mobile.yml` is invoked without release/tag inputs,
-  so it only compiles; artifacts are not uploaded or published.
-- **No branch protection / required checks** can be configured or verified without a remote.
-- **`mobile.yml` `build-ios` is `continue-on-error: true`** — an iOS build failure is visible but does not
-  fail the workflow. Treat iOS status as informational until that policy is revisited.
-- **Node/Rust version drift risk**: CI pins Node 22 and `rust-toolchain@stable` (floating). Local results
-  were produced with the developer's installed toolchain; exact runner toolchain versions are unverified.
+- **Release artifacts are unsigned.** `release.yml` builds the frontend and the
+  Linux binary, writes `SHA256SUMS.txt`, and uploads them as a workflow
+  artifact. When `RELEASE_GPG_PRIVATE_KEY` is set it also emits a detached
+  `SHA256SUMS.txt.asc`; otherwise that step is skipped, not failed. The
+  binaries themselves are never signed.
+- **No code-signing configuration.** `src-tauri/tauri.conf.json` has no
+  `bundle.signingIdentity` and no macOS/Windows signing material; no signing
+  secrets exist (and none may be invented).
+- **No updater.** The Tauri config declares no `plugins.updater`, no
+  `createUpdaterArtifacts`, and no updater endpoint/public key.
+- **No release publishing.** The workflow uploads an artifact; it does not
+  create a GitHub Release or publish mobile bundles. `mobile.yml` compiles only.
+- **No branch protection / required checks** can be configured or verified
+  without a remote.
+- **`mobile.yml` `build-ios` is `continue-on-error: true`** — iOS status is
+  informational until that policy is revisited.
+- **Node/Rust version drift risk**: CI pins Node 22 and
+  `rust-toolchain@stable` (floating). The workspace does not pin an MSRV.
 
 ---
 
@@ -264,6 +271,7 @@ Subsonic error 40.
 
 | Date       | Change                                                                                                                                                          |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-10-24 | Reconciled the body with the current three workflows: 13 jobs + `ci-success`, current job commands, local results, audit status, and release-artifact wording.  |
 | 2026-10-14 | New §7: on-device Android runbook (dev-mode blockers, `custom-protocol` prerequisite, `adb reverse` tunnel, evidence/log commands); former §7 renumbered to §8. |
 | 2026-09-30 | `ci.yml`: `push.branches` `main` → `master`. `pull_request` left unfiltered (already effective).                                                                |
 | 2026-09-30 | `mobile.yml`: `push.branches` and `pull_request.branches` `main` → `master`.                                                                                    |

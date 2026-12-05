@@ -7,7 +7,6 @@
   ],
   "permissions": [
     "core:default",
-    "opener:default",
     "secure-storage:default",
     "native-audio:default"
   ]

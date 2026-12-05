@@ -3,10 +3,13 @@
 </script>
 
 <!--
-  The Resonance mark: amber tile + play glyph (brand-guidelines §3).
+  The Resonance mark: the groove mark — a needle point (solid dot) with two
+  recorded grooves lifting away from it, both open toward the stylus so the
+  shape reads as a platter, not a target (brand-guidelines mark brief).
   Decorative by default — the wordmark next to it carries the name — so it is
-  hidden from assistive tech. The same shape ships as the favicon
-  (static/mark.svg); keep the two in sync (the copy test compares the path).
+  hidden from assistive tech. The same geometry ships as the favicon
+  (static/mark.svg); keep the two in sync (the copy test compares the first
+  path's `d`, so path order matters).
 -->
 <svg
   width={size}
@@ -17,9 +20,17 @@
   aria-hidden="true"
   focusable="false"
 >
-  <rect width="32" height="32" rx="8" fill="var(--accent)" />
+  <path d="M16 12.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Z" fill="var(--accent)" />
   <path
-    d="M12.8 9.7c0-.82.92-1.31 1.6-.86l8.4 5.04c.67.4.67 1.32 0 1.72l-8.4 5.04c-.68.45-1.6-.04-1.6-.86V9.7Z"
-    fill="var(--color-surface-0)"
+    d="M17.84 8.01A8.2 8.2 0 1 0 23.99 14.16"
+    stroke="var(--accent)"
+    stroke-width="2.4"
+    stroke-linecap="round"
+  />
+  <path
+    d="M19.19 2.16A14.2 14.2 0 1 0 29.84 12.81"
+    stroke="var(--accent)"
+    stroke-width="2.4"
+    stroke-linecap="round"
   />
 </svg>

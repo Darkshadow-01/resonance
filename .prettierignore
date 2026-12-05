@@ -53,8 +53,6 @@ src/lib/stores/__tests__/audio_controller.test.ts
 src/routes/artist/\[id\]/+page.svelte
 src/routes/genres/\[name\]/+page.svelte
 src/routes/+page.svelte
-src/tmp-debug/debug2.test.ts
-src/tmp-debug/debug3.test.ts
 docs/app-flow.html
 docs/research-gapless-playback.md
 AGENTS.md

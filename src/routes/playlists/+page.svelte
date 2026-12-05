@@ -5,7 +5,7 @@
   import { createPlaylist } from '$lib/services/playlists';
   import type { PlaylistRow } from '$lib/services/types';
   import { formatDuration } from '$lib/utils/format';
-  import { ListMusic, Clock, RefreshCw, Plus } from '@lucide/svelte';
+  import { ListMusic, RefreshCw, Plus } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
@@ -91,8 +91,19 @@
 </script>
 
 <div class="p-6 max-w-5xl mx-auto">
-  <div class="flex items-center justify-between mb-8">
-    <Heading level={1}>Playlists</Heading>
+  <div class="flex items-start justify-between mb-8">
+    <div>
+      <!-- Doc library header: mono eyebrow over the serif heading, with a
+           real count line beneath -->
+      <p class="eyebrow mb-2" style="color: var(--text-muted);">Playlists</p>
+      <Heading level={1}>Playlists</Heading>
+      {#if !isLoading}
+        <p class="meta mt-2" style="color: var(--text-tertiary);">
+          {playlists.length}
+          {playlists.length === 1 ? 'playlist' : 'playlists'}
+        </p>
+      {/if}
+    </div>
     <div class="flex items-center gap-2">
       <button onclick={() => (showCreate = !showCreate)} class="btn btn-primary btn-sm">
         <Plus size={14} />
@@ -162,65 +173,82 @@
         onchange={onPlaylistSort}
       />
     </div>
-    <div class="flex flex-col gap-1">
+    <!-- Doc playlist cards (Library frame, "Playlists" section): the sleeve is
+         the card — serif title over the top-left, mono meta over the
+         bottom-left, caption repeated below. -->
+    <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
       {#each playlists as playlist (playlist.id)}
+        {@const accents = ['var(--color-teal-400)', 'var(--accent)', 'var(--color-coral-400)']}
+        {@const accent =
+          accents[[...playlist.id].reduce((h, c) => h + c.charCodeAt(0), 0) % accents.length]}
         <a
           href="/playlist/{playlist.id}"
-          class="bg-transparent flex items-center gap-4 p-4 rounded-xl transition-colors group hover:bg-[var(--track-row-bg-hover)]"
+          class="group relative flex flex-col min-w-0 rounded-xl border border-[var(--album-card-border)] hover:border-[var(--album-card-border-hover)] transition-colors duration-base no-underline"
         >
-          <div class="w-14 h-14 rounded-lg shrink-0" aria-hidden="true">
+          <div class="relative mb-2.5 overflow-hidden rounded-t-xl aspect-square">
             {#if playlist.cover_art}
-              {@const coverUrl = getCoverArtUrl(auth, playlist.cover_art, '100')}
+              {@const coverUrl = getCoverArtUrl(auth, playlist.cover_art, '300')}
               <Artwork
                 src={coverUrl}
                 alt=""
                 fallbackIcon={ListMusic}
-                fadeIn={false}
-                className="w-full h-full rounded-lg"
+                className="w-full h-full aspect-square"
+                showGradient
               />
             {:else}
               <div
-                class="w-full h-full rounded-lg flex items-center justify-center"
+                class="w-full h-full flex items-center justify-center"
                 style="background: var(--bg-elevated);"
               >
-                <ListMusic size={20} style="color: var(--text-tertiary);" />
+                <ListMusic size={28} style="color: var(--text-tertiary);" />
               </div>
             {/if}
+            <!-- Legibility scrims for the overlaid title / meta -->
+            <div
+              aria-hidden="true"
+              class="absolute inset-x-0 top-0 h-16 pointer-events-none bg-gradient-to-b from-[rgba(13,11,9,0.55)] to-transparent"
+            ></div>
+            <div
+              aria-hidden="true"
+              class="absolute inset-x-0 bottom-0 h-14 pointer-events-none bg-gradient-to-t from-[rgba(13,11,9,0.65)] to-transparent"
+            ></div>
+            <div
+              aria-hidden="true"
+              class="absolute inset-x-0 top-0 h-0.5 pointer-events-none"
+              style:background={accent}
+            ></div>
+            <p
+              class="absolute top-2.5 left-3 right-3 truncate text-lg leading-tight text-[var(--text-primary)]"
+              title={playlist.name}
+              style:font-family="var(--font-display)"
+            >
+              {playlist.name}
+            </p>
+            <p
+              class="absolute bottom-2.5 left-3 right-3 truncate meta uppercase tracking-wider text-[var(--text-secondary)]"
+            >
+              {#if playlist.song_count}{playlist.song_count}
+                {playlist.song_count === 1 ? 'track' : 'tracks'}{/if}{#if playlist.duration}
+                · {formatDuration(playlist.duration, 'long')}{/if}
+            </p>
           </div>
-          <div class="flex-1 min-w-0">
-            <!-- Ticket 36: a server-owned (smart) playlist is marked so the
-                 read-only detail page is never a surprise. -->
+          <div class="min-w-0 px-0.5 pb-1">
             <div class="flex items-center gap-2 min-w-0">
-              <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
+              <p
+                class="text-sm font-medium truncate leading-snug text-[var(--album-card-text)]"
+                title={playlist.name}
+              >
                 {playlist.name}
               </p>
               {#if playlist.smart}
                 <SmartBadge />
               {/if}
             </div>
-            <!-- Flex row, single line: every fixed fragment is `shrink-0`
-                 and only the comment may give. Without that, the comment's
-                 `truncate` (white-space: nowrap) keeps min-width:auto at its
-                 FULL text width as a flex item, so it outbids the count for
-                 space — the count span collapses to its min-content ("3" /
-                 "tracks" on separate lines), which is exactly how the meta
-                 line used to orphan its number at 390px. `min-w-0` on the
-                 comment is the counterpart: it lets truncate do its job. -->
-            <div class="flex items-center gap-2 meta" style="color: var(--text-tertiary);">
-              {#if playlist.song_count}
-                <span class="shrink-0 whitespace-nowrap">{playlist.song_count} tracks</span>
-              {/if}
-              {#if playlist.duration}
-                <span class="shrink-0">·</span>
-                <span class="flex items-center gap-1 shrink-0 whitespace-nowrap"
-                  ><Clock size={10} />{formatDuration(playlist.duration, 'long')}</span
-                >
-              {/if}
-              {#if playlist.comment}
-                <span class="shrink-0">·</span>
-                <span class="truncate min-w-0">{playlist.comment}</span>
-              {/if}
-            </div>
+            <p class="text-xs truncate leading-snug mt-0.5" style="color: var(--text-tertiary);">
+              {#if playlist.song_count}{playlist.song_count}
+                {playlist.song_count === 1 ? 'track' : 'tracks'}{/if}{#if playlist.comment}
+                · {playlist.comment}{/if}
+            </p>
           </div>
         </a>
       {/each}

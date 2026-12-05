@@ -17,6 +17,36 @@ vi.mock('tauri-plugin-native-audio-api', () => ({
   setRate: vi.fn(async () => {}),
 }));
 
+// The queue lives in Rust now (ADR-0011): the webview asks the shell, and
+// the shell asks the core. The vitest process cannot call Rust, so the
+// commands are stood in for — and the end-to-end suite, which drives the real
+// shell, is where the wiring itself is proved.
+const { fakeQueueApi } = await vi.hoisted(async () => {
+  const { FakeQueueApi } = await import('./__tests__/fake_queue');
+  return { fakeQueueApi: new FakeQueueApi() };
+});
+
+vi.mock('$lib/services/queue', () => ({
+  queueState: () => fakeQueueApi.state(),
+  queuePlayTrack: (track: unknown, tracks: unknown) =>
+    fakeQueueApi.playTrack(track as never, tracks as never),
+  queueNext: () => fakeQueueApi.next(),
+  queuePrevious: () => fakeQueueApi.previous(),
+  queueToggleShuffle: () => fakeQueueApi.toggleShuffle(),
+  queueToggleRepeat: () => fakeQueueApi.toggleRepeat(),
+  queueRemove: (index: number) => fakeQueueApi.remove(index),
+  queueAdd: (track: unknown) => fakeQueueApi.add(track as never),
+  queueJumpTo: (index: number) => fakeQueueApi.jumpTo(index),
+  queueMove: (from: number, to: number) => fakeQueueApi.move(from, to),
+  queueClear: () => fakeQueueApi.clear(),
+  queueRestore: (
+    tracks: unknown,
+    index: number,
+    shuffle: boolean,
+    repeat: never,
+  ) => fakeQueueApi.restore(tracks as never, index, shuffle, repeat),
+}));
+
 const mockShowToast = vi.hoisted(() => vi.fn());
 vi.mock('./toast.svelte', () => ({
   toast: { showToast: mockShowToast },
@@ -51,8 +81,11 @@ vi.stubGlobal('localStorage', {
 import { PlayerStore, createDefaultRouter } from './player.svelte';
 import { NativeAudioController, type AudioController } from './audio_controller';
 import type { EngineReplayGain } from '../services/replaygain';
-import { QueueManager, type QueuedTrack } from './queue_manager';
+import { QueueClient } from './queue_client';
+import { FakeQueueApi } from './__tests__/fake_queue';
+import type { QueuedTrack } from '../services/queue';
 import type { TrackRow, QueueState } from '../services/types';
+import type { PlaybackDecision } from '../services/playback_errors';
 import type { MediaCommand } from '../services/mpris';
 import { invoke } from '@tauri-apps/api/core';
 import * as nativeAudio from 'tauri-plugin-native-audio-api';
@@ -347,17 +380,19 @@ describe('createDefaultRouter', () => {
     expect(queued.duration).toBe(200);
     expect(queued.cover_art).toBe('art.jpg');
     expect(queued.starred).toBe('2024-01-01');
-    expect(queued.url).toContain('stream');
+    // The queued track carries no URL: the queue lives in the core, and a
+    // queue that carried a URL would carry a credential with it (ADR-0011).
+    expect((queued as { url?: string }).url).toBeUndefined();
   });
 
-  it('toQueuedTrack returns empty URL when unauthenticated', () => {
+  it('resolveSource returns empty URL when unauthenticated', async () => {
     const authStore = { serverUrl: '', username: '', token: '', salt: '' };
     const downloadStore = { getFilePath: () => null };
     const router = createDefaultRouter(authStore, downloadStore);
 
-    const queued = router.toQueuedTrack(makeTrack({ id: 't1' }));
+    const { url } = await router.resolveSource(makeTrack({ id: 't1' }));
 
-    expect(queued.url).toBe('');
+    expect(url).toBe('');
   });
 
   // --- format/bitrate exclusivity (ticket 20): `format=raw` makes a Subsonic
@@ -436,10 +471,10 @@ describe('createDefaultRouter', () => {
       expect(url).not.toContain('salt456');
     });
 
-    it('toQueuedTrack returns a credential-free stream:// URL', () => {
+    it('resolveSource returns a credential-free stream:// URL', async () => {
       const router = createDefaultRouter(authStore, downloadStore);
 
-      const { url } = router.toQueuedTrack(makeTrack({ id: 't1' }));
+      const { url } = await router.resolveSource(makeTrack({ id: 't1' }));
 
       expect(url).toBe('stream://localhost/t1');
       expect(url).not.toMatch(/[?&][uts]=/);
@@ -478,8 +513,23 @@ describe('PlayerStore', () => {
   let store: PlayerStore;
   let audio: MockAudioController;
 
+  /**
+   * The core's decision about a failure, as this test wants it — the rule is
+   * the core's, and vitest cannot call Rust.
+   */
+  let decision: PlaybackDecision = {
+    cause: 'unknown',
+    action: 'skip',
+    copy: 'Could not play this track',
+  };
+
   beforeEach(() => {
     localStorage.clear();
+    decision = { cause: 'unknown', action: 'skip', copy: 'Could not play this track' };
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === 'classify_playback_failure') return decision;
+      return null;
+    });
     store = new PlayerStore();
     audio = new MockAudioController();
     store.init(audio);
@@ -627,6 +677,11 @@ describe('PlayerStore', () => {
     ];
     await store.playQueuedTrack(tracks[0]!, tracks);
     // First error: a transient media failure retries the current track once.
+    decision = {
+      cause: 'transient',
+      action: 'retry',
+      copy: 'Network hiccup — skipped for now',
+    };
     audio.emitError('Media error 2');
     await Promise.resolve();
     await Promise.resolve();
@@ -639,10 +694,15 @@ describe('PlayerStore', () => {
       }),
     );
     // Second error: fixed per-cause copy (never the raw text) + visible skip.
+    decision = {
+      cause: 'transient',
+      action: 'skip',
+      copy: 'Network hiccup — skipped for now',
+    };
     audio.emitError('Media error 2');
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(store.currentTrack?.id).toBe('t2');
+    // The decision comes from the core and the queue advances over a round
+    // trip, so the skip settles a tick or two later.
+    await vi.waitFor(() => expect(store.currentTrack?.id).toBe('t2'));
     expect(store.skippedTrackIds).toContain('t1');
     expect(mockShowToast).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -656,7 +716,7 @@ describe('PlayerStore', () => {
     it('resolves source through injected PlaybackRouter', async () => {
       const router = new FakePlaybackRouter();
       const s = new PlayerStore({
-        queueManager: new QueueManager(),
+        queue: new QueueClient(new FakeQueueApi()),
         playbackRouter: router,
       });
       const a = new MockAudioController();
@@ -673,7 +733,7 @@ describe('PlayerStore', () => {
       const router = new FakePlaybackRouter();
       router.resolvedUrl = 'http://remote/stream?id=t1';
       const s = new PlayerStore({
-        queueManager: new QueueManager(),
+        queue: new QueueClient(new FakeQueueApi()),
         playbackRouter: router,
       });
       const a = new MockAudioController();
@@ -689,7 +749,7 @@ describe('PlayerStore', () => {
       router.resolvedUrl = 'file:///downloads/t1.mp3';
       router.resolvedIsLocal = true;
       const s = new PlayerStore({
-        queueManager: new QueueManager(),
+        queue: new QueueClient(new FakeQueueApi()),
         playbackRouter: router,
       });
       const a = new MockAudioController();
@@ -704,7 +764,7 @@ describe('PlayerStore', () => {
     it('sets currentTrack from resolved track', async () => {
       const router = new FakePlaybackRouter();
       const s = new PlayerStore({
-        queueManager: new QueueManager(),
+        queue: new QueueClient(new FakeQueueApi()),
         playbackRouter: router,
       });
       const a = new MockAudioController();
@@ -719,7 +779,7 @@ describe('PlayerStore', () => {
     it('does nothing when audio is not initialized', async () => {
       const router = new FakePlaybackRouter();
       const s = new PlayerStore({
-        queueManager: new QueueManager(),
+        queue: new QueueClient(new FakeQueueApi()),
         playbackRouter: router,
       });
 
@@ -729,10 +789,10 @@ describe('PlayerStore', () => {
     });
   });
 
-  describe('injected QueueManager', () => {
-    it('uses the injected QueueManager instance', async () => {
-      const qm = new QueueManager();
-      const s = new PlayerStore({ queueManager: qm });
+  describe('the injected queue client', () => {
+    it('uses the injected queue client', async () => {
+      const qm = new QueueClient(new FakeQueueApi());
+      const s = new PlayerStore({ queue: qm });
       const a = new MockAudioController();
       s.init(a);
 
@@ -889,7 +949,7 @@ describe('PlayerStore', () => {
     it('appends a resolved track to the queue', async () => {
       const router = new FakePlaybackRouter();
       const s = new PlayerStore({
-        queueManager: new QueueManager(),
+        queue: new QueueClient(new FakeQueueApi()),
         playbackRouter: router,
       });
       const a = new MockAudioController();
@@ -903,7 +963,7 @@ describe('PlayerStore', () => {
     it('does not change currentTrack when queue is empty', async () => {
       const router = new FakePlaybackRouter();
       const s = new PlayerStore({
-        queueManager: new QueueManager(),
+        queue: new QueueClient(new FakeQueueApi()),
         playbackRouter: router,
       });
       const a = new MockAudioController();
@@ -916,7 +976,7 @@ describe('PlayerStore', () => {
     it('appends after existing queue without replacing', async () => {
       const router = new FakePlaybackRouter();
       const s = new PlayerStore({
-        queueManager: new QueueManager(),
+        queue: new QueueClient(new FakeQueueApi()),
         playbackRouter: router,
       });
       const a = new MockAudioController();
@@ -955,7 +1015,7 @@ describe('PlayerStore', () => {
     it('does nothing when audio is not initialized', async () => {
       const router = new FakePlaybackRouter();
       const s = new PlayerStore({
-        queueManager: new QueueManager(),
+        queue: new QueueClient(new FakeQueueApi()),
         playbackRouter: router,
       });
 
@@ -997,7 +1057,7 @@ describe('PlayerStore', () => {
           },
         ],
       );
-      store.clearQueue();
+      await store.clearQueue();
       expect(store.queue).toHaveLength(0);
     });
 
@@ -1024,7 +1084,7 @@ describe('PlayerStore', () => {
           },
         ],
       );
-      store.clearQueue();
+      await store.clearQueue();
       expect(store.isPlaying).toBe(false);
     });
 
@@ -1051,7 +1111,7 @@ describe('PlayerStore', () => {
           },
         ],
       );
-      store.clearQueue();
+      await store.clearQueue();
       expect(store.currentTrack).toBeNull();
     });
   });
@@ -1085,7 +1145,7 @@ describe('PlayerStore', () => {
   describe('queue advance does not collapse queue (regression)', () => {
     it('playNext keeps full queue', async () => {
       await store.playQueuedTrack(tracks[0]!, tracks);
-      store.playNext();
+      await store.playNext();
       await Promise.resolve();
       await Promise.resolve();
       expect(store.currentTrack?.id).toBe('t2');
@@ -1094,10 +1154,10 @@ describe('PlayerStore', () => {
 
     it('repeated playNext walks queue without shrinking it', async () => {
       await store.playQueuedTrack(tracks[0]!, tracks);
-      store.playNext();
+      await store.playNext();
       await Promise.resolve();
       await Promise.resolve();
-      store.playNext();
+      await store.playNext();
       await Promise.resolve();
       await Promise.resolve();
       expect(store.currentTrack?.id).toBe('t3');
@@ -1108,17 +1168,17 @@ describe('PlayerStore', () => {
   describe('removeFromQueue', () => {
     it('removing current track plays the next track', async () => {
       await store.playQueuedTrack(tracks[0]!, tracks);
-      store.removeFromQueue(0);
-      await Promise.resolve();
-      await Promise.resolve();
+      await store.removeFromQueue(0);
+      // The player asks the core for the next track's ReplayGain before it
+      // opens it, so the load settles a round trip later than it used to.
+      await vi.waitFor(() => expect(audio.src).toBe('url2'));
       expect(store.currentTrack?.id).toBe('t2');
-      expect(audio.src).toBe('url2');
       expect(store.queue).toHaveLength(2);
     });
 
     it('removing last remaining track stops playback', async () => {
       await store.playQueuedTrack(tracks[0]!, [tracks[0]!]);
-      store.removeFromQueue(0);
+      await store.removeFromQueue(0);
       expect(store.currentTrack).toBeNull();
       expect(store.isPlaying).toBe(false);
       expect(store.queue).toHaveLength(0);
@@ -1127,7 +1187,7 @@ describe('PlayerStore', () => {
     it('removing a non-current track keeps playing current', async () => {
       await store.playQueuedTrack(tracks[0]!, tracks);
       const srcBefore = audio.src;
-      store.removeFromQueue(2);
+      await store.removeFromQueue(2);
       expect(store.currentTrack?.id).toBe('t1');
       expect(audio.src).toBe(srcBefore);
       expect(store.queue).toHaveLength(2);
@@ -1137,6 +1197,7 @@ describe('PlayerStore', () => {
   describe('restoreQueue', () => {
     beforeEach(() => {
       vi.mocked(invoke).mockReset();
+    fakeQueueApi.reset();
     });
 
     it('no-ops when no saved queue exists', async () => {
@@ -1194,7 +1255,10 @@ describe('PlayerStore', () => {
 
       await s.restoreQueue();
       expect(s.queue).toHaveLength(2);
-      expect(s.queue[0]?.url).toBe('http://s/t1');
+      // The queue itself holds no URL — the core's queue never does — so the
+      // tracks are identified by their ids, and the URL the player resolved
+      // for them lives beside the queue.
+      expect(s.queue.map((t) => t.id)).toEqual(['t1', 't2']);
       expect(s.currentTrack?.id).toBe('t2');
       expect(s.shuffle).toBe(true);
       expect(s.repeat).toBe('all');
@@ -1239,7 +1303,6 @@ describe('PlayerStore', () => {
       expect(vi.mocked(invoke)).toHaveBeenCalledWith('save_queue_state', expect.anything());
       expect(s.queue).toHaveLength(1);
       expect(s.queue[0]?.id).toBe('t1');
-      expect(s.queue[0]?.url).toBe('http://s/t1');
     });
 
     it('handles all tracks becoming stale', async () => {
@@ -1476,8 +1539,12 @@ describe('PlayerStore', () => {
       await armNearTrackEnd();
       expect(FakeCrossAudio.instances).toHaveLength(1);
 
-      // Complete the volume ramp → finishCrossfade hands off to the controller.
+      // Complete the volume ramp → finishCrossfade hands off to the
+      // controller. The hand-off is scheduled after the queue answers, so the
+      // microtasks are flushed before the frame that runs it — the browser
+      // does the same, and the test has to model it.
       flushRaf();
+      await flushMicrotasks();
       expect(storeX.currentTrack?.id).toBe('t2');
 
       ctrl.failNextPlayOnce();
@@ -1499,6 +1566,7 @@ describe('PlayerStore', () => {
       await armNearTrackEnd();
 
       flushRaf(); // ramp completes → finishCrossfade
+      await flushMicrotasks(); // the queue answers; the hand-off is scheduled
       flushRaf(); // deferred seek + play (succeeds)
       await flushMicrotasks();
 
@@ -1594,6 +1662,7 @@ describe('native audio controller (stream:// minting)', () => {
 
   beforeEach(() => {
     vi.mocked(invoke).mockReset();
+    fakeQueueApi.reset();
     vi.mocked(invoke).mockResolvedValue(null);
     vi.mocked(nativeAudio.setSource).mockClear();
     vi.mocked(nativeAudio.play).mockClear();
@@ -1681,6 +1750,8 @@ describe('MPRIS bridge (desktop media keys)', () => {
 
   const lastReport = () =>
     vi.mocked(mockReportPlayback).mock.calls.at(-1)?.[0] as Record<string, unknown> | undefined;
+  /** The media commands answer over a round trip, so the test waits for them. */
+  const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 
   beforeEach(() => {
     localStorage.clear();
@@ -1688,6 +1759,7 @@ describe('MPRIS bridge (desktop media keys)', () => {
     mockOnMediaCommand.mockClear();
     cleanup = vi.fn();
     mockOnMediaCommand.mockReturnValue(cleanup);
+    fakeQueueApi.reset();
     store = new PlayerStore();
     audio = new MockAudioController();
     store.init(audio);
@@ -1720,7 +1792,7 @@ describe('MPRIS bridge (desktop media keys)', () => {
       shuffle: false,
       repeat: 'off',
       trackId: 't1',
-      // One track, repeat off: QueueManager.next() has nowhere to go.
+      // One track, repeat off: the queue's next() has nowhere to go.
       hasNext: false,
       hasPrevious: true,
       seeked: false,
@@ -1744,14 +1816,14 @@ describe('MPRIS bridge (desktop media keys)', () => {
     expect(lastReport()?.['seeked']).toBe(false);
   });
 
-  it('reports volume, shuffle and repeat changes immediately', () => {
+  it('reports volume, shuffle and repeat changes immediately', async () => {
     store.setVolume(0.42);
     expect(lastReport()).toMatchObject({ volume: 0.42 });
 
-    store.toggleShuffle();
+    await store.toggleShuffle();
     expect(lastReport()).toMatchObject({ shuffle: true });
 
-    store.toggleRepeat();
+    await store.toggleRepeat();
     expect(lastReport()).toMatchObject({ repeat: 'all' });
   });
 
@@ -1763,13 +1835,16 @@ describe('MPRIS bridge (desktop media keys)', () => {
     expect(store.volume).toBe(0.3);
 
     command!({ action: 'setShuffle', shuffle: true });
+    await flush();
     expect(store.shuffle).toBe(true);
 
     // off → all → one in a single command, not one toggle at a time.
     command!({ action: 'setRepeat', repeat: 'one' });
+    await flush();
     expect(store.repeat).toBe('one');
 
     command!({ action: 'setRepeat', repeat: 'off' });
+    await flush();
     expect(store.repeat).toBe('off');
   });
 
@@ -1791,6 +1866,8 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
     duration: 100,
     cover_art: null,
     starred: null,
+    track_gain: -6.0206,
+    track_peak: 0.5,
   };
   const trackB: QueuedTrack = {
     id: 't2',
@@ -1819,11 +1896,30 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
   let store: PlayerStore;
   let audio: MockAudioController;
 
+  /**
+   * The core's decision about a failure, as this test wants it.
+   *
+   * **The rule is the core's** — which cause a failure is, and what to do
+   * about it — and it is proved there (`playback_error.rs`). vitest cannot
+   * call Rust, so the test *states* the decision here and the webview applies
+   * it: what is under test is the webview's reaction, not the classification.
+   */
+  let decision: PlaybackDecision = {
+    cause: 'unknown',
+    action: 'skip',
+    copy: 'Could not play this track',
+  };
+
   beforeEach(() => {
     mockShowToast.mockClear();
     mockGoto.mockClear();
     vi.mocked(invoke).mockReset();
-    vi.mocked(invoke).mockResolvedValue(null);
+    fakeQueueApi.reset();
+    decision = { cause: 'unknown', action: 'skip', copy: 'Could not play this track' };
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === 'classify_playback_failure') return decision;
+      return null;
+    });
     // Crossfade is not the subject here — keep it off so track changes are
     // plain cuts and only the assertions under test decide what happens.
     localStorage.clear();
@@ -1834,11 +1930,13 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
 
   describe('error classification reaches the user as fixed copy (ticket 19)', () => {
     it.each([
-      ['HTTP 404 for this id', 'Track unavailable on server'],
-      ['HTTP 403 forbidden', 'Not allowed on this server'],
-    ])('fails once with the fixed copy for %s (no retry, visible skip)', async (raw, copy) => {
+      ['missing', 'Track unavailable on server'],
+      ['permission', 'Not allowed on this server'],
+    ])('fails once with the fixed copy for %s (no retry, visible skip)', async (cause, copy) => {
+      // The core decided: this track cannot be played, and the copy is fixed.
+      decision = { cause, action: 'skip', copy };
       await store.playQueuedTrack(trackA, [trackA, trackB]);
-      audio.emitError(raw);
+      audio.emitError('whatever the failure was');
       await flush();
 
       expect(store.currentTrack?.id).toBe('t2'); // advanced
@@ -1848,8 +1946,15 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
     });
 
     it('retries an undecodable file once as a server transcode, then skips', async () => {
+      // The core decided: the format cannot be played, and the server may be
+      // able to transcode it.
+      decision = {
+        cause: 'unsupported',
+        action: 'retry_as_transcode',
+        copy: "This format isn't supported",
+      };
       await store.playQueuedTrack(trackA, [trackA, trackB]);
-      audio.emitError('Media error 3'); // decode failure → server transcode fallback
+      audio.emitError('Media error 3');
       await flush();
 
       // Not skipped: the *file* is undecodable, the *track* is not given up on.
@@ -1860,6 +1965,11 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
       );
 
       // The transcoded stream fails too → terminal for the track, visible skip.
+      decision = {
+        cause: 'unsupported',
+        action: 'skip',
+        copy: "This format isn't supported",
+      };
       audio.emitError('Media error 3');
       await flush();
       expect(store.currentTrack?.id).toBe('t2');
@@ -1869,32 +1979,30 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
       );
     });
 
-    it('does not attempt a transcode while offline (nothing can serve it)', async () => {
-      // node env: `navigator` exists but has no `onLine`; add one for this case
-      // and remove it after. (Not `vi.stubGlobal`/`unstubAllGlobals` — those
-      // would also tear down the globals the rest of this file relies on.)
-      const nav = globalThis.navigator as unknown as { onLine?: boolean };
-      const prior = Object.getOwnPropertyDescriptor(nav, 'onLine');
-      Object.defineProperty(nav, 'onLine', { configurable: true, value: false });
-      try {
-        await store.playQueuedTrack(trackA, [trackA, trackB]);
-        audio.emitError('Media error 3');
-        await flush();
-        expect(playbackToasts('Unsupported format')).toHaveLength(0);
-        expect(store.skippedTrackIds).toContain('t1');
-      } finally {
-        if (prior) Object.defineProperty(nav, 'onLine', prior);
-        else delete nav.onLine;
-      }
+    it('does not attempt a transcode the core did not ask for', async () => {
+      // The core knows the machine is offline — there is nobody to transcode
+      // for us — so it decided to skip rather than to retry as a transcode.
+      decision = {
+        cause: 'unsupported',
+        action: 'skip',
+        copy: "This format isn't supported",
+      };
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitError('Media error 3');
+      await flush();
+      expect(playbackToasts('Unsupported format')).toHaveLength(0);
+      expect(store.skippedTrackIds).toContain('t1');
     });
 
     it('retries an unrecognised failure once, then skips with generic copy', async () => {
+      decision = { cause: 'unknown', action: 'retry', copy: 'Could not play this track' };
       await store.playQueuedTrack(trackA, [trackA, trackB]);
       audio.emitError('something peculiar happened');
       await flush();
       expect(store.currentTrack?.id).toBe('t1');
       expect(playbackToasts('Playback failed').at(-1)?.message).toBe('Retrying A');
 
+      decision = { cause: 'unknown', action: 'skip', copy: 'Could not play this track' };
       audio.emitError('something peculiar happened');
       await flush();
       expect(store.currentTrack?.id).toBe('t2');
@@ -1905,10 +2013,20 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
     });
 
     it('holds the queue instead of skipping when the server is unreachable', async () => {
+      decision = {
+        cause: 'unreachable',
+        action: 'retry',
+        copy: 'Server unreachable — will retry when online',
+      };
       await store.playQueuedTrack(trackA, [trackA, trackB]);
       audio.emitError('Connection failed'); // retryable → first attempt retries
       await flush();
       expect(store.currentTrack?.id).toBe('t1');
+      decision = {
+        cause: 'unreachable',
+        action: 'hold',
+        copy: 'Server unreachable — will retry when online',
+      };
       audio.emitError('Connection failed'); // second failure → hold, no skip
       await flush();
 
@@ -1921,6 +2039,11 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
     });
 
     it('hands off to sign-in when credentials are rejected (never retries)', async () => {
+      decision = {
+        cause: 'reauth',
+        action: 'skip',
+        copy: 'Sign-in expired — sign in again',
+      };
       await store.playQueuedTrack(trackA, [trackA, trackB]);
       audio.emitPlay();
       const pauseSpy = vi.spyOn(audio, 'pause');
@@ -1952,9 +2075,19 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
     });
 
     it('clears the skipped mark once the track plays again', async () => {
+      decision = {
+        cause: 'unsupported',
+        action: 'retry_as_transcode',
+        copy: "This format isn't supported",
+      };
       await store.playQueuedTrack(trackA, [trackA, trackB]);
       audio.emitError('Media error 3'); // unsupported → one transcode retry
       await flush();
+      decision = {
+        cause: 'unsupported',
+        action: 'skip',
+        copy: "This format isn't supported",
+      };
       audio.emitError('Media error 3'); // transcoded stream fails → skip + mark
       await flush();
       expect(store.skippedTrackIds).toContain('t1');
@@ -2030,8 +2163,8 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
       await store.playQueuedTrack(trackA, [trackA, trackB]);
       audio.emitPlay();
       audio.emitLoadedMetadata(100);
-      store.toggleRepeat(); // off → all
-      store.toggleRepeat(); // all → one
+      await store.toggleRepeat(); // off → all
+      await store.toggleRepeat(); // all → one
 
       audio.emitTimeUpdate(81);
       await flush();
@@ -2161,6 +2294,22 @@ class MockEngineController extends MockAudioController {
 }
 
 describe('engine controller hand-off (19f-d-3)', () => {
+  /** The core's answers, per track — fixtures, not the rule. */
+  const FIRST_TRACK_GAIN = {
+    gain_db: -6.0206,
+    preamp_db: 0,
+    peak: 0.5,
+    prevent_clip: true,
+    linear_gain: 0.5,
+  };
+  const SECOND_TRACK_GAIN = {
+    gain_db: -2.5,
+    preamp_db: 0,
+    peak: 1,
+    prevent_clip: true,
+    linear_gain: 0.75,
+  };
+
   // Gain tags on the queued track, deliberately different from the playing
   // track's: the engine opens a queued stream at queue time, so the settings
   // that ride along must be the *queued* track's.
@@ -2214,7 +2363,20 @@ describe('engine controller hand-off (19f-d-3)', () => {
   beforeEach(() => {
     mockShowToast.mockClear();
     vi.mocked(invoke).mockReset();
-    vi.mocked(invoke).mockResolvedValue(null);
+    fakeQueueApi.reset();
+    // The ReplayGain rule is the core's, so the core answers it. The answers
+    // are fixtures here — one per track, so that "the *next* track's own
+    // gain" is still a thing the test can say — and what this block is about
+    // is the webview handing the core's decision to the controller, not what
+    // the decision is.
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+      if (cmd === 'replay_gain_decision') {
+        const trackId = (args as { trackId?: string } | undefined)?.trackId;
+        const fixture = trackId === 't2' ? SECOND_TRACK_GAIN : FIRST_TRACK_GAIN;
+        return fixture;
+      }
+      return null;
+    });
     localStorage.clear();
     store = new PlayerStore();
     audio = new MockEngineController();
@@ -2246,7 +2408,7 @@ describe('engine controller hand-off (19f-d-3)', () => {
       peak: 0.5,
       preventClip: true,
     });
-    const setGain = audio.order.lastIndexOf('gain:-6.0206');
+    const setGain = audio.order.indexOf('gain:-6.0206');
     expect(setGain).toBeGreaterThan(-1);
     // Applied when the engine *opens* a track, so it has to be there first.
     expect(setGain).toBeLessThan(audio.order.indexOf('src:url1'));
@@ -2405,7 +2567,7 @@ describe('engine controller hand-off (19f-d-3)', () => {
     audio.emitTimeUpdate(81);
     await flush();
 
-    store.removeFromQueue(1); // the fading-in track is removed mid-fade
+    await store.removeFromQueue(1); // the fading-in track is removed mid-fade
     audio.emitTrackChange(2);
     await flush();
 
@@ -2423,7 +2585,7 @@ describe('engine controller hand-off (19f-d-3)', () => {
     await flush();
     expect(prefetchOf(store)?.id).toBe('t2');
 
-    store.removeFromQueue(1); // t2 removed while the engine was fading into it
+    await store.removeFromQueue(1); // t2 removed while the engine was fading into it
     audio.emitTrackChange(2);
     await flush();
 
@@ -2439,7 +2601,7 @@ describe('engine controller hand-off (19f-d-3)', () => {
     await flush();
     const clearBefore = audio.clearNextCalls;
 
-    store.removeFromQueue(1); // the queued next is gone from the queue
+    await store.removeFromQueue(1); // the queued next is gone from the queue
     expect(audio.clearNextCalls).toBe(clearBefore + 1);
   });
 

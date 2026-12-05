@@ -29,7 +29,6 @@
   "dependencies": {
     "@lucide/svelte": "^1.41.0",
     "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-opener": "^2",
     "tauri-plugin-native-audio-api": "^1.0.5",
     "tauri-plugin-secure-storage-api": "^1.5.0"
   },
@@ -55,7 +54,7 @@
     "playwright": "^1.45.0",
     "prettier": "^3.9.6",
     "prettier-plugin-svelte": "^4.1.1",
-    "svelte": "^5.0.0",
+    "svelte": "~5.56.10",
     "svelte-check": "^4.0.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~5.6.2",

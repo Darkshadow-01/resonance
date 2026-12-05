@@ -1204,7 +1204,7 @@ where the defect did: `decode.rs`, not a new module.
    discards `head_frames` through a new `discard_frames`, which consumes decoded frames **without**
    advancing `position_frames` — the priming was never part of the track, so the public position still
    starts at zero. `decode_into` stops at `presented_frames`, which is also what `total_frames` and
-   `duration_seconds` now return. A seek asks the container in *media* frames (adding the head back) and
+   `duration_seconds` now return. A seek asks the container in _media_ frames (adding the head back) and
    subtracts it from where the container landed, so track-frame positions are unchanged: "seek past the
    end" now lands exactly at 11025 with nothing left to play rather than 239 frames short.
 
@@ -1234,20 +1234,20 @@ where the defect did: `decode.rs`, not a new module.
 
 The second half of ticket 47. A seek into AAC used to play one ringing frame: AAC reconstructs each frame
 from overlapping MDCT windows, so the first packet decoded after a jump has no predecessor to overlap-add
-with and its **whole** output rings. Measured on the fixtures, the ringing *overshoots* the source — peak
-0.87 against the tone's 0.50 — which is exactly the click a seek can cause. A packet decoded *after* that
+with and its **whole** output rings. Measured on the fixtures, the ringing _overshoots_ the source — peak
+0.87 against the tone's 0.50 — which is exactly the click a seek can cause. A packet decoded _after_ that
 one is exact. Still `decode.rs`.
 
 1. **The fix is where the container lands, not a filter.** The container's accurate seek lands on the
-   packet *containing* the requested frame, so the ringing packet always straddles it and its tail would be
+   packet _containing_ the requested frame, so the ringing packet always straddles it and its tail would be
    played. `seek_to_seconds` now asks the container for a position one codec frame **earlier** (a
    `seek_pre_roll_frames` of two AAC-LC frames — which is also one SBR frame — set at open from the track's
    codec, `CODEC_TYPE_AAC`). The ringing packet then falls inside the gap the accurate seek already decodes
-   and discards, and the first *played* sample is the source's. The cost is one extra packet decoded per
+   and discards, and the first _played_ sample is the source's. The cost is one extra packet decoded per
    seek, on AAC only.
 
 2. **The gap is now a media-frame distance, which also fixes a seek to zero.** The discard moved to the
-   existing `discard_frames` (now returning what it actually consumed) counted in *media* frames, rather
+   existing `discard_frames` (now returning what it actually consumed) counted in _media_ frames, rather
    than going through `decode_into`, which stops at the presented end — the pre-rolled seek has to read past
    it to reach the target. This is also why a seek to 0 now decodes and discards the priming packet instead
    of playing inside it. The returned position is still the requested track frame; when a truncated stream
@@ -1255,6 +1255,6 @@ one is exact. Still `decode.rs`.
 
 3. **The limit became a guarantee, and the test says so.** `an_aac_seek_carries_one_warm_up_frame` — which
    pinned the overshoot — is replaced by `an_aac_seek_lands_on_the_source_not_on_a_ringing_frame`, which
-   asserts both that the seek no longer overshoots the tone *and* that the tail is **bit-exact** against a
+   asserts both that the seek no longer overshoots the tone _and_ that the tail is **bit-exact** against a
    linear decode from the requested frame (not merely from one frame in, as before). Reverting the pre-roll
    to zero fails it (peak 0.87), so the test detects the defect rather than describing it.

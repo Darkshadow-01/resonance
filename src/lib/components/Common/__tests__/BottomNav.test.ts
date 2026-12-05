@@ -26,7 +26,7 @@ const { authMock, gotoMock } = vi.hoisted(() => ({
 vi.mock('$lib/stores/auth.svelte', () => ({ auth: authMock }));
 vi.mock('$app/navigation', () => ({ goto: gotoMock }));
 
-describe('BottomNav (floating pill)', () => {
+describe('BottomNav (doc tab bar)', () => {
   beforeEach(() => {
     authMock.isInsecureConnection = false;
     authMock.logout.mockResolvedValue(undefined);
@@ -35,31 +35,28 @@ describe('BottomNav (floating pill)', () => {
 
   afterEach(() => cleanup());
 
-  it('renders a pill dock inset from the screen edges, with safe-area reserve', () => {
+  // STALE (repaired): the floating pill dock (decision 11) was replaced by the
+  // design doc's full-width text tab bar (design/resonance-design-system.figcraft,
+  // "Mobile 01 · Home") — flat bar, hairline top border, amber active tab. The
+  // safe-area reserve survives as `padding-bottom: env()` so the labels clear
+  // the Android gesture bar while the bar's background extends under it.
+  it('renders a full-width text tab bar with a safe-area reserve', () => {
     const { container } = render(BottomNav);
     const nav = container.querySelector('nav')!;
-    const style = nav.getAttribute('style')!;
 
     expect(nav).toHaveAttribute('aria-label', 'Bottom navigation');
-    expect(nav.className).toContain('rounded-full');
-    expect(nav.className).toContain('left-3');
-    expect(nav.className).toContain('right-3');
-    // Class-level fallback for the inline `calc()` — if a WebView can't parse
-    // `env()` the inline declaration drops and the dock still sits at 12px.
-    expect(nav.className).toContain('bottom-3');
-    expect(style).toContain('env(safe-area-inset-bottom, 0)');
-    expect(style).toContain('env(safe-area-inset-left, 0)');
-    expect(style).toContain('env(safe-area-inset-right, 0)');
-    expect(style).toContain('box-shadow: var(--shadow-lg)');
-    // Glass since ADR-0008's addendum: the dock is `fixed` over the shell's
-    // scroller, so content genuinely passes beneath it — the *property* the
-    // allow-list now names, and the reason it is admissible where the desktop
-    // sidebar is not (measured 0px² of overlap: nothing is painted under it).
-    expect(nav.className).toContain('glass');
-    // The fill is deliberately NOT inline: an inline `background` would beat the
-    // material's and leave the blur invisible behind an opaque pill.
-    expect(nav.style.background).toBe('');
-    expect(style).not.toContain('backdrop-filter');
+    expect(nav.className).toContain('left-0');
+    expect(nav.className).toContain('right-0');
+    expect(nav.className).toContain('bottom-0');
+    // Flat bar: opaque fill, hairline top border — no glass, no pill. The
+    // safe-area reserve is a class-level arbitrary value, so a WebView that
+    // can't parse `env()` simply drops the padding (the bar sits at the very
+    // bottom edge — the pre-edge-to-edge look).
+    expect(nav.className).toContain('bg-[var(--color-surface-1)]');
+    expect(nav.className).toContain('border-t');
+    expect(nav.className).toContain('pb-[env(safe-area-inset-bottom,0)]');
+    expect(nav.className).not.toContain('rounded-full');
+    expect(nav.className).not.toContain('glass');
   });
 
   it('renders six destinations (settings included) with home active on /', () => {
@@ -77,7 +74,12 @@ describe('BottomNav (floating pill)', () => {
       '/settings',
     ]);
     expect(links[0]).toHaveAttribute('aria-current', 'page');
-    expect(links[0]!.className).toContain('rounded-full');
+    // The doc's active treatment: a bright label plus a small amber tick
+    // above it. The label colour is a state signal; the tick is the brand.
+    expect(links[0]!.className).toContain('var(--text-primary)');
+    expect(links[0]!.querySelector('span[aria-hidden]')?.getAttribute('style')).toContain(
+      'var(--accent)',
+    );
     for (const link of links) {
       expect(link).toHaveAccessibleName();
     }
@@ -90,7 +92,10 @@ describe('BottomNav (floating pill)', () => {
 
     expect(links[0]).not.toHaveAttribute('aria-current');
     expect(links[1]).toHaveAttribute('aria-current', 'page');
-    expect(links[1]!.getAttribute('style')).toContain('var(--accent-muted)');
+    expect(links[1]!.className).toContain('var(--text-primary)');
+    expect(links[1]!.querySelector('span[aria-hidden]')?.getAttribute('style')).toContain(
+      'var(--accent)',
+    );
   });
 
   it('renders no HTTP indicator when the connection is secure', () => {

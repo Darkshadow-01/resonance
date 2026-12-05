@@ -8,11 +8,25 @@
 @import './design-tokens.css';
 
 @theme {
+  /* The design document's desktop tier (design/resonance-design-system.figcraft,
+     "Desktop 01 · Home" at 1440) starts at 1100px, not Tailwind's `lg` at
+     1024: below 1100 the shell shows the design's tablet tier — a top nav bar
+     — and a 248px rail would eat a quarter of an 834px window. The content
+     grid follows the same boundary, so the shell and the shelves change tier
+     together. */
+  --breakpoint-desktop: 1100px;
+
   --color-surface-0: #141210;
   --color-surface-1: #1c1a17;
   --color-surface-2: #252220;
   --color-surface-3: #2e2a26;
   --color-surface-4: #373229;
+
+  /* Clay — the muted steps of the card-accent sequence. Mirrors
+     design-tokens.css (Tailwind inlines @theme values at build time, so a
+     utility that reads the token needs the value here too). */
+  --color-clay-400: #7a6a4f;
+  --color-clay-500: #9a6b4f;
 
   /* Shadow scale — must mirror design-tokens.css: Tailwind inlines @theme
      values into `shadow-*` utilities at build time, so the reference-backed
@@ -840,7 +854,10 @@ input[type='search']::-webkit-search-cancel-button {
   .heading-serif {
     font-family: 'Instrument Serif', Georgia, serif;
     font-weight: 400;
-    font-style: italic;
+    /* Upright, per the design doc (design/resonance-design-system.figcraft):
+       every serif header there — "Your library", "Made for you", "Good
+       evening." — is roman, not italic. */
+    font-style: normal;
   }
 
   .heading-1 {

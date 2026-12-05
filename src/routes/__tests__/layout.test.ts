@@ -15,10 +15,20 @@ import { createRawSnippet, tick } from 'svelte';
 const mq = vi.hoisted(() => {
   type Listener = (e: { matches: boolean }) => void;
   const listeners = new Set<Listener>();
-  const state = { matches: false };
+  // The viewport, so the shell's three tiers are each reachable: the mock
+  // answers each query from it instead of every query matching. `matches` is
+  // the phone switch (the tests' idiom); `width` is the exact width, for the
+  // tablet tier between 768 and 1099.
+  const state = { matches: false, width: 1280 };
+  const matches = (query: string) => {
+    if (query.includes('max-width: 767px')) return state.matches;
+    if (query.includes('min-width: 768px'))
+      return !state.matches && state.width >= 768 && state.width <= 1099;
+    return false;
+  };
   const matchMedia = (query: string) => ({
     get matches() {
-      return state.matches;
+      return matches(query);
     },
     media: query,
     onchange: null,
@@ -40,9 +50,17 @@ const mq = vi.hoisted(() => {
   return {
     state,
     listeners,
-    set(matches: boolean) {
-      state.matches = matches;
-      for (const l of [...listeners]) l({ matches });
+    /** The phone viewport, or the desktop one. */
+    set(mobile: boolean) {
+      state.matches = mobile;
+      state.width = mobile ? 390 : 1280;
+      for (const l of [...listeners]) l({ matches: mobile });
+    },
+    /** An exact width, so the tablet tier (768–1099) is reachable too. */
+    setWidth(width: number) {
+      state.width = width;
+      state.matches = width <= 767;
+      for (const l of [...listeners]) l({ matches: state.matches });
     },
   };
 });
@@ -174,10 +192,16 @@ async function mount() {
 }
 
 function sidebar() {
-  return screen.queryByLabelText('Main navigation');
+  // The desktop rail is an <aside>; the tablet tier's bar is a <header>, so
+  // the two never answer to the same element even though only one of them
+  // is mounted at a time.
+  return document.querySelector('aside');
 }
 function bottomNav() {
   return screen.queryByLabelText('Bottom navigation');
+}
+function topNav() {
+  return document.querySelector('header nav');
 }
 function lastControllerKind(store: 'init' | 'setController') {
   const calls = mockPlayer[store].mock.calls;
@@ -221,6 +245,17 @@ describe('layout shell (ticket 29.1)', () => {
 
     expect(sidebar()).toBeNull();
     expect(bottomNav()).not.toBeNull();
+  });
+
+  it('the tablet tier gets the top nav, not the rail', async () => {
+    await mount();
+    mq.setWidth(834); // the design's tablet width
+    await tick();
+
+    // The doc's three shells: a bottom tab bar, a top nav bar, a left rail.
+    expect(sidebar()).toBeNull();
+    expect(bottomNav()).toBeNull();
+    expect(topNav()).not.toBeNull();
   });
 
   it('growing past 768px swaps back (both directions)', async () => {

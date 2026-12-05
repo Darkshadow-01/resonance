@@ -5,7 +5,7 @@
 # build links it. `resolver = "2"` restates what edition 2021 already selected, so
 # adding a workspace root does not silently change feature resolution.
 [workspace]
-members = ["android-context", "media-session"]
+members = ["android-context", "media-session", "core", "keychain", "desktop"]
 resolver = "2"
 
 [package]
@@ -37,7 +37,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-tauri-plugin-opener = "2"
+# The domain core: the product's behaviour, with no UI and no Tauri. This
+# crate is the first shell over it; the native shells will be others.
+resonance-core = { path = "core", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
@@ -55,52 +57,10 @@ tauri-plugin-media-session = { path = "media-session", version = "0.1.0" }
 # side effect. The three plugins above are not credential owners; this is.
 tauri-plugin-secure-storage = "=1.5.0"
 tokio = { version = "1.53.1", features = ["full"] }
-futures-util = "0.3"
 urlencoding = "2"
-# Subsonic token derivation (md5(password + salt)) — previously done in the
-# webview with spark-md5; kept in Rust so the raw password never enters JS.
-md5 = "0.7"
 
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-
-# Native audio decode (ADR-0005). MPL-2.0, not MIT/Apache — see the licence note
-# in docs/adr/0005-native-rust-audio-core.md. Pure Rust, so Android cross-compiles
-# with no C toolchain work, and it is what makes codec support ours instead of the
-# user's GStreamer install. `all-codecs`/`all-formats` covers FLAC, ALAC, MP3,
-# AAC, Vorbis, WAV/AIFF/PCM and ADPCM across MP4, Ogg, MKV, CAF and RIFF; Opus is
-# deliberately absent because symphonia has no Opus decoder.
-symphonia = { version = "0.5.5", default-features = false, features = [
-  "all-codecs",
-  "all-formats",
-] }
-
-# Native audio output (ADR-0005, slice 19d). Apache-2.0. cpal is the device edge:
-# ALSA/PipeWire on Linux, AAudio on Android, WASAPI/CoreAudio elsewhere — the same
-# code path on every platform we ship, which is the point of owning the engine.
-# It is not optional, and it is not free: on Linux it links ALSA, so a build now
-# needs `libasound2-dev` (Debian/Ubuntu) or `alsa-lib-devel` (Fedora) — see
-# CONTRIBUTING.md — and on Android it pulls oboe/jni/ndk, which need the NDK *and*
-# the C++ runtime, which `build.rs` hands to the cdylib link as raw archive paths
-# (oboe-sys emits only `-lc++_static` through `cc`, so `libc++abi.a` is missing
-# unless we add it; measured 22 undefined `_Z*` in the .so without it and none with
-# it — see ADR-0005 items 73–78, and item 78 for why an `-L` is what broke it). cpal's
-# `oboe-shared-stdcxx` feature is the other way to get there: it links `c++_shared`
-# instead, which means shipping `libc++_shared.so` per ABI. With one .so the static
-# runtime is the one the NDK recommends.
-cpal = "0.15.3"
-
-# Sample-rate conversion (ADR-0005, slice 19e). MIT — the licence this ADR
-# originally claimed for it. Pinned to the 0.16 line on purpose: 5.0 routes every
-# buffer through the `audioadapter` crate and pulls four more crates
-# (audioadapter, audioadapter-buffers, visibility, windowfunctions) plus an MSRV
-# of 1.87, for a buffer model this interleaved `f32` pipeline does not use.
-# `default-features = false` drops the FFT resampler (realfft + num-complex)
-# because streaming playback wants the sinc resampler, not the block-oriented
-# FFT one, which leaves a tree of rubato + num-traits + num-integer. The wrapper
-# in audio/resample.rs is the seam, so the version is swappable without touching
-# the engine.
-rubato = { version = "0.16.2", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # MPRIS (org.mpris.MediaPlayer2) service. Pure Rust over zbus; Linux-only so

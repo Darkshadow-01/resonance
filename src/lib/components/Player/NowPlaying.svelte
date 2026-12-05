@@ -71,7 +71,7 @@
   <div
     class="glass fixed left-0 right-0 z-50"
     style="border-top: var(--border-w) solid var(--glass-border); {isMobile
-      ? 'bottom: calc(5.5rem + env(safe-area-inset-bottom, 0));'
+      ? 'bottom: calc(3rem + env(safe-area-inset-bottom, 0));'
       : 'bottom: 0;'}"
   >
     <!-- Progress bar at top of player -->

@@ -62,31 +62,38 @@ under it. Do not install a whole `divisions.json` division; pick from the table.
 roster, so `engineering-mobile-release-engineer` + `security-architect`
 (release integrity) cover it.
 
-## Design skills (brief §3)
+## Skills
 
-Installed project-level into `.agents/skills/` via `npx skills add`; tracked in
-`skills-lock.json` (50 entries).
+Installed globally in `~/.config/opencode/skills/<name>/SKILL.md` (48 skills from
+`trailhq/Trail-Code`, `addyosmani/agent-skills`, `DietrichGebert/ponytail`,
+`multica-ai/andrej-karpathy-skills`, `nextlevelbuilder/ui-ux-pro-max-skill`,
+`tt-a1i/archify`, `pbakaus/impeccable`, `Leonxlnx/taste-skill` and
+`cathrynlavery/diagram-design`; shared across all projects).
 
-| Brief skill            | Install spec                                     |
-| ---------------------- | ------------------------------------------------ |
-| Emil Design Engineering | `emilkowalski/skills@emil-design-eng`           |
-| Animate                | `emilkowalski/skills@animate`                    |
-| Apple Design           | `emilkowalski/skills@apple-design`               |
-| Frontend Design        | `anthropics/skills@frontend-design`              |
-| Landing Page Design    | `elayadesign/ai-design-skills@landing-page-design` |
-| Canvas Design          | `anthropics/skills@canvas-design`                |
-| Algorithmic Art        | `anthropics/skills@algorithmic-art`              |
-| Theme Factory          | `anthropics/skills@theme-factory`                |
-| Shadcn                 | `shadcn-ui/ui@shadcn`                            |
-| Emil Kowalski skills   | `emilkowalski/skills` (14-skill bundle)          |
-
-The bundle also supplies the motion-review skills §3 asks for:
-`review-animations`, `improve-animations`, `find-animation-opportunities`,
-plus `pick-ui-library`, `break-ui` and `mobile-native`.
-
-Attribution was read off each `agenticskills.io` page rather than guessed —
-`landing-page-design` in particular resolves to `elayadesign`, **not** the
-`101-skills/superpowers` fork of the same name.
+- If a task matches a skill, load it with the `skill` tool before acting, and
+  follow its workflow exactly — no partial application.
+- Match intent to skill automatically:
+  - New feature / significant change → `spec-driven-development` →
+    `planning-and-task-breakdown` → `incremental-implementation` +
+    `test-driven-development`
+  - Unclear or underspecified ask → `interview-me`, then re-map
+  - Bug / failure / unexpected behavior → `debugging-and-error-recovery`
+  - UI / frontend work → `frontend-ui-engineering` plus `ui-ux-pro-max` for
+    visual direction (styles, palettes, font pairings, GSAP presets); Svelte 5
+    components, a11y, the premium design bar this project requires
+  - Design quality / anti-AI-slop polish or critique → `impeccable` (24
+    commands: polish, audit, critique, bolder…) and `design-taste-frontend`
+  - Styling / shadcn- and Tailwind-style UI → `ui-styling`
+  - Design tokens / component specs → `design-system`; brand assets → `brand`,
+    `banner-design`, `slides`
+  - Review before merge → `code-review-and-quality`
+  - Refactor / readability → `code-simplification`, guided by `karpathy-guidelines`
+  - Smallest correct change → `ponytail`
+  - Architecture / interface design → `api-and-interface-design` +
+    `documentation-and-adrs`
+  - Performance → `performance-optimization`
+  - Security → `security-and-hardening`
+  - Ship / release → `shipping-and-launch`
 
 ## Agent skills
 

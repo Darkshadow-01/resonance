@@ -14,6 +14,21 @@
 
   const coverUrl = $derived(getCoverArtUrl(auth, album.cover_art, '300'));
   const createdLabel = $derived(showDate ? formatAlbumDate(album.created) : '');
+  // Doc card accent: a hairline across the artwork's top, rotating through the
+  // design's five-step sequence so a shelf reads as varied sleeves, not one
+  // template — teal, amber, clay, coral, and the warmer clay. The two clay
+  // steps are the quiet ones between the loud ones, so five cards still read
+  // as one family (doc frames "Mobile 01 · Home" and "Desktop 01 · Home").
+  const accents = [
+    'var(--color-teal-400)',
+    'var(--accent)',
+    'var(--color-clay-400)',
+    'var(--color-coral-500)',
+    'var(--color-clay-500)',
+  ];
+  const accent = $derived(
+    accents[[...album.id].reduce((h, c) => h + c.charCodeAt(0), 0) % accents.length],
+  );
 
   async function downloadAlbum(e: Event) {
     e.preventDefault();
@@ -46,6 +61,9 @@
        subsequences, so the "by" also split "Tidal Rooms" from "Aurora Vale".
        `a11y.spec.ts` fails if a label is reintroduced here. -->
   <a href="/album/{album.id}" class="block rounded-[var(--album-card-radius)]">
+    <!-- Doc card (design/resonance-design-system.figcraft, Library frame):
+         the sleeve IS the card — serif title over the top-left, mono artist
+         meta over the bottom-left, caption repeated below the card. -->
     <div class="relative mb-2.5 overflow-hidden rounded-[var(--artwork-radius)]">
       <Artwork
         src={coverUrl}
@@ -54,28 +72,53 @@
         className="aspect-square rounded-[var(--artwork-radius)] transition-transform duration-slow group-hover:scale-[1.04]"
         showGradient
       />
-    </div>
-
-    <div class="min-w-0 px-0.5">
+      <!-- Legibility scrims for the overlaid title / meta -->
+      <div
+        aria-hidden="true"
+        class="absolute inset-x-0 top-0 h-16 pointer-events-none bg-gradient-to-b from-[rgba(13,11,9,0.55)] to-transparent"
+      ></div>
+      <div
+        aria-hidden="true"
+        class="absolute inset-x-0 bottom-0 h-14 pointer-events-none bg-gradient-to-t from-[rgba(13,11,9,0.65)] to-transparent"
+      ></div>
+      <!-- Top hairline accent -->
+      <div
+        aria-hidden="true"
+        class="absolute inset-x-0 top-0 h-0.5 pointer-events-none"
+        style:background={accent}
+      ></div>
       <h3
-        class="text-sm font-medium truncate leading-snug"
+        class="absolute top-2.5 left-3 right-10 truncate text-lg leading-tight text-[var(--text-primary)]"
         title={album.name}
-        style="color: var(--album-card-text);"
+        style:font-family="var(--font-display)"
       >
         {album.name}
       </h3>
       <p
-        class="text-xs truncate leading-snug mt-0.5"
+        class="absolute bottom-2.5 left-3 right-3 truncate meta uppercase tracking-wider text-[var(--text-secondary)]"
         title={album.year ? `${album.artist} · ${album.year}` : album.artist}
-        style="color: var(--album-card-text-secondary);"
       >
         {album.artist}{album.year ? ` · ${album.year}` : ''}
       </p>
+    </div>
+
+    <div class="min-w-0 px-0.5 pr-12">
+      <p
+        class="text-sm font-medium truncate leading-snug text-[var(--album-card-text)]"
+        title={album.name}
+      >
+        {album.name}
+      </p>
+      <p
+        class="text-xs truncate leading-snug mt-0.5 text-[var(--album-card-text-secondary)]"
+        title={album.artist}
+      >
+        {album.artist}
+      </p>
       {#if createdLabel}
         <p
-          class="text-xs truncate leading-snug mt-0.5"
+          class="text-xs truncate leading-snug mt-0.5 text-[var(--text-tertiary)]"
           title={createdLabel}
-          style="color: var(--text-tertiary);"
         >
           {createdLabel}
         </p>
@@ -96,7 +139,7 @@
     favouriting it.
   -->
   <div
-    class="absolute top-2 left-2 z-20 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-base"
+    class="absolute bottom-2 right-2 z-20 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity duration-base"
   >
     <button
       onclick={downloadAlbum}

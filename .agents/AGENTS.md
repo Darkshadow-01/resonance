@@ -12,16 +12,16 @@ Read `CONTEXT.md` for domain terminology. Key terms:
 - **Album**: Collection of Tracks by one Artist. Avoid: record, release
 - **Artist**: Creator of Albums. Avoid: band, musician
 - **Playlist**: Persistent curated list on server. Avoid: list, collection
-- **Queue**: Ephemeral playback list in memory. Avoid: playlist
+- **Queue**: Playback list persisted locally per server (`queue_state`); never sent to the server. Avoid: playlist
 - **Sync**: Fetching metadata from server to local SQLite. Avoid: refresh, update
 - **Star/Unstar**: Marking favorites. Avoid: favorite, like, save
-- **Stream URL**: Authenticated audio URL. Avoid: audio URL, playback URL
+- **Stream URL**: Credential-free `stream://localhost/<id>` URL; credentials stay in Rust. Avoid: audio URL, playback URL
 
 ## Tech Stack
 
 - **Frontend**: SvelteKit (Svelte 5 Runes), TypeScript, TailwindCSS v4, Vite 6
-- **Backend**: Rust, Tauri v2, rusqlite (bundled), reqwest, rodio (inactive)
-- **Database**: SQLite with FTS5
+- **Backend**: Rust, Tauri v2, rusqlite (bundled), reqwest, symphonia + cpal audio engine (ADR-0005)
+- **Database**: SQLite with FTS5 and WAL mode
 - **Testing**: Vitest (TypeScript), cargo test (Rust)
 - **Tools**: ponytail (YAGNI), graphify (knowledge graph), ui-ux-pro-max (design), rtk (token compression)
 
@@ -58,30 +58,28 @@ Read `CONTEXT.md` for domain terminology. Key terms:
 ### Frontend (`src/`)
 
 - `routes/` — SvelteKit pages (SPA mode)
-- `lib/stores/` — Svelte 5 rune stores (auth, player, queue_manager)
-- `lib/services/` — Thin IPC wrappers
+- `lib/stores/` — Svelte 5 rune stores (auth, player, queue_manager, audio_controller)
+- `lib/services/` — Thin IPC wrappers and shared TypeScript types (`types.ts`)
 - `lib/components/` — Reusable UI components
-- `lib/types/` — Zod schemas
 - `lib/utils/` — Pure utility functions
 
 ### Backend (`src-tauri/src/`)
 
-- `lib.rs` — Module declarations + command registration
+- `lib.rs` — Module declarations + 89 registered Tauri commands
 - `db.rs` — SQLite schema and connection state
 - `subsonic_client.rs` — API client with typed structs
 - `sync_engine.rs` — Library sync orchestration
-- `queries.rs` — Read-only DB queries
+- `queries/` — Read-only DB queries
 - `star.rs` — Star/unstar logic
-- `audio_engine.rs` — Audio playback (currently inactive)
-- `audio_commands.rs` — Audio IPC commands
+- `audio/` — Native engine: symphonia decode, cpal output, gapless/crossfade/EQ/ReplayGain
+- `commands/` — Tauri command modules, including `audio_engine.rs`
 - `error.rs` — Error types
 
 ## Testing
 
-- **TypeScript**: `npm test` (vitest)
-- **Rust**: `cargo test` (from src-tauri/)
+- **TypeScript**: `npm test` (vitest) — 1,726 tests across 115 files
+- **Rust**: `cargo test --all` (from src-tauri/) — 680 tests
 - **Type check**: `npm run check` (svelte-check)
-- **Coverage**: 68 TS tests, 18 Rust tests
 
 ## Git
 
@@ -94,7 +92,7 @@ Read `CONTEXT.md` for domain terminology. Key terms:
 
 - Credentials in secure storage only (tauri-plugin-secure-storage)
 - No secrets in source, logs, or SQLite
-- TLS preferred (HTTP shows warning)
+- HTTPS is required for public hosts; plain HTTP is refused unless the host is loopback/LAN and the user confirms per server
 - Token auth only (password never persisted)
 
 ## Performance

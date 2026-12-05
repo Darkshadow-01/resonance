@@ -1,5 +1,14 @@
 use crate::db::DbState;
 use crate::error::AppResult;
+use std::sync::Mutex;
+
+// The persisted queue's shape lives in the core, beside the migration that
+// parses it; the queue state machine itself arrives with 3a-3.
+pub use resonance_core::db::QueuedTrackDto;
+// The migration lives in the core, beside the other migrations; this crate's
+// queue tests exercise it.
+#[cfg(test)]
+use resonance_core::db::migrate_strip_queue_urls;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -10,19 +19,6 @@ pub struct QueueStateDto {
     pub index: i32,
     pub shuffle: bool,
     pub repeat_mode: String,
-}
-
-/// Persisted queue track — **never** contains a stream URL or credentials.
-/// URLs are minted at play time by PlaybackRouter (TS) / `build_url` (Rust).
-/// Unknown legacy fields (e.g. `url` from pre-0.1.0 rows) are ignored on deserialize.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct QueuedTrackDto {
-    pub id: String,
-    pub title: String,
-    pub artist: String,
-    pub duration: f64,
-    pub cover_art: Option<String>,
-    pub starred: Option<String>,
 }
 
 /// Persist queue state. Write → writer connection. Async (ticket 13): queue
@@ -215,44 +211,6 @@ pub async fn prune_stale_queue_state_async(db: &DbState, track_json: &str) -> Ap
         .map_err(|e| crate::error::AppError::System(e.to_string()))?;
     let sid = db.active_server_id()?;
     prune_stale_tracks(&conn, &sid, track_json)
-}
-
-/// One-shot migration: strip credential-bearing `url` fields from persisted queue JSON.
-/// Safe to run on every open — no-ops when nothing to rewrite. Handles every
-/// per-server row (queue_state has one row per server since ticket 03).
-pub fn migrate_strip_queue_urls(conn: &rusqlite::Connection) -> AppResult<()> {
-    let rows: Vec<(String, String)> = {
-        let mut stmt = conn.prepare(
-            "SELECT server_id, track_json FROM queue_state WHERE track_json IS NOT NULL",
-        )?;
-        let rows = stmt
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows
-    };
-
-    for (server_id, raw) in rows {
-        if raw.is_empty() || raw == "[]" {
-            continue;
-        }
-
-        // Legacy rows may embed full stream URLs with u/t/s — re-parse drops unknown `url`.
-        let tracks: Vec<QueuedTrackDto> = serde_json::from_str(&raw).map_err(|e| {
-            crate::error::AppError::Database(format!("Malformed queue JSON: {}", e))
-        })?;
-
-        let cleaned = serde_json::to_string(&tracks)
-            .map_err(|e| crate::error::AppError::Database(e.to_string()))?;
-
-        if cleaned != raw {
-            conn.execute(
-                "UPDATE queue_state SET track_json = ?1 WHERE server_id = ?2",
-                rusqlite::params![cleaned, server_id],
-            )?;
-            tracing::info!(target: "queue", "stripped credential URLs from persisted queue");
-        }
-    }
-    Ok(())
 }
 
 /// Returns the raw track_json string from queue_state, or None if no queue is saved.
@@ -872,5 +830,328 @@ mod tests {
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The live queue
+// ---------------------------------------------------------------------------
+//
+// The rules live in the core (`resonance_core::queue::Queue`); this holds the
+// value and the commands that change it. The webview asks the shell, the shell
+// asks the core, and the core answers — so the webview keeps no second copy
+// of the rules (ADR-0011).
+//
+// Every command answers with the queue's **snapshot**: what a shell renders.
+// The core never pushes, so the answer is the only way the webview learns
+// what changed.
+
+/// The queue that is live in this process.
+#[derive(Default)]
+pub struct LiveQueue {
+    queue: Mutex<resonance_core::queue::Queue>,
+}
+
+impl LiveQueue {
+    /// The queue, as it is right now.
+    pub fn snapshot(&self) -> QueueSnapshot {
+        self.lock().snapshot()
+    }
+
+    /// Play a track, with `tracks` as the playing order.
+    pub fn play_track(&self, track: &QueuedTrack, tracks: &[QueuedTrack]) -> QueueOutcome {
+        let mut guard = self.lock();
+        guard.play_track(track, tracks);
+        QueueOutcome::stayed(guard.snapshot())
+    }
+
+    /// The next track, advancing the cursor.
+    pub fn next(&self) -> QueueOutcome {
+        let mut guard = self.lock();
+        guard.advance()
+    }
+
+    /// The previous track, moving the cursor back.
+    pub fn previous(&self) -> QueueOutcome {
+        let mut guard = self.lock();
+        guard.retreat()
+    }
+
+    /// Turn shuffle on or off.
+    pub fn toggle_shuffle(&self) -> QueueOutcome {
+        let mut guard = self.lock();
+        guard.toggle_shuffle();
+        QueueOutcome::stayed(guard.snapshot())
+    }
+
+    /// Cycle repeat: off → all → one → off.
+    pub fn toggle_repeat(&self) -> QueueOutcome {
+        let mut guard = self.lock();
+        guard.toggle_repeat();
+        QueueOutcome::stayed(guard.snapshot())
+    }
+
+    /// Remove the track at `index`.
+    pub fn remove(&self, index: usize) -> QueueOutcome {
+        let mut guard = self.lock();
+        guard.remove(index);
+        QueueOutcome::stayed(guard.snapshot())
+    }
+
+    /// Add a track to the end.
+    pub fn add(&self, track: QueuedTrack) -> QueueOutcome {
+        let mut guard = self.lock();
+        guard.add(track);
+        QueueOutcome::stayed(guard.snapshot())
+    }
+
+    /// Move the cursor to `index`.
+    pub fn jump_to(&self, index: usize) -> QueueOutcome {
+        let mut guard = self.lock();
+        guard.jump(index)
+    }
+
+    /// Move a track from one place in the queue to another.
+    pub fn move_track(&self, from: usize, to: usize) -> QueueOutcome {
+        let mut guard = self.lock();
+        guard.move_track(from, to);
+        QueueOutcome::stayed(guard.snapshot())
+    }
+
+    /// Empty the queue.
+    pub fn clear(&self) -> QueueOutcome {
+        let mut guard = self.lock();
+        guard.clear();
+        QueueOutcome::stayed(guard.snapshot())
+    }
+
+    /// Adopt a persisted queue.
+    pub fn restore(
+        &self,
+        tracks: Vec<QueuedTrack>,
+        index: usize,
+        shuffle: bool,
+        repeat: RepeatMode,
+    ) -> QueueOutcome {
+        let mut guard = self.lock();
+        guard.restore(tracks, index, shuffle, repeat);
+        QueueOutcome::stayed(guard.snapshot())
+    }
+
+    /// The lock, without the poisoning panic: a queue that lost its lock is
+    /// still readable, and a player that has crashed is worse than a player
+    /// that has lost its queue.
+    fn lock(&self) -> std::sync::MutexGuard<'_, resonance_core::queue::Queue> {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// The queue's snapshot — what a shell renders.
+pub use resonance_core::queue::QueueSnapshot;
+
+/// What a queue operation did.
+pub use resonance_core::queue::QueueOutcome;
+
+/// One track in the queue.
+pub use resonance_core::queue::QueuedTrack;
+
+/// What happens at the end of the queue.
+pub use resonance_core::queue::RepeatMode;
+
+/// The queue as it is right now.
+#[tauri::command]
+pub fn queue_state(queue: State<'_, LiveQueue>) -> QueueSnapshot {
+    queue.snapshot()
+}
+
+/// Play a track, with `tracks` as the playing order.
+#[tauri::command]
+pub fn queue_play_track(
+    queue: State<'_, LiveQueue>,
+    track: QueuedTrack,
+    tracks: Vec<QueuedTrack>,
+) -> QueueOutcome {
+    queue.play_track(&track, &tracks)
+}
+
+/// The next track, advancing the cursor.
+#[tauri::command]
+pub fn queue_next(queue: State<'_, LiveQueue>) -> QueueOutcome {
+    queue.next()
+}
+
+/// The previous track, moving the cursor back.
+#[tauri::command]
+pub fn queue_previous(queue: State<'_, LiveQueue>) -> QueueOutcome {
+    queue.previous()
+}
+
+/// Turn shuffle on or off.
+#[tauri::command]
+pub fn queue_toggle_shuffle(queue: State<'_, LiveQueue>) -> QueueOutcome {
+    queue.toggle_shuffle()
+}
+
+/// Cycle repeat: off → all → one → off.
+#[tauri::command]
+pub fn queue_toggle_repeat(queue: State<'_, LiveQueue>) -> QueueOutcome {
+    queue.toggle_repeat()
+}
+
+/// Remove the track at `index`.
+#[tauri::command]
+pub fn queue_remove(queue: State<'_, LiveQueue>, index: usize) -> QueueOutcome {
+    queue.remove(index)
+}
+
+/// Add a track to the end.
+#[tauri::command]
+pub fn queue_add(queue: State<'_, LiveQueue>, track: QueuedTrack) -> QueueOutcome {
+    queue.add(track)
+}
+
+/// Move the cursor to `index`.
+#[tauri::command]
+pub fn queue_jump_to(queue: State<'_, LiveQueue>, index: usize) -> QueueOutcome {
+    queue.jump_to(index)
+}
+
+/// Move a track from one place in the queue to another.
+#[tauri::command]
+pub fn queue_move(queue: State<'_, LiveQueue>, from: usize, to: usize) -> QueueOutcome {
+    queue.move_track(from, to)
+}
+
+/// Empty the queue.
+#[tauri::command]
+pub fn queue_clear(queue: State<'_, LiveQueue>) -> QueueOutcome {
+    queue.clear()
+}
+
+/// Adopt a persisted queue.
+#[tauri::command]
+pub fn queue_restore(
+    queue: State<'_, LiveQueue>,
+    tracks: Vec<QueuedTrack>,
+    index: usize,
+    shuffle: bool,
+    repeat: RepeatMode,
+) -> QueueOutcome {
+    queue.restore(tracks, index, shuffle, repeat)
+}
+
+// ---------------------------------------------------------------------------
+// The ReplayGain decision
+// ---------------------------------------------------------------------------
+//
+// The *rule* — which tag the mode picks, and what a missing tag means — is
+// the core's (`resonance_core::audio::dsp::select_gain`). The mode is the
+// listener's preference, so it travels with the question.
+//
+// This is the webview's side of that: it asks the core, and the core answers.
+// A rule that lives in two places is a rule that drifts, and the webview's
+// copy of this one was about to become the third.
+
+/// The ReplayGain decision for a track's tags.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct ReplayGainDecisionDto {
+    pub gain_db: f32,
+    pub preamp_db: f32,
+    pub peak: Option<f32>,
+    pub prevent_clip: bool,
+    pub linear_gain: f64,
+}
+
+/// Which ReplayGain tags to normalise with.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReplayGainModeDto {
+    Off,
+    Track,
+    Album,
+}
+
+impl From<ReplayGainModeDto> for resonance_core::ReplayGainMode {
+    fn from(mode: ReplayGainModeDto) -> Self {
+        match mode {
+            ReplayGainModeDto::Off => resonance_core::ReplayGainMode::Off,
+            ReplayGainModeDto::Track => resonance_core::ReplayGainMode::Track,
+            ReplayGainModeDto::Album => resonance_core::ReplayGainMode::Album,
+        }
+    }
+}
+
+/// The ReplayGain decision for a track, in the given mode.
+///
+/// The **id** travels with the question, not the tags: the core reads the
+/// track's own row, so the answer is the core's own — a caller cannot ask
+/// about a track with tags that are not the server's.
+///
+/// A track the local store does not know has no tags, and no tags means no
+/// gain: the identity, and the track plays as it is.
+#[tauri::command]
+pub async fn replay_gain_decision(
+    db: State<'_, DbState>,
+    track_id: String,
+    mode: ReplayGainModeDto,
+) -> AppResult<ReplayGainDecisionDto> {
+    let tags = crate::queries::get_track_replay_gain_tags(track_id, db.inner())
+        .await?
+        .unwrap_or_default();
+    let decision = resonance_core::ReplayGainDecision::for_tags(mode.into(), &tags);
+    Ok(ReplayGainDecisionDto {
+        gain_db: decision.gain_db,
+        preamp_db: decision.preamp_db,
+        peak: decision.peak,
+        prevent_clip: decision.prevent_clip,
+        linear_gain: decision.linear_gain,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The playback failure decision
+// ---------------------------------------------------------------------------
+//
+// The *rule* — which cause a failure is, and what the player does about it —
+// is the core's (`resonance_core::playback_error`). The mode-like inputs
+// travel with the question: whether the machine is offline, and what has
+// already been tried for this track.
+//
+// The answer is the whole decision, so a shell cannot pick a different
+// policy: the cause, the action to take, and the fixed copy to show.
+
+/// What the player should do about a failure, and what to tell the listener.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PlaybackDecision {
+    /// Why the playback failed.
+    pub cause: resonance_core::PlaybackCause,
+    /// What the player does about it.
+    pub action: resonance_core::PlaybackAction,
+    /// The fixed copy for the cause — never the failure's own text.
+    pub copy: String,
+}
+
+/// Decide what to do about a playback failure.
+///
+/// `offline` is the machine's view of the network, which only the caller
+/// knows. `retried` and `transcoded` say what has already been tried for
+/// this track, so a retryable cause retries **once**.
+#[tauri::command]
+pub fn classify_playback_failure(
+    failure: resonance_core::PlaybackFailure,
+    offline: bool,
+    retried: bool,
+    transcoded: bool,
+) -> PlaybackDecision {
+    let cause = resonance_core::classify(&failure, offline);
+    let context = resonance_core::PlaybackContext {
+        retried,
+        transcoded,
+        offline,
+    };
+    PlaybackDecision {
+        cause,
+        action: cause.action(context),
+        copy: cause.copy().to_string(),
     }
 }

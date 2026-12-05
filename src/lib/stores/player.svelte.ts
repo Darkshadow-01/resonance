@@ -1,5 +1,6 @@
 import type { TrackRow } from '../services/types';
-import { QueueManager, type QueuedTrack, type RepeatMode } from './queue_manager';
+import { QueueClient } from './queue_client';
+import type { QueuedTrack, RepeatMode } from '../services/queue';
 import { buildSubsonicUrl, buildStreamUrl, TRANSCODE_FALLBACK_BITRATE } from '../services/subsonic';
 import {
   NativeAudioController,
@@ -24,7 +25,12 @@ import {
   getCrossfadeSeconds,
   getReplayGainMode,
 } from '../services/prefs';
-import { computeGainFactor, engineReplayGain, NO_REPLAY_GAIN } from '../services/replaygain';
+import {
+  NO_REPLAY_GAIN,
+  replayGainDecision,
+  toEngineReplayGain,
+  type EngineReplayGain,
+} from '../services/replaygain';
 import {
   isScrobbleEligible,
   notifyNowPlaying,
@@ -33,9 +39,8 @@ import {
 } from '../services/scrobble';
 import { recordLocalPlay } from '../services/play_stats';
 import {
-  classifyPlaybackError,
-  PLAYBACK_COPY,
-  RETRYABLE,
+  classifyPlaybackFailure,
+  isOffline,
   type PlaybackCause,
 } from '../services/playback_errors';
 import { recordPlaybackError, recordQueueRestore, recordStreamStart } from '../services/metrics';
@@ -46,6 +51,7 @@ import { toast } from './toast.svelte';
 import { getCoverArtUrl, isTauri } from '../services/coverart';
 import { sanitizeErrorMessage } from '../utils/redact';
 import { invoke } from '@tauri-apps/api/core';
+import { SvelteMap } from 'svelte/reactivity';
 import {
   installMediaSession,
   setMediaSessionMetadata,
@@ -53,7 +59,7 @@ import {
 } from '../services/media_session';
 import { onMediaCommand, reportPlayback, type MediaCommand } from '../services/mpris';
 
-export type { RepeatMode, QueuedTrack } from './queue_manager';
+export type { RepeatMode, QueuedTrack } from '../services/queue';
 
 function debounce(fn: () => void, ms: number): () => void {
   let id: ReturnType<typeof setTimeout> | null = null;
@@ -114,7 +120,11 @@ export interface PlaybackRouter {
 }
 
 export interface PlayerDependencies {
-  queueManager?: QueueManager;
+  /**
+   * The queue's handle. The rules live in the core; this is the client that
+   * asks the shell for them (ADR-0011).
+   */
+  queue?: QueueClient;
   playbackRouter?: PlaybackRouter;
 }
 
@@ -199,7 +209,6 @@ export function createDefaultRouter(
     toQueuedTrack: (track: TrackRow): QueuedTrack => {
       return {
         id: track.id,
-        url: remoteStreamUrl(track.id),
         title: track.title,
         artist: track.artist ?? '',
         duration: track.duration,
@@ -261,7 +270,7 @@ export class PlayerStore {
   private _audioCleanup: Array<() => void> = [];
   /** Monotonic id so a superseded controller swap can't finish its restore. */
   private _controllerSeq = 0;
-  private readonly qm: QueueManager;
+  private readonly qm: QueueClient;
   private readonly router: PlaybackRouter;
   private _debouncedPersist: () => void;
   private _flushPersist: () => void;
@@ -278,6 +287,26 @@ export class PlayerStore {
    * hand the old host's URL to the new server's play path).
    */
   private _prefetch: { id: string; url: string; server: string } | null = null;
+  /**
+   * The resolved play URL per track id, with the server it was minted for.
+   *
+   * The queue carries no URL — a queue that carried one would carry a
+   * credential with it — so the webview keeps the resolved URL beside the
+   * queue, keyed by the track it belongs to. The server is part of the key:
+   * a URL minted for one server is not valid for another.
+   */
+  private _urls = new SvelteMap<string, { url: string; server: string }>();
+  /**
+   * The ReplayGain the core decided, by track id and mode.
+   *
+   * The **promise**, not the answer: two callers asking at once must wait
+   * for the same question, or the gain could be applied after the track it
+   * belongs to has already been opened.
+   */
+  private _gainDecisions = new SvelteMap<
+    string,
+    Promise<{ settings: EngineReplayGain; factor: number }>
+  >();
   private _errorRetried = false;
   /**
    * The codec fallback budget, kept separate from `_errorRetried` on purpose: a
@@ -318,7 +347,7 @@ export class PlayerStore {
   private _queueNextFailedFor: string | null = null;
 
   constructor(deps: PlayerDependencies = {}) {
-    this.qm = deps.queueManager ?? new QueueManager();
+    this.qm = deps.queue ?? new QueueClient();
     this.router = deps.playbackRouter ?? createDefaultRouter(auth, downloads);
 
     const doPersist = () => this.persistQueue();
@@ -354,15 +383,20 @@ export class PlayerStore {
 
     this.setPlaybackRate(getPlaybackSpeed());
 
-    this.updateGainForCurrent();
+    void this.updateGainForCurrent();
 
+    // The shell holds the live queue (ADR-0011), so the webview takes its
+    // state first — and then, if the preference says so, replaces it with
+    // the persisted one.
+    const queueLoaded = this.qm.load().catch(() => undefined);
     if (getRestoreQueueOnStartup()) {
-      // Ticket 40 — queue restore latency: startup call site only, measured
-      // to the moment `restoreQueue` settles (it never rejects).
-      const restoreStartedAt = performance.now();
-      void this.restoreQueue().finally(() =>
-        recordQueueRestore(performance.now() - restoreStartedAt),
-      );
+      void queueLoaded.then(async () => {
+        // Ticket 40 — queue restore latency: startup call site only, measured
+        // to the moment `restoreQueue` settles (it never rejects).
+        const restoreStartedAt = performance.now();
+        await this.restoreQueue();
+        recordQueueRestore(performance.now() - restoreStartedAt);
+      });
     }
 
     this._mediaSessionCleanup = installMediaSession({
@@ -375,7 +409,9 @@ export class PlayerStore {
 
     // MPRIS: media keys / playerctl flow back in as typed commands, and the
     // ~1s tick keeps the D-Bus `Position` property moving while playing.
-    this._mprisCleanup = onMediaCommand((command) => this.applyMediaCommand(command));
+    this._mprisCleanup = onMediaCommand((command) => {
+      void this.applyMediaCommand(command);
+    });
     if (isTauri()) {
       this._mprisTimer = setInterval(() => {
         if (this.isPlaying && this.currentTrack) this.reportMpris();
@@ -462,9 +498,9 @@ export class PlayerStore {
     // change* rather than an end plus a load (19f-d-3). Optional: the HTML and
     // native controllers end and reload instead, and their `onEnded` above is
     // still the path that advances them.
-    const offTrackChange = controller.onTrackChange?.((generation) =>
-      this.handleTrackChange(generation),
-    );
+    const offTrackChange = controller.onTrackChange?.((generation) => {
+      void this.handleTrackChange(generation);
+    });
     if (offTrackChange) on(offTrackChange);
   }
 
@@ -497,7 +533,7 @@ export class PlayerStore {
     this.bindController(controller);
     // Re-resolve ReplayGain for the track that is playing: the new controller may
     // apply it itself (19f-d-3), and the swap must not change the loudness.
-    this.updateGainForCurrent();
+    void this.updateGainForCurrent();
     this.setPlaybackRate(this.playbackRate);
 
     if (!track) {
@@ -551,12 +587,13 @@ export class PlayerStore {
     const t = this.currentTrack;
     const seeked = this._mprisSeeked;
     this._mprisSeeked = false;
-    // Mirrors QueueManager.next(): repeat-one always advances, the last track
-    // only advances when repeat wraps; prev() always lands somewhere.
+    // Mirrors the core's `next_track()`: repeat-one always advances, the last
+    // track only advances when repeat wraps; the previous track always lands
+    // somewhere.
     const hasNext =
       !!t &&
       (this.qm.repeat === 'one' ||
-        this.qm.currentIndex < this.qm.queue.length - 1 ||
+        (this.qm.currentIndex ?? -1) < this.qm.queue.length - 1 ||
         this.qm.repeat === 'all');
     reportPlayback({
       status: !t ? 'stopped' : this.isPlaying ? 'playing' : 'paused',
@@ -581,7 +618,7 @@ export class PlayerStore {
    * Apply one desktop MPRIS command. Deliberately thin: every case lands on an
    * existing public method so media keys behave exactly like the UI.
    */
-  private applyMediaCommand(command: MediaCommand) {
+  private async applyMediaCommand(command: MediaCommand) {
     switch (command.action) {
       case 'play':
         if (!this.isPlaying) this.audio?.play().catch(logPlaybackError);
@@ -599,10 +636,10 @@ export class PlayerStore {
         this.seek(0);
         break;
       case 'next':
-        this.playNext();
+        await this.playNext();
         break;
       case 'previous':
-        this.playPrevious();
+        await this.playPrevious();
         break;
       case 'seek':
         if (typeof command.offsetMs === 'number') {
@@ -617,13 +654,15 @@ export class PlayerStore {
         break;
       case 'setShuffle':
         if (typeof command.shuffle === 'boolean' && command.shuffle !== this.shuffle) {
-          this.toggleShuffle();
+          await this.toggleShuffle();
         }
         break;
       case 'setRepeat':
         // Repeat cycles off → all → one → off: two steps reach any value.
+        // Each step is awaited, because the queue answers over a round trip
+        // and the loop reads the value it is stepping towards.
         for (let i = 0; i < 2 && command.repeat && this.repeat !== command.repeat; i++) {
-          this.toggleRepeat();
+          await this.toggleRepeat();
         }
         break;
       case 'openUri':
@@ -709,10 +748,14 @@ export class PlayerStore {
       this.router.toQueuedTrack(t),
     );
     const target = this.router.toQueuedTrack(track);
-    target.url = url;
-    this.qm.playTrack(target, queuedTracks);
+    this.rememberUrl(target.id, url);
+    this.rememberUrls(queuedTracks);
+    await this.qm.playTrack(target, queuedTracks);
     this.syncState();
     this.beginScrobbleSession(track.id);
+    // The gain, before the load: the engine applies it when it opens the
+    // track, and the core is the one that decides it.
+    await this.updateGainForCurrent();
 
     if (!(await this.setAudioSrc(url))) return;
     this.updateMediaSession();
@@ -728,7 +771,8 @@ export class PlayerStore {
     track: QueuedTrack,
     opts: { transcode?: boolean } = {},
   ): Promise<string> {
-    if (track.url.startsWith('file://') && opts.transcode !== true) return track.url;
+    const stored = this.urlFor(track.id);
+    if (stored.startsWith('file://') && opts.transcode !== true) return stored;
     try {
       const { url } = await this.router.resolveSource(
         {
@@ -755,18 +799,20 @@ export class PlayerStore {
         opts,
       );
       if (url) {
-        track.url = url;
+        this.rememberUrl(track.id, url);
         return url;
       }
     } catch {
       // fall through to stored URL
     }
-    return track.url;
+    return stored;
   }
 
   async playQueuedTrack(track: QueuedTrack, queue: QueuedTrack[] = []) {
     if (!this.audio) return;
-    this.qm.playTrack(track, queue.length > 0 ? queue : [track]);
+    const playing = queue.length > 0 ? queue : [track];
+    this.rememberUrls(playing);
+    await this.qm.playTrack(track, playing);
     await this.playAtCurrent(track);
   }
 
@@ -794,19 +840,29 @@ export class PlayerStore {
    *   fixed per-cause copy, mark it skipped, and advance the queue.
    *
    * The raw failure is only ever logged through the redaction choke point;
-   * toasts carry {@link PLAYBACK_COPY}, never the error's own text.
+   * toasts carry the core's fixed copy for the cause, never the error's own
+   * text — a server string must never reach a user-facing surface.
    */
-  private handlePlaybackError(raw: unknown): void {
+  private async handlePlaybackError(raw: unknown): Promise<void> {
     logPlaybackError(raw);
-    const cause = classifyPlaybackError(raw);
+    // **The decision is the core's**: which cause the failure is, what to do
+    // about it, and the fixed copy the listener is told. The webview applies
+    // it — the toast, the retry, the skip — but it does not decide.
+    const decision = await classifyPlaybackFailure(
+      raw,
+      isOffline(),
+      this._errorRetried,
+      this._errorTranscoded,
+    );
+    const cause = decision.cause;
     // Ticket 40 — error rate by cause (bounded counts in `metrics.ts`).
     recordPlaybackError(cause);
     if (cause === 'reauth') {
-      this.handleReauthRequired();
+      this.handleReauthRequired(decision.copy);
       return;
     }
     const track = this.currentTrack;
-    if (RETRYABLE[cause] && !this._errorRetried) {
+    if (decision.action === 'retry') {
       this._errorRetried = true;
       toast.showToast({
         type: 'error',
@@ -819,7 +875,7 @@ export class PlayerStore {
     // A format the engine cannot decode is terminal for the *file*, not for the
     // *track*: the server can almost always transcode it to something we can
     // play. One attempt, from a budget of its own — see `_errorTranscoded`.
-    if (cause === 'unsupported' && !this._errorTranscoded && this.canTranscode(track)) {
+    if (decision.action === 'retry_as_transcode') {
       this._errorTranscoded = true;
       toast.showToast({
         type: 'info',
@@ -832,18 +888,7 @@ export class PlayerStore {
       return;
     }
     this._errorRetried = false;
-    this.failCurrentTrack(cause);
-  }
-
-  /**
-   * Whether a server transcode fallback is worth attempting. Only offline rules
-   * it out — there is no server to transcode for us, and the local copy is not
-   * an alternative (it is the file that just failed to decode).
-   */
-  private canTranscode(track: QueuedTrack | null): boolean {
-    if (!track) return false;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
-    return true;
+    this.failCurrentTrack(cause, decision.copy);
   }
 
   /**
@@ -852,8 +897,7 @@ export class PlayerStore {
    * position (`unreachable`: the queue survives intact and nothing is
    * marked) or mark the track skipped and advance.
    */
-  private failCurrentTrack(cause: PlaybackCause): void {
-    const copy = PLAYBACK_COPY[cause];
+  private failCurrentTrack(cause: PlaybackCause, copy: string): void {
     const track = this.currentTrack;
     if (cause === 'unreachable') {
       this.audio?.pause();
@@ -875,12 +919,12 @@ export class PlayerStore {
    * rejected token would loop forever. The dynamic import keeps
    * `$app/navigation` out of this module's static graph.
    */
-  private handleReauthRequired(): void {
+  private handleReauthRequired(copy: string): void {
     this.audio?.pause();
     toast.showToast({
       type: 'error',
       title: 'Sign-in expired',
-      message: PLAYBACK_COPY.reauth,
+      message: copy,
       timeout: 8000,
     });
     void import('$app/navigation')
@@ -900,15 +944,15 @@ export class PlayerStore {
 
     const queuedTrack: QueuedTrack = {
       id: 'local',
-      url: `file://${filePath}`,
       title,
       artist,
       duration: 0,
       cover_art: null,
       starred: null,
     };
+    this.rememberUrl(queuedTrack.id, `file://${filePath}`);
 
-    this.qm.playTrack(queuedTrack, [queuedTrack]);
+    await this.qm.playTrack(queuedTrack, [queuedTrack]);
     this.syncState();
     this.updateMediaSession();
 
@@ -925,14 +969,14 @@ export class PlayerStore {
     }
   }
 
-  playNext() {
-    const next = this.qm.next();
+  async playNext() {
+    const next = await this.qm.next();
     if (next) {
       void this.playAtCurrent(next);
     }
   }
 
-  playPrevious(seekThreshold = 3) {
+  async playPrevious(seekThreshold = 3) {
     if (!this.audio) return;
 
     if (this.audio.currentTime > seekThreshold) {
@@ -940,7 +984,7 @@ export class PlayerStore {
       return;
     }
 
-    const prev = this.qm.prev();
+    const prev = await this.qm.previous();
     if (prev) {
       void this.playAtCurrent(prev);
     }
@@ -956,6 +1000,10 @@ export class PlayerStore {
     this.syncState();
     this.beginScrobbleSession(track.id);
     this.updateMediaSession();
+    // The ReplayGain the controller applies is the core's answer, and it is
+    // applied when the engine *opens* the track — so it has to be here before
+    // the load, not after it.
+    await this.updateGainForCurrent();
     // Ticket 18: a URL resolved by the prefetcher is used as-is — the id +
     // server checks are the invalidation (queue change / server switch miss).
     const url = this.takePrefetch(track) ?? (await this.resolvePlayUrl(track));
@@ -964,19 +1012,19 @@ export class PlayerStore {
     this.audio?.play().catch(logPlaybackError);
   }
 
-  toggleShuffle() {
-    this.qm.toggleShuffle();
+  async toggleShuffle() {
+    await this.qm.toggleShuffle();
     this.shuffle = this.qm.shuffle;
     this.queue = this.qm.queue;
     if (this.qm.currentTrack) {
       this.currentTrack = this.qm.currentTrack;
-      this.updateGainForCurrent();
+      void this.updateGainForCurrent();
     }
     this.reportMpris();
   }
 
-  toggleRepeat() {
-    this.qm.toggleRepeat();
+  async toggleRepeat() {
+    await this.qm.toggleRepeat();
     this.repeat = this.qm.repeat;
     this.reportMpris();
   }
@@ -1032,19 +1080,61 @@ export class PlayerStore {
 
   /** Recompute ReplayGain factor (call after mode change). */
   refreshReplayGain() {
-    this.updateGainForCurrent();
+    void this.updateGainForCurrent();
   }
 
-  private updateGainForCurrent() {
-    const t = this.currentTrack;
+  /**
+   * The ReplayGain the core decided for a track.
+   *
+   * **The rule is the core's** — which tag the mode picks, and what a missing
+   * tag means — so the webview asks it and takes the answer. The answer is
+   * cached against the mode that produced it, because a track's tags do not
+   * change and the question is asked once per track.
+   */
+  private async gainFor(track: QueuedTrack | null): Promise<{
+    settings: EngineReplayGain;
+    factor: number;
+  }> {
+    if (!track) return { settings: { ...NO_REPLAY_GAIN }, factor: 1 };
     const mode = getReplayGainMode();
-    this._gainFactor = computeGainFactor(mode, t);
-    // A controller that applies ReplayGain itself takes the decision in dB — the
-    // same tag selection (`selectGain`), told once per track (19f-d-3). It is
-    // applied when the engine *opens* a track, so this has to have run before the
-    // load: every caller here (syncState, the controller swap, the mode change)
+    const key = `${mode}:${track.id}`;
+    const asked = this._gainDecisions.get(key);
+    if (asked) return asked;
+    const pending = (async () => {
+      try {
+        const decision = await replayGainDecision(mode, track.id);
+        return {
+          settings: toEngineReplayGain(decision),
+          // An element's volume is 0..1, so the element's own ceiling applies
+          // to the gain the core resolved. The engine applies it as it is, and
+          // can therefore normalise a quiet track *up*.
+          factor: Math.max(0, Math.min(1, decision.linear_gain)),
+        };
+      } catch {
+        // The core could not answer. Play the track as it is rather than
+        // refusing to play it: a missing gain is not a missing track. The
+        // answer is not cached, so a later attempt can try again.
+        this._gainDecisions.delete(key);
+        return { settings: { ...NO_REPLAY_GAIN }, factor: 1 };
+      }
+    })();
+    this._gainDecisions.set(key, pending);
+    return pending;
+  }
+
+  private async updateGainForCurrent() {
+    const t = this.currentTrack;
+    const { settings, factor } = await this.gainFor(t);
+    // The track may have moved on while the core was answering.
+    const id = t?.id ?? null;
+    if ((this.currentTrack?.id ?? null) !== id) return;
+    this._gainFactor = factor;
+    // A controller that applies ReplayGain itself takes the decision in dB —
+    // the core's answer, told once per track (19f-d-3). It is applied when
+    // the engine *opens* a track, so this has to have run before the load:
+    // every caller here (syncState, the controller swap, the mode change)
     // does. The queued next track carries its own settings in `queueNext`.
-    this.audio?.setReplayGain?.(t ? engineReplayGain(mode, t) : { ...NO_REPLAY_GAIN });
+    this.audio?.setReplayGain?.(settings);
     this.applyVolume();
   }
 
@@ -1090,7 +1180,7 @@ export class PlayerStore {
     if (this.qm.repeat === 'one') return;
     if (!Number.isFinite(this.duration) || this.duration <= 0) return;
     const next = this.peekNextTrack();
-    if (!next || !next.url) return;
+    if (!next || !this.urlFor(next.id)) return;
     if (this._prefetch?.id === next.id) return; // already warm
     // A hand-off to the engine already failed for this track: its `queueNext`
     // fetches and probes (a real network round trip), so retrying it on every
@@ -1112,13 +1202,10 @@ export class PlayerStore {
           const { transition, seconds } = this.plannedTransition();
           try {
             // The queued track's *own* ReplayGain, not the current one's: the
-            // engine opens this stream before anything plays it.
-            await controller.queueNext?.(
-              url,
-              transition,
-              seconds,
-              engineReplayGain(getReplayGainMode(), next),
-            );
+            // engine opens this stream before anything plays it. The core
+            // decides it, the same way it decides the playing track's.
+            const { settings } = await this.gainFor(next);
+            await controller.queueNext?.(url, transition, seconds, settings);
             this.nextTrackWarmed = true;
           } catch (e) {
             // The engine would not take it (a fetch or a container probe
@@ -1144,6 +1231,33 @@ export class PlayerStore {
   /** Which server the cache entries belong to (mirrors +page's serverKey). */
   private serverKey(): string {
     return `${auth.serverUrl ?? ''}|${auth.username ?? ''}`;
+  }
+
+  /** The URL resolved for a track, or '' when there is none for this server. */
+  private urlFor(trackId: string): string {
+    const entry = this._urls.get(trackId);
+    if (!entry) return '';
+    return entry.server === this.serverKey() ? entry.url : '';
+  }
+
+  /** Remember the URL resolved for a track, for this server. */
+  private rememberUrl(trackId: string, url: string) {
+    if (!url) return;
+    this._urls.set(trackId, { url, server: this.serverKey() });
+  }
+
+  /**
+   * Remember the URLs the caller handed over.
+   *
+   * A queued track may carry the URL it was resolved to — the webview's own
+   * field, which the core's queue never holds. Remembering it keeps the
+   * fallback in `resolvePlayUrl` working: a track whose resolution fails
+   * still has the URL it was queued with.
+   */
+  private rememberUrls(tracks: QueuedTrack[]) {
+    for (const track of tracks) {
+      if (track.url) this.rememberUrl(track.id, track.url);
+    }
   }
 
   /**
@@ -1232,7 +1346,7 @@ export class PlayerStore {
 
     if (this.qm.repeat === 'one') return;
     const next = this.peekNextTrack();
-    if (!next || !next.url) return;
+    if (!next || !this.urlFor(next.id)) return;
 
     this.beginCrossfade(next, remaining);
   }
@@ -1251,16 +1365,15 @@ export class PlayerStore {
     return { transition: 'crossfade', seconds };
   }
 
+  /**
+   * The track that would play next.
+   *
+   * The core answers this — the same answer the cursor would give, without
+   * moving it — so the prefetcher and the crossfade look at the same track
+   * the queue will actually play, rather than at a rule copied here.
+   */
   private peekNextTrack(): QueuedTrack | null {
-    const q = this.qm;
-    if (q.queue.length === 0) return null;
-    if (q.currentIndex !== -1 && q.currentIndex < q.queue.length - 1) {
-      return q.queue[q.currentIndex + 1]!;
-    }
-    if (q.repeat === 'all' && q.queue.length > 0) {
-      return q.queue[0]!;
-    }
-    return null;
+    return this.qm.peekNext;
   }
 
   private beginCrossfade(next: QueuedTrack, durationSec: number) {
@@ -1344,10 +1457,19 @@ export class PlayerStore {
     });
   }
 
-  private finishCrossfade(next: QueuedTrack, outEl: HTMLAudioElement) {
+  private async finishCrossfade(next: QueuedTrack, outEl: HTMLAudioElement) {
     const pos = outEl.currentTime;
-    const resumeUrl = outEl.currentSrc || outEl.src || next.url;
+    const resumeUrl = outEl.currentSrc || outEl.src || this.urlFor(next.id);
     this.audio?.pause();
+    // The cursor moves **before** the hand-off is scheduled: the guard below
+    // checks that the queue still points at the track being handed over, and
+    // the queue now answers over a round trip. Moving it first makes the
+    // guard see the track the queue points at, whatever the task ordering
+    // turns out to be.
+    await this.qm.next();
+    this.syncState();
+    this.beginScrobbleSession(next.id);
+    this.updateMediaSession();
     requestAnimationFrame(() => {
       // A user-initiated track change owns the element now — never seek or
       // play over it.
@@ -1376,11 +1498,6 @@ export class PlayerStore {
     outEl.removeAttribute('src');
     this._crossfading = false;
     this._crossRaf = 0;
-
-    this.qm.next();
-    this.syncState();
-    this.beginScrobbleSession(next.id);
-    this.updateMediaSession();
   }
 
   /**
@@ -1391,7 +1508,7 @@ export class PlayerStore {
    *
    * `generation` is only carried for the log line; the change itself is the event.
    */
-  private handleTrackChange(generation: number) {
+  private async handleTrackChange(generation: number) {
     // `currentTime` is still the finished track's last known position: the
     // controller emits this before it overwrites the position with the new
     // track's first progress tick.
@@ -1401,7 +1518,7 @@ export class PlayerStore {
     // is one the listener no longer asked for — which would otherwise be
     // *scrobbled under the wrong id* below, not merely mislabelled.
     const handed = this._prefetch?.id ?? null;
-    const next = this.qm.next();
+    const next = await this.qm.next();
     if (next && (handed === null || next.id === handed)) {
       this.syncState();
       this.beginScrobbleSession(next.id);
@@ -1449,10 +1566,10 @@ export class PlayerStore {
     setPlaybackSpeedPreference(valid);
   }
 
-  removeFromQueue(index: number) {
+  async removeFromQueue(index: number) {
     if (index < 0 || index >= this.qm.queue.length) return;
     const removingCurrent = index === this.qm.currentIndex;
-    this.qm.removeFromQueue(index);
+    await this.qm.remove(index);
     if (removingCurrent && this.qm.currentTrack) {
       // Removed the playing track: jump audio to the track now under the cursor.
       void this.playAtCurrent(this.qm.currentTrack);
@@ -1467,8 +1584,8 @@ export class PlayerStore {
     this.syncState();
   }
 
-  moveTrack(fromIndex: number, toIndex: number) {
-    this.qm.moveTrack(fromIndex, toIndex);
+  async moveTrack(fromIndex: number, toIndex: number) {
+    await this.qm.move(fromIndex, toIndex);
     this.syncState();
   }
 
@@ -1487,17 +1604,18 @@ export class PlayerStore {
       return;
     }
     const queued = this.router.toQueuedTrack(track);
-    queued.url = url;
-    this.qm.addToQueue(queued);
+    this.rememberUrl(queued.id, url);
+    this.rememberUrls([queued]);
+    await this.qm.add(queued);
     this.syncState();
   }
 
-  clearQueue() {
+  async clearQueue() {
     this.cancelCrossfade();
     if (this.audio) {
       this.audio.pause();
     }
-    this.qm.clear();
+    await this.qm.clear();
     this.syncState();
     this.currentTrack = null;
     this.isPlaying = false;
@@ -1505,7 +1623,7 @@ export class PlayerStore {
   }
 
   async playTrackInQueue(index: number) {
-    const track = this.qm.jumpTo(index);
+    const track = await this.qm.jumpTo(index);
     if (track) {
       await this.playAtCurrent(track);
     }
@@ -1577,7 +1695,7 @@ export class PlayerStore {
     if (cleared) void cleared.catch(logPlaybackError);
     if (this.qm.currentTrack) {
       this.currentTrack = this.qm.currentTrack;
-      this.updateGainForCurrent();
+      void this.updateGainForCurrent();
     }
   }
 
@@ -1594,7 +1712,12 @@ export class PlayerStore {
         cover_art: t.cover_art,
         starred: t.starred,
       }));
-      await saveQueueState(tracks, this.qm.currentIndex, this.qm.shuffle, this.qm.repeat);
+      await saveQueueState(
+        tracks,
+        this.qm.currentIndex ?? -1,
+        this.qm.shuffle,
+        this.qm.repeat,
+      );
     } catch (e) {
       console.error('Failed to persist queue:', sanitizeErrorMessage(e));
     }
@@ -1630,20 +1753,30 @@ export class PlayerStore {
         if (!url) continue;
         validTracks.push({
           id: t.id,
-          url,
           title: t.title,
           artist: t.artist,
           duration: t.duration,
           cover_art: t.cover_art,
           starred: t.starred,
         });
+        // The URL the persisted row carried is resolved again below; the
+        // queue itself never holds one.
+        this.rememberUrl(t.id, url);
       }
 
       if (validTracks.length === 0) return;
 
-      const targetIndex = Math.min(Math.max(state.index, 0), validTracks.length - 1);
+      // The lower bound is a type conversion (the core takes an index that
+      // cannot be negative); the upper bound is the core's rule, and the core
+      // is where it lives.
+      const targetIndex = Math.max(state.index, 0);
 
-      this.qm.restore(validTracks, targetIndex, state.shuffle, state.repeat_mode as RepeatMode);
+      await this.qm.restore(
+        validTracks,
+        targetIndex,
+        state.shuffle,
+        state.repeat_mode as RepeatMode,
+      );
 
       this.shuffle = this.qm.shuffle;
       this.repeat = this.qm.repeat;

@@ -13,14 +13,14 @@ Source: docs/memory.md
 
 ## [D002] Audio playback via HTML5 Audio element (not rodio)
 
-Status: active
+Status: superseded by ADR-0005 (2026-10-16)
 Date: 2025-01-01
 
 Decision: Frontend PlayerStore manages its own HTMLAudioElement for playback. Rust rodio AudioEngine exists but is not used in the active playback path.
 Context: Tauri webview provides native HTML5 Audio. Rodio was explored for gapless but adds complexity.
-Consequences: Playback is web-native, no Rust audio decode in current path. rodio code remains for potential future use.
-Affected areas: src/lib/stores/player.svelte.ts, src-tauri/src/audio_engine.rs
-Source: Implementation inspection
+Consequences: Superseded — the desktop default is now `RustAudioController` (symphonia + cpal, gapless/crossfade/EQ/ReplayGain); `HtmlAudioController` remains only as the device-failure fallback. The rodio wrapper was removed.
+Affected areas: src/lib/stores/player.svelte.ts, src/lib/stores/audio_controller.ts, src-tauri/src/audio/
+Source: Implementation inspection; ADR-0005
 
 ## [D003] QueuedTrack type for queue management
 
@@ -72,8 +72,8 @@ Status: active
 Date: 2025-01-01
 
 Decision: Left sidebar navigation (not bottom tabs) for desktop layout.
-Context: Desktop-first. Mobile layout deferred to Phase 2.
-Consequences: Consistent desktop UX. Will need responsive redesign for mobile.
+Context: Desktop-first. A phone layout now exists and switches at the 768px breakpoint.
+Consequences: Consistent desktop UX; the phone layout uses a dock instead of the sidebar. Mobile remains a development target, not a supported platform (ADR-0009).
 Affected areas: src/lib/components/Common/Sidebar.svelte, src/routes/+layout.svelte
 Source: docs/memory.md
 
@@ -150,8 +150,8 @@ Date: 2025-09-09
 
 Decision: PlaybackRouter accepts `AuthLike` and `DownloadsLike` via constructor instead of importing singletons. Removes `resolveQueuedSource` (pure passthrough).
 Context: Architecture review identified PlaybackRouter as shallow (3 responsibilities, 0 tests, coupled to globals). DI enables test seams.
-Consequences: Router testable via injected fakes. Singleton `playbackRouter` wired with real deps. 6 tests added.
-Affected areas: src/lib/stores/playback_router.ts, src/lib/stores/player.svelte.ts
+Consequences: Router testable via injected fakes. `PlayerStore` falls back to `createDefaultRouter(auth, downloads)` when no router is injected; there is no separate `playback_router.ts` module.
+Affected areas: src/lib/stores/player.svelte.ts
 Source: Architecture deepening sprint
 
 ## [D015] SubsonicClient trait split + deserialization tests

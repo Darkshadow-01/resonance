@@ -1,145 +1,111 @@
+import { invoke } from '@tauri-apps/api/core';
 import { sanitizeErrorMessage } from '$lib/utils/redact';
 
 /**
- * Ticket 19 — playback error classification.
+ * Playback failure classification.
  *
- * Every playback failure (media element errors, native setSrc failures, IPC
- * rejections) funnels through {@link classifyPlaybackError} so the user sees
- * a *cause* with fixed copy instead of whatever string the failure carried.
- * Raw backend/plugin text never reaches a toast: the output is always a key
- * from {@link PLAYBACK_COPY}, and the original is only ever logged through
- * the redaction choke point.
+ * **The rule is the core's** — which cause a failure is, what to do about it,
+ * and the fixed wording the listener is told. It used to live here, in the
+ * view layer; the webview now asks, exactly as it asks for the library and
+ * for the queue.
+ *
+ * What is left here is the *shape*: the core's causes, and the client that
+ * asks about a failure.
  */
+
+/** Why a playback failed. */
 export type PlaybackCause =
-  /** Server gone (offline or connection refused) — don't skip, don't lose the queue. */
+  /** The server is gone — do not skip, do not lose the queue. */
   | 'unreachable'
-  /** The track itself isn't servable (404 / not found) — skip it. */
+  /** The track itself is not servable. */
   | 'missing'
-  /** Credentials rejected — the user must sign in again; never retry. */
+  /** The credentials were rejected — the user must sign in again. */
   | 'reauth'
-  /** Authenticated but not allowed (403 / permission / trial over) — never retry. */
+  /** Authenticated, but not allowed. */
   | 'permission'
-  /** The bytes can't be played (decode / unsupported container) — never retry. */
+  /** The bytes cannot be played. */
   | 'unsupported'
-  /** Dropped connection or timeout — ONE automatic retry, then skip. */
+  /** A dropped connection or a timeout. */
   | 'transient'
-  /** Nothing more specific could be determined — one retry, generic copy. */
+  /** Nothing more specific could be determined. */
   | 'unknown';
 
-/**
- * Fixed, per-cause copy. Chosen by cause, never derived from the error's own
- * text — a server string (attacker-controllable over plain HTTP/MITM) must
- * not reach a user-facing surface. Guarded by raw-error-audit.test.ts.
- */
-export const PLAYBACK_COPY: Record<PlaybackCause, string> = {
-  unreachable: 'Server unreachable — will retry when online',
-  missing: 'Track unavailable on server',
-  reauth: 'Sign-in expired — sign in again',
-  permission: 'Not allowed on this server',
-  unsupported: "This format isn't supported",
-  transient: 'Network hiccup — skipped for now',
-  unknown: 'Could not play this track',
-};
+/** What the player does about a failure. */
+export type PlaybackAction =
+  /** Try the same track again, once. */
+  | 'retry'
+  /** Try the same track again as a server transcode, once. */
+  | 'retry_as_transcode'
+  /** Keep the queue where it is: the server is gone. */
+  | 'hold'
+  /** The track cannot be played: mark it skipped and move on. */
+  | 'skip';
 
-/**
- * Whether a second attempt can plausibly succeed. Retrying something
- * deterministic (missing file, bad codec, rejected credentials) just delays
- * the skip and doubles the noise, so only causes whose next attempt can
- * differ retry — once (the player's `_errorRetried` flag).
- */
-export const RETRYABLE: Record<PlaybackCause, boolean> = {
-  unreachable: true,
-  transient: true,
-  unknown: true,
-  missing: false,
-  reauth: false,
-  permission: false,
-  unsupported: false,
-};
-
-/** Structured `AppError` as it crosses the IPC boundary: `{ type, message }`. */
-function errorType(raw: unknown): string | null {
-  if (typeof raw === 'object' && raw !== null && 'type' in raw) {
-    const type = (raw as { type: unknown }).type;
-    if (typeof type === 'string') return type;
-  }
-  return null;
+/** The decision about one failure. */
+export interface PlaybackDecision {
+  cause: PlaybackCause;
+  action: PlaybackAction;
+  /** The fixed copy for the cause — never the failure's own text. */
+  copy: string;
 }
 
-function isOffline(): boolean {
+/**
+ * A failure, as the core reads it: the structured shape the core's own errors
+ * cross the wire as, or a bare message.
+ */
+export type PlaybackFailure = { type: string; message: string } | string;
+
+/**
+ * The failure as the webview saw it, in the shape the core reads.
+ *
+ * The message goes through the redaction choke point first: a failure can
+ * carry a token in its text, and the text is about to cross the IPC boundary.
+ */
+export function toPlaybackFailure(raw: unknown): PlaybackFailure {
+  if (typeof raw === 'string') return raw;
+  if (typeof raw === 'object' && raw !== null) {
+    const candidate = raw as { type?: unknown; message?: unknown };
+    if (typeof candidate.type === 'string') {
+      return {
+        type: candidate.type,
+        message:
+          typeof candidate.message === 'string' ? sanitizeErrorMessage(candidate.message, '') : '',
+      };
+    }
+    if (typeof candidate.message === 'string') {
+      return sanitizeErrorMessage(candidate.message, '');
+    }
+  }
+  return sanitizeErrorMessage(raw, '');
+}
+
+/**
+ * Whether the machine has no network.
+ *
+ * Only the webview can know: the core is not the browser, and `navigator`
+ * is the browser's own report of what it can reach.
+ */
+export function isOffline(): boolean {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
 }
 
 /**
- * Map one failure to its cause.
+ * Decide what to do about a failure.
  *
- * Recognition order:
- *   1. Structured `AppError.type === 'Authentication'` (best signal, no text).
- *   2. Media element codes — decode (3) is deterministic; source-not-
- *      supported (4) was already refined at the source: HtmlAudioController
- *      probes the stream URL first and only lets a code 4 through when an
- *      HTTP answer actually arrived (probeStreamReachability). A network
- *      media error is offline-aware (code 2 while offline ⇒ unreachable).
- *   3. Offline — any other failure while the machine has no network is
- *      unreachable, whatever text it carried.
- *   4. Fixed client-authored strings only: `check_status` rewrites every
- *      Subsonic failure into `"<action> failed: <fixed msg>"`, `AppError`
- *      Display is `"<Type> error: <msg>"`, and reqwest mapping produces
- *      "Connection failed" / "Request timed out" / "HTTP <status>".
- *   5. `unknown` — an unrecognised error must never make a confident claim.
+ * `offline` is the machine's view of the network — only the webview knows
+ * it. `retried` and `transcoded` say what has already been tried for this
+ * track, so a retryable cause retries **once**.
  */
-export function classifyPlaybackError(raw: unknown): PlaybackCause {
-  if (errorType(raw) === 'Authentication') return 'reauth';
-  // The native engine (19f-d) names the stage structurally instead of relying on
-  // its text. A `Playback` failure is a format this build cannot decode or two it
-  // cannot join — deterministic, so retrying only delays the skip. `Network` is
-  // deliberately *not* matched here: it says where it failed, not whether another
-  // attempt could differ, which is the same reason a bare "Network error: …" is
-  // left to the rules below.
-  if (errorType(raw) === 'Playback') return 'unsupported';
-
-  const text = sanitizeErrorMessage(raw, '');
-
-  // Digit optional: a bare "Media error" (no code surfaced) still came from
-  // the media element — transient, handled by the switch's default arm.
-  const media = /Media error(?: (\d))?/.exec(text);
-  if (media) {
-    switch (media[1]) {
-      case '3': // MEDIA_ERR_DECODE
-      case '4': // MEDIA_ERR_SRC_NOT_SUPPORTED
-        return 'unsupported';
-      case '2': // MEDIA_ERR_NETWORK
-        return isOffline() ? 'unreachable' : 'transient';
-      default: // MEDIA_ERR_ABORTED / bare "Media error"
-        return 'transient';
-    }
-  }
-
-  if (isOffline()) return 'unreachable';
-
-  if (
-    /Authentication error/i.test(text) ||
-    /wrong username or password/i.test(text) ||
-    /token authentication/i.test(text) ||
-    /HTTP 401\b/.test(text)
-  ) {
-    return 'reauth';
-  }
-  if (/not authorized/i.test(text) || /HTTP 403\b/.test(text) || /trial period/i.test(text)) {
-    return 'permission';
-  }
-  if (/was not found/i.test(text) || /\bnot found\b/i.test(text) || /HTTP 404\b/.test(text)) {
-    return 'missing';
-  }
-  if (/timed? ?out\b|\btimeout\b/i.test(text)) return 'transient';
-  // Bare "Network error: …" is deliberately NOT matched — without a more
-  // specific inner cause it says nothing about recoverability.
-  // Fixed client-authored string from HtmlAudioController.onError: the stream
-  // URL answered nothing at all (probeStreamReachability) — an outage, not a
-  // format. Retryable, and the queue holds like any other outage.
-  if (/stream unreachable/i.test(text)) return 'unreachable';
-  if (/connection failed|could not connect|econnrefused/i.test(text)) return 'unreachable';
-  if (/unsupported (?:codec|format)|codec/i.test(text)) return 'unsupported';
-
-  return 'unknown';
+export async function classifyPlaybackFailure(
+  raw: unknown,
+  offline: boolean,
+  retried: boolean,
+  transcoded: boolean,
+): Promise<PlaybackDecision> {
+  return await invoke<PlaybackDecision>('classify_playback_failure', {
+    failure: toPlaybackFailure(raw),
+    offline,
+    retried,
+    transcoded,
+  });
 }

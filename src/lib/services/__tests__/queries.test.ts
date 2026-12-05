@@ -419,7 +419,7 @@ describe('loadQueueState', () => {
   });
 });
 
-// Ticket 03 — per-server queue isolation. queue_manager.ts holds no Tauri
+// Ticket 03 — per-server queue isolation. The queue client holds no Tauri
 // calls; persistence lives in services/queries.ts, so the server-switch
 // contract is asserted against these invoke wrappers.
 describe('Per-server queue isolation (ticket 03)', () => {

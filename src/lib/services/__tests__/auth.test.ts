@@ -33,7 +33,7 @@ import {
 } from '../auth';
 import * as authModule from '../auth';
 import { secureStorage } from 'tauri-plugin-secure-storage-api';
-import serverIdCases from '../../../../src-tauri/tests/fixtures/server_id.json';
+import serverIdCases from '../../../../src-tauri/core/tests/fixtures/server_id.json';
 
 beforeEach(() => {
   store.clear();

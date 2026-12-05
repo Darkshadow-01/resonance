@@ -1,0 +1,40 @@
+[package]
+name = "resonance-desktop"
+version = "0.1.0"
+description = "Resonance — the native desktop shell"
+authors = ["you"]
+edition = "2021"
+license = "MIT"
+
+[[bin]]
+name = "resonance-desktop"
+path = "src/main.rs"
+
+[dependencies]
+# The domain. The shell asks it questions; it never re-implements an answer.
+resonance-core = { path = "../core", version = "0.1.0" }
+
+# The OS keychain, as a credential store.
+resonance-keychain = { path = "../keychain", version = "0.1.0" }
+
+# The GUI toolkit. `default_fonts` brings egui's bundled Ubuntu face (OFL —
+# see deny.toml); the renderer is `glow`, so the shell needs OpenGL rather
+# than Vulkan.
+egui = { version = "0.37", default-features = false }
+eframe = { version = "0.37", default-features = false, features = [
+  "glow",
+  "default_fonts",
+  "x11",
+  "wayland",
+  "persistence",
+] }
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

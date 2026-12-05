@@ -42,14 +42,14 @@
   - [x] Ticket 20: Offline Playback
   - [x] Ticket 21: Cache Management (LRU)
   - [x] Ticket 22: Tests + Polish
-- **Phase 4 (Deferred)**: Gapless playback _(still open)_; ~~scrobbling, lyrics, ReplayGain~~ **shipped** (opt-in scrobble, OpenSubsonic + legacy lyrics, capability-gated ReplayGain); system media controls **shipped on desktop (MPRIS, unit-tested — live session unverified)**, mobile lock screen still open.
+- **Phase 4 (mostly shipped)**: Gapless playback **shipped in the native Rust engine** (desktop default; AAC-in-MP4 carries the ADR-0005 priming caveat; HTML fallback is not gapless); ~~scrobbling, lyrics, ReplayGain~~ **shipped** (opt-in scrobble, OpenSubsonic + legacy lyrics, capability-gated ReplayGain); system media controls **shipped on desktop (MPRIS, unit-tested — live session unverified)**, mobile lock screen still open.
 - **Phase 5 (Deferred)**: Beta hardening, store provisioning.
 
 ## Key Decisions
 
 - Ensure FTS5 is used for search within rusqlite.
 - Stick to single `Mutex<Connection>` for SQLite.
-- **Audio playback** via HTML5 Audio element driven from TypeScript through the `AudioController` interface (`HtmlAudioController` desktop / `NativeAudioController` mobile). The Rust `AudioEngine`/`rodio` path was **removed** — Rust only serves the credential-free `stream://` protocol.
+- **Audio playback** through the `AudioController` interface. Desktop default is `RustAudioController`, which drives the native engine (`src-tauri/src/audio/`: symphonia decode, cpal output, gapless/crossfade/EQ/ReplayGain) over Tauri IPC. `HtmlAudioController` is the device-failure fallback and plays the credential-free `stream://` URL; `NativeAudioController` uses the native-audio plugin on mobile. The old `rodio` wrapper is gone.
 - **Cover art** centralized via `getCoverArtUrl(auth, coverArt, size)` in `src/lib/services/coverart.ts` — takes auth as parameter, not global import.
 - **Player store** uses `QueuedTrack[]` directly (no lossy `TrackRow` conversion). `QueuedTrack` carries `cover_art` and `starred` for UI rendering.
 - **Shuffle** uses Fisher-Yates algorithm, preserves current track at queue start.
@@ -61,15 +61,15 @@
 - **Lucide icons** (`@lucide/svelte`) used throughout — Svelte 5 compatible, ISC license.
 - **FullPlayer** opens as overlay from NowPlaying bar, includes queue panel and blurred album art background.
 - **Download atomicity**: Downloads use `.download` temp extension + rename to prevent corruption.
-- **LRU cache**: Default 5GB max, LRU eviction when 90% full. Configurable via settings.
+- **LRU cache**: Default 5 GB max, enforced after each download and trimmed to 90% of the cap. Size cap, retention TTL, and downloads folder are configurable in Settings → Storage.
 - **Delta sync**: Uses `getScanStatus` + `getIndexes` with `ifModifiedSince` timestamp stored in `sync_state` table.
 - **Offline playback**: Player checks download status before streaming. Downloads play from `file://` URL.
 
 ## Known Constraints
 
 - Subsonic API has no webhooks; we must rely on polling/delta-syncs.
-- Tauri Mobile native audio is a recognized risk requiring mitigation in Phase 2.
+- Android remains a development target, not a supported platform (ADR-0009): foreground playback has been measured on a device, but logins do not survive restart, background playback does not exist, and no asserted test covers on-device execution.
 - SvelteKit must be configured with `adapter-static` (`ssr = false`, `fallback = 'index.html`).
-- HTML5 Audio does not support gapless playback. Requires Symphonia+cpal for gapless (Phase 4).
+- The HTML `<audio>` fallback cannot do gapless playback; the native Rust engine (symphonia + cpal) provides the gapless seam and crossfade on desktop.
 - System media controls: **shipped on Linux desktop via MPRIS** (`mpris.rs`, unit-tested; live GNOME/KDE session manually unverified); mobile lock screen/background controls still open.
-- Downloads are stored in `app_cache_dir()/downloads/`. LRU eviction manages disk usage.
+- Downloads default to `app_cache_dir()/downloads/`, but the folder is configurable in Settings → Storage. LRU eviction and retention manage disk usage.

@@ -25,7 +25,7 @@ export const MEDIA_COMMAND_EVENT = 'media-command';
 /** MPRIS playback status in the lowercase vocabulary Rust deserializes. */
 export type MprisStatus = 'playing' | 'paused' | 'stopped';
 
-/** Frontend repeat vocabulary, shared with `RepeatMode` in `queue_manager`. */
+/** Frontend repeat vocabulary, shared with the core's `RepeatMode`. */
 export type MprisRepeat = 'off' | 'all' | 'one';
 
 /** One playback snapshot pushed over IPC. Keys are camelCase invoke args. */

@@ -2,16 +2,16 @@
 
 ## Platform Constraints
 
-- **Desktop first**: Linux primary target. iOS/Android deferred to Phase 2.
+- **Desktop first**: Linux is the supported target. Android is a development target, not supported (ADR-0009); iOS builds are experimental.
 - **SPA mode**: SvelteKit adapter-static with fallback index.html. No SSR.
 - **Tauri v2**: Not v1. Specific plugin APIs and capabilities.
-- **Single user**: No multi-tenant. One local SQLite DB per install.
+- **Single user, multi-server**: No multi-tenant. One local SQLite DB per install, with server-owned rows scoped by `server_id`.
 
 ## Security Constraints
 
 - **No secrets in source**: Credentials only in secure storage.
 - **No credentials in logs**: Never log serverUrl, username, token, salt.
-- **TLS preferred**: HTTP shows warning but allows connection.
+- **HTTPS policy**: Public hosts over plain HTTP are refused. Loopback/LAN cleartext requires a one-time per-server confirmation; the “Require HTTPS” preference is on by default.
 - **Token auth only**: Passwords never persisted after token generation.
 
 ## Performance Constraints
@@ -33,7 +33,7 @@
 - **Dark theme**: #000000 background, album art provides color.
 - **Premium feel**: Not a Spotify clone. Unique visual identity.
 - **Accessible**: WCAG AA contrast, keyboard navigation, aria labels.
-- **Responsive**: Desktop breakpoints, mobile deferred.
+- **Responsive**: Desktop layout plus a phone layout (dock, mobile viewport); mobile remains a development target, not a supported platform.
 
 ## Code Constraints
 

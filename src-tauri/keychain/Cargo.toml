@@ -1,0 +1,46 @@
+[package]
+name = "resonance-keychain"
+version = "0.1.0"
+description = "Resonance — the OS keychain, as a credential store"
+authors = ["you"]
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "resonance_keychain"
+path = "src/lib.rs"
+
+[[bin]]
+name = "keychain-probe"
+path = "src/bin/keychain_probe.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# The domain's credential contract — the trait this crate implements and the
+# `StoredServer` shape it stores.
+resonance-core = { path = "../core", version = "0.1.0" }
+
+# The OS keychain. `keyring` is MIT OR Apache-2.0 and its Linux backend is
+# `dbus-secret-service` (MIT OR Apache-2.0) — a zbus-based fork of the
+# LGPL `secret-service` crate, which exists precisely so that a keychain
+# client does not drag library-level copyleft into the graph. `deny.toml`
+# allows all three, and `keyring` is already in the graph through the Tauri
+# plugin, so this adds no crate to the build.
+#
+# The feature set matches the plugin's exactly, so the two resolve to one
+# `keyring` build: the same backends, the same Secret Service.
+keyring = { version = "3", default-features = false, features = [
+  "apple-native",
+  "windows-native",
+  "sync-secret-service",
+] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"

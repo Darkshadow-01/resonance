@@ -46,8 +46,12 @@ test.describe('Sidebar', () => {
       await expect(nav.getByRole('link', { name: label, exact: true })).toBeVisible();
     }
     // Settings sits in the sidebar's footer block, *outside* the navigation
-    // landmark, so it is asserted against the page rather than `nav`.
-    await expect(page.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
+    // landmark, so it is asserted against the rail rather than `nav`. The
+    // scope matters: the page footer repeats the app's destinations, so an
+    // unscoped "Settings" would now match two links.
+    await expect(
+      page.locator('aside').getByRole('link', { name: 'Settings', exact: true }),
+    ).toBeVisible();
     await expect(page.getByText(/Resonance v0\.1\.0/)).toBeVisible();
   });
 });

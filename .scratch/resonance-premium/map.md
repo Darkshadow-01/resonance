@@ -1,5 +1,9 @@
 # Resonance — Premium Completion Backlog
 
+> This is a dated log, not a current-state dashboard. Later entries supersede
+> earlier "Still open" notes; read the newest entry about a ticket together with
+> its own `Status:` line.
+
 **Base:** `master` @ `9d83dd3` + 165-file uncommitted working diff.
 **Measured baseline (2026-10-03):** Vitest `71 files / 991 tests` PASS · Rust `cargo test --all` `268 passed` PASS.
 **Source findings:** brief items 1–46, reconfirmed against working-tree code before writing each ticket.
@@ -114,9 +118,10 @@ Each row maps to a ticket file in `issues/`. Evidence column = what closes the t
 | [41](issues/41-docs-reconcile.md) | 41 (docs) | P0 | testing-reality-checker, product-manager | README, SECURITY, PRIVACY, DESIGN, CHANGELOG | all | claims match shipped behavior |
 
 Tickets 42–46 were opened and resolved inside slices 9–15 and live in the slice log
-below rather than in the table above. 47–53 are the gaps slices 18–19 surfaced.
-52 is resolved (19f-a) and stays in place so the row that asked the question sits
-next to its answer; the surround half of it became 53.
+below rather than in the table above. 47–61 are the later tickets opened after
+that table, mostly by the engine work, the multi-expert review and the Android
+bring-up. 52 is resolved (19f-a) and stays in place so the row that asked the
+question sits next to its answer; the surround half of it became 53.
 
 | Ticket | Brief items | P | Owner agent(s) | Files (primary) | Depends on | Evidence required |
 |---|---|---|---|---|---|---|

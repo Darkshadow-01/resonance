@@ -54,8 +54,10 @@ describe('AlbumCard', () => {
 
   it('renders album title and artist', () => {
     render(AlbumCard, { props: { album: makeAlbum() } });
-    expect(screen.getByText('Test Album')).toBeInTheDocument();
-    expect(screen.getByText(/Test Artist/)).toBeInTheDocument();
+    // The doc card renders the name twice by design — once over the sleeve
+    // (serif overlay) and once as the caption below it — so plural queries.
+    expect(screen.getAllByText('Test Album').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Test Artist/i).length).toBeGreaterThanOrEqual(1);
   });
 
   it('renders artwork img when cover URL is available', () => {
@@ -80,7 +82,10 @@ describe('AlbumCard', () => {
     render(AlbumCard, { props: { album: makeAlbum() } });
     const link = screen.getByRole('link');
     expect(link.getAttribute('aria-label')).toBeNull();
-    expect(link).toHaveAccessibleName(/^Test Album Test Artist/);
+    // The doc card overlays an uppercase artist meta on the sleeve and repeats
+    // the caption below, so the name carries both spellings — match loosely.
+    expect(link).toHaveAccessibleName(/Test Album/);
+    expect(link).toHaveAccessibleName(/Test Artist/i);
   });
 
   it('renders download button with accessible name', () => {
@@ -119,8 +124,10 @@ describe('AlbumCard', () => {
   it('truncated card text exposes its full text on hover', () => {
     render(AlbumCard, { props: { album: makeAlbum({ artist: 'A'.repeat(200) }) } });
     expect(screen.getByRole('heading', { level: 3 })).toHaveAttribute('title', 'Test Album');
-    // The line renders "<artist> · <year>", so the tooltip is the same string.
-    expect(screen.getByText(/A{200}/)).toHaveAttribute('title', `${'A'.repeat(200)} · 2024`);
+    // The sleeve meta line renders "<artist> · <year>" (the caption shows the
+    // artist alone), so the combined tooltip lives on the meta paragraph.
+    const metas = screen.getAllByText(/A{200}/);
+    expect(metas.some((el) => el.getAttribute('title') === `${'A'.repeat(200)} · 2024`)).toBe(true);
   });
 
   it('handles long title with truncation class', () => {
@@ -132,7 +139,7 @@ describe('AlbumCard', () => {
 
   it('handles missing artist gracefully', () => {
     render(AlbumCard, { props: { album: makeAlbum({ artist: '' }) } });
-    expect(screen.getByText('Test Album')).toBeInTheDocument();
+    expect(screen.getAllByText('Test Album').length).toBeGreaterThanOrEqual(1);
   });
 
   it('article has CSS classes', () => {

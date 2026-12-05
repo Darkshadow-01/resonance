@@ -13,7 +13,7 @@
 - **Runtime**: Tauri v2 (Rust)
 - **Database**: rusqlite (bundled SQLite)
 - **HTTP**: reqwest with JSON support
-- **Audio**: rodio (present but not active path)
+- **Audio**: native engine in `src-tauri/src/audio/` — symphonia decode + cpal output, gapless/crossfade/EQ/ReplayGain (ADR-0005)
 - **Auth**: tauri-plugin-secure-storage
 
 ## Module Boundaries
@@ -25,15 +25,19 @@
 - `star.rs` — Star/unstar logic (server + local DB), generic over `StarApiClient`.
 - `commands/sync.rs` — `AuthState` (cross-cutting concern) + `start_sync` + `run_delta_sync` + `update_auth` Tauri commands.
 - `commands/download.rs` — 13 download Tauri commands (delegates to DownloadManager).
-- `queries.rs` — Read-only DB queries for UI consumption.
+- `queries/` — Read-only DB queries for UI consumption.
 - `db.rs` — Schema, migrations, connection state.
 - `error.rs` — AppError enum with Serialize.
 - `download_manager.rs` — Offline download management, LRU eviction, cache lifecycle.
+- `audio/` — Decode/output engine, DSP (EQ, ReplayGain, crossfade, gapless rule), transport.
+- `commands/audio_engine.rs` — Tauri commands behind `RustAudioController` (`audio_engine_start`, load, play, pause, seek, volume, …).
+- `stream_protocol.rs` — Credential-free `stream://` protocol for the HTML fallback.
+- `mpris.rs` — Desktop media controls.
 - `test_helpers.rs` — Shared mock types (`SyncMockApi`, `StarMockApi`) for test modules.
 
 ### Frontend services
 
-- `auth.ts` — Token generation, secure storage CRUD
+- `auth.ts` — Salt generation and secure-storage CRUD; MD5 token derivation is delegated to Rust (`derive_subsonic_token`)
 - `subsonic.ts` — URL builder, ping
 - `sync.ts` — Returns `{ ok, error? }` result (no UI coupling)
 - `queries.ts` — Tauri IPC wrappers for all library queries
@@ -53,10 +57,9 @@ All stores use the **factory + singleton** pattern: constructor injection for te
 - `downloads.svelte.ts` — Download state. `DownloadsDependencies` interface (6 download service functions). `createDownloadStore(deps)` factory. Singleton `downloads`. `init()` registers Tauri event listener (no-op if already initialized). `destroy()` cleans up.
 - `toast.svelte.ts` — Toast notifications. Pure state, no dependencies. `createToastStore()` factory. Singleton `toast`.
 - `sync-progress.svelte.ts` — Sync progress state. Pure state, no dependencies. `createSyncProgressStore()` factory. Singleton `syncProgress`.
-- `player.svelte.ts` — Playback state, delegates to QueueManager + PlaybackRouter. Accepts `PlayerDependencies` via constructor (already injectable).
+- `player.svelte.ts` — Playback state, delegates to QueueManager + the `PlaybackRouter` interface (defined here, with `createDefaultRouter`). Accepts `PlayerDependencies` via constructor (already injectable).
 - `queue_manager.ts` — Pure state machine (no DOM, no IPC).
-- `playback_router.ts` — Stream URL construction + local/remote routing. Accepts `AuthLike`/`DownloadsLike` via constructor (dependency injection).
-- `audio_controller.ts` — `AudioController` interface + `HtmlAudioController` implementation (testable seam).
+- `audio_controller.ts` — `AudioController` interface plus `RustAudioController` (desktop default), `HtmlAudioController` (device-failure fallback), and `NativeAudioController` (mobile).
 
 ### Sync orchestrator
 
@@ -64,7 +67,7 @@ All stores use the **factory + singleton** pattern: constructor injection for te
 
 ### IPC boundary
 
-- 43 Tauri commands registered in lib.rs
+- 89 Tauri commands registered in lib.rs
 - Frontend invokes via @tauri-apps/api/core invoke()
 - Commands take State<'_, DbState>, State<'_, AuthState>, or State<'_, DownloadManager>
 - Commands return AppResult<T> (tagged union serialized)
@@ -95,12 +98,17 @@ User clicks track
     → PlaybackRouter.toQueuedTrack(track)          [data mapping]
     → QueueManager.playTrack(target, queuedTracks)  [state machine]
     → PlaybackRouter.resolveSource(track)           [local vs remote]
-    → AudioController.setSrc(url)                   [DOM wrapper]
+    → AudioController.setSrc(url)                   [selected controller]
     → AudioController.play()
-    → timeupdate/ended events drive state updates
+    → engine events (Rust) or timeupdate/ended (HTML) drive state updates
 ```
+
+Controller selection happens once auth and the viewport are known
+(`+layout.svelte`): mobile binds `NativeAudioController`; desktop awaits
+`RustAudioController.start()` and binds `HtmlAudioController` only if the engine
+cannot open a device.
 
 ## Test Counts
 
-- Rust: 167 tests (subsonic_client, sync_engine, star, queries, download_manager, commands/*, etc.)
-- TypeScript: 482 tests (37 files: queue_manager, playback_router, player, downloads, auth, subsonic, coverart, download service, prefs, playlists, queries, search, settings, login, TrackRow, FullPlayer, etc.)
+- Rust: 680 tests (subsonic_client, sync_engine, star, queries, download_manager, audio/_, commands/_, etc.), measured 2026-10-24.
+- TypeScript: 1,726 tests across 115 files (queue_manager, player, downloads, auth, subsonic, coverart, download service, prefs, playlists, queries, search, settings, login, TrackRow, FullPlayer, etc.), measured 2026-10-24.

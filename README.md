@@ -7,16 +7,16 @@ A private, offline-first Navidrome/Subsonic client for Linux. Built with SvelteK
 ## Features
 
 - **Library sync** — Artists, albums, tracks, playlists from your Subsonic server
-- **Playback** — HTML5 Audio with queue management, shuffle, repeat
+- **Playback** — native Rust audio engine on desktop (symphonia decode + cpal output), with the webview `<audio>` element as a device-failure fallback and the native-audio plugin on mobile; queue management, shuffle, repeat
 - **Search** — Full-text search via SQLite FTS5
-- **Offline downloads** — Cache tracks locally with LRU eviction
+- **Offline downloads** — Cache tracks locally with a configurable folder, size cap, and retention period
 - **Star/unstar** — Favorite items synced to server; offline toggles retry automatically
 - **Multi-server** — Several saved servers with fully isolated local data (library, queue, scrobbles, downloads per server)
 - **Offline mutation outbox** — Star toggles and playlist edits queue in SQLite (survive restart) and replay on reconnect with backoff (playlist conflicts are probed on the server, detected and discarded, never clobbered)
 - **Ratings** — 0–5 star ratings from the track-row menu, persisted locally and synced to the server (offline ratings queue in the same outbox)
 - **Smart playlists** — server-owned (smart) playlists are badged in the playlist list and degrade gracefully on servers that don't report them
 - **Discovery surfaces** — Top Songs, Recently Played / Most Played, Random From Your Library, and a "Shuffle something" action on Home
-- **Playback polish** — crossfade, ReplayGain, playback speed, bitrate cap, and an opt-in vinyl mode for the full player
+- **Playback polish** — crossfade, ReplayGain, bitrate cap, and an opt-in vinyl mode for the full player; playback speed is available on controllers that support it (HTML fallback and mobile, not the desktop engine)
 - **Lyrics** — OpenSubsonic `getLyricsBySongId` with a legacy `getLyrics` fallback, hidden when the server supports neither
 - **Privacy defaults** — scrobbling is off until you turn it on, public servers are refused over plain HTTP (Require HTTPS on), and a LAN/loopback server needs one per-server cleartext acknowledgement that Settings can revoke
 - **Keyboard shortcuts** — Space, arrows, M, sequence shortcuts (g→l, g→q), Ctrl/⌘K for the command palette, and a `?` overlay that lists them all
@@ -33,7 +33,10 @@ Resonance separates **assumed** from **detected** server behaviour:
 
 ## Tech Stack
 
-- **Frontend:** SvelteKit (Svelte 5 runes) + Tailwind v4 + TypeScript (strict)
+- **Domain core:** Rust (`resonance-core`) — the Subsonic client, the local store, the sync
+  engine and the queries. No Tauri, no UI: see [ADR-0011](docs/adr/0011-tauri-free-domain-core.md).
+- **Frontend:** SvelteKit (Svelte 5 runes) + Tailwind v4 + TypeScript (strict) — the Tauri
+  shell's webview, and the first of the shells the core will have
 - **Desktop:** Tauri 2 (Rust + webview)
 - **Database:** SQLite (FTS5, WAL mode)
 - **Auth:** Subsonic token auth (MD5), credentials in OS keychain
@@ -79,8 +82,12 @@ says which test asserts each row and which rows stay unverified here.
 - [CONTEXT.md](CONTEXT.md) — Domain glossary and architecture
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Development setup and code standards
 - [SECURITY.md](SECURITY.md) — Security policy
+- [PRIVACY.md](PRIVACY.md) — Data storage, retention, and deletion controls
+- [RELEASE.md](RELEASE.md) — Release checklist, signing, and updater status
+- [DESIGN.md](DESIGN.md) — Design canon and component rules
 - [docs/adr/](docs/adr/) — Architecture Decision Records
 - [docs/implementation-plan.md](docs/implementation-plan.md) — Feature roadmap
+- [docs/eval.md](docs/eval.md) — Performance eval harness and baselines
 - [docs/evidence-matrix.md](docs/evidence-matrix.md) — Verified / not-verified evidence matrix (§13)
 
 ## License

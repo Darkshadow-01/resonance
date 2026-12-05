@@ -8,5 +8,15 @@
     "grep": "allow",
     "edit": "allow",
     "bash": "allow"
+  },
+  "mcp": {
+    "graft": {
+      "type": "local",
+      "command": [
+        "graft",
+        "mcp"
+      ],
+      "enabled": true
+    }
   }
 }

@@ -3,8 +3,8 @@
 ## Prerequisites
 
 - **Node.js** 22+
-- **Rust** stable (1.75+)
-- **Tauri CLI** (`cargo install tauri-cli` or via npm `@tauri-apps/cli`)
+- **Rust** stable (the workspace does not pin a `rust-version`, so use current stable)
+- **Tauri CLI** (`npm ci` installs `@tauri-apps/cli`; a global `cargo install tauri-cli` is only an alternative)
 - **System dependencies:** See [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
 - **Linux audio dev files**, for the native audio core (ADR-0005): `alsa-lib-devel` on Fedora, `libasound2-dev` on Debian/Ubuntu. cpal links ALSA on Linux, so a build fails at the link step without them — this is not optional any more.
 
@@ -57,10 +57,12 @@ worth knowing before you add a spec:
   global `afterEach` fails the test if the list is non-empty — that is what stops a missing
   fixture from silently rendering an empty page.
 
-The suite walks 12 of the 15 routes (home, login, search, settings, playlists,
-playlist/album/artist/genre detail, downloads, genres, and the 404 boundary) at two
-viewports (1280×720 and 390×844), with screenshots written to
-`test-results/screenshots/` (wiped at the start of each run). Network is allowlisted to
+The suite walks 13 of the 17 routes (home, login, search, settings, playlists,
+playlist/album/artist/genre detail, downloads, genres, folders, queue, and the 404
+boundary) at two viewports (1280×720 and 390×844). Screenshots are written to both
+`evidence/screenshots/` (durable, gitignored, uploaded as a CI artifact) and
+`test-results/screenshots/` (wiped at the start of each run, inlined in the HTML
+report). Network is allowlisted to
 the dev server and the stubbed demo stream host `127.0.0.1:4533`; fonts are self-hosted.
 Everything else — including the `cover://` artwork the Tauri path produces — is fulfilled
 locally, so no test reaches the internet.
@@ -110,10 +112,122 @@ cargo deny --manifest-path src-tauri/Cargo.toml check licenses bans sources
 
 ## Architecture
 
-- **Frontend:** SvelteKit (SPA mode) + Tailwind v4 + TypeScript
-- **Backend:** Rust via Tauri 2 IPC commands
+- **Domain core:** Rust crate `resonance-core` (`src-tauri/core/`) — the Subsonic client, the
+  local store, the sync engine, the queries. **No Tauri and no UI in its dependency graph**,
+  and its public API pushes nothing: a shell reads what it wants, when it wants it
+  ([ADR-0011](docs/adr/0011-tauri-free-domain-core.md)).
+- **Shell:** SvelteKit (SPA mode) + Tailwind v4 + TypeScript, inside a Tauri 2 webview. The
+  shell owns presentation; the core owns behaviour. The shell's `commands/` are the adapter:
+  `#[tauri::command]` signatures and `State` injection, and nothing else.
 - **Database:** SQLite with FTS5 (metadata only, no credentials)
 - **Auth:** Subsonic token auth (MD5 password + salt), credentials in OS keychain
+
+**Working on the core.** `cd src-tauri && cargo test -p resonance-core` runs the domain's own
+tests; `cargo run -p resonance-core --bin probe -- albums` drives it headlessly against a
+real server (credentials from `RESONANCE_SERVER_URL`, `RESONANCE_USERNAME`,
+`RESONANCE_PASSWORD` — the probe never prints one). The core's rules: it never names a UI
+type, never pushes, owns behaviour rather than presentation, and never resolves its own paths
+(`CorePaths` in, `Core` out).
+
+**What is in the core.** The Subsonic client, the local store, the sync engine, the queries,
+the credential contract, the byte path, the cover cache, **the audio engine** (`audio/`:
+decode, dsp, engine, output, resample, mix, source), **the queue's rules** (`queue.rs`) and
+**the player** (`player.rs`). The engine takes a `TrackHandle` — an id, a bitrate cap and the
+transcode flag — never a `stream://` URL: the URL is the webview's credential-free handle, and
+the shell turns it into a track. The cover cache takes a _directory_; `paths::covers_dir`
+resolves it, and it is the system's **cache** directory (covers are re-fetchable), unlike the
+database, which lives in the data directory.
+
+**The queue and the player are the core's, and a shell only asks.** `queue.rs` is a _value
+type_ — the playing order, the order the user chose, the cursor, shuffle, repeat — and the
+rules over them are its methods. `player.rs` is the engine, that queue, and the rule that
+moves from one track to the next. A shell calls `play_album` and `play_next`; it never
+decides what plays next, because a rule that lives in two places is a rule that drifts. The
+queue never holds a stream URL: a persisted queue must not carry a credential.
+
+The queue's rules were ported from `src/lib/stores/queue_manager.ts`, case for case, with the
+TypeScript suite as the specification. **That copy is now deleted**: the Tauri shell holds the
+core's `Queue`, and the webview asks it — `queue_next`, `queue_toggle_shuffle`, and ten more
+commands in `src-tauri/src/commands/queue.rs`, each answering with the queue's snapshot.
+
+So a queue rule is changed in **one** place: `src-tauri/core/src/queue.rs`, with its tests
+there. The webview's client is `src/lib/stores/queue_client.ts`; it keeps the snapshot it was
+last given, so the UI still reads the queue synchronously while the operations are round
+trips.
+
+Two fakes stand in for the shell, and neither is a second implementation of the rules: the
+vitest double (`src/lib/stores/__tests__/fake_queue.ts`) and the e2e's fake shell
+(`tests/e2e/fixtures/shim.ts`). If you add a queue command, add it to the e2e shim too — the
+fixture fails any test whose page saw an unmatched command.
+
+**Running the native shell.** `src-tauri/desktop/` is the first native UI: an
+egui window over the core, with no webview. It reads the same database and the
+same keychain entry as the app, so both shells see one library.
+
+```bash
+cd src-tauri && cargo run -p resonance-desktop
+```
+
+It resolves its paths the way the app's identifier does
+(`$XDG_DATA_HOME/com.darkshadow.resonance`), or take `RESONANCE_DATA_DIR` to
+point it elsewhere.
+
+**Playing without a window.** The same shell, windowless, driving the same
+`Command::PlayAlbum` the window's Play button drives:
+
+```bash
+cd src-tauri && cargo run -p resonance-desktop --play --seconds 12
+```
+
+It signs in to the stored server, syncs, lists the library, plays the first
+album and prints what is playing as it plays — including the ReplayGain it
+was opened with. `--play <album-id>` plays a particular album, and
+`--replay-gain off|track|album` chooses the tags. This is how the native
+shell is smoke-tested, and it found its own argument-parsing bug on the first
+run — which is the argument for having it.
+
+**Two things about the shell on this machine.** The egui window cannot open a
+Wayland surface (KWin fails to allocate a swapchain), so run it on XWayland's
+X11 display (`env -u WAYLAND_DISPLAY DISPLAY=:0`). And the server is a
+container that has to be started by hand: `podman start navidrome`.
+
+**The queue is the core's.** The webview asks the shell, the shell asks the core, and the
+core answers — one implementation of the rules, in `src-tauri/core/src/queue.rs`, proved by
+its own tests and by `src-tauri/tests/live_queue.rs` (the shell's path). A queue track
+carries **no stream URL**: the webview keeps the resolved URL beside the queue and strips it
+before handing a track over.
+
+**The failure taxonomy is the core's too** — `src-tauri/core/src/playback_error.rs`'s
+`classify` and `classify_engine_error`. The byte layer keeps the HTTP status
+(`ByteError::NotFound` versus `ByteError::Unavailable`) because "the track is
+gone" and "the server is gone" have different consequences: the first skips
+the track, the second holds the queue. The causes, the fixed copy for each, and the policy for what to do about a
+failure (retry once, try a transcode, hold the queue, skip) all live there, and the core's
+player applies it — so a native shell behaves like the webview instead of inventing its own
+failure path. The webview asks the core (`classify_playback_failure`) and applies the answer;
+its own tests state the decision rather than re-deriving it, because the classification is
+not the webview's business any more.
+
+**The ReplayGain rule is the core's too** — `src-tauri/core/src/audio/dsp.rs`'s
+`select_gain`. The mode (off / track / album) is the listener's preference, so it travels with
+the question; the rule that picks the tag does not travel at all. The core's player applies
+the gain itself, so the native shells play normalised, and the webview asks the core
+(`replay_gain_decision`, by track id) for the same answer it has always used. If you change
+the rule, change it in the core and in the core's tests.
+
+**The audio is proved, not asserted.** `core/tests/engine_plays_a_track.rs`
+and `core/tests/player_plays_an_album.rs` fetch a tone over a real socket
+with real `Range` semantics, decode, resample and mix it, and then measure
+the frequency that came out — 440 Hz in is 440 Hz out. The fixtures live in
+`core::test_helpers::audio_mocks`, so a shell's test can use them too.
+
+**Working on the keychain.** `src-tauri/keychain/` is the OS keychain as a
+`CredentialStore`: the core defines the contract, the platform implements it. It writes the
+**same keychain entry** the app's Tauri plugin writes — the product name as the service, the
+plugin's prefixed key as the account — so the app and a native shell share one set of
+credentials and nobody logs in twice. `cargo test -p resonance-keychain` exercises the real
+Secret Service on this machine, and `cargo run -p resonance-keychain --bin keychain-probe --
+login` is the end-to-end native flow.
 
 See `CONTEXT.md` for domain terminology and `docs/` for specs and ADRs.
 
@@ -181,7 +295,7 @@ await runSyncWithDeps({ auth, toast, syncProgress }, { onSuccess: () => {} });
 
 ## Mobile Builds (iOS / Android)
 
-Mobile builds are experimental. `.github/workflows/mobile.yml` builds Android debug artifacts (iOS is `continue-on-error`), but **no remote is configured, so it has never run**; nothing is verified on a device or emulator. Contributions affecting mobile targets must include the relevant local verification steps.
+Mobile builds are experimental. `.github/workflows/mobile.yml` builds Android debug artifacts (iOS is `continue-on-error`), but **no remote is configured, so it has never run**. The audio engine has been exercised on a physical Android device, but Android remains a development target, not a supported platform — see [ADR-0009](docs/adr/0009-android-support-status.md) for what is measured and what is missing. Contributions affecting mobile targets must include the relevant local verification steps.
 
 ### Prerequisites
 
@@ -250,8 +364,8 @@ mean a C++ symbol left to fail at load time on the phone.
 
 - iOS blocks cleartext HTTP by default. Use HTTPS or configure `NSAppTransportSecurity`.
 - Android 9+ blocks cleartext HTTP. Tauri allows it in debug builds only.
-- Background audio is handled by `tauri-plugin-native-audio` (iOS: AVPlayer, Android: ExoPlayer). Lock screen controls and media session integration are intentionally excluded.
-- `mobile.yml` exists but has never executed against a remote; the iOS job is `continue-on-error` until the toolchain stabilizes. No device/emulator evidence exists.
+- Playback uses `tauri-plugin-native-audio` in the foreground. Background audio, lock-screen controls, and a media-session service are **not implemented** (ADR-0006 records the intended design, ADR-0009 the support status).
+- `mobile.yml` exists but has never executed against a remote; the iOS job is `continue-on-error` until the toolchain stabilizes. Device measurements exist for the engine (ADR-0009), but they are not a support claim.
 
 ## Pull Requests
 

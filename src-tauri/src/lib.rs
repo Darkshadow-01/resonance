@@ -1,36 +1,37 @@
-pub mod audio;
-pub mod auth;
+// This crate is the Tauri shell: it owns the audio engine, the protocol
+// handlers, the plugins and the platform integrations. The product's
+// behaviour — the Subsonic client, the local store, the sync engine, the
+// queries — lives in `resonance_core`, one crate below, where no UI can
+// reach it.
+//
+// These re-exports keep every `crate::db::…`, `crate::error::…`,
+// `crate::subsonic_client::…` and `crate::sync_engine::…` path in this
+// crate resolving, so the adapter is a thin layer over the core rather
+// than a fork of it.
+pub use resonance_core::{
+    audio, auth, cover_cache, db, download_manager, error, rating, star, subsonic_client,
+    subsonic_source, sync_engine, test_helpers,
+};
+
 pub mod commands;
-pub mod cover_cache;
-pub mod db;
-pub mod download_manager;
-pub mod error;
 pub mod mpris;
 pub mod panic_stats;
+pub mod paths;
 pub mod queries;
-pub mod rating;
-pub mod star;
 pub mod stream_protocol;
-pub mod subsonic_client;
-pub mod subsonic_source;
-pub mod sync_engine;
-
-#[cfg(test)]
-pub mod test_helpers;
-
-#[cfg(test)]
-pub mod eval;
 
 use auth::AuthState;
 use commands::download as download_cmds;
 use commands::queue as queue_cmds;
 use commands::sync as sync_cmds;
 use cover_cache::CoverCache;
-use db::init_db;
+use db::init_db_at;
 use download_manager::DownloadManager;
+use paths::{covers_dir, default_db_path, downloads_dir};
+use std::sync::Arc;
 use stream_protocol::RemoteImageCache;
 use subsonic_client::SubsonicClient;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 // The Android FFI boundary is linked **only** for its `#[no_mangle]` JNI entry
 // point, which the JVM calls — so nothing in this crate names it, and rustc never
@@ -65,19 +66,24 @@ pub fn run() {
 
     tauri::Builder::default()
         .setup(|app| {
-            let db_state = init_db(app.handle()).expect("Failed to initialize database");
+            let db_state =
+                init_db_at(default_db_path(app.handle())).expect("Failed to initialize database");
             app.manage(db_state);
             app.manage(AuthState::new());
             app.manage(crate::commands::rate_limit::RateLimitState::from_app(
                 app.handle(),
             ));
             app.manage(SubsonicClient::new());
+            // The live queue: the core's rules, held by the shell (ADR-0011).
+            // The webview asks the shell, the shell asks the core, and the
+            // core answers — so the webview keeps no second copy of the rules.
+            app.manage(crate::commands::queue::LiveQueue::default());
             // The native audio engine (ADR-0005) starts lazily, when the
             // controller first needs it, so an app with no output device still
             // opens and can fall back to the webview element.
             app.manage(crate::commands::audio_engine::AudioEngineState::new());
 
-            let cover_cache = CoverCache::new(app.handle());
+            let cover_cache = CoverCache::new(covers_dir(app.handle()));
             cover_cache
                 .ensure_dir()
                 .expect("Failed to create cover cache dir");
@@ -87,7 +93,13 @@ pub fn run() {
             // session bus exists; degrades to a no-op handle otherwise.
             app.manage(mpris::MprisHandle::init(app.handle()));
 
-            let dm = DownloadManager::new(app.handle().clone());
+            // The core's manager takes a directory and a progress *sink*: the
+            // core does not push (ADR-0011), so what a download report
+            // becomes is the shell's decision — here, a Tauri event.
+            let handle = app.handle().clone();
+            let dm = DownloadManager::new(downloads_dir(app.handle()), Arc::new(move |progress| {
+                let _ = handle.emit("download-progress", progress);
+            }));
             dm.ensure_downloads_dir()
                 .expect("Failed to create downloads directory");
             app.manage(dm);
@@ -228,14 +240,13 @@ pub fn run() {
             });
         })
         .plugin(tauri_plugin_secure_storage::init())
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_native_audio::init())
         .plugin(tauri_plugin_media_session::init())
         .invoke_handler(tauri::generate_handler![
             sync_cmds::start_sync,
             sync_cmds::refresh_starred,
-            star::star_entity_cmd,
-            rating::set_rating,
+            commands::star::star_entity_cmd,
+            commands::rating::set_rating,
             queries::get_all_artists,
             queries::get_artist,
             queries::get_all_albums,
@@ -277,6 +288,20 @@ pub fn run() {
             queue_cmds::save_queue_state,
             queue_cmds::load_queue_state,
             queue_cmds::prune_stale_queue_state,
+            queue_cmds::queue_state,
+            queue_cmds::queue_play_track,
+            queue_cmds::queue_next,
+            queue_cmds::queue_previous,
+            queue_cmds::queue_toggle_shuffle,
+            queue_cmds::queue_toggle_repeat,
+            queue_cmds::queue_remove,
+            queue_cmds::queue_add,
+            queue_cmds::queue_jump_to,
+            queue_cmds::queue_move,
+            queue_cmds::queue_clear,
+            queue_cmds::queue_restore,
+            queue_cmds::replay_gain_decision,
+            queue_cmds::classify_playback_failure,
             queue_cmds::load_queue_track_json,
             crate::commands::scrobble::now_playing,
             crate::commands::scrobble::submit_scrobble,

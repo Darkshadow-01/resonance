@@ -324,7 +324,6 @@ describe('T28: glass is an overlay material, not a surface colour', () => {
       .sort();
     expect(consumers).toEqual([
       'src/lib/components/CommandPalette/ShortcutHelp.svelte',
-      'src/lib/components/Common/BottomNav.svelte',
       'src/lib/components/Player/FullPlayer.svelte',
       'src/lib/components/Player/NowPlaying.svelte',
       'src/lib/views/Landing.svelte',

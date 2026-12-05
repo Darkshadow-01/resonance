@@ -1,18 +1,20 @@
 <script lang="ts">
   import { page } from '$app/stores';
   import { onMount } from 'svelte';
-  import { getArtist, getAlbumsByArtist, getArtistInfo } from '$lib/services/queries';
+  import { getArtist, getAlbumsByArtist, getArtistInfo, getTracksByAlbum } from '$lib/services/queries';
   import type { ArtistRow, AlbumRow } from '$lib/services/types';
   import type { ArtistInfo as ArtistInfoData } from '$lib/services/queries';
   import { getCoverArtUrl, getRemoteImageUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
+  import { player } from '$lib/stores/player.svelte';
+  import { toast } from '$lib/stores/toast.svelte';
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
   import VirtualList from '$lib/components/Library/VirtualList.svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
   import SectionHeader from '$lib/components/Common/SectionHeader.svelte';
-  import { ArrowLeft, Users } from '@lucide/svelte';
+  import { ArrowLeft, Users, Play } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import { Disc3 } from '@lucide/svelte';
   import { handleBackClick } from '$lib/utils/navigation';
@@ -54,6 +56,33 @@
       albums = await getAlbumsByArtist(artistId, albumSort);
     } catch (e: unknown) {
       console.error('Failed to load artist albums:', sanitizeErrorMessage(e));
+    }
+  }
+
+  let isQueueing = $state(false);
+
+  // Doc hero Play button: queue the artist's albums in order using the
+  // existing per-album track query — no new backend surface.
+  async function playArtist() {
+    if (isQueueing || albums.length === 0) return;
+    isQueueing = true;
+    try {
+      const pages = await Promise.all(albums.map((a) => getTracksByAlbum(a.id)));
+      const queue = pages.flat();
+      const first = queue[0];
+      if (first) {
+        await player.playTrack(first, queue);
+      } else {
+        toast.showToast({ type: 'info', title: 'Nothing to play', message: 'This artist has no tracks yet.' });
+      }
+    } catch (e: unknown) {
+      toast.showToast({
+        type: 'error',
+        title: 'Playback failed',
+        message: sanitizeErrorMessage(e, 'Could not start playback'),
+      });
+    } finally {
+      isQueueing = false;
     }
   }
 
@@ -120,7 +149,7 @@
           <Skeleton width="6rem" height="0.85rem" />
         </div>
       </div>
-      <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5 mt-10">
+      <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6 mt-10">
         {#each Array.from({ length: 6 }) as _, i (i)}
           <div class="flex flex-col gap-2.5">
             <Skeleton width="100%" height="auto" radius="var(--radius-lg)" class="aspect-square" />
@@ -149,7 +178,10 @@
         </div>
       {/if}
 
-      <div class="relative px-8 pt-6 pb-8">
+      <!-- min-h keeps the content at least --hero-h tall, so the absolute
+           backdrop (fixed at --hero-h) never overshoots into the section
+           below when the hero copy is short. -->
+      <div class="relative px-8 pt-6 pb-8 min-h-[var(--hero-h)]">
         <!-- Back button — href is the stable fallback; the click prefers real
              history so the previous context (search / library) survives. -->
         <a
@@ -188,19 +220,25 @@
                 {artist.album_count === 1 ? 'album' : 'albums'}
               </p>
             {/if}
+            {#if info?.bio}
+              <!-- Doc places the one-line description inside the hero, under
+                   the meta; the server bio is the real equivalent. -->
+              <p class="mt-3 max-w-md text-sm leading-relaxed" style="color: var(--text-secondary);">
+                {info.bio}
+              </p>
+            {/if}
+            {#if albums.length > 0}
+              <div class="mt-5 flex justify-center md:justify-start">
+                <button onclick={playArtist} disabled={isQueueing} class="btn btn-primary btn-sm">
+                  <Play size={14} />
+                  {isQueueing ? 'Queueing…' : 'Play'}
+                </button>
+              </div>
+            {/if}
           </div>
         </div>
       </div>
     </div>
-
-    <!-- Bio (getArtistInfo2 — plain text, never {@html}) -->
-    {#if info?.bio}
-      <div class="px-8 pb-8 max-w-3xl">
-        <p class="text-sm leading-relaxed" style="color: var(--text-secondary);">
-          {info.bio}
-        </p>
-      </div>
-    {/if}
 
     <!-- Albums Grid -->
     <div class="px-8 pb-12">
@@ -232,7 +270,7 @@
         <VirtualList
           items={albums}
           ariaLabel="Albums"
-          gridClass="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5"
+          gridClass="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6"
           columns={6}
           itemHeight={260}
           gap={20}

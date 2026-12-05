@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Resonance — a private client for your own music server</title>
+    <meta
+      name="description"
+      content="Resonance is a private, offline-first client for the Subsonic server you already run. Original files, gapless playback, no account and no telemetry."
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#141210" />
+    <meta property="og:title" content="Resonance — a private client for your own music server" />
+    <meta
+      property="og:description"
+      content="Original files, gapless playback, no account and no telemetry."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="assets/mark.svg" type="image/svg+xml" />
+
+    <!-- The dot-matrix display face. One third-party request, from the site
+         only: the app itself loads no font from anywhere but its own origin
+         (src/fonts.css). See the note in the Privacy view. -->
+    <link rel="preconnect" href="https://db.onlinewebfonts.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://db.onlinewebfonts.com/c/8cb707a9b8a73f8a7403336b861c3074?family=BubbledotICG-FinePos"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+
+  <body>
+    <!-- The ambient plate: a record groove turning under a warm filament.
+         Decorative, so it is hidden from assistive technology, and it freezes
+         under prefers-reduced-motion (see main.js). -->
+    <div class="ambient" aria-hidden="true">
+      <canvas class="ambient__canvas"></canvas>
+      <div class="ambient__grain"></div>
+      <div class="ambient__vignette"></div>
+    </div>
+
+    <a class="skiplink" href="#stage">Skip to content</a>
+
+    <div class="page">
+      <header class="masthead">
+        <a class="mark" href="#home" data-view="home" aria-label="Resonance, home">
+          <img src="assets/mark.svg" alt="" width="26" height="26" />
+        </a>
+
+        <nav class="navpill" aria-label="Primary">
+          <a class="navpill__link is-active" href="#home" data-view="home" aria-current="page"
+            >Home</a
+          >
+          <a class="navpill__link" href="#features" data-view="features">Features</a>
+          <a class="navpill__link" href="#privacy" data-view="privacy">Privacy</a>
+          <a class="navpill__link" href="#download" data-view="download">Download</a>
+        </nav>
+
+        <div class="masthead__tail">
+          <a class="ghostcta" href="#download" data-view="download">Get Resonance</a>
+          <button
+            class="burger"
+            type="button"
+            aria-label="Open menu"
+            aria-expanded="false"
+            aria-controls="menu-sheet"
+          >
+            <span></span><span></span><span></span>
+          </button>
+        </div>
+      </header>
+
+      <main class="stage" id="stage" tabindex="-1">
+        <!-- ── Home ─────────────────────────────────────────────────────── -->
+        <section class="view view--home is-active" id="view-home" aria-labelledby="home-title">
+          <div class="hero">
+            <div class="trustrow">
+              <span class="trustrow__ring" aria-hidden="true"
+                ><span class="trustrow__disc"
+                  ><svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <rect x="3" y="5" width="18" height="6" rx="1.5" />
+                    <rect x="3" y="13" width="18" height="6" rx="1.5" /></svg></span
+              ></span>
+              <span class="trustrow__ring" aria-hidden="true"
+                ><span class="trustrow__disc"
+                  ><svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <circle cx="7.5" cy="16.5" r="4" />
+                    <path d="M10.4 13.6 20 4" />
+                    <path d="m16.2 7.8 2.8 2.8" />
+                    <path d="m13.6 10.4 2.8 2.8" /></svg></span
+              ></span>
+              <span class="trustrow__ring" aria-hidden="true"
+                ><span class="trustrow__disc"
+                  ><svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M12 3 4.5 6v5.6c0 4.4 3.1 8.2 7.5 9.4 4.4-1.2 7.5-5 7.5-9.4V6z" />
+                    <path d="m9 12 2.2 2.2 4.3-4.4" /></svg></span
+              ></span>
+              <span class="trustrow__pill">No account, no telemetry, no cloud</span>
+            </div>
+
+            <h1 class="headline" id="home-title">
+              <span class="headline__line">Your server.</span>
+              <span class="headline__line">Your music.</span>
+            </h1>
+
+            <p class="subhead">
+              A private client for the music server you already run. Original files, gapless
+              playback, and no account anywhere.
+            </p>
+
+            <a class="cta" href="#download" data-view="download">Get Resonance</a>
+          </div>
+        </section>
+
+        <!-- ── Features ─────────────────────────────────────────────────── -->
+        <section
+          class="view view--features"
+          id="view-features"
+          aria-labelledby="features-title"
+          hidden
+        >
+          <div class="sheetview">
+            <header class="sheetview__head">
+              <h2 class="sheetview__title" id="features-title">Six surfaces, one library.</h2>
+              <p class="sheetview__lead">
+                Everything on this page ships today. Nothing here is on a roadmap.
+              </p>
+            </header>
+
+            <div class="features">
+              <article class="feature feature--wide">
+                <div class="feature__icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="9" />
+                    <circle cx="12" cy="12" r="2.4" />
+                    <path d="M12 3a9 9 0 0 1 0 18" />
+                  </svg>
+                </div>
+                <h3 class="feature__name">Now Playing</h3>
+                <p class="feature__body">
+                  The record, the artwork, and every control within reach. A vinyl mode, a crossfade
+                  knob and time-synced lyrics, all optional.
+                </p>
+                <div class="platter" aria-hidden="true">
+                  <span class="platter__disc"></span>
+                  <span class="platter__label"></span>
+                  <span class="platter__arm"></span>
+                </div>
+              </article>
+
+              <article class="feature">
+                <div class="feature__icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                    <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                    <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                    <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                  </svg>
+                </div>
+                <h3 class="feature__name">Browse</h3>
+                <p class="feature__body">Albums, artists and genres with sort orders that stick.</p>
+              </article>
+
+              <article class="feature">
+                <div class="feature__icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <circle cx="11" cy="11" r="7" />
+                    <path d="m20 20-3.6-3.6" />
+                  </svg>
+                </div>
+                <h3 class="feature__name">Search</h3>
+                <p class="feature__body">
+                  Titles, albums and artists found as fast as you can type.
+                </p>
+              </article>
+
+              <article class="feature">
+                <div class="feature__icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M3 6h18" />
+                    <path d="M3 12h13" />
+                    <path d="M3 18h8" />
+                  </svg>
+                </div>
+                <h3 class="feature__name">Queue</h3>
+                <p class="feature__body">
+                  Reorder, shuffle, repeat — restored exactly after a restart.
+                </p>
+              </article>
+
+              <article class="feature">
+                <div class="feature__icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M12 3v11" />
+                    <path d="m7.5 10 4.5 4.5 4.5-4.5" />
+                    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                  </svg>
+                </div>
+                <h3 class="feature__name">Downloads</h3>
+                <p class="feature__body">Whole albums kept on disk, under a size cap you set.</p>
+              </article>
+
+              <article class="feature">
+                <div class="feature__icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M6.5 3h8L18.5 7v14h-12z" />
+                    <path d="M14.5 3v4h4" />
+                    <path d="M9.5 12h6" />
+                    <path d="M9.5 16h6" />
+                  </svg>
+                </div>
+                <h3 class="feature__name">Lyrics</h3>
+                <p class="feature__body">Time-synced lyrics when your server sends them.</p>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <!-- ── Privacy ──────────────────────────────────────────────────── -->
+        <section
+          class="view view--privacy"
+          id="view-privacy"
+          aria-labelledby="privacy-title"
+          hidden
+        >
+          <div class="sheetview">
+            <header class="sheetview__head">
+              <h2 class="sheetview__title" id="privacy-title">Nothing leaves that shouldn't.</h2>
+              <p class="sheetview__lead">
+                Resonance talks to your server. There is no second party to talk to.
+              </p>
+            </header>
+
+            <div class="promises">
+              <article class="promise">
+                <h3 class="promise__name">Your password stays in the keychain</h3>
+                <p class="promise__body">
+                  Stored by the operating system itself, used to sign requests, never written to a
+                  file or a log.
+                </p>
+              </article>
+              <article class="promise">
+                <h3 class="promise__name">Encrypted, and optionally strict</h3>
+                <p class="promise__body">
+                  HTTPS when your server has it — and one switch that refuses plain HTTP to public
+                  hosts outright.
+                </p>
+              </article>
+              <article class="promise">
+                <h3 class="promise__name">Nothing is phoned home</h3>
+                <p class="promise__body">
+                  No analytics, no crash reporter, no update pings. The app talks to your server and
+                  nobody else.
+                </p>
+              </article>
+              <article class="promise">
+                <h3 class="promise__name">Scrobbles stay off until you want them</h3>
+                <p class="promise__body">
+                  Nothing is reported anywhere until you turn it on, and then only to the server you
+                  already use.
+                </p>
+              </article>
+            </div>
+
+            <p class="footnote">
+              Your library, queue and listening history live in a local SQLite file. Deleting them
+              removes them — which is not a secure erase, so a flash drive can still hold
+              recoverable copies.
+            </p>
+
+            <!-- One third-party request this page makes, named rather than
+                 hidden: the dot-matrix display face, loaded from
+                 OnlineWebFonts under CC BY 4.0, which requires the credit. The
+                 app itself loads no font from anywhere but its own origin. -->
+            <p class="footnote footnote--credit">
+              Display type is <span class="footnote__mark">BubbledotICG</span> by
+              <a href="https://www.onlinewebfonts.com/fonts" rel="noopener">OnlineWebFonts</a>, used
+              under CC BY 4.0.
+            </p>
+          </div>
+        </section>
+
+        <!-- ── Download ─────────────────────────────────────────────────── -->
+        <section
+          class="view view--download"
+          id="view-download"
+          aria-labelledby="download-title"
+          hidden
+        >
+          <div class="sheetview">
+            <header class="sheetview__head">
+              <h2 class="sheetview__title" id="download-title">Get Resonance.</h2>
+              <p class="sheetview__lead">
+                Linux is the primary target. The others build, and this page says exactly how far
+                each one is verified.
+              </p>
+            </header>
+
+            <div class="platforms">
+              <article class="platform platform--primary">
+                <p class="platform__tag">Primary target</p>
+                <h3 class="platform__name">Linux</h3>
+                <p class="platform__body">
+                  <code>.deb</code> and <code>AppImage</code> bundles. The only platform this
+                  machine builds and tests on every commit.
+                </p>
+              </article>
+              <article class="platform">
+                <p class="platform__tag">Not regularly tested</p>
+                <h3 class="platform__name">Windows and macOS</h3>
+                <p class="platform__body">
+                  Installer targets exist and compile. Builds are not regularly tested here, so
+                  treat them as unverified.
+                </p>
+              </article>
+              <article class="platform">
+                <p class="platform__tag">Development target</p>
+                <h3 class="platform__name">Android</h3>
+                <p class="platform__body">
+                  Debug builds are published as advice. Background playback and a login that
+                  survives a restart are not finished, so it is not a supported platform.
+                </p>
+              </article>
+            </div>
+
+            <p class="footnote">
+              Releases are unsigned, and this is a pre-1.0 beta. Every artifact is published next to
+              a <code>SHA256SUMS.txt</code> — check it. No code signature is provided because no key
+              is held by anyone yet.
+            </p>
+
+            <!-- A dead button would be the one untruth on this page, so the
+                 view ends with the state of the release instead of a link
+                 that goes nowhere. -->
+            <div class="release-note">
+              <p class="release-note__line">No release is published yet</p>
+              <p class="release-note__body">
+                The release workflow builds the binaries and emits <code>SHA256SUMS.txt</code>
+                beside them, but signing is not enabled and no public location is configured.
+                Resonance is MIT-licensed and builds from source.
+              </p>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- The readout. The four numbers are derived from the engine's own
+           declarations and the committed eval baseline; a Rust test reads
+           this file and fails if a number drifts (src-tauri/tests/site_claims.rs). -->
+      <footer class="readout" aria-label="Measured facts">
+        <div class="stat">
+          <span class="stat__glyph" aria-hidden="true">&lt;</span>
+          <span class="stat__value" data-target="9" data-decimals="0">0</span>
+          <span class="stat__label">Formats decoded natively</span>
+        </div>
+        <div class="stat">
+          <span class="stat__glyph" aria-hidden="true">%</span>
+          <span class="stat__value" data-target="0" data-decimals="0">0</span>
+          <span class="stat__label">Telemetry sent</span>
+        </div>
+        <div class="stat">
+          <span class="stat__glyph" aria-hidden="true">*</span>
+          <span class="stat__value" data-target="16.1" data-decimals="1">0</span>
+          <span class="stat__suffix" aria-hidden="true">ms</span>
+          <span class="stat__label">Search across 50,000 tracks</span>
+        </div>
+        <div class="stat">
+          <span class="stat__glyph" aria-hidden="true">#</span>
+          <span class="stat__value" data-target="3.4" data-decimals="1">0</span>
+          <span class="stat__suffix" aria-hidden="true">s</span>
+          <span class="stat__label">Full library sync, 50,000 tracks</span>
+        </div>
+      </footer>
+    </div>
+
+    <!-- Mobile menu -->
+    <div class="scrim" id="menu-scrim" hidden></div>
+    <div class="sheet" id="menu-sheet" role="dialog" aria-modal="true" aria-label="Menu" hidden>
+      <a class="sheet__link is-active" href="#home" data-view="home">Home</a>
+      <a class="sheet__link" href="#features" data-view="features">Features</a>
+      <a class="sheet__link" href="#privacy" data-view="privacy">Privacy</a>
+      <a class="sheet__link" href="#download" data-view="download">Download</a>
+      <a class="sheet__cta" href="#download" data-view="download">Get Resonance</a>
+    </div>
+
+    <noscript>
+      <p class="noscript">
+        This page draws its background with a canvas and switches views with a script. The text
+        below is the whole of it.
+      </p>
+    </noscript>
+
+    <script src="main.js" defer></script>
+  </body>
+</html>

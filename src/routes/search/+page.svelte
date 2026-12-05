@@ -207,7 +207,9 @@
 
 <div class="px-8 py-6 max-w-4xl mx-auto">
   <CommandPalette />
-  <h1 class="heading heading-1 heading-serif mb-6">Search</h1>
+  <!-- Doc search header: mono eyebrow over the serif heading -->
+  <p class="eyebrow mb-2" style="color: var(--text-muted);">Search</p>
+  <h1 class="heading heading-1 heading-serif mb-6">What are you in the mood for?</h1>
 
   <div class="relative mb-8 max-w-lg">
     <Search
@@ -304,6 +306,14 @@
       title="Search your library"
       description="Find artists, albums, and tracks — results appear instantly."
     />
+    <!-- Doc empty state: the library's genre index is one link away -->
+    <p class="text-center mt-2 text-sm" style="color: var(--text-tertiary);">
+      <a
+        href="/genres"
+        class="underline underline-offset-4 hover:text-[var(--accent)] transition-colors"
+        >Browse all genres</a
+      >
+    </p>
   {:else if errorMessage && !isSearching}
     <div
       class="p-4 rounded-xl text-sm flex items-center justify-between my-6"

@@ -699,6 +699,14 @@
     if (h < 18) return 'Good afternoon';
     return 'Good evening';
   }
+
+  // Doc hero eyebrow ("TUESDAY · 21:04"): the real clock above the greeting.
+  function dateEyebrow() {
+    const now = new Date();
+    const day = now.toLocaleDateString('en-GB', { weekday: 'long' }).toUpperCase();
+    const time = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    return `${day} · ${time}`;
+  }
 </script>
 
 {#if !auth.isInitialized}
@@ -720,10 +728,11 @@
          (surface-1 @ 0.82 with blur; solid `--glass-bg-solid` where the engine
          has no `backdrop-filter`). -->
     <header class="glass sticky top-0 z-30" style="top: env(safe-area-inset-top, 0);">
-      <div class="flex items-center justify-between px-4 sm:px-8 py-4">
-        <div class="flex items-center gap-3">
+      <div class="flex items-center justify-between px-4 sm:px-10 py-4">
+        <div class="flex flex-col gap-1">
+          <p class="eyebrow" style="color: var(--text-muted);">{dateEyebrow()}</p>
           <h1 class="heading heading-1 heading-serif">
-            {getGreeting()}
+            {getGreeting()}.
           </h1>
         </div>
         <div class="flex items-center gap-2">
@@ -760,7 +769,7 @@
            on both axes, so an overlay taller than the box would be clipped and
            the target would never reach 44px. -->
       <div
-        class="flex items-center gap-1 px-4 sm:px-8 pb-3 overflow-x-auto scrollbar-hide"
+        class="flex items-center gap-1 px-4 sm:px-10 pb-3 overflow-x-auto scrollbar-hide"
         role="tablist"
         aria-label="Browse library"
       >
@@ -787,7 +796,7 @@
     </header>
 
     <!-- Content -->
-    <div class="px-4 sm:px-8 py-4 sm:py-6">
+    <div class="px-4 sm:px-10 py-4 sm:py-6">
       {#if syncError}
         <div
           class="p-3 rounded-xl text-sm mb-6"
@@ -851,7 +860,7 @@
           <p class="text-sm mb-6" style="color: var(--text-tertiary);">
             {syncProgressText || 'Syncing your library...'}
           </p>
-          <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
+          <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
             {#each Array.from({ length: 6 }) as _, i (i)}
               <div class="flex flex-col gap-2.5">
                 <Skeleton
@@ -885,7 +894,7 @@
                 action="See All"
                 onaction={() => switchTab('albums')}
               />
-              <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
+              <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
                 {#each albums.slice(0, 6) as album, i (album.id)}
                   <div class="animate-fade-in-up stagger-{i + 1}">
                     <AlbumCard {album} showDate />
@@ -898,7 +907,7 @@
             {#if recentPlays.length > 0}
               <section class="mb-10 animate-fade-in">
                 <SectionHeader title="Recently Played" count={recentPlays.length} />
-                <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
+                <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
                   {#each recentPlays as album, i (album.id)}
                     <div class="animate-fade-in-up stagger-{Math.min(i + 1, 8)}">
                       <AlbumCard {album} />
@@ -912,7 +921,7 @@
             {#if frequentPlays.length > 0}
               <section class="mb-10 animate-fade-in">
                 <SectionHeader title="Most Played" count={frequentPlays.length} />
-                <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
+                <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
                   {#each frequentPlays as album, i (album.id)}
                     <div class="animate-fade-in-up stagger-{Math.min(i + 1, 8)}">
                       <AlbumCard {album} />
@@ -1046,7 +1055,7 @@
             {#if randomAlbums.length > 0}
               <section class="mb-10 animate-fade-in">
                 <SectionHeader title="Random From Your Library" count={randomAlbums.length} />
-                <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
+                <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
                   {#each randomAlbums as album, i (album.id)}
                     <div class="animate-fade-in-up stagger-{Math.min(i + 1, 8)}">
                       <AlbumCard {album} />
@@ -1065,7 +1074,7 @@
                   action="See All"
                   onaction={() => switchTab('artists')}
                 />
-                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-5">
+                <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
                   {#each artists.slice(0, 6) as artist (artist.id)}
                     {@const coverUrl = getCoverArtUrl(auth, artist.cover_art, '300')}
                     <a
@@ -1111,7 +1120,7 @@
                   action="See All"
                   onaction={() => switchTab('starred')}
                 />
-                <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5">
+                <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
                   {#each starredAlbums.slice(0, 6) as album (album.id)}
                     <AlbumCard {album} />
                   {/each}
@@ -1181,7 +1190,7 @@
               <VirtualList
                 items={visibleAlbums}
                 ariaLabel="Albums"
-                gridClass="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5"
+                gridClass="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6"
                 columns={6}
                 itemHeight={260}
                 gap={20}
@@ -1209,7 +1218,7 @@
           {#if artists.length === 0}
             {#if artistsInitialLoading}
               <div role="status" aria-busy="true" aria-label="Loading artists">
-                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+                <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
                   {#each Array.from({ length: 6 }) as _, i (i)}
                     <div class="flex flex-col gap-2.5">
                       <Skeleton
@@ -1287,7 +1296,7 @@
             <VirtualList
               items={artists}
               ariaLabel="Artists"
-              gridClass="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5"
+              gridClass="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6"
               columns={5}
               itemHeight={260}
               gap={20}
@@ -1356,7 +1365,7 @@
                 <VirtualList
                   items={starredAlbums}
                   ariaLabel="Favorite albums"
-                  gridClass="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5"
+                  gridClass="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6"
                   columns={6}
                   itemHeight={260}
                   gap={20}
@@ -1408,7 +1417,7 @@
                 <VirtualList
                   items={starredArtists}
                   ariaLabel="Favorite artists"
-                  gridClass="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5"
+                  gridClass="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6"
                   columns={5}
                   itemHeight={260}
                   gap={20}

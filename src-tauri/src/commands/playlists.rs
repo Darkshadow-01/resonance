@@ -1,7 +1,10 @@
 use crate::auth::AuthState;
 use crate::db::DbState;
 use crate::error::AppResult;
+
+// A playlist write helper the core's own snapshot replacement calls.
 use crate::subsonic_client::{PlaylistApiClient, SubsonicClient};
+use resonance_core::queries::refresh_song_count;
 use tauri::State;
 
 fn lock_conn(db: &DbState) -> AppResult<std::sync::MutexGuard<'_, rusqlite::Connection>> {
@@ -46,20 +49,6 @@ pub(crate) fn upsert_playlist_row(
     Ok(())
 }
 
-fn refresh_song_count(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    playlist_id: &str,
-) -> AppResult<()> {
-    conn.execute(
-        "UPDATE playlists SET song_count = (
-             SELECT COUNT(*) FROM playlist_tracks WHERE server_id = ?1 AND playlist_id = ?2
-         ) WHERE server_id = ?1 AND id = ?2",
-        rusqlite::params![server_id, playlist_id],
-    )?;
-    Ok(())
-}
-
 /// Rebuild local track positions after a server-side remove (compact positions).
 fn compact_positions(
     conn: &rusqlite::Connection,
@@ -76,83 +65,6 @@ fn compact_positions(
          WHERE server_id = ?1 AND playlist_id = ?2",
         rusqlite::params![server_id, playlist_id],
     )?;
-    Ok(())
-}
-
-/// Replace a playlist's local track snapshot with server entries: upsert any
-/// missing track rows (`INSERT OR IGNORE` — existing rows keep their
-/// library-synced data, including ratings), rewrite positions in payload
-/// order, and refresh the row's `song_count`. Shared by the smart-playlist
-/// refresh path and `sync_playlists` so the two writers can never drift on
-/// the track column list.
-///
-/// Position semantics match the historical sync path: positions follow the
-/// entry index, so a skipped empty-id entry leaves a gap (fine — `rowid`
-/// order still ascends with `position`).
-pub(crate) fn replace_playlist_snapshot(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    playlist_id: &str,
-    entries: &[crate::subsonic_client::AlbumSong],
-) -> AppResult<()> {
-    conn.execute(
-        "DELETE FROM playlist_tracks WHERE server_id = ?1 AND playlist_id = ?2",
-        rusqlite::params![server_id, playlist_id],
-    )?;
-    {
-        let mut stmt = conn.prepare(
-            "INSERT OR IGNORE INTO tracks (server_id, id, title, album, artist, track, year, genre,
-                  cover_art, size, duration, bit_rate, path, album_id, artist_id, starred,
-                  track_gain, album_gain, track_peak, album_peak, rating)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
-        )?;
-        for entry in entries {
-            if entry.id.is_empty() {
-                continue;
-            }
-            let rg = entry.replay_gain.as_ref();
-            stmt.execute(rusqlite::params![
-                server_id,
-                entry.id,
-                entry.title,
-                entry.album,
-                entry.artist,
-                entry.track,
-                entry.year,
-                entry.genre,
-                entry.cover_art,
-                entry.size,
-                entry.duration,
-                entry.bit_rate,
-                entry.path,
-                entry.album_id,
-                entry.artist_id,
-                entry.starred,
-                rg.as_ref().and_then(|g| g.track_gain),
-                rg.as_ref().and_then(|g| g.album_gain),
-                rg.as_ref().and_then(|g| g.track_peak),
-                rg.as_ref().and_then(|g| g.album_peak),
-                entry.user_rating.filter(|&r| r > 0)
-            ])?;
-        }
-    }
-    {
-        let mut stmt = conn.prepare(
-            "INSERT INTO playlist_tracks (server_id, playlist_id, track_id, position) VALUES (?1, ?2, ?3, ?4)",
-        )?;
-        for (pos, entry) in entries.iter().enumerate() {
-            if entry.id.is_empty() {
-                continue;
-            }
-            stmt.execute(rusqlite::params![
-                server_id,
-                playlist_id,
-                entry.id,
-                pos as i64
-            ])?;
-        }
-    }
-    refresh_song_count(conn, server_id, playlist_id)?;
     Ok(())
 }
 

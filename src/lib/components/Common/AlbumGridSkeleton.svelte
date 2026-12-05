@@ -11,7 +11,7 @@
 </script>
 
 <div
-  class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-5"
+  class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6"
   role="status"
   aria-busy="true"
   aria-label="Loading albums"

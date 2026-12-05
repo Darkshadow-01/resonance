@@ -195,6 +195,42 @@ jobs:
         run: cargo test --all
         working-directory: src-tauri
 
+      # ADR-0011: the domain core is a crate with no Tauri in its dependency
+      # graph, no push channel in its public API and no Tauri type anywhere
+      # in it, so that a native shell can depend on it. A unit test cannot
+      # assert a dependency graph; only a script can.
+      #
+      # The script lives in the repository so the same check runs locally:
+      # `scripts/check-core-is-shell-free.sh`.
+      - name: The domain core is shell-free
+        run: bash ../scripts/check-core-is-shell-free.sh
+        working-directory: src-tauri
+
+  design-sync:
+    # The design file and the code must say the same thing. The FigCraft file
+    # itself is not committed (a 1 MB binary with its own version history), so
+    # this job checks the parts that are: the token map and the generated spec,
+    # against the stylesheet they claim to come from.
+    #
+    # The map's targets are checked by the Rust test below — it reads
+    # `design/token-map.json` and `src/design-tokens.css` and fails if the map
+    # sends a colour to a value the stylesheet does not declare — so this job
+    # needs no second implementation of that rule in shell.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: rust
+
+      - name: The spec and the map agree with the stylesheet
+        run: cargo test --test design_file
+        working-directory: src-tauri
+
   migration-test:
     # DB migration tests (db.rs + queue migration tests) also run inside
     # cargo-test; this job re-runs them under a name-filtered gate
@@ -246,6 +282,12 @@ jobs:
 
       - name: Run Playwright suite
         run: npx playwright test
+
+      # The marketing site is a static folder with no build step, but it is
+      # held to the same bar: one viewport, no scrollbar, the readout landing
+      # on its real numbers, and axe clean — at six sizes.
+      - name: Verify the marketing site
+        run: node website/scripts/verify.mjs
 
       # Traces (on first retry), screenshots, videos and the HTML report —
       # enough to debug any failure without reproducing locally.

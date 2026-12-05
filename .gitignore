@@ -50,3 +50,10 @@ replica/screens/
 
 # Eval run artifacts — the committed baseline is scripts/eval/baseline.json.
 /scripts/eval/results.json
+
+# Marketing-site screenshots — written by website/scripts/verify.mjs, never
+# committed (they are a check, not a deliverable).
+/website/.screenshots/
+
+# Competitive-audit screenshots of third-party apps — kept local, not published.
+docs/competitive-audit/shots/

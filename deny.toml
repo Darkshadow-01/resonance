@@ -50,6 +50,14 @@ allow = [
     "MIT-0",
     "0BSD",
     "Unlicense",
+    # The native desktop shell's GUI toolkit (egui) bundles one font — Ubuntu —
+    # under the SIL Open Font License, which is a font licence rather than a
+    # code licence. Both are permissive and neither is copyleft, so the policy
+    # that matters here (no library-level copyleft in the graph) still holds.
+    # Named so a future crate cannot slip in under them unnoticed: the only
+    # crate in the graph that needs them is `epaint_default_fonts`.
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
 ]
 confidence-threshold = 0.9
 

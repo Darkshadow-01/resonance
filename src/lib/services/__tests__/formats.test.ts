@@ -69,7 +69,7 @@ describe('prose and badge formatting', () => {
  */
 describe('the frontend mirror is checked against the engine, not itself', () => {
   const decodeRs = readFileSync(
-    join(process.cwd(), 'src-tauri', 'src', 'audio', 'decode.rs'),
+    join(process.cwd(), 'src-tauri', 'core', 'src', 'audio', 'decode.rs'),
     'utf8',
   );
 

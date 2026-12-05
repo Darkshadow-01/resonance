@@ -46,6 +46,7 @@ use crate::audio::engine::{Engine, EngineError, EngineState, TrackInfo};
 use crate::audio::output::DeviceConfig;
 use crate::auth::AuthState;
 use crate::error::{AppError, AppResult};
+use resonance_core::track::TrackHandle;
 
 /// The engine produced audio and its status moved.
 pub const EVENT_PROGRESS: &str = "audio-progress";
@@ -480,6 +481,16 @@ pub fn audio_engine_shutdown(state: State<'_, AudioEngineState>) -> bool {
     state.shutdown()
 }
 
+/// The track a `stream://` URL names.
+///
+/// The URL is the webview's credential-free handle; the track is what the
+/// engine plays. The parse and the validation are the shell's — the engine
+/// takes a track and never a URL.
+fn track_for(url: &str) -> AppResult<TrackHandle> {
+    crate::stream_protocol::parse_stream_target(url)
+        .map_err(|error| AppError::System(error.message().to_string()))
+}
+
 /// Open a track and stop at its start, ready for [`audio_engine_play`].
 ///
 /// `url` is the credential-free `stream://` URL: the credential is added here,
@@ -494,7 +505,10 @@ pub async fn audio_engine_load(
     let engine = state.engine_or_err()?;
     let auth = auth_state.get()?;
     let gain = ReplayGainSettings::from(replay_gain);
-    let info = tauri::async_runtime::spawn_blocking(move || engine.load(auth, url, gain))
+    // The webview addresses a track with a `stream://` URL; the engine takes
+    // the track itself. The URL's shape is this shell's business.
+    let track = track_for(&url)?;
+    let info = tauri::async_runtime::spawn_blocking(move || engine.load(auth, track, gain))
         .await
         .map_err(join_error)?
         .map_err(engine_error)?;
@@ -569,8 +583,9 @@ pub async fn audio_engine_queue_next(
     let auth = auth_state.get()?;
     let gain = ReplayGainSettings::from(replay_gain);
     let transition = parse_transition(&transition)?;
+    let track = track_for(&url)?;
     let info = tauri::async_runtime::spawn_blocking(move || {
-        engine.queue_next(auth, url, gain, transition, crossfade_seconds)
+        engine.queue_next(auth, track, gain, transition, crossfade_seconds)
     })
     .await
     .map_err(join_error)?

@@ -36,9 +36,9 @@ A premium, local-first music client that treats your self-hosted Navidrome libra
 
 ## 5. Scope for MVP (Phase 1)
 
-- **Platform Support:** Linux desktop (primary). iOS and Android deferred to Phase 2 (Tauri mobile native audio requires platform-specific plugins). macOS and Windows deferred to Phase 2. **Android's status today — what is measured on a device and what is still missing — is [ADR-0009](../adr/0009-android-support-status.md): a development target, not a supported platform.**
+- **Platform Support:** Linux desktop (primary). iOS is deferred to Phase 2. Android is a development target, not a supported platform (see below). macOS and Windows deferred to Phase 2. **Android's status today — what is measured on a device and what is still missing — is [ADR-0009](adr/0009-android-support-status.md): a development target, not a supported platform.**
 - **Auth:** Direct Subsonic API authentication (Server URL, Username, Password). No email or third-party accounts required. Token-based auth using `md5(password + salt)` — plaintext password is never stored after token generation.
-- **Playback:** Lossless playback of FLAC, ALAC, MP3, AAC, and OGG via HTML5 Audio streaming. Gapless playback deferred to Phase 4 (requires Symphonia+cpal dual-buffer architecture).
+- **Playback:** Lossless playback of FLAC, ALAC, MP3, AAC, and OGG. The desktop default is the native Rust engine (symphonia decode + cpal output), which also provides gapless seams and crossfade; the webview `<audio>` element remains a device-failure fallback, and mobile uses the native-audio plugin. AAC-in-MP4 gapless has the container-priming caveat documented in ADR-0005.
 - **Library Management:** Albums, Artists, Tracks, Navidrome-synced Playlists, and Starred/Favorites.
 - **Local-First Architecture:** Rapid metadata caching via local SQLite. Instant search and offline browsing.
 - **Offline Mode:** Manual track/album/playlist downloading for offline listening.
@@ -53,8 +53,8 @@ A premium, local-first music client that treats your self-hosted Navidrome libra
 - Complex multi-server unified search (one active server at a time for MVP).
 - Light mode / theme switching (dark mode only for MVP).
 - macOS or Windows builds (deferred to Phase 2 — bundle targets exist; not regularly tested on this machine).
-- iOS or Android builds (deferred to Phase 2 — **now have debug workflow builds** via `mobile.yml`; the Android engine has since been measured on a physical device, while Android logins still do not survive a restart and no asserted test covers on-device execution — see [ADR-0009](../adr/0009-android-support-status.md)).
-- Gapless playback (deferred to Phase 4 — requires Symphonia+cpal dual-buffer architecture). _Still not shipped._
+- iOS or Android builds (deferred to Phase 2 — **now have debug workflow builds** via `mobile.yml`; the Android engine has since been measured on a physical device, while Android logins still do not survive a restart and no asserted test covers on-device execution — see [ADR-0009](adr/0009-android-support-status.md)).
+- ~~Gapless playback (deferred to Phase 4).~~ **Shipped in the native engine** (desktop default; AAC-in-MP4 has the ADR-0005 priming caveat). The HTML fallback is not gapless.
 - ~~Offline downloads (deferred to Phase 3 — requires DownloadManager and local file caching).~~ **Shipped** (DownloadManager, resume, TTL, configurable cap).
 - System media controls / lock screen integration (deferred to Phase 2). _Desktop **MPRIS** shipped; mobile lock-screen/background controls still not shipped._
 - ~~Scrobbling (deferred to P2).~~ **Shipped** (opt-in, off by default).
@@ -69,14 +69,14 @@ A premium, local-first music client that treats your self-hosted Navidrome libra
 - **Performance:** App startup to interactive state < 2.0 seconds. Search results latency < 50ms (local FTS5). Navigation transitions < 100ms.
 - **Reliability:** Crash-free session rate > 99.5%.
 - **Playback:** Audio streams successfully from Navidrome. Play/pause/seek/next/prev all functional.
-- **Test Coverage:** TypeScript and Rust suites in the **1,400+/470+ test** range respectively (exact counts move with every change — run `npm run test` and `cargo test`), zero type errors.
+- **Test Coverage:** 1,726 TypeScript tests (115 files) and 680 Rust tests as measured on 2026-10-24; exact counts move with every change — run `npm run test` and `cargo test --all` — and the gates require zero type errors.
 
 ## 8. Feature Priorities
 
 | Priority | Feature                           | Description                                                                                                                                                                                             |
 | :------- | :-------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **P0**   | Subsonic Auth                     | Securely connect to Navidrome via URL, Username, Password (token auth). Token generated as `md5(password + salt)`, transmitted as `t` and `s` params.                                                   |
-| **P0**   | Core Playback                     | HTML5 Audio streaming with play/pause/skip/seek. Lossless streaming from Navidrome. Gapless deferred to Phase 4.                                                                                        |
+| **P0**   | Core Playback                     | Native Rust engine on desktop (HTML5 fallback), native plugin on mobile; play/pause/skip/seek, lossless streaming from Navidrome, gapless seams and crossfade.                                          |
 | **P0**   | Local Metadata Sync               | Pull down Navidrome library metadata into a local SQLite database for instant UI. Uses `getArtists`, `getAlbumList2`, `getAlbum` endpoints.                                                             |
 | **P1**   | Starred / Favorites               | Star/unstar tracks, albums, and artists. Synced via `star`, `unstar`, `getStarred2` Subsonic endpoints. Optimistic UI updates.                                                                          |
 | **P1**   | Offline Downloads                 | ~~Deferred to Phase 3.~~ **Shipped**: DownloadManager and local file caching (resume, TTL, configurable cap).                                                                                           |

@@ -139,13 +139,14 @@ Resonance uses the following local storage mechanisms:
 - **localStorage** (webview): Non-sensitive playback and security preferences only
   (volume, playback speed, bitrate, crossfade, ReplayGain, scrobble, restore-queue,
   require-HTTPS). No credentials.
-- **Filesystem** (OS cache directory): Downloaded audio files and cover-art cache.
+- **Filesystem** (OS cache directory by default, or a user-chosen downloads folder): Downloaded audio files and cover-art cache.
   Owner-only directory/file permissions on Unix.
 
 ## Downloads and Cached Media
 
-Downloaded audio files are stored in the OS cache directory (e.g.,
-`~/.cache/resonance/downloads/` on Linux). Files are managed by a global LRU
+Downloaded audio files are stored in the OS cache directory by default (e.g.,
+`~/.cache/resonance/downloads/` on Linux); Settings → Storage lets the user
+choose a different downloads folder. Files are managed by a global LRU
 eviction policy with a maximum cache size that defaults to 5 GB, shared across
 every saved server (each file and its database record are still tracked per
 server). The cap is enforced after every completed download: if the total size

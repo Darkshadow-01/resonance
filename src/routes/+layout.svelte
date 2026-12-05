@@ -16,8 +16,10 @@
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import NowPlaying from '$lib/components/Player/NowPlaying.svelte';
   import Sidebar from '$lib/components/Common/Sidebar.svelte';
+  import TopNav from '$lib/components/Common/TopNav.svelte';
   import BottomNav from '$lib/components/Common/BottomNav.svelte';
   import ToastContainer from '$lib/components/Common/ToastContainer.svelte';
+  import AppFooter from '$lib/components/Common/AppFooter.svelte';
   import SyncProgressBar from '$lib/components/Common/SyncProgressBar.svelte';
   import { initKeyboardShortcuts } from '$lib/services/keyboardShortcuts';
   import { installGlobalErrorHandlers } from '$lib/services/errorLog';
@@ -50,6 +52,14 @@
   // One media query (≤767px) drives both the shell and the controller; the
   // store reacts to resize in either direction.
   let isMobile = $derived(viewport.isMobile);
+  // The design's three shells: a bottom tab bar, a top nav bar, and a left
+  // rail. The tablet tier keeps the content full width, so its nav sits in
+  // the top edge instead of taking a column.
+  let isTablet = $derived(viewport.isTablet);
+  // The desktop rail. The tablet tier gets the top nav instead: a 248px rail
+  // would eat a quarter of an 834px window, which is what the design's
+  // tablet frame does not do.
+  let isDesktop = $derived(!isMobile && !isTablet);
 
   const isLoginPage = $derived($page.url.pathname === '/login');
   // `/` is public: signed-out visitors get the landing page, not a redirect.
@@ -238,23 +248,39 @@
   class="flex h-screen overflow-hidden"
   style="background: var(--bg); color: var(--text-primary);"
 >
-  {#if auth.isAuthenticated && !isLoginPage && !isMobile}
+  {#if auth.isAuthenticated && !isLoginPage && isDesktop}
     <Sidebar />
   {/if}
 
-  <main
-    id="main-content"
-    class="flex-1 min-h-0 overflow-y-auto scroll-smooth overscroll-none"
+  <div class="flex-1 min-h-0 flex flex-col">
+    {#if auth.isAuthenticated && !isLoginPage && isTablet}
+      <TopNav />
+    {/if}
+
+    <main
+      id="main-content"
+      class="flex-1 min-h-0 overflow-y-auto scroll-smooth overscroll-none"
     style={player.currentTrack
       ? isMobile
-        ? 'padding-bottom: calc(11rem + env(safe-area-inset-bottom, 0));'
+        ? 'padding-bottom: calc(8.5rem + env(safe-area-inset-bottom, 0));'
         : 'padding-bottom: 5rem;'
       : isMobile && auth.isAuthenticated && !isLoginPage
-        ? 'padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0));'
+        ? 'padding-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0));'
         : ''}
-  >
-    {@render children()}
-  </main>
+    >
+      {@render children()}
+
+      <!-- The doc's closing frame: a hairline, the wordmark, the link columns.
+           It lives inside the scroller, at the end of the content — on a phone
+           it is where the wordmark is, because the tab bar has no room for
+           one. -->
+      {#if auth.isAuthenticated && !isLoginPage}
+        <div class="px-4 sm:px-10 pb-8">
+          <AppFooter />
+        </div>
+      {/if}
+    </main>
+  </div>
 </div>
 
 {#if auth.isAuthenticated && !isLoginPage}

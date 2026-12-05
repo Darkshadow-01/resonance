@@ -28,6 +28,14 @@
   /* Teal accent (utility) — calm contrast */
   --color-teal-400: #5b9a8b;
 
+  /* Clay accents — the muted end of the card-accent sequence.
+     The design's "Made for you" cards carry a 1px accent rule at the top of
+     the artwork, and the sequence runs teal → amber → clay → coral → clay2.
+     These two are the quiet steps between the loud ones, so a shelf of cards
+     reads as one family instead of five. */
+  --color-clay-400: #7a6a4f;
+  --color-clay-500: #9a6b4f;
+
   /* Orange warm accent */
 
   /* Green (success) */

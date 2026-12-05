@@ -1,128 +1,90 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(),
+}));
+
+import { invoke } from '@tauri-apps/api/core';
 import {
-  computeGainFactor,
-  engineReplayGain,
+  replayGainDecision,
+  toEngineReplayGain,
   NO_REPLAY_GAIN,
-  type ReplayGainFields,
+  type ReplayGainDecision,
 } from '../replaygain';
 
-describe('computeGainFactor', () => {
-  it('returns unity when mode is off', () => {
-    expect(computeGainFactor('off', { track_gain: -6 })).toBe(1);
+/**
+ * The **rule** — which tag the mode picks, and what a missing tag means —
+ * is the core's now (`resonance-core`'s `audio::dsp::select_gain`), and it
+ * is proved there. What is left here is the client: the webview asks the
+ * core, and hands the answer to the audio controller.
+ */
+describe('replayGainDecision', () => {
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
   });
 
-  it('returns unity when gain missing', () => {
-    expect(computeGainFactor('track', {})).toBe(1);
-    expect(computeGainFactor('track', null)).toBe(1);
+  it('asks the core about the track by id, in the given mode', async () => {
+    vi.mocked(invoke).mockResolvedValue({
+      gain_db: -6.0206,
+      preamp_db: 0,
+      peak: 0.5,
+      prevent_clip: true,
+      linear_gain: 0.5,
+    });
+
+    const decision = await replayGainDecision('track', 't1');
+
+    expect(invoke).toHaveBeenCalledWith('replay_gain_decision', {
+      trackId: 't1',
+      mode: 'track',
+    });
+    expect(decision.gain_db).toBe(-6.0206);
   });
 
-  it('converts negative dB to linear factor', () => {
-    // -6.02 dB ≈ 0.5
-    const f = computeGainFactor('track', { track_gain: -6.0206 });
-    expect(f).toBeCloseTo(0.5, 3);
-  });
+  it('carries the album mode through', async () => {
+    vi.mocked(invoke).mockResolvedValue({
+      gain_db: -2.5,
+      preamp_db: 0,
+      peak: 1,
+      prevent_clip: true,
+      linear_gain: 0.75,
+    });
 
-  it('clamps boost with peak', () => {
-    // +6 dB would be ~2.0, but peak 0.6 limits to 1/0.6 ≈ 1.667, then HTML5 clamp to 1
-    const f = computeGainFactor('track', { track_gain: 6, track_peak: 0.6 });
-    expect(f).toBe(1);
-  });
+    await replayGainDecision('album', 't2');
 
-  it('uses album gain in album mode', () => {
-    const f = computeGainFactor('album', { track_gain: -12, album_gain: -6.0206 });
-    expect(f).toBeCloseTo(0.5, 3);
-  });
-
-  it('falls back to track gain when album gain missing', () => {
-    const f = computeGainFactor('album', { track_gain: -6.0206 });
-    expect(f).toBeCloseTo(0.5, 3);
+    expect(invoke).toHaveBeenCalledWith('replay_gain_decision', {
+      trackId: 't2',
+      mode: 'album',
+    });
   });
 });
 
-/**
- * Slice 19f-d-2 — the same tags read a second way, for the native engine.
- *
- * The engine takes dB *and* the peak rather than a collapsed linear factor, so
- * these tests are about two things: that the payload is what the Rust
- * `ReplayGainSettings` expects, and that neither consumer disagrees with the
- * other about *which tag* the mode selects.
- */
-describe('engineReplayGain', () => {
-  it('is the identity when the mode is off or the tags are missing', () => {
-    for (const rg of [null, undefined, {}, { track_gain: null }]) {
-      expect(engineReplayGain('track', rg)).toEqual(NO_REPLAY_GAIN);
-      expect(engineReplayGain('album', rg)).toEqual(NO_REPLAY_GAIN);
-    }
-    expect(engineReplayGain('off', { track_gain: -6 })).toEqual(NO_REPLAY_GAIN);
-  });
+describe('toEngineReplayGain', () => {
+  it("maps the core's answer onto the shape the audio controller takes", () => {
+    const decision: ReplayGainDecision = {
+      gain_db: -6.0206,
+      preamp_db: 0,
+      peak: 0.5,
+      prevent_clip: true,
+      linear_gain: 0.5,
+    };
 
-  it('takes dB and the peak from the track tags, with clip prevention on', () => {
-    expect(
-      engineReplayGain('track', { track_gain: -6.0206, track_peak: 0.8, album_gain: -1 }),
-    ).toEqual({ gainDb: -6.0206, preampDb: 0, peak: 0.8, preventClip: true });
-  });
-
-  it('prefers the album tags in album mode and falls back to the track ones', () => {
-    expect(
-      engineReplayGain('album', {
-        track_gain: -12,
-        track_peak: 0.9,
-        album_gain: -6.0206,
-        album_peak: 0.7,
-      }),
-    ).toEqual({ gainDb: -6.0206, preampDb: 0, peak: 0.7, preventClip: true });
-
-    // Album mode with no album tags: the track pair, not unity.
-    expect(engineReplayGain('album', { track_gain: -6.0206, track_peak: 0.7 })).toEqual({
+    expect(toEngineReplayGain(decision)).toEqual({
       gainDb: -6.0206,
       preampDb: 0,
-      peak: 0.7,
+      peak: 0.5,
       preventClip: true,
     });
-  });
-
-  it('treats a zero, negative or non-finite peak as no peak at all', () => {
-    // A peak of 0 would otherwise be read as "anything clips", i.e. gain 0.
-    for (const peak of [0, -0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(engineReplayGain('track', { track_gain: 3, track_peak: peak }).peak).toBeNull();
-    }
-    // The same guard reaches the webview path, where it fixes a real hole: an
-    // infinite peak clamped the factor to 1 / Infinity = 0 — silence.
-    expect(
-      computeGainFactor('track', { track_gain: -6.0206, track_peak: Number.POSITIVE_INFINITY }),
-    ).toBeCloseTo(0.5, 3);
   });
 
   it('never mutates the shared identity', () => {
-    engineReplayGain('track', { track_gain: 9 });
-    expect(NO_REPLAY_GAIN).toEqual({ gainDb: 0, preampDb: 0, peak: null, preventClip: false });
-  });
-
-  it('agrees with computeGainFactor about which tag the mode selects', () => {
-    // The anti-drift assertion. Where the factor is below 1 there is no HTML
-    // clamp in the way, so the two must be the same number expressed twice.
-    const cases: Array<[Parameters<typeof engineReplayGain>[0], ReplayGainFields]> = [
-      ['track', { track_gain: -6.0206, track_peak: 0.9, album_gain: -1 }],
-      ['album', { track_gain: -3, album_gain: -6.0206, album_peak: 0.95 }],
-      ['album', { track_gain: -8.5 }],
-    ];
-    for (const [mode, rg] of cases) {
-      const engine = engineReplayGain(mode, rg);
-      expect(computeGainFactor(mode, rg)).toBeCloseTo(Math.pow(10, engine.gainDb / 20), 6);
-    }
-  });
-
-  it('documents the one place the two paths differ: the HTML volume ceiling', () => {
-    // +6 dB on a quiet track. The engine may boost to the clip ceiling
-    // (gain 2.0, peak 0.4 → 0.8 ≤ 1); the element can only reach volume 1.0, so
-    // it applies no boost at all. Pinned, not accidental.
-    const rg = { track_gain: 6, track_peak: 0.4 };
-    expect(computeGainFactor('track', rg)).toBe(1);
-    expect(engineReplayGain('track', rg)).toEqual({
-      gainDb: 6,
-      preampDb: 0,
-      peak: 0.4,
-      preventClip: true,
+    toEngineReplayGain({
+      gain_db: 9,
+      preamp_db: 0,
+      peak: null,
+      prevent_clip: true,
+      linear_gain: 2.8,
     });
+    expect(NO_REPLAY_GAIN).toEqual({ gainDb: 0, preampDb: 0, peak: null, preventClip: false });
   });
 });

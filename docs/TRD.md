@@ -109,7 +109,7 @@ All API responses are wrapped in a standard envelope that must be validated:
 }
 ```
 
-Error responses use `status: "failed"` with an `error` object containing `code` and `message` fields. The Zod schema must validate this envelope before accessing nested data.
+Error responses use `status: "failed"` with an `error` object containing `code` and `message` fields. The Rust response types must deserialize this envelope before nested data is accessed.
 
 ## 4. Auth Model & Security
 
@@ -132,15 +132,15 @@ Error responses use `status: "failed"` with an `error` object containing `code` 
 
 ### 6.1 Desktop (Linux)
 
-- **Audio Engine:** HTML5 `<audio>` element managed by `PlayerStore` in the frontend through the `AudioController` interface (`HtmlAudioController`). The Rust `rodio` crate has been **removed** from `Cargo.toml` — Rust does not decode or output audio on desktop; it only serves the credential-free `stream://` protocol the `<audio>` element plays.
+- **Audio Engine:** `RustAudioController` is the desktop default. It drives the Rust engine (`src-tauri/src/audio/`) over Tauri IPC: symphonia decodes, cpal opens the output device, and the engine owns gapless seams, equal-power crossfade, EQ, and ReplayGain. `HtmlAudioController` wraps the webview `<audio>` element and is selected only when the engine cannot open a device; it plays the credential-free `stream://` URL. The old `rodio` wrapper is gone.
 - **State Management:** `PlayerStore` (Svelte 5 runes) wraps the `AudioController` and delegates queue logic to `QueueManager`. Stream URLs are credential-free `stream://localhost/<id>` URLs resolved by Rust at play time (never built in the webview).
-- **Playback Flow:** `PlayerStore.playTrack()` → `QueueManager` → `AudioController.setSrc(streamUrl)` → `audio.play()`. Timeupdate/ended events drive state updates.
-- **Gapless Playback:** Not yet implemented. HTML5 Audio does not support gapless. Research doc recommends Symphonia+cpal dual-buffer architecture (Phase 4).
-- **Crossfade:** **Shipped (desktop only)** — equal-power crossfade via a secondary `<audio>` element: `Gain_A = cos(t * π/2)`, `Gain_B = sin(t * π/2)`; honors `prefers-reduced-motion` and blocks retry spam after a failed fade.
+- **Playback Flow:** `PlayerStore.playTrack()` → `QueueManager` → `AudioController.setSrc(streamUrl)` → `play()`. On the engine path, progress/state/track-change events drive state updates; on the HTML path, `timeupdate`/`ended` do.
+- **Gapless Playback:** **Shipped in the native engine** — the engine joins queued tracks with a gapless seam, including the container-priming trim for AAC-in-MP4 (ADR-0005). The HTML fallback is not gapless. `RustAudioController.handlesTransitions` keeps the player from warming a second element.
+- **Crossfade:** **Shipped on the engine** (and on the HTML fallback where transitions are handled) — equal-power curve `Gain_A = cos(t * π/2)`, `Gain_B = sin(t * π/2)`; honors `prefers-reduced-motion` (which becomes a gapless seam) and blocks retry spam after a failed fade.
 
 ### 6.2 Mobile (iOS/Android)
 
-**Shipped to the "builds exist" bar:** `tauri-plugin-native-audio` is wired (`NativeAudioController` — the mobile path asks Rust to mint a signed URL via `mint_stream_url` because the native player can't resolve custom protocols), OS media keys/lock-screen metadata go through the standard web **Media Session API** (`navigator.mediaSession`, installed by `PlayerStore` — a no-op where the webview doesn't support it), and `mobile.yml` produces debug builds for Android (iOS advisory, `continue-on-error`). Background playback is not implemented, Android logins do not survive a restart (ticket 49), and no asserted test covers on-device execution — **the Rust engine has since been measured playing a real track on a physical device (ticket 59), and [ADR-0009](../adr/0009-android-support-status.md) is the authority on what may be claimed: a development target, not a supported platform.**
+**Shipped to the "builds exist" bar:** `tauri-plugin-native-audio` is wired (`NativeAudioController` — the mobile path asks Rust to mint a signed URL via `mint_stream_url` because the native player can't resolve custom protocols), OS media keys/lock-screen metadata go through the standard web **Media Session API** (`navigator.mediaSession`, installed by `PlayerStore` — a no-op where the webview doesn't support it), and `mobile.yml` produces debug builds for Android (iOS advisory, `continue-on-error`). Background playback is not implemented, Android logins do not survive a restart (ticket 49), and no asserted test covers on-device execution — **the Rust engine has since been measured playing a real track on a physical device (ticket 59), and [ADR-0009](adr/0009-android-support-status.md) is the authority on what may be claimed: a development target, not a supported platform.**
 
 ## 7. Search & Indexing
 
@@ -152,7 +152,7 @@ Error responses use `status: "failed"` with an `error` object containing `code` 
 
 - **Metadata:** Always cached in SQLite (implemented).
 - **Images:** Album art fetched via `getCoverArt` API through the `cover://` protocol with an on-disk LRU cache capped at 100 MB (implemented).
-- **Audio Files:** `track_downloads` table + `DownloadManager` in Rust: download commands, offline playback, atomic writes via temp file + rename, HTTP resume for partials, ≥2-way parallel album downloads, throttled progress events. Downloads stored in `app_cache_dir()/downloads/`.
+- **Audio Files:** `track_downloads` table + `DownloadManager` in Rust: download commands, offline playback, atomic writes via temp file + rename, HTTP resume for partials, ≥2-way parallel album downloads, throttled progress events. Downloads default to `app_cache_dir()/downloads/`; the folder is configurable in Settings → Storage.
 - **Storage Management:** Cache size display, LRU eviction, TTL retention sweep (default 30 days), configurable size cap (default 5 GB), and "Clear Cache" in Settings.
 
 ## 9. Observability & Error Handling
@@ -202,7 +202,7 @@ music_streaming/
 │   │   │   ├── auth.svelte.ts      # AuthStore singleton with Svelte 5 runes
 │   │   │   ├── capabilities.svelte.ts # OpenSubsonic capability probe (lyrics, ReplayGain, smart playlists)
 │   │   │   ├── player.svelte.ts    # PlayerStore — delegates queue to QueueManager
-│   │   │   ├── audio_controller.ts # AudioController interface + HTML/native impls
+│   │   │   ├── audio_controller.ts # AudioController interface + Rust/HTML/native impls
 │   │   │   └── queue_manager.ts    # Pure QueueManager state machine (testable)
 │   │   ├── utils/
 │   │   │   └── format.ts           # formatDuration(seconds, style)

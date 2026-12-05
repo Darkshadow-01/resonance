@@ -393,7 +393,7 @@ describe('defaultDirForKey', () => {
  * backend rejects, or a default direction that flips A→Z into Z→A).
  */
 describe('sort offer lists match the backend allowlists (ticket 31)', () => {
-  const rust = readFileSync('src-tauri/src/queries/sort.rs', 'utf8');
+  const rust = readFileSync('src-tauri/core/src/queries/sort.rs', 'utf8');
 
   function backendKeys(name: string): Array<{ key: string; default: string }> {
     const block = rust.match(new RegExp(`const ${name}: &\\[SortKey\\] = &\\[([\\s\\S]*?)\\];`));

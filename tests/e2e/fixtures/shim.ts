@@ -48,6 +48,71 @@ export function tauriShimMain(cfg: ShimConfig): void {
   const num = (value: unknown, fallback = 0): number =>
     typeof value === 'number' ? value : fallback;
 
+  // ---------------------------------------------------------------- the queue
+  //
+  // The rules live in Rust; this is the shell's stand-in, so it answers the
+  // same commands with the same shapes.
+  type QueueTrack = {
+    id: string;
+    title: string;
+    artist: string;
+    duration: number;
+    cover_art: string | null;
+    starred: string | null;
+  };
+  type QueueRepeat = 'off' | 'all' | 'one';
+  const queue = {
+    tracks: [] as QueueTrack[],
+    original: [] as QueueTrack[],
+    index: null as number | null,
+    shuffle: false,
+    repeat: 'off' as QueueRepeat,
+  };
+  function queueCurrent(): QueueTrack | null {
+    if (queue.index === null) return null;
+    return queue.tracks[queue.index] ?? null;
+  }
+  function queuePeek(): QueueTrack | null {
+    if (queue.tracks.length === 0) return null;
+    if (queue.repeat === 'one') return queueCurrent();
+    if (queue.index !== null && queue.index < queue.tracks.length - 1) {
+      return queue.tracks[queue.index + 1] ?? null;
+    }
+    if (queue.repeat === 'all') return queue.tracks[0] ?? null;
+    return null;
+  }
+  function queueSnapshot() {
+    return {
+      queue: [...queue.tracks],
+      current_index: queue.index,
+      current_track: queueCurrent(),
+      peek_next: queuePeek(),
+      shuffle: queue.shuffle,
+      repeat: queue.repeat,
+    };
+  }
+  function queueStayed() {
+    return { snapshot: queueSnapshot(), moved_to: null };
+  }
+  function queueAdvance(): QueueTrack | null {
+    if (queue.tracks.length === 0) return null;
+    if (queue.repeat === 'one') return queueCurrent();
+    if (queue.index !== null && queue.index < queue.tracks.length - 1) {
+      queue.index += 1;
+      return queueCurrent();
+    }
+    if (queue.repeat === 'all') {
+      queue.index = 0;
+      return queueCurrent();
+    }
+    return null;
+  }
+  function queueRetreat(): QueueTrack | null {
+    if (queue.tracks.length === 0) return null;
+    if (queue.index !== null && queue.index > 0) queue.index -= 1;
+    return queueCurrent();
+  }
+
   // ---------------------------------------------------------------- runtime
   const callbacks = new Map<number, (data: unknown) => void>();
   /** event name -> registered callback ids (mirrors mocks.js listeners map). */
@@ -401,6 +466,140 @@ export function tauriShimMain(cfg: ShimConfig): void {
       const id = new URL(str(args?.streamUrl)).pathname.replace(/^\//, '');
       return `http://127.0.0.1:4533/stream?id=${encodeURIComponent(id)}`;
     },
+    // --- the live queue ---------------------------------------------------
+    // The queue's rules live in Rust (resonance-core); the shell holds the
+    // value and the webview asks it over IPC. The shim stands in for the
+    // shell: it keeps a queue and answers the same commands, so the
+    // webview's client is exercised end to end without a Tauri process.
+    queue_state: () => queueSnapshot(),
+    queue_play_track: (args) => {
+      const track = args?.['track'] as QueueTrack;
+      const tracks = (args?.['tracks'] as QueueTrack[]) ?? [];
+      queue.tracks = [...tracks];
+      queue.original = [...tracks];
+      const at = queue.tracks.findIndex((t) => t.id === track?.id);
+      queue.index = at === -1 ? (queue.tracks.length > 0 ? 0 : null) : at;
+      return queueStayed();
+    },
+    queue_next: () => {
+      const moved = queueAdvance();
+      return { snapshot: queueSnapshot(), moved_to: moved };
+    },
+    queue_previous: () => {
+      const moved = queueRetreat();
+      return { snapshot: queueSnapshot(), moved_to: moved };
+    },
+    queue_toggle_shuffle: () => {
+      queue.shuffle = !queue.shuffle;
+      if (queue.shuffle) {
+        const current = queueCurrent();
+        const rest = queue.original.filter((t) => t.id !== current?.id);
+        queue.tracks = current ? [current, ...rest] : rest;
+        queue.index = current ? 0 : null;
+      } else {
+        const current = queueCurrent();
+        queue.tracks = [...queue.original];
+        queue.index = current ? queue.tracks.findIndex((t) => t.id === current.id) : null;
+        if (queue.index === -1) queue.index = null;
+      }
+      return queueStayed();
+    },
+    queue_toggle_repeat: () => {
+      queue.repeat = queue.repeat === 'off' ? 'all' : queue.repeat === 'all' ? 'one' : 'off';
+      return queueStayed();
+    },
+    queue_remove: (args) => {
+      const index = num(args?.['index'], -1);
+      if (index < 0 || index >= queue.tracks.length) return queueStayed();
+      const current = queue.index;
+      const [removed] = queue.tracks.splice(index, 1);
+      queue.original = queue.original.filter((t) => t.id !== removed?.id);
+      if (current !== null) {
+        if (index < current) queue.index = current - 1;
+        else if (index === current && current >= queue.tracks.length) {
+          queue.index = queue.tracks.length - 1;
+        }
+      }
+      return queueStayed();
+    },
+    queue_add: (args) => {
+      const track = args?.['track'] as QueueTrack;
+      if (track) {
+        queue.tracks.push(track);
+        queue.original.push(track);
+      }
+      return queueStayed();
+    },
+    queue_jump_to: (args) => {
+      const index = num(args?.['index'], -1);
+      let moved: QueueTrack | null = null;
+      if (index >= 0 && index < queue.tracks.length) {
+        queue.index = index;
+        moved = queue.tracks[index] ?? null;
+      }
+      return { snapshot: queueSnapshot(), moved_to: moved };
+    },
+    queue_move: (args) => {
+      const from = num(args?.['from'], -1);
+      const to = num(args?.['to'], -1);
+      if (
+        from !== to &&
+        from >= 0 &&
+        from < queue.tracks.length &&
+        to >= 0 &&
+        to < queue.tracks.length
+      ) {
+        const current = queue.index;
+        const [track] = queue.tracks.splice(from, 1);
+        if (track) queue.tracks.splice(to, 0, track);
+        if (current !== null) {
+          if (current === from) queue.index = to;
+          else if (from < current && to >= current) queue.index = current - 1;
+          else if (from > current && to <= current) queue.index = current + 1;
+        }
+        queue.original = [...queue.tracks];
+      }
+      return queueStayed();
+    },
+    queue_clear: () => {
+      queue.tracks = [];
+      queue.original = [];
+      queue.index = null;
+      return queueStayed();
+    },
+    queue_restore: (args) => {
+      const tracks = (args?.['tracks'] as QueueTrack[]) ?? [];
+      queue.tracks = [...tracks];
+      queue.original = [...tracks];
+      queue.index =
+        tracks.length === 0
+          ? null
+          : Math.min(Math.max(num(args?.['index'], 0), 0), tracks.length - 1);
+      queue.shuffle = args?.['shuffle'] === true;
+      queue.repeat = str(args?.['repeat'], 'off') as QueueRepeat;
+      return queueStayed();
+    },
+    // --- the playback failure decision ------------------------------------
+    // The *rule* — which cause a failure is, and what to do about it — is the
+    // core's. The shim answers with a fixed decision, because the end-to-end
+    // suite is about the app's wiring, not about the classification (which
+    // the core's own tests prove).
+    classify_playback_failure: () => ({
+      cause: 'unknown',
+      action: 'skip',
+      copy: 'Could not play this track',
+    }),
+    // --- the ReplayGain decision ------------------------------------------
+    // The *rule* — which tag the mode picks — is the core's. The shim answers
+    // with a fixed decision, because the end-to-end suite is about the app's
+    // wiring, not about the arithmetic (which the core's own tests prove).
+    replay_gain_decision: () => ({
+      gain_db: 0,
+      preamp_db: 0,
+      peak: null,
+      prevent_clip: false,
+      linear_gain: 1,
+    }),
     // --- queue / scrobble / sync -----------------------------------------
     // A fresh browser session starts with an empty queue — no persistence.
     load_queue_state: () => null,

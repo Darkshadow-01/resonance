@@ -1,5 +1,14 @@
 //! Credential-free `stream://` playback protocol + SSRF-hardened remote images.
 //!
+//! ## What this file is, now
+//!
+//! An **adapter**. The fetching — minting the credentialed URL, the SSRF
+//! redirect policy, the range request, the buffered body — lives in the
+//! core (`resonance_core::bytes`), because a shell that is not a webview
+//! needs the bytes and must not have to speak `stream://` to get them.
+//! What stays here is the webview's half: the URI's own shape, and the HTTP
+//! response this turns into.
+//!
 //! ## Why a proxy (not a redirect)
 //!
 //! The webview is not allowed to see Subsonic credentials (`u`/`t`/`s`), so
@@ -40,6 +49,7 @@
 use crate::auth::AuthState;
 use crate::error::{AppError, AppResult};
 use crate::subsonic_client::AuthConfig;
+use resonance_core::track::{TrackError, TrackHandle};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock};
@@ -52,11 +62,9 @@ use tauri::State;
 /// `pub(crate)` because the native engine's range fetcher
 /// ([`crate::subsonic_source`], 19f-b) shares it: the same cap bounds the same
 /// body, and a server that ignores `Range` hands that fetcher a whole track too.
-pub(crate) const MAX_STREAM_BUFFER_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) use resonance_core::bytes::MAX_STREAM_BUFFER_BYTES;
 /// Track ids mirror `cover_cache::safe_cover_path` rules (CWE-22 defence).
-const MAX_STREAM_ID_LEN: usize = 128;
 /// Whole-request timeout for the proxied fetch (large files on slow links).
-const STREAM_FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 /// `maxBitRate` is kbps; anything above this is garbage-in (400).
 const MAX_BIT_RATE_LIMIT: u32 = 1_000_000;
 
@@ -85,10 +93,26 @@ pub enum StreamError {
     Unauthenticated,
     /// Upstream rejected our minted credentials (401).
     UpstreamUnauthorized,
-    /// Upstream fetch failed or answered non-success (404).
+    /// Upstream refused the request (403) — authenticated, but not allowed.
+    UpstreamForbidden,
+    /// The track is not there (404).
     NotFound,
+    /// Upstream could not be reached (503).
+    Unreachable,
     /// Buffered body exceeded [`MAX_STREAM_BUFFER_BYTES`] (502).
     TooLarge,
+}
+
+impl From<resonance_core::bytes::ByteError> for StreamError {
+    fn from(error: resonance_core::bytes::ByteError) -> Self {
+        match error {
+            resonance_core::bytes::ByteError::Unauthorized => StreamError::UpstreamUnauthorized,
+            resonance_core::bytes::ByteError::Forbidden => StreamError::UpstreamForbidden,
+            resonance_core::bytes::ByteError::NotFound => StreamError::NotFound,
+            resonance_core::bytes::ByteError::Unavailable => StreamError::Unreachable,
+            resonance_core::bytes::ByteError::TooLarge => StreamError::TooLarge,
+        }
+    }
 }
 
 impl StreamError {
@@ -98,7 +122,9 @@ impl StreamError {
                 400
             }
             StreamError::Unauthenticated | StreamError::UpstreamUnauthorized => 401,
+            StreamError::UpstreamForbidden => 403,
             StreamError::NotFound => 404,
+            StreamError::Unreachable => 503,
             StreamError::TooLarge => 502,
         }
     }
@@ -110,20 +136,12 @@ impl StreamError {
             StreamError::InvalidBitrate => "invalid maxBitRate",
             StreamError::Unauthenticated => "not authenticated",
             StreamError::UpstreamUnauthorized => "stream unauthorized",
-            StreamError::NotFound => "track not available",
+            StreamError::UpstreamForbidden => "stream forbidden",
+            StreamError::NotFound => "track not found",
+            StreamError::Unreachable => "server unreachable",
             StreamError::TooLarge => "stream exceeds proxy buffer cap",
         }
     }
-}
-
-/// Same shape rules as `cover_cache::safe_cover_path`, applied to the decoded id.
-fn valid_track_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= MAX_STREAM_ID_LEN
-        && !id.contains('/')
-        && !id.contains('\\')
-        && !id.contains("..")
-        && !id.contains('\0')
 }
 
 /// Parse and validate a `stream://` URI.
@@ -134,7 +152,7 @@ fn valid_track_id(id: &str) -> bool {
 ///
 /// Anything else — other hosts, other schemes, multi-segment paths, traversal
 /// ids, non-numeric `maxBitRate` — is rejected before any network I/O.
-pub fn parse_stream_target(uri: &str) -> Result<StreamRequest, StreamError> {
+pub fn parse_stream_target(uri: &str) -> Result<TrackHandle, StreamError> {
     let parsed: tauri::http::Uri = uri.parse().map_err(|_| StreamError::InvalidTarget)?;
     let scheme = parsed.scheme_str().unwrap_or("");
     let host = parsed.host().unwrap_or("");
@@ -154,14 +172,18 @@ pub fn parse_stream_target(uri: &str) -> Result<StreamRequest, StreamError> {
     let id = urlencoding::decode(raw_path)
         .map_err(|_| StreamError::InvalidTarget)?
         .into_owned();
-    if !valid_track_id(&id) {
-        return Err(StreamError::InvalidTarget);
-    }
 
-    Ok(StreamRequest {
+    // The id's shape and the bitrate's range are the core's rules — they are
+    // about the server, not about HTTP — so the handle is built and checked
+    // there.
+    TrackHandle::new(
         id,
-        max_bit_rate: parse_max_bit_rate(parsed.query())?,
-        transcode: parse_transcode_flag(parsed.query()),
+        parse_max_bit_rate(parsed.query())?,
+        parse_transcode_flag(parsed.query()),
+    )
+    .map_err(|error| match error {
+        TrackError::InvalidId => StreamError::InvalidTarget,
+        TrackError::InvalidBitrate => StreamError::InvalidBitrate,
     })
 }
 
@@ -237,51 +259,17 @@ pub fn extract_range(range: Option<&str>) -> Option<String> {
 
 /// Shared client for proxied streams: same-host redirects only (≤3 hops),
 /// long enough timeout to buffer a full track.
-fn stream_client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        #[allow(clippy::expect_used)]
-        let client = reqwest::Client::builder()
-            .timeout(STREAM_FETCH_TIMEOUT)
-            .connect_timeout(Duration::from_secs(10))
-            // SSRF hardening: a malicious/misconfigured server must not 302 us
-            // into an internal network — same host only, max 3 hops.
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if attempt.previous().len() > 3 {
-                    return attempt.error("too many redirects");
-                }
-                let origin_host = attempt
-                    .previous()
-                    .first()
-                    .and_then(|u| u.host_str())
-                    .map(|s| s.to_string());
-                let next_host = attempt.url().host_str().map(|s| s.to_string());
-                match (origin_host, next_host) {
-                    (Some(a), Some(b)) if a == b => attempt.follow(),
-                    _ => attempt.error("cross-host redirect blocked"),
-                }
-            }))
-            .build()
-            .expect("failed to build stream HTTP client");
-        client
-    })
-}
-
 /// A fully buffered upstream response, ready to relay.
-#[derive(Debug)]
-pub struct ProxiedStream {
-    pub status: u16,
-    pub content_type: String,
-    pub content_range: Option<String>,
-    pub accept_ranges: Option<String>,
-    pub body: Vec<u8>,
-}
+///
+/// The core fetches the bytes; this is its type. The alias keeps the
+/// webview proxy's vocabulary without a second definition of the same shape.
+pub type ProxiedStream = resonance_core::bytes::TrackBytes;
 
 /// Fetch the track upstream and buffer it (capped). `range` must already have
 /// passed [`extract_range`].
 pub async fn fetch_stream(
     auth: &AuthConfig,
-    req: &StreamRequest,
+    req: &TrackHandle,
     range: Option<&str>,
 ) -> Result<ProxiedStream, StreamError> {
     fetch_stream_with_cap(auth, req, range, MAX_STREAM_BUFFER_BYTES).await
@@ -293,70 +281,32 @@ pub async fn fetch_stream(
 /// must not inherit "the whole response" as its memory bound.
 pub(crate) async fn fetch_stream_with_cap(
     auth: &AuthConfig,
-    req: &StreamRequest,
+    req: &TrackHandle,
     range: Option<&str>,
     cap: usize,
 ) -> Result<ProxiedStream, StreamError> {
-    // Credentialed URL exists only as a local binding — never logged, never
-    // returned to the webview.
-    let url = crate::subsonic_client::mint_stream_url_with(
+    // The core owns the fetching: it mints the credentialed URL, applies the
+    // SSRF redirect policy, does the range request and buffers the body.
+    // What stays here is the webview protocol around it — the `stream://`
+    // URI's shape and the HTTP response this turns into.
+    let bytes = resonance_core::bytes::fetch_track_bytes(
         auth,
         &req.id,
         req.max_bit_rate,
         req.transcode,
-    );
-    let mut upstream = stream_client().get(&url);
-    if let Some(range) = range {
-        upstream = upstream.header(reqwest::header::RANGE, range);
-    }
-    let mut res = upstream.send().await.map_err(|_| StreamError::NotFound)?;
-    let status = res.status().as_u16();
-    if status == 401 || status == 403 {
-        return Err(StreamError::UpstreamUnauthorized);
-    }
-    if !(200..300).contains(&status) {
-        return Err(StreamError::NotFound);
-    }
-    let content_type = res
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("audio/mpeg")
-        .to_string();
-    let content_range = header_str(res.headers(), reqwest::header::CONTENT_RANGE);
-    let accept_ranges = header_str(res.headers(), reqwest::header::ACCEPT_RANGES);
-
-    // shortcut: whole body buffered because Tauri's custom-scheme responder
-    // takes a complete body (module header). Accepted for the fallback path;
-    // the product path is the native engine's range fetcher. Upgrade = a
-    // loopback HTTP server.
-    let mut body: Vec<u8> = Vec::new();
-    while let Some(chunk) = res.chunk().await.map_err(|_| StreamError::NotFound)? {
-        if body.len().saturating_add(chunk.len()) > cap {
-            return Err(StreamError::TooLarge);
-        }
-        body.extend_from_slice(&chunk);
-    }
+        range,
+        cap,
+    )
+    .await
+    .map_err(StreamError::from)?;
 
     Ok(ProxiedStream {
-        status,
-        content_type,
-        content_range,
-        accept_ranges,
-        body,
+        status: bytes.status,
+        content_type: bytes.content_type,
+        content_range: bytes.content_range,
+        accept_ranges: bytes.accept_ranges,
+        body: bytes.body,
     })
-}
-
-fn header_str(
-    headers: &reqwest::header::HeaderMap,
-    name: reqwest::header::HeaderName,
-) -> Option<String> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
 }
 
 fn error_response(status: u16, message: &str) -> tauri::http::Response<Vec<u8>> {
@@ -905,37 +855,37 @@ mod tests {
     fn parses_linux_and_windows_shapes() {
         assert_eq!(
             parse_stream_target("stream://localhost/tr-1?maxBitRate=320").unwrap(),
-            StreamRequest {
+            TrackHandle {
                 id: "tr-1".into(),
                 max_bit_rate: 320,
-                transcode: false
+                transcode: false,
             }
         );
         // Windows/Android form: Tauri maps stream:// onto http://stream.localhost/.
         assert_eq!(
             parse_stream_target("http://stream.localhost/tr-1?maxBitRate=320").unwrap(),
-            StreamRequest {
+            TrackHandle {
                 id: "tr-1".into(),
                 max_bit_rate: 320,
-                transcode: false
+                transcode: false,
             }
         );
         // Absent maxBitRate means original quality (0 → format=raw at mint time).
         assert_eq!(
             parse_stream_target("stream://localhost/tr-1").unwrap(),
-            StreamRequest {
+            TrackHandle {
                 id: "tr-1".into(),
                 max_bit_rate: 0,
-                transcode: false
+                transcode: false,
             }
         );
         // The playback fallback rides as a separate flag, with or without a cap.
         assert_eq!(
             parse_stream_target("stream://localhost/tr-1?transcode=1").unwrap(),
-            StreamRequest {
+            TrackHandle {
                 id: "tr-1".into(),
                 max_bit_rate: 0,
-                transcode: true
+                transcode: true,
             }
         );
         assert!(
@@ -1179,7 +1129,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unreachable_server_maps_to_404() {
+    async fn unreachable_server_maps_to_503_not_404() {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .unwrap();
@@ -1187,7 +1137,11 @@ mod tests {
         drop(listener); // nothing listens here now
 
         let resp = handle_stream_request(Ok(auth_to(addr)), "stream://localhost/tr-1", None).await;
-        assert_eq!(resp.status().as_u16(), 404);
+        // **Not 404.** A server that is gone and a track that is gone are
+        // different failures: the first should hold the listener's queue, the
+        // second should skip the track. Answering 404 for both made an outage
+        // lose the queue.
+        assert_eq!(resp.status().as_u16(), 503);
     }
 
     #[tokio::test]
@@ -1199,11 +1153,7 @@ mod tests {
         )
         .await;
         let auth = auth_to(srv.addr);
-        let req = StreamRequest {
-            id: "tr-1".into(),
-            max_bit_rate: 0,
-            transcode: false,
-        };
+        let req = TrackHandle::new("tr-1", 0, false).expect("a track");
         let err = fetch_stream_with_cap(&auth, &req, None, 1024)
             .await
             .unwrap_err();

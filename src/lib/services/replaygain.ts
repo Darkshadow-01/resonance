@@ -1,86 +1,34 @@
+import { invoke } from '@tauri-apps/api/core';
 import type { ReplayGainMode } from './prefs';
 
-export interface ReplayGainFields {
-  track_gain?: number | null;
-  album_gain?: number | null;
-  track_peak?: number | null;
-  album_peak?: number | null;
-}
-
 /**
- * The tag pair the mode selects, before either consumer turns it into something.
+ * The ReplayGain decision, as the core answers it.
  *
- * Extracted (slice 19f-d-2) because there are now **two** consumers: the webview
- * controller folds a linear factor into `volume`, and the native engine takes dB
- * plus the peak and applies it in the pipeline. Those two must not disagree about
- * *which* tag was used — a mode that read `track_gain` on one path and
- * `album_gain` on the other would be a level difference nobody could explain —
- * so the selection lives here once and each consumer only differs in arithmetic.
+ * **The rule is the core's** — which tag the mode picks, and what a missing
+ * tag means. It used to live here, in the view layer, and the webview asked
+ * the core for it the same way it asks for the library: one question, one
+ * answer, one implementation.
  */
-interface SelectedGain {
-  gainDb: number;
-  /** The peak that constrains a boost, or `null` when the tags carry none. */
+export interface ReplayGainDecision {
+  /** The gain to apply, in dB. */
+  gain_db: number;
+  /** The listener's preamp, on top of the tag, in dB. */
+  preamp_db: number;
+  /** The peak that constrains a boost, when the tags carry one. */
   peak: number | null;
-}
-
-function selectGain(
-  mode: ReplayGainMode,
-  rg: ReplayGainFields | null | undefined,
-): SelectedGain | null {
-  if (mode === 'off' || !rg) return null;
-
-  const useAlbum = mode === 'album';
-  const gainDb = useAlbum ? (rg.album_gain ?? rg.track_gain) : rg.track_gain;
-  if (gainDb == null || !Number.isFinite(gainDb)) return null;
-
-  const peak = useAlbum ? (rg.album_peak ?? rg.track_peak) : rg.track_peak;
-  return { gainDb, peak: isUsablePeak(peak) ? peak : null };
+  /** Whether the gain is scaled back so `peak * gain <= 1`. */
+  prevent_clip: boolean;
+  /** The multiplier the gain resolves to, peak-clamped. */
+  linear_gain: number;
 }
 
 /**
- * A peak a caller can act on: finite and positive.
+ * The engine's ReplayGain decision — the shape the audio controller takes.
  *
- * `> 0` alone let `Infinity` through, and `factor × Infinity > 1` clamped the
- * factor to `1 / Infinity = 0` — a server sending a nonsense peak would have
- * produced silence on the webview path.
- */
-function isUsablePeak(peak: number | null | undefined): peak is number {
-  return peak != null && Number.isFinite(peak) && peak > 0;
-}
-
-/**
- * Linear gain factor from ReplayGain dB (10^(dB/20)), peak-clamped.
- * Returns 1 (unity) when mode is off or gain data is missing.
- */
-export function computeGainFactor(
-  mode: ReplayGainMode,
-  rg: ReplayGainFields | null | undefined,
-): number {
-  const selected = selectGain(mode, rg);
-  if (!selected) return 1;
-
-  let factor = Math.pow(10, selected.gainDb / 20);
-  if (selected.peak != null && factor * selected.peak > 1) {
-    factor = 1 / selected.peak;
-  }
-
-  // HTML5 audio volume is 0..1 — clamp boost side.
-  return Math.max(0, Math.min(1, factor));
-}
-
-/**
- * The engine's ReplayGain decision (slice 19f-d-2), as the Rust
- * `ReplayGainSettings` payload.
- *
- * **dB and the peak, not a collapsed factor**, because the engine's arithmetic is
+ * dB and the peak, not a collapsed factor, because the engine's arithmetic is
  * not the same as the webview's: it applies the gain in the pipeline, where a
- * boost is allowed as long as `peak × gain ≤ 1` (`preventClip`), and it *reports*
- * the gain it actually applied. `Math.min(1, factor)` above is a limit of the
- * HTML volume setter, not a rule about loudness — so for a quiet track the engine
- * can normalise **up** where the element could only have stayed put. That
- * difference is real, is deliberate, and is measured in the engine's own tests;
- * what it is not is a second set of tag-reading rules, and that is what
- * {@link selectGain} being shared buys.
+ * boost is allowed as long as `peak × gain ≤ 1`, and it *reports* the gain it
+ * actually applied.
  */
 export interface EngineReplayGain {
   gainDb: number;
@@ -98,17 +46,28 @@ export const NO_REPLAY_GAIN: EngineReplayGain = {
 };
 
 /**
- * The ReplayGain settings the engine should apply for a track.
+ * The decision the core makes for a track, in the given mode.
  *
- * `preampDb` is 0 until the settings surface (ticket 54) offers one, and
- * `preventClip` is **on** — the webview path always peak-clamped, so turning it
- * off on the engine path would be a behaviour regression dressed as a default.
+ * The **id** travels with the question, not the tags: the core reads the
+ * track's own row, so the answer is the core's own — the webview cannot ask
+ * about a track with tags that are not the server's.
  */
-export function engineReplayGain(
+export async function replayGainDecision(
   mode: ReplayGainMode,
-  rg: ReplayGainFields | null | undefined,
-): EngineReplayGain {
-  const selected = selectGain(mode, rg);
-  if (!selected) return { ...NO_REPLAY_GAIN };
-  return { gainDb: selected.gainDb, preampDb: 0, peak: selected.peak, preventClip: true };
+  trackId: string,
+): Promise<ReplayGainDecision> {
+  return await invoke<ReplayGainDecision>('replay_gain_decision', {
+    trackId,
+    mode,
+  });
+}
+
+/** The decision in the shape the audio controller takes. */
+export function toEngineReplayGain(decision: ReplayGainDecision): EngineReplayGain {
+  return {
+    gainDb: decision.gain_db,
+    preampDb: decision.preamp_db,
+    peak: decision.peak,
+    preventClip: decision.prevent_clip,
+  };
 }

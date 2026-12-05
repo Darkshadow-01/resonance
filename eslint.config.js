@@ -339,6 +339,30 @@ export default [
       },
     },
   },
+  {
+    // The marketing site (website/) is plain browser JavaScript — a classic
+    // script with no build step, not part of the app bundle.
+    files: ['website/**/*.js'],
+    languageOptions: {
+      sourceType: 'script',
+      globals: {
+        ...globals.browser,
+      },
+    },
+  },
+  {
+    // Its verification script runs under Node, as an ES module. The browser
+    // globals are here too because the callbacks passed to `page.evaluate()`
+    // are serialised and run inside the page, where `document` exists.
+    files: ['website/**/*.mjs'],
+    languageOptions: {
+      sourceType: 'module',
+      globals: {
+        ...globals.node,
+        ...globals.browser,
+      },
+    },
+  },
   // CS-5: block new raw error text at console/toast sinks (rule above).
   { plugins: { redact: redactPlugin } },
   {

@@ -1,0 +1,64 @@
+# The Resonance domain core.
+#
+# The product's behaviour — the Subsonic client, the local store, the sync
+# engine, the queries — with no UI and no Tauri in its dependency graph.
+# A shell depends on this crate and renders what it returns; it does not
+# re-implement any of it.
+#
+# The rules this crate keeps, so that a shell cannot drift from another:
+#
+#   * it never names a UI type;
+#   * it never pushes — a shell reads what it wants, when it wants it;
+#   * it owns behaviour, a shell owns presentation;
+#   * it never resolves its own paths — the shell supplies them, because
+#     "where the database lives" is XDG on Linux and an app directory on
+#     Android, and only the shell knows which it is.
+#
+# The Tauri app in the parent directory is the first shell. It is an
+# adapter, and it will not be the last.
+
+[package]
+name = "resonance-core"
+version = "0.1.0"
+description = "Resonance — the domain core: Subsonic client, local store, sync engine, queries"
+authors = ["you"]
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "resonance_core"
+path = "src/lib.rs"
+
+[dependencies]
+# The audio engine's own crates. All three were already in the graph through
+# the shell (ADR-0005 records the licence set: cpal Apache-2.0, rubato MIT,
+# symphonia MPL-2.0), so the move adds no crate to the build.
+#
+# cpal links ALSA on Linux, so the core needs libasound2-dev to build —
+# which the shell already needed (CONTRIBUTING.md).
+cpal = "0.15.3"
+rubato = { version = "0.16.2", default-features = false }
+symphonia = { version = "0.5.5", default-features = false, features = [
+  "all-codecs",
+  "all-formats",
+] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.40.2", features = ["bundled"] }
+reqwest = { version = "0.13.4", features = ["json", "stream"] }
+tokio = { version = "1.53.1", features = ["full"] }
+futures-util = "0.3"
+urlencoding = "2"
+md5 = "0.7"
+tracing = "0.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"

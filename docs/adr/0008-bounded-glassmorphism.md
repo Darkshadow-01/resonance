@@ -237,3 +237,12 @@ mechanism that makes it legible there.
   admitted because it answers a _material_ question with readable values.
 - Still owed and unchanged: **on-device numbers** for the bar case, and WebKitGTK paint cost for
   the desktop.
+
+### Addendum — 2026-10-28: the phone dock leaves the set
+
+The design-doc redesign (design/resonance-design-system.figcraft, "Mobile 01 · Home") replaces
+the floating glass pill with the doc's flat full-width tab bar: opaque `--color-surface-1`
+fill, hairline top border, no `backdrop-filter`. `BottomNav.svelte` therefore leaves the
+`consumers` allow-list (five files remain) and its test asserts the new bar. Nothing else in
+this ADR changes: the material stays confined to `app.css`, and the remaining consumers are
+unchanged.

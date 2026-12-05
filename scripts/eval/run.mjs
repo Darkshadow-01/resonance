@@ -38,9 +38,12 @@ const THRESHOLDS = {
 function runRustEval() {
   const result = spawnSync(
     'cargo',
-    // `eval_` matches every eval case in `src-tauri/src/eval.rs`, so a new
-    // metric is added to the baseline by adding a case there — no runner edit.
-    ['test', '--release', 'eval_', '--', '--nocapture'],
+    // `eval_` matches every eval case in the workspace — the library metrics
+    // in `src-tauri/core/src/eval.rs`, the audio metric in
+    // `src-tauri/src/eval.rs` — so a new metric is added to the baseline by
+    // adding a case there, with no runner edit. `--workspace` because the two
+    // halves live in two crates and `cargo test` alone runs only the root one.
+    ['test', '--release', '--workspace', 'eval_', '--', '--nocapture'],
     { cwd: join(repo, 'src-tauri'), encoding: 'utf8' },
   );
   if (result.status !== 0) {

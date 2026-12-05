@@ -1,5 +1,9 @@
 # Resonance — Premium Release Engineering Checklist
 
+> Historical record: captured 2026-10-02, before the remediation. The statuses
+> below are the findings at that time, not current state; see
+> `.scratch/resonance-premium/map.md` for what shipped.
+
 **Branch:** `master` @ `9d83dd3` + 87-file uncommitted working diff (+6380/−868)
 **Baseline (measured 2026-10-02):** Vitest `59 files / 738 tests` passing · Rust `cargo test --all` `228 + 0 + 0` passing.
 **Planning location:** `.scratch/` (per `AGENTS.md` → `docs/agents/issue-tracker.md`).

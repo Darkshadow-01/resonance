@@ -78,7 +78,7 @@ impl RateLimitState {
     /// than failing app startup — a brake that cannot open its table must not
     /// brick login.
     pub fn from_app(app: &tauri::AppHandle) -> Self {
-        let path = crate::db::default_db_path(app);
+        let path = crate::paths::default_db_path(app);
         match Self::open(&path) {
             Ok(state) => state,
             Err(e) => {
