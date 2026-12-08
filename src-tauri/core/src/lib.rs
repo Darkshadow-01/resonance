@@ -37,6 +37,7 @@ pub mod player;
 pub mod queries;
 pub mod queue;
 pub mod rating;
+pub mod redact;
 pub mod star;
 pub mod subsonic_client;
 pub mod subsonic_source;

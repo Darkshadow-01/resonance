@@ -121,14 +121,52 @@ fn offending_token(text: &str) -> Option<String> {
             return Some(fragment.to_string());
         }
     }
+    // A URL-shaped *binding* is the other way a minted URL leaks: `url = %url`,
+    // `{url}`, `error = %stream_url`. Prose is stripped first, so
+    // "queue URL migration failed" — a message, not a value — still passes.
+    if without_string_literals(text).to_lowercase().contains("url") {
+        return Some("url".to_string());
+    }
     None
+}
+
+/// The text with double-quoted string literals (and their escapes) removed, so a
+/// static check can tell a message apart from an interpolated value.
+fn without_string_literals(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        if in_string {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        if c == '"' {
+            in_string = true;
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 #[test]
 fn no_tracing_call_can_log_a_credential() {
-    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    // Every production crate, not just the Tauri shell: `core/` holds most of
+    // the logging (sync, downloads, the engine), and `desktop/` is a shipped
+    // binary. A scanner that only saw `src/` would have called this gate green
+    // while most of the tree was unread.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    rust_files(&src_dir, &mut files);
+    for dir in ["src", "core/src", "desktop/src"] {
+        rust_files(&root.join(dir), &mut files);
+    }
     assert!(!files.is_empty(), "no Rust sources found under src/");
 
     let mut offenders: Vec<String> = Vec::new();
@@ -168,6 +206,18 @@ fn no_tracing_call_can_log_a_credential() {
         offenders.is_empty(),
         "a log call can emit a credential:\n  {}",
         offenders.join("\n  ")
+    );
+}
+
+#[test]
+fn the_url_rule_flags_a_binding_and_not_prose() {
+    assert!(
+        offending_token(r#"tracing::warn!(url = %stream_url, "fetch failed")"#).is_some(),
+        "a URL binding in a log call must be flagged"
+    );
+    assert!(
+        offending_token(r#"tracing::warn!("queue URL migration failed: {}", e)"#).is_none(),
+        "a message that merely mentions URLs is not a leak"
     );
 }
 

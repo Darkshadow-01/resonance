@@ -56,13 +56,12 @@ impl From<reqwest::Error> for AppError {
         } else if err.is_decode() {
             "Failed to decode server response".into()
         } else {
-            // Include a short summary instead of bare "Network error"
-            // but still strip the URL portion to avoid leaking tokens.
-            let full = err.to_string();
-            match full.find(" for url ") {
-                Some(pos) => full[..pos].to_string(),
-                None => full,
-            }
+            // Even the fallback keeps detail — but through the redactor, because
+            // `Display` embeds the request URL, and a minted URL carries
+            // `u`/`t`/`s`. String surgery on a wording we do not control (the
+            // old `find(" for url ")`) is not a guarantee; key-based redaction
+            // is.
+            crate::redact::redact_url_for_log(&err.to_string())
         };
         AppError::Network(kind)
     }
