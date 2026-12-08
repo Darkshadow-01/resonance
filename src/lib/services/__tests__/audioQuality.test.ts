@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildSignalPathReport,
   clearAudioCapabilityCache,
+  formatSignalLine,
+  liveSourceToFormat,
   parseTrackAudioFormat,
   probeDeviceAudioCapabilities,
   type DeviceAudioCapabilities,
@@ -193,5 +195,38 @@ describe('audioQuality service', () => {
     expect(report.stages[1]?.value).toContain('Clip guard');
     expect(report.stages[2]?.value).toContain('48 kHz');
     expect(report.note).toContain('Resampled from 96 kHz');
+    expect(report.note).toContain('HTML fallback');
+  });
+
+  it('names the source from the decoder, not the filename', () => {
+    // The file is a .flac, but the server sent mp3. The decoder's answer wins.
+    const source = liveSourceToFormat(
+      { codec: 'mp3', bitsPerSample: null, sampleRate: 44100, channels: 2 },
+      { path: '/music/01.flac', bit_rate: 960 },
+      0,
+    );
+    expect(source.codec).toBe('MP3');
+    expect(source.isLossless).toBe(false);
+    expect(source.transcoded).toBe(true);
+    expect(source.shortLabel).toBe('MP3');
+    expect(source.tier).toBe('Standard');
+  });
+
+  it('reports hi-res source depth and the output rate in one honest line', () => {
+    const source = liveSourceToFormat(
+      { codec: 'flac', bitsPerSample: 24, sampleRate: 96000, channels: 2 },
+      { path: '/music/01.flac', bit_rate: 2400 },
+      0,
+    );
+    expect(source.tier).toBe('Hi-Res Lossless');
+    expect(formatSignalLine(source, { kind: 'engine', outputRate: 48000 })).toBe(
+      'FLAC 24/96 → 48 kHz (resampled)',
+    );
+    expect(formatSignalLine(source, { kind: 'engine', outputRate: 96000 })).toBe(
+      'FLAC 24/96 → 96 kHz',
+    );
+    expect(formatSignalLine(source, { kind: 'html', outputRate: 48000 })).toContain(
+      'HTML fallback (not gapless)',
+    );
   });
 });

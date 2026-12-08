@@ -517,16 +517,15 @@ impl eframe::App for App {
                     if self.busy {
                         ui.spinner();
                     }
-                    if !matches!(self.view, View::Servers) {
-                        if ui
+                    if !matches!(self.view, View::Servers)
+                        && ui
                             .button("Servers")
                             .on_hover_text("Choose another server")
                             .clicked()
-                        {
-                            self.view = View::Servers;
-                            self.albums.clear();
-                            self.results = None;
-                        }
+                    {
+                        self.view = View::Servers;
+                        self.albums.clear();
+                        self.results = None;
                     }
                 });
             });

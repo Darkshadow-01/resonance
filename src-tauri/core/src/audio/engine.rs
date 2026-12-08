@@ -237,6 +237,12 @@ pub struct TrackInfo {
     pub sample_rate: u32,
     /// The file's channel count, before mapping onto the device.
     pub channels: usize,
+    /// The codec the engine actually decoded (`"flac"`, `"pcm_s24le"`, `"aac"`),
+    /// not what the filename claimed.
+    pub codec: &'static str,
+    /// Bits per source sample, when the container declares it. `None` for lossy
+    /// codecs, whose decoded float samples have no meaningful source depth.
+    pub bits_per_sample: Option<u32>,
     /// Length as the container declares it. `None` when it declares none, which a
     /// stream served without a length really can.
     pub duration_seconds: Option<f64>,
@@ -711,7 +717,9 @@ impl Pipeline {
         let new_resampler = Resampler::new(self.track_rate, device.sample_rate, device.channels)?;
         if let Some(incoming) = self.mixing.as_mut() {
             incoming.chain.reconfigure_device(device)?;
-            incoming.fade.retarget_sample_rate(old_rate, device.sample_rate);
+            incoming
+                .fade
+                .retarget_sample_rate(old_rate, device.sample_rate);
             incoming.old_lead.clear();
             incoming.new_lead.clear();
         }
@@ -1107,6 +1115,8 @@ impl Running {
         let info = TrackInfo {
             sample_rate: pipeline.decoder.sample_rate(),
             channels: pipeline.decoder.channels(),
+            codec: pipeline.decoder.codec(),
+            bits_per_sample: pipeline.decoder.bits_per_sample(),
             duration_seconds: pipeline.duration_seconds(),
             device: self.device,
             gain_db: pipeline.track_gain_db(),
@@ -1151,6 +1161,8 @@ impl Running {
         let info = TrackInfo {
             sample_rate: pipeline.decoder.sample_rate(),
             channels: pipeline.decoder.channels(),
+            codec: pipeline.decoder.codec(),
+            bits_per_sample: pipeline.decoder.bits_per_sample(),
             duration_seconds: pipeline.duration_seconds(),
             device: self.device,
             gain_db: pipeline.track_gain_db(),
@@ -2674,7 +2686,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[test]
     fn a_server_error_document_fails_the_load_as_a_fetch_error_not_a_format_one() {
         // The case measured on the phone (ticket 59 phase 2, ticket 60): the server
         // answered `200` with its own error document, those bytes went to the
@@ -3352,11 +3363,20 @@ pub(crate) mod tests {
         let mut prod_a = handoff_a
             .recv_timeout(Duration::from_secs(5))
             .expect("initial producer");
-        wait_until(Duration::from_secs(5), || engine.ring().available() >= 16_000);
+        wait_until(Duration::from_secs(5), || {
+            engine.ring().available() >= 16_000
+        });
 
         // Drain ~0.35s on device A so audible position is well past zero.
         let mut sink = vec![0.0f32; 4_096];
         for _ in 0..8 {
+            // The producer refills asynchronously; on a loaded CI box it can fall
+            // behind the 5 ms drain cadence for one pass. Waiting for the samples
+            // keeps the test's intent (drain 0.35 s) without asserting the
+            // scheduler's timing.
+            wait_until(Duration::from_secs(5), || {
+                engine.ring().available() >= sink.len()
+            });
             assert_eq!(prod_a.fill(&mut sink), sink.len());
             thread::sleep(Duration::from_millis(5));
         }
@@ -3412,7 +3432,9 @@ pub(crate) mod tests {
         let mut prod_b = handoff_b
             .recv_timeout(Duration::from_secs(5))
             .expect("new device producer");
-        wait_until(Duration::from_secs(5), || engine.ring().available() >= 4_096);
+        wait_until(Duration::from_secs(5), || {
+            engine.ring().available() >= 4_096
+        });
         let mut out_b = vec![0.0f32; 4_096];
         let written = prod_b.fill(&mut out_b);
         assert_eq!(written, out_b.len());
@@ -3460,7 +3482,9 @@ pub(crate) mod tests {
             .unwrap();
         engine.play();
         let mut prod_a = handoff_a.recv_timeout(Duration::from_secs(5)).unwrap();
-        wait_until(Duration::from_secs(5), || engine.ring().available() >= 8_192);
+        wait_until(Duration::from_secs(5), || {
+            engine.ring().available() >= 8_192
+        });
         let mut warm = vec![0.0f32; 4_096];
         assert_eq!(prod_a.fill(&mut warm), warm.len());
 
@@ -3481,7 +3505,9 @@ pub(crate) mod tests {
             .unwrap();
 
         let mut prod_b = handoff_b.recv_timeout(Duration::from_secs(5)).unwrap();
-        wait_until(Duration::from_secs(5), || engine.ring().available() >= 16_384);
+        wait_until(Duration::from_secs(5), || {
+            engine.ring().available() >= 16_384
+        });
         let mut out_b = vec![0.0f32; 16_384];
         assert_eq!(prod_b.fill(&mut out_b), out_b.len());
         // Source is 0.5-amplitude 1 kHz sine; +12 dB EQ lifts amplitude well above 0.5 (> 1.0 before device clip).
@@ -3535,13 +3561,18 @@ pub(crate) mod tests {
             .unwrap();
         engine.play();
         let mut prod_a = handoff_a.recv_timeout(Duration::from_secs(5)).unwrap();
-        wait_until(Duration::from_secs(5), || engine.ring().available() >= 4_096);
+        wait_until(Duration::from_secs(5), || {
+            engine.ring().available() >= 4_096
+        });
 
         // Case 1: opening the replacement device fails -> old device stays untouched.
         let open_err = engine
             .switch_output_with(|| Err(OutputError::NoDevice))
             .unwrap_err();
-        assert!(matches!(open_err, EngineError::Output(OutputError::NoDevice)));
+        assert!(matches!(
+            open_err,
+            EngineError::Output(OutputError::NoDevice)
+        ));
         assert!(!dropped_a.load(Ordering::SeqCst));
         assert_eq!(engine.device_config(), orig_cfg);
         assert_eq!(
@@ -3569,7 +3600,10 @@ pub(crate) mod tests {
                 }))
             })
             .unwrap_err();
-        assert!(matches!(play_err, EngineError::Output(OutputError::Backend(_))));
+        assert!(matches!(
+            play_err,
+            EngineError::Output(OutputError::Backend(_))
+        ));
         assert!(
             !dropped_a.load(Ordering::SeqCst),
             "old output A must NOT be dropped on play failure rollback"
@@ -3581,7 +3615,9 @@ pub(crate) mod tests {
         );
         assert_eq!(engine.state(), EngineState::Playing);
 
-        wait_until(Duration::from_secs(5), || engine.ring().available() >= 4_096);
+        wait_until(Duration::from_secs(5), || {
+            engine.ring().available() >= 4_096
+        });
         let mut out_a = vec![0.0f32; 4_096];
         assert_eq!(prod_a.fill(&mut out_a), out_a.len());
         assert!(

@@ -143,6 +143,14 @@ pub struct TrackDecoder {
     track_id: u32,
     sample_rate: u32,
     channels: usize,
+    /// The codec's own short name (`"flac"`, `"pcm_s24le"`, `"aac"`), from the
+    /// symphonia registry. Reported so the UI can name what was actually
+    /// decoded instead of inferring it from the file extension.
+    codec: &'static str,
+    /// Bits per source sample, when the container declares it. `None` is an
+    /// honest answer for lossy codecs, whose decoded float samples have no
+    /// meaningful source bit depth.
+    bits_per_sample: Option<u32>,
     total_frames: Option<u64>,
     /// Samples of encoder priming discarded from the head of the stream — MP4's
     /// `elst` edit list offset, zero for every format whose delay lives in the
@@ -225,6 +233,10 @@ impl TrackDecoder {
         };
 
         let decoder = symphonia::default::get_codecs().make(&params, &DecoderOptions::default())?;
+        let codec = symphonia::default::get_codecs()
+            .get_codec(params.codec)
+            .map(|descriptor| descriptor.short_name)
+            .unwrap_or("unknown");
 
         // The container often knows the rate and channel layout, but not always:
         // AAC in MP4 declares neither, and they only become known when the
@@ -237,6 +249,8 @@ impl TrackDecoder {
             track_id,
             sample_rate: params.sample_rate.unwrap_or(0),
             channels: params.channels.map(|layout| layout.count()).unwrap_or(0),
+            codec,
+            bits_per_sample: params.bits_per_sample,
             total_frames: params.n_frames,
             head_frames: 0,
             seek_pre_roll_frames: if params.codec == CODEC_TYPE_AAC {
@@ -301,6 +315,16 @@ impl TrackDecoder {
     /// The stream's channel count.
     pub fn channels(&self) -> usize {
         self.channels
+    }
+
+    /// The codec's short registry name, as decoded.
+    pub fn codec(&self) -> &'static str {
+        self.codec
+    }
+
+    /// Bits per source sample, when the container declares it.
+    pub fn bits_per_sample(&self) -> Option<u32> {
+        self.bits_per_sample
     }
 
     /// Total frames, when the container declares it.
@@ -1264,6 +1288,19 @@ mod tests {
             assert_eq!(decoder.sample_rate(), TONE_RATE, "{name} sample rate");
             assert_eq!(decoder.channels(), 1, "{name} channels");
         }
+    }
+
+    #[test]
+    fn the_decoded_codec_and_source_depth_are_reported() {
+        let flac = open("tone.flac");
+        assert_eq!(flac.codec(), "flac");
+        assert_eq!(flac.bits_per_sample(), Some(16), "FLAC STREAMINFO depth");
+
+        let mp3 = open("tone.mp3");
+        assert_eq!(mp3.codec(), "mp3");
+        // A lossy source has no meaningful source bit depth; `None` is the
+        // honest answer, not a guessed 16.
+        assert_eq!(mp3.bits_per_sample(), None);
     }
 
     #[test]

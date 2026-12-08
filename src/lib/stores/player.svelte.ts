@@ -47,6 +47,11 @@ import {
 } from '../services/scrobble';
 import { recordLocalPlay } from '../services/play_stats';
 import {
+  liveSourceToFormat,
+  type LiveSourceInfo,
+  type ParsedTrackAudio,
+} from '../services/audioQuality';
+import {
   classifyPlaybackFailure,
   isOffline,
   type PlaybackCause,
@@ -292,6 +297,8 @@ export class PlayerStore {
   sleepGainMultiplier: number = $state(1);
   currentIndex: number | null = $state(null);
   controllerKind: 'engine' | 'native' | 'html' = $state('html');
+  /** What the native engine last decoded. `null` on the HTML/native paths. */
+  liveSource: LiveSourceInfo | null = $state(null);
   currentIsLocal: boolean = $state(false);
   autoplayEnabled: boolean = $state(getAutoplayEnabled());
   hasResumablePosition: boolean = $state(false);
@@ -495,6 +502,7 @@ export class PlayerStore {
           ? 'engine'
           : 'html';
     const on = (off: () => void) => this._audioCleanup.push(off);
+    this.liveSource = null;
     on(
       controller.onTimeUpdate((t) => {
         if (this._pendingResumePosition !== null && t < 0.25 && !this.isPlaying) return;
@@ -581,6 +589,15 @@ export class PlayerStore {
       acoustic.applyEngineDevice(device);
     });
     if (offDeviceChange) on(offDeviceChange);
+    const offTrackFormat = controller.onTrackFormat?.((info) => {
+      this.liveSource = {
+        codec: info.codec,
+        bitsPerSample: info.bitsPerSample,
+        sampleRate: info.sampleRate,
+        channels: info.channels,
+      };
+    });
+    if (offTrackFormat) on(offTrackFormat);
     if (this.controllerKind === 'engine') {
       if (controller.deviceInfo) {
         acoustic.applyEngineDevice(controller.deviceInfo);
@@ -1906,6 +1923,17 @@ export class PlayerStore {
   getTrackMeta(trackId: string | null | undefined) {
     if (!trackId) return null;
     return this._trackMeta.get(trackId) ?? null;
+  }
+
+  /**
+   * The source format from the decoder when the native engine is playing, or
+   * `null` so callers fall back to metadata. Uses live data so the readout
+   * cannot claim a codec the engine did not actually decode.
+   */
+  get liveTrackFormat(): ParsedTrackAudio | null {
+    const live = this.liveSource;
+    if (!live) return null;
+    return liveSourceToFormat(live, this.getTrackMeta(this.currentTrack?.id));
   }
 
   get upcomingDurationSeconds(): number {

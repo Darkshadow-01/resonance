@@ -466,7 +466,13 @@ pub fn put_cached_lyrics_inner(
            lines_json = excluded.lines_json,
            source = excluded.source,
            fetched_at = datetime('now')",
-        rusqlite::params![server_id, track_id, if synced { 1 } else { 0 }, json, source],
+        rusqlite::params![
+            server_id,
+            track_id,
+            if synced { 1 } else { 0 },
+            json,
+            source
+        ],
     )?;
     Ok(())
 }

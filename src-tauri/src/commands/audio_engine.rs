@@ -255,6 +255,10 @@ impl From<DeviceConfig> for AudioDevicePayload {
 pub struct AudioTrackPayload {
     pub sample_rate: u32,
     pub channels: usize,
+    /// The codec the decoder actually used, e.g. `"flac"`.
+    pub codec: &'static str,
+    /// Bits per source sample, when the container declares it.
+    pub bits_per_sample: Option<u32>,
     pub duration_seconds: Option<f64>,
     pub device: AudioDevicePayload,
     pub gain_db: f32,
@@ -269,6 +273,8 @@ impl AudioTrackPayload {
         Self {
             sample_rate: info.sample_rate,
             channels: info.channels,
+            codec: info.codec,
+            bits_per_sample: info.bits_per_sample,
             duration_seconds: info.duration_seconds,
             device: AudioDevicePayload::from_engine(engine, fallback_notice),
             gain_db: info.gain_db,
@@ -281,6 +287,8 @@ impl From<TrackInfo> for AudioTrackPayload {
         Self {
             sample_rate: info.sample_rate,
             channels: info.channels,
+            codec: info.codec,
+            bits_per_sample: info.bits_per_sample,
             duration_seconds: info.duration_seconds,
             device: info.device.into(),
             gain_db: info.gain_db,
@@ -1106,6 +1114,8 @@ mod tests {
         let payload: AudioTrackPayload = TrackInfo {
             sample_rate: 44_100,
             channels: 2,
+            codec: "flac",
+            bits_per_sample: Some(24),
             duration_seconds: Some(0.25),
             device: DeviceConfig {
                 sample_rate: 48_000,
@@ -1116,6 +1126,8 @@ mod tests {
         .into();
         assert_eq!(payload.sample_rate, 44_100);
         assert_eq!(payload.channels, 2);
+        assert_eq!(payload.codec, "flac");
+        assert_eq!(payload.bits_per_sample, Some(24));
         assert_eq!(payload.duration_seconds, Some(0.25));
         assert_eq!(payload.device.sample_rate, 48_000);
         assert_eq!(payload.gain_db, -4.3);

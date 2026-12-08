@@ -9,6 +9,8 @@
 //! machine. The live counterpart is the `probe` binary, which does the same
 //! thing against a real server.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::path::PathBuf;
 
 use resonance_core::core::{ConnectionState, Core, CorePaths, SyncState};

@@ -8,7 +8,8 @@
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import VolumeControl from './VolumeControl.svelte';
   import { companion } from '$lib/stores/companion.svelte';
-  import { parseTrackAudioFormat } from '$lib/services/audioQuality';
+  import { formatSignalLine, parseTrackAudioFormat } from '$lib/services/audioQuality';
+  import { acoustic } from '$lib/stores/acoustic.svelte';
 
   let {
     isMobile = false,
@@ -34,7 +35,14 @@
     player.currentTrack ? getCoverArtUrl(auth, player.currentTrack.cover_art, '120') : null,
   );
   const trackFormat = $derived(
-    parseTrackAudioFormat(player.getTrackMeta?.(player.currentTrack?.id) ?? null),
+    player.liveTrackFormat ??
+      parseTrackAudioFormat(player.getTrackMeta?.(player.currentTrack?.id) ?? null),
+  );
+  const signalLine = $derived(
+    formatSignalLine(trackFormat, {
+      kind: player.controllerKind,
+      outputRate: acoustic.deviceInfo?.sampleRate ?? null,
+    }),
   );
 
   const displayTime = $derived(isDragging ? dragTime : player.currentTime);
@@ -250,9 +258,12 @@
               >
                 {player.currentTrack.artist}
               </p>
-              {#if trackFormat.shortLabel}
-                <span class="hidden @[46rem]:inline meta shrink-0 text-[var(--text-muted)]">
-                  · {trackFormat.shortLabel}
+              {#if signalLine}
+                <span
+                  class="hidden @[46rem]:inline meta shrink-0 truncate max-w-[18rem] text-[var(--text-muted)]"
+                  title={trackFormat.detailLabel}
+                >
+                  · {signalLine}
                 </span>
               {/if}
             </div>

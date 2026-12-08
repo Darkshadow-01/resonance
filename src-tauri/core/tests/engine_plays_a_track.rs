@@ -87,6 +87,12 @@ fn the_engine_plays_a_track_fetched_over_http() {
 
     assert_eq!(info.sample_rate, TRACK_RATE, "the file's own rate");
     assert_eq!(info.channels, 1, "the file is mono");
+    assert_eq!(info.codec, "pcm_s16le", "the decoder names the real codec");
+    assert_eq!(
+        info.bits_per_sample,
+        Some(16),
+        "the WAV header declares 16-bit source samples"
+    );
     assert_eq!(info.device.sample_rate, DEVICE_RATE, "the device's rate");
     assert_eq!(
         info.duration_seconds,

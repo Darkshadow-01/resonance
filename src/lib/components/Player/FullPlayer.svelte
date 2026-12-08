@@ -12,7 +12,7 @@
   import AcousticComfortPopover from './AcousticComfortPopover.svelte';
   import SleepTimerPopover from './SleepTimerPopover.svelte';
   import SignalPathPopover from './SignalPathPopover.svelte';
-  import { parseTrackAudioFormat } from '$lib/services/audioQuality';
+  import { formatSignalLine, parseTrackAudioFormat } from '$lib/services/audioQuality';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import { acoustic } from '$lib/stores/acoustic.svelte';
   import { sleepTimer } from '$lib/stores/sleepTimer.svelte';
@@ -87,7 +87,13 @@
     player.currentTrack ? getCoverArtUrl(auth, player.currentTrack.cover_art, '600') : null,
   );
   const trackMeta = $derived(player.getTrackMeta?.(player.currentTrack?.id) ?? null);
-  const trackFormat = $derived(parseTrackAudioFormat(trackMeta));
+  const trackFormat = $derived(player.liveTrackFormat ?? parseTrackAudioFormat(trackMeta));
+  const signalLine = $derived(
+    formatSignalLine(trackFormat, {
+      kind: player.controllerKind,
+      outputRate: acoustic.deviceInfo?.sampleRate ?? null,
+    }),
+  );
 
   let ambient = $state<string | null>(null);
 
@@ -467,7 +473,7 @@
                   aria-label="Inspect audio signal path"
                   aria-expanded={showSignalPath}
                   aria-haspopup="dialog"
-                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md meta transition-colors duration-fast hover:bg-white/[0.06] cursor-pointer"
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 max-w-full rounded-md meta transition-colors duration-fast hover:bg-white/[0.06] cursor-pointer"
                   style={showSignalPath
                     ? 'color: var(--accent);'
                     : trackFormat.isLossless
@@ -475,10 +481,8 @@
                       : 'color: var(--text-tertiary);'}
                 >
                   <Radio size={12} aria-hidden="true" />
-                  <span>
-                    {trackFormat.shortLabel || 'Signal Path'}{player.currentIsLocal
-                      ? ' · Offline'
-                      : ''}
+                  <span class="truncate" title={trackFormat.detailLabel}>
+                    {signalLine || 'Signal Path'}{player.currentIsLocal ? ' · Offline' : ''}
                   </span>
                 </button>
               </div>

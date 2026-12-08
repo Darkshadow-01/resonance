@@ -43,7 +43,7 @@ resonance-core = { path = "core", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
-reqwest = { version = "0.13.4", features = ["json", "stream"] }
+reqwest = { version = "0.13.4", features = ["json", "stream", "query"] }
 tauri-plugin-native-audio = "1"
 # ADR-0006's Android side: the Media3 session service's Kotlin module travels with this
 # crate (see media-session/Cargo.toml for the discovery mechanism). A plain dependency

@@ -319,7 +319,7 @@ pub struct StructuredLyrics {
     pub line: Vec<LyricsLine>,
 }
 
-#[derive(Deserialize, Serialize, Debug, Clone, Default)]
+#[derive(Deserialize, Serialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct LyricsLine {
     #[serde(default)]
     pub start: Option<i64>,

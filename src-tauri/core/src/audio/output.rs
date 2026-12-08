@@ -340,7 +340,9 @@ pub fn extract_name_from_device_id(id: &str) -> String {
         Some((prefix, rest))
             if !prefix.is_empty()
                 && !prefix.contains(char::is_whitespace)
-                && prefix.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+                && prefix
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_') =>
         {
             rest
         }
@@ -538,9 +540,8 @@ fn enumerate_host_devices() -> Result<Vec<EnumeratedDevice>, OutputError> {
 
     let mut default_assigned = false;
     let mut out = Vec::with_capacity(raw_entries.len());
-    for ((device, name, supported), id) in raw_entries.into_iter().zip(ids.into_iter()) {
-        let is_default = if !default_assigned
-            && default_name.as_ref().is_some_and(|dn| dn == &name)
+    for ((device, name, supported), id) in raw_entries.into_iter().zip(ids) {
+        let is_default = if !default_assigned && default_name.as_ref().is_some_and(|dn| dn == &name)
         {
             default_assigned = true;
             true
@@ -1115,12 +1116,9 @@ mod tests {
         assert_eq!(secondary.resolution, MatchResolution::NameSecondary);
 
         // Missing device falls back to default and reports requested label.
-        let fallback = resolve_candidate_index(
-            &devices,
-            Some("coreaudio:Missing DAC"),
-            Some("Missing DAC"),
-        )
-        .expect("candidate");
+        let fallback =
+            resolve_candidate_index(&devices, Some("coreaudio:Missing DAC"), Some("Missing DAC"))
+                .expect("candidate");
         assert_eq!(fallback.index, 0);
         assert_eq!(
             fallback.resolution,

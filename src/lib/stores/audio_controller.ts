@@ -101,6 +101,11 @@ export interface AudioController {
   readonly deviceInfo?: AudioDeviceInfo | null;
   /** Emitted when the active output device metadata updates. */
   onDeviceChange?(cb: (device: AudioDeviceInfo | null) => void): () => void;
+  /**
+   * The codec/sample shape the engine actually decoded. Emitted on every load,
+   * so the UI can name the source instead of inferring it from the filename.
+   */
+  onTrackFormat?(cb: (info: EngineTrackPayload) => void): () => void;
 }
 
 /**
@@ -142,6 +147,10 @@ export interface EngineTrackChangePayload {
 export interface EngineTrackPayload {
   sampleRate: number;
   channels: number;
+  /** The codec the decoder used, e.g. `"flac"` or `"pcm_s24le"`. */
+  codec: string;
+  /** Bits per source sample; `null` when the container declares none. */
+  bitsPerSample: number | null;
   durationSeconds: number | null;
   device: AudioDeviceInfo;
   /** The gain actually applied, after the preamp and after clip prevention. */
@@ -714,6 +723,8 @@ export class RustAudioController implements AudioController {
    */
   private _ownLoadGeneration: number | null = null;
   private _deviceInfo: AudioDeviceInfo | null = null;
+  /** The queued track's decoder facts, emitted when the seam makes it current. */
+  private _queuedFormat: EngineTrackPayload | null = null;
   private _unlisten: UnlistenFn[] = [];
 
   /**
@@ -795,6 +806,8 @@ export class RustAudioController implements AudioController {
       }
       this.setDuration(info.durationSeconds);
       this.emit('gain', info.gainDb);
+      this._queuedFormat = null;
+      this.emit('trackformat', info);
     } catch (e) {
       if (expected !== null && this._ownLoadGeneration === expected) {
         this._ownLoadGeneration = null;
@@ -892,9 +905,13 @@ export class RustAudioController implements AudioController {
     // The gain for the track that is *coming*: reported when it is queued, which
     // is also when it was resolved — a crossfade applies it as the fade starts.
     this.emit('gain', info.gainDb);
+    // Its decoder facts are announced at the seam, not now: until then the
+    // outgoing track is the one playing and the one the readout must describe.
+    this._queuedFormat = info;
   }
 
   async clearNext() {
+    this._queuedFormat = null;
     await invoke(ENGINE_COMMANDS.clearNext);
   }
 
@@ -987,6 +1004,10 @@ export class RustAudioController implements AudioController {
       return;
     }
     this.emit('trackchange', generation);
+    if (this._queuedFormat) {
+      this.emit('trackformat', this._queuedFormat);
+      this._queuedFormat = null;
+    }
   }
 
   /** Only a positive, changed length is news; a stream declares none, ever. */
@@ -1053,6 +1074,9 @@ export class RustAudioController implements AudioController {
   }
   onDeviceChange(cb: (device: AudioDeviceInfo | null) => void) {
     return this.on('device', cb);
+  }
+  onTrackFormat(cb: (info: EngineTrackPayload) => void) {
+    return this.on('trackformat', cb);
   }
 
   get deviceInfo(): AudioDeviceInfo | null {

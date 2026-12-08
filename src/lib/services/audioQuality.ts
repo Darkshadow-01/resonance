@@ -259,7 +259,10 @@ export interface ProbeAudioCapabilitiesOptions {
   } | null;
 }
 
-export function formatHostLabel(host: string | null | undefined, sharedMode?: boolean): string | null {
+export function formatHostLabel(
+  host: string | null | undefined,
+  sharedMode?: boolean,
+): string | null {
   const slug = host?.trim().toLowerCase() ?? '';
   if (slug === 'wasapi') {
     return sharedMode === false ? 'WASAPI' : 'WASAPI · Shared mode (Windows mixer)';
@@ -396,7 +399,142 @@ export function clearAudioCapabilityCache(): void {
   cachedHtmlCapabilities = null;
 }
 
+/** What the native engine actually decoded (Rust `AudioTrackPayload`). */
+export interface LiveSourceInfo {
+  codec: string;
+  bitsPerSample: number | null;
+  sampleRate: number;
+  channels: number;
+}
+
+const LOSSLESS_CODECS = new Set(['flac', 'alac', 'wav', 'aiff']);
+const CODEC_LABELS: Record<string, string> = {
+  flac: 'FLAC',
+  alac: 'ALAC',
+  aac: 'AAC',
+  mp3: 'MP3',
+  mp2: 'MP2',
+  mp1: 'MP1',
+  vorbis: 'Vorbis',
+  adpcm: 'ADPCM',
+};
+
+function prettyCodec(codec: string): string {
+  const lower = codec.toLowerCase();
+  if (lower.startsWith('pcm')) return 'PCM';
+  return CODEC_LABELS[lower] ?? lower.toUpperCase();
+}
+
+function isLosslessCodec(codec: string): boolean {
+  return LOSSLESS_CODECS.has(codec) || codec.startsWith('pcm');
+}
+
+function khzNumber(sampleRate: number): string {
+  const khz = sampleRate / 1000;
+  return Number.isInteger(khz) ? String(khz) : khz.toFixed(1);
+}
+
+/**
+ * Build the source half of the signal path from what the decoder reported.
+ * `track` is only used to notice that a lossless file arrived as a lossy stream
+ * (a server transcode the client did not ask for), so the UI can say so.
+ */
+export function liveSourceToFormat(
+  live: LiveSourceInfo,
+  track?: Partial<Pick<TrackRow, 'path' | 'bit_rate'>> | null,
+  maxBitRateOverride?: number,
+): ParsedTrackAudio {
+  const codec = prettyCodec(live.codec);
+  const isLossless = isLosslessCodec(live.codec.toLowerCase());
+  const bitDepth =
+    live.bitsPerSample && live.bitsPerSample > 0 ? Math.round(live.bitsPerSample) : null;
+  const samplingRate = live.sampleRate > 0 ? Math.round(live.sampleRate) : null;
+  const maxBitRate = maxBitRateOverride ?? resolveEffectiveMaxBitRate();
+  const sourceIsLossless = CODEC_RULES[extractExtension(track?.path)]?.isLossless === true;
+  const transcoded = maxBitRate > 0 || (sourceIsLossless && !isLossless);
+  const sourceBitrate =
+    track?.bit_rate && Number.isFinite(track.bit_rate) && track.bit_rate > 0
+      ? Math.round(track.bit_rate)
+      : null;
+  // A forced transcode at an unknown rate must not inherit the source file's
+  // bitrate — that would label the mp3 with the FLAC's number.
+  const bitrateKbps = transcoded ? (maxBitRate > 0 ? maxBitRate : null) : sourceBitrate;
+
+  const isHiRes =
+    isLossless &&
+    ((samplingRate !== null && samplingRate > 48000) || (bitDepth !== null && bitDepth > 16));
+  const tier: AudioQualityTier = isLossless
+    ? isHiRes
+      ? 'Hi-Res Lossless'
+      : 'Lossless'
+    : 'Standard';
+
+  const shape = isLossless
+    ? bitDepth && samplingRate
+      ? `${bitDepth}-bit/${formatSampleRateKhz(samplingRate)}`
+      : samplingRate
+        ? formatSampleRateKhz(samplingRate)
+        : null
+    : bitrateKbps
+      ? `${bitrateKbps} kbps`
+      : null;
+  const shortLabel = shape ? `${codec} · ${shape}` : codec;
+
+  return {
+    codec,
+    extension: extractExtension(track?.path),
+    bitrateKbps,
+    bitDepth,
+    samplingRate,
+    tier,
+    isLossless,
+    transcoded,
+    nativeEngineSupported: true,
+    shortLabel,
+    detailLabel: `${tier} · ${shortLabel}`,
+  };
+}
+
+/** The compact form the now-playing line uses: `FLAC 24/96`, `MP3 320 kbps`. */
+export function formatSourceCompact(source: ParsedTrackAudio): string {
+  if (source.isLossless && source.samplingRate) {
+    const rate = khzNumber(source.samplingRate);
+    return source.bitDepth
+      ? `${source.codec} ${source.bitDepth}/${rate}`
+      : `${source.codec} ${rate} kHz`;
+  }
+  if (source.bitrateKbps) return `${source.codec} ${source.bitrateKbps} kbps`;
+  return source.codec;
+}
+
+export interface SignalLineOptions {
+  kind: 'engine' | 'native' | 'html';
+  outputRate?: number | null;
+}
+
+/**
+ * The one-line honesty readout: what was decoded, what the output runs at, and
+ * whether the two differ. It never says "bit-perfect" — equal rates alone do not
+ * prove that, and this client does not guarantee it.
+ */
+export function formatSignalLine(
+  source: ParsedTrackAudio,
+  { kind, outputRate }: SignalLineOptions,
+): string {
+  const src = formatSourceCompact(source) || 'Audio';
+  if (kind === 'html') return `${src} → browser output · HTML fallback (not gapless)`;
+  if (kind === 'native') return `${src} → mobile output`;
+
+  const rate = formatSampleRateKhz(outputRate ?? null);
+  if (!rate) return `${src} → output rate unknown`;
+  const resampled =
+    source.samplingRate !== null && outputRate != null && source.samplingRate !== outputRate;
+  return `${src} → ${rate}${resampled ? ' (resampled)' : ''}`;
+}
+
 export interface SignalPathInput {
+  /** A source already resolved from live decoder data; otherwise derived from `track`. */
+  source?: ParsedTrackAudio;
   track:
     | (Partial<Pick<TrackRow, 'path' | 'bit_rate'>> & {
         bit_depth?: number | null;
@@ -417,7 +555,7 @@ export interface SignalPathInput {
 }
 
 export function buildSignalPathReport(input: SignalPathInput): SignalPathReport {
-  const source = parseTrackAudioFormat(input.track, input.maxBitRateOverride);
+  const source = input.source ?? parseTrackAudioFormat(input.track, input.maxBitRateOverride);
   const engineLabel =
     input.controllerKind === 'engine'
       ? 'Native Rust Engine'
@@ -446,15 +584,19 @@ export function buildSignalPathReport(input: SignalPathInput): SignalPathReport 
   const channelText = `${input.capabilities.maxChannelCount}ch`;
   const outputHardware = rateKhz ? `${rateKhz} · ${channelText}` : channelText;
 
-  let note: string | undefined;
+  const notes: string[] = [];
+  if (input.controllerKind === 'html') {
+    notes.push('HTML fallback: not gapless, and the decoder format is not verified.');
+  }
   if (
     source.samplingRate &&
     input.capabilities.sampleRate &&
     source.samplingRate !== input.capabilities.sampleRate
   ) {
     const srcKhz = formatSampleRateKhz(source.samplingRate);
-    note = `Resampled from ${srcKhz} to active ${rateKhz} output rate.`;
+    notes.push(`Resampled from ${srcKhz} to active ${rateKhz} output rate.`);
   }
+  const note = notes.length > 0 ? notes.join(' ') : undefined;
 
   const outputValue =
     input.controllerKind === 'engine'

@@ -16,6 +16,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const TRACK = {
   sampleRate: 44100,
   channels: 2,
+  codec: 'flac',
+  bitsPerSample: 24,
   durationSeconds: 180,
   device: { sampleRate: 44100, channels: 2 },
   gainDb: 0,
@@ -181,6 +183,33 @@ describe('RustAudioController transport', () => {
       url: '/rest/stream?id=1',
       replayGain: { gainDb: 0, preampDb: 0, peak: null, preventClip: false },
     });
+  });
+
+  it('reports the decoder codec and source depth from the load result', async () => {
+    const controller = await started();
+    const formats: Array<{ codec: string; bitsPerSample: number | null }> = [];
+    controller.onTrackFormat((info) => formats.push(info));
+
+    controller.setSrc('/rest/stream?id=2');
+    await controller.play();
+
+    expect(formats).toHaveLength(1);
+    expect(formats[0]).toMatchObject({ codec: 'flac', bitsPerSample: 24, sampleRate: 44100 });
+  });
+
+  it("announces the queued track's format at the seam, not when it is queued", async () => {
+    const controller = await started();
+    const formats: Array<{ codec: string; bitsPerSample: number | null }> = [];
+    controller.onTrackFormat((info) => formats.push(info));
+
+    await controller.queueNext('/rest/stream?id=3', 'gapless', 0, NO_REPLAY_GAIN);
+    expect(formats).toHaveLength(0);
+
+    listeners().get(ENGINE_EVENTS.trackChange)?.({
+      payload: { trackGeneration: 1, durationSeconds: 180 },
+    });
+    expect(formats).toHaveLength(1);
+    expect(formats[0]).toMatchObject({ codec: 'flac', bitsPerSample: 24 });
   });
 
   it('reports the duration and the gain the engine applied, from the load result', async () => {

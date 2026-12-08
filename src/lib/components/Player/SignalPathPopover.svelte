@@ -34,9 +34,10 @@
 
   const controllerKind = $derived(player.controllerKind ?? 'html');
   const trackMeta = $derived(player.getTrackMeta?.(player.currentTrack?.id) ?? null);
-  const trackFormat = $derived(parseTrackAudioFormat(trackMeta));
+  const trackFormat = $derived(player.liveTrackFormat ?? parseTrackAudioFormat(trackMeta));
   const report = $derived(
     buildSignalPathReport({
+      source: trackFormat,
       track: trackMeta,
       capabilities: caps,
       acousticPreset: acoustic.presetId,

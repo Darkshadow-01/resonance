@@ -85,7 +85,12 @@ pub(crate) fn get_playlists_inner(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::items_after_test_module
+)]
 mod tests {
     use super::*;
     use crate::db;
