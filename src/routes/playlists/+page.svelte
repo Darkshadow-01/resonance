@@ -186,23 +186,22 @@
           class="group relative flex flex-col min-w-0 rounded-xl border border-[var(--album-card-border)] hover:border-[var(--album-card-border-hover)] transition-colors duration-base no-underline"
         >
           <div class="relative mb-2.5 overflow-hidden rounded-t-xl aspect-square">
-            {#if playlist.cover_art}
-              {@const coverUrl = getCoverArtUrl(auth, playlist.cover_art, '300')}
-              <Artwork
-                src={coverUrl}
-                alt=""
-                fallbackIcon={ListMusic}
-                className="w-full h-full aspect-square"
-                showGradient
-              />
-            {:else}
-              <div
-                class="w-full h-full flex items-center justify-center"
-                style="background: var(--bg-elevated);"
-              >
-                <ListMusic size={28} style="color: var(--text-tertiary);" />
-              </div>
-            {/if}
+            <div aria-hidden="true" class="w-full h-full">
+              {#if playlist.cover_art}
+                {@const coverUrl = getCoverArtUrl(auth, playlist.cover_art, '300')}
+                <Artwork
+                  src={coverUrl}
+                  alt=""
+                  fallbackIcon={ListMusic}
+                  className="w-full h-full aspect-square"
+                  showGradient
+                />
+              {:else}
+                <div class="w-full h-full flex items-center justify-center bg-[var(--bg-elevated)]">
+                  <ListMusic size={28} class="text-[var(--text-tertiary)]" />
+                </div>
+              {/if}
+            </div>
             <!-- Legibility scrims for the overlaid title / meta -->
             <div
               aria-hidden="true"
@@ -225,10 +224,9 @@
               {playlist.name}
             </p>
             <p
-              class="absolute bottom-2.5 left-3 right-3 truncate meta uppercase tracking-wider text-[var(--text-secondary)]"
+              class="absolute bottom-2.5 left-3 right-3 truncate text-xs font-mono tracking-wider uppercase text-[var(--text-secondary)]"
             >
-              {#if playlist.song_count}{playlist.song_count}
-                {playlist.song_count === 1 ? 'track' : 'tracks'}{/if}{#if playlist.duration}
+              {#if playlist.song_count}{`${playlist.song_count} ${playlist.song_count === 1 ? 'track' : 'tracks'}`}{/if}{#if playlist.duration}
                 · {formatDuration(playlist.duration, 'long')}{/if}
             </p>
           </div>
@@ -244,11 +242,27 @@
                 <SmartBadge />
               {/if}
             </div>
-            <p class="text-xs truncate leading-snug mt-0.5" style="color: var(--text-tertiary);">
-              {#if playlist.song_count}{playlist.song_count}
-                {playlist.song_count === 1 ? 'track' : 'tracks'}{/if}{#if playlist.comment}
-                · {playlist.comment}{/if}
-            </p>
+            <div class="meta flex items-center gap-1.5 min-w-0 mt-0.5 text-[var(--text-tertiary)]">
+              {#if playlist.song_count}
+                <span class="shrink-0 whitespace-nowrap">
+                  {`${playlist.song_count} ${playlist.song_count === 1 ? 'track' : 'tracks'}`}
+                </span>
+              {/if}
+              {#if playlist.comment}
+                {#if playlist.song_count}
+                  <span class="shrink-0" aria-hidden="true">·</span>
+                {/if}
+                <span class="min-w-0 truncate">{playlist.comment}</span>
+              {/if}
+              {#if playlist.duration}
+                {#if playlist.song_count || playlist.comment}
+                  <span class="shrink-0" aria-hidden="true">·</span>
+                {/if}
+                <span class="shrink-0 whitespace-nowrap">
+                  {formatDuration(playlist.duration, 'long')}
+                </span>
+              {/if}
+            </div>
           </div>
         </a>
       {/each}

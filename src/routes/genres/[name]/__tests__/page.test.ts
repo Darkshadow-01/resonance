@@ -71,7 +71,7 @@ describe('Genre detail page empty states (sub-item A)', () => {
       has_more: true,
     });
     render(GenrePage);
-    expect(await screen.findByText('Album One')).toBeInTheDocument();
+    expect((await screen.findAllByText('Album One')).length).toBeGreaterThanOrEqual(1);
     // bounded page request, never "all albums in the genre"
     expect(mockGetAlbumsByGenre).toHaveBeenCalledWith('Rock', 60, 0);
 
@@ -82,8 +82,8 @@ describe('Genre detail page empty states (sub-item A)', () => {
     await user.click(screen.getByRole('button', { name: 'Load more albums' }));
 
     expect(mockGetAlbumsByGenre).toHaveBeenLastCalledWith('Rock', 60, 1);
-    expect(await screen.findByText('Album Two')).toBeInTheDocument();
-    expect(screen.getByText('Album One')).toBeInTheDocument();
+    expect((await screen.findAllByText('Album Two')).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Album One').length).toBeGreaterThanOrEqual(1);
     // exhausted pager hides itself
     expect(screen.queryByRole('button', { name: 'Load more albums' })).not.toBeInTheDocument();
   });

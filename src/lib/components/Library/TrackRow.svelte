@@ -10,7 +10,15 @@
   import { playMoreLikeThis } from '$lib/services/more_like_this';
   import { toast } from '$lib/stores/toast.svelte';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
-  import { CloudCheck, ListPlus, ListMusic, MoreHorizontal, Music, Play } from '@lucide/svelte';
+  import {
+    CloudCheck,
+    CornerDownRight,
+    ListPlus,
+    ListMusic,
+    MoreHorizontal,
+    Music,
+    Play,
+  } from '@lucide/svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
   import RatingStars from '$lib/components/Common/RatingStars.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
@@ -286,6 +294,16 @@
     <div class="row-actions">
       <button
         type="button"
+        onclick={() => player.playNextInQueue?.(track)}
+        class="p-1 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+        style="color: var(--text-tertiary);"
+        aria-label="Queue {track.title} next"
+        title="Play next"
+      >
+        <CornerDownRight size={14} />
+      </button>
+      <button
+        type="button"
         onclick={() => player.addToQueue(track)}
         class="p-1 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
         style="color: var(--text-tertiary);"
@@ -341,6 +359,17 @@
           class="track-row-menu-item"
           onclick={() => {
             showOverflowMenu = false;
+            player.playNextInQueue?.(track);
+          }}
+        >
+          Play next
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          class="track-row-menu-item"
+          onclick={() => {
+            showOverflowMenu = false;
             player.addToQueue(track);
           }}
         >
@@ -369,6 +398,32 @@
         >
           More like this
         </button>
+        {#if track.album_id}
+          <button
+            type="button"
+            role="menuitem"
+            class="track-row-menu-item"
+            onclick={() => {
+              showOverflowMenu = false;
+              void goto(`/album/${track.album_id}`);
+            }}
+          >
+            View album
+          </button>
+        {/if}
+        {#if track.artist_id}
+          <button
+            type="button"
+            role="menuitem"
+            class="track-row-menu-item"
+            onclick={() => {
+              showOverflowMenu = false;
+              void goto(`/artist/${track.artist_id}`);
+            }}
+          >
+            View artist
+          </button>
+        {/if}
         <button
           type="button"
           role="menuitem"

@@ -29,12 +29,15 @@
     X,
     ChevronUp,
     ChevronDown,
+    Pin,
+    PinOff,
   } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import SmartBadge from '$lib/components/Common/SmartBadge.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import { shuffle } from '$lib/utils/shuffle';
+  import { pinned } from '$lib/stores/pinned.svelte';
 
   let playlistId = $page.params.id;
   let playlist: PlaylistRow | null = $state(null);
@@ -387,6 +390,34 @@
               <Check size={18} style="color: var(--success-light);" />
             {:else}
               <CloudDownload size={18} />
+            {/if}
+          </button>
+          <button
+            type="button"
+            onclick={() => {
+              if (!playlist) return;
+              void pinned.toggle({
+                kind: 'playlist',
+                entityId: playlist.id,
+                title: playlist.name,
+                subtitle: 'Playlist',
+                coverArt: playlist.cover_art,
+              });
+            }}
+            disabled={pinned.isSaving}
+            class="btn btn-secondary rounded-full p-3 transition-colors flex items-center justify-center disabled:opacity-50 touch-44"
+            style="color: {pinned.isPinned('playlist', playlist.id)
+              ? 'var(--accent)'
+              : 'var(--text-secondary)'};"
+            aria-label={pinned.isPinned('playlist', playlist.id)
+              ? `Unpin ${playlist.name}`
+              : `Pin ${playlist.name} to comforts`}
+            aria-pressed={pinned.isPinned('playlist', playlist.id)}
+          >
+            {#if pinned.isPinned('playlist', playlist.id)}
+              <PinOff size={18} />
+            {:else}
+              <Pin size={18} />
             {/if}
           </button>
           {#if canEdit}

@@ -228,6 +228,39 @@ pub const SCHEMA: &str = "
     CREATE INDEX IF NOT EXISTS idx_albums_server_year_created ON albums(server_id, year, created);
     -- Ticket 17: recently-played ordering (server_id partition, recency sort).
     CREATE INDEX IF NOT EXISTS idx_tracks_server_last_played ON tracks(server_id, last_played_at);
+
+    -- Sanctuary pinned comforts: up to 5 albums, playlists, or artists per server.
+    CREATE TABLE IF NOT EXISTS pinned_comforts (
+        server_id TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        subtitle TEXT,
+        cover_art TEXT,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (server_id, kind, entity_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_pinned_comforts_order ON pinned_comforts(server_id, sort_order, created_at);
+
+    -- Per-server 10-band acoustic comfort equalizer profile.
+    CREATE TABLE IF NOT EXISTS eq_profiles (
+        server_id TEXT NOT NULL PRIMARY KEY,
+        preset_id TEXT NOT NULL,
+        bands_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    -- Locally cached lyrics (opt-in external LRCLIB lookup).
+    CREATE TABLE IF NOT EXISTS lyrics_cache (
+        server_id TEXT NOT NULL DEFAULT '',
+        track_id TEXT NOT NULL,
+        synced INTEGER NOT NULL DEFAULT 0,
+        lines_json TEXT NOT NULL,
+        source TEXT NOT NULL,
+        fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+        PRIMARY KEY (server_id, track_id)
+    );
 ";
 
 /// DDL for the persistent brute-force brake (`commands::rate_limit`).
@@ -795,6 +828,9 @@ pub fn backfill_legacy_server_id(conn: &Connection, sid: &str) -> AppResult<()> 
             "sync_state",
             "queue_state",
             "scrobble_queue",
+            "pinned_comforts",
+            "eq_profiles",
+            "lyrics_cache",
         ] {
             conn.execute(
                 &format!("UPDATE {table} SET server_id = ?1 WHERE server_id = ''"),

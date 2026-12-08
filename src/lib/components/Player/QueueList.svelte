@@ -60,7 +60,7 @@
               ></div>
             </div>
           {:else}
-            <span class="meta" style="color: var(--text-muted);">{i + 1}</span>
+            <span class="meta" style="color: var(--text-secondary);">{i + 1}</span>
           {/if}
         </div>
 
@@ -95,7 +95,7 @@
           </p>
         </button>
 
-        <span class="meta shrink-0" style="color: var(--text-muted);">
+        <span class="meta shrink-0" style="color: var(--text-secondary);">
           {formatDuration(track.duration)}
         </span>
 
@@ -155,6 +155,14 @@
           <X size={14} />
         </button>
       </div>
+      {#if isCurrent && i < player.queue.length - 1}
+        <div
+          class="px-2 pt-3 pb-1 flex items-center gap-2 text-2xs uppercase tracking-wider text-[var(--text-muted)]"
+        >
+          <span>Up Next</span>
+          <span class="flex-1 h-px bg-[var(--border-subtle)]" aria-hidden="true"></span>
+        </div>
+      {/if}
     {/each}
   </div>
 {/if}

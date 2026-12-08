@@ -32,6 +32,15 @@
    * and never carried across a failed attempt.
    */
   let allowInsecure = false;
+  const isWebPreview = typeof window !== 'undefined' && '__RESONANCE_WEB_SHIM__' in window;
+
+  async function openDemoLibrary() {
+    serverUrl = 'https://demo.resonance.local';
+    username = 'demo';
+    password = 'demo';
+    allowInsecure = false;
+    await attemptLogin();
+  }
 
   function validateUrl(url: string): string | null {
     if (!url) return 'Server URL is required.';
@@ -289,12 +298,16 @@
       </h1>
       <p class="text-sm" style="color: var(--text-secondary);">Connect to your Navidrome server</p>
       <!-- Honest onboarding (review item 4 / the "unsigned binary vs a
-           distrust-driven audience" finding): a beta that is also unsigned must
-           say both, and point at the one integrity check the project can
-           offer today. RELEASE.md is the long form. -->
-      <p class="text-xs mt-2" style="color: var(--text-tertiary);">
-        Pre-1.0 beta · unsigned builds · verify <code>SHA256SUMS.txt</code> before running
-      </p>
+           distrust-driven audience" finding): tucked into a calm disclosure so
+           the login card stays serene while keeping the checksum guide accessible. -->
+      <details class="mt-2 text-xs" style="color: var(--text-tertiary);">
+        <summary class="cursor-pointer select-none hover:opacity-80">
+          Verify build integrity
+        </summary>
+        <p class="mt-1.5">
+          Pre-1.0 beta · unsigned builds · verify <code>SHA256SUMS.txt</code> before running
+        </p>
+      </details>
     </div>
 
     {#if errorMessage}
@@ -454,6 +467,17 @@
             Connect
           {/if}
         </button>
+
+        {#if isWebPreview}
+          <button
+            type="button"
+            onclick={openDemoLibrary}
+            disabled={isLoading}
+            class="w-full font-medium py-2.5 rounded-full mt-3 disabled:opacity-50 disabled:cursor-not-allowed flex justify-center btn btn-secondary touch-44"
+          >
+            Open demo library
+          </button>
+        {/if}
       </form>
     {/if}
   </div>

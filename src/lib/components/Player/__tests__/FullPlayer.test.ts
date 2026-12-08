@@ -87,6 +87,15 @@ vi.mock('$lib/stores/player.svelte', () => ({
       get crossfadeBlocked() {
         return crossfadeBlocked;
       },
+      get queue() {
+        return [];
+      },
+      get currentIndex() {
+        return -1;
+      },
+      get sleepGainMultiplier() {
+        return 1;
+      },
       // The flag alone can go stale (a queue edit invalidates the warm
       // entry), so components pair it with this check — see player.svelte.ts.
       isNextTrackWarmed: () => nextTrackIsWarmed,
@@ -98,6 +107,10 @@ vi.mock('$lib/stores/player.svelte', () => ({
       playPrevious: vi.fn(),
       toggleShuffle: vi.fn(),
       toggleRepeat: vi.fn(),
+      clearQueue: vi.fn(),
+      playTrackInQueue: vi.fn(),
+      removeFromQueue: vi.fn(),
+      moveTrack: vi.fn(),
     };
   },
   prefersReducedMotion: () => reducedMotionPref,
@@ -711,56 +724,50 @@ describe('FullPlayer destination completeness (ticket 42)', () => {
     );
   });
 
-  it('states the configured crossfade and the preload state', () => {
-    localStorage.setItem('resonance.crossfade_seconds', '5');
-    nextTrackWarmed = true;
-    nextTrackIsWarmed = true;
+  it('renders two-column Stillness Mode with Lyrics and Up Next tabs on desktop', async () => {
+    render(FullPlayer, { props: { onClose: vi.fn(), isMobile: false } });
 
-    render(FullPlayer, { props: { onClose: vi.fn() } });
+    const companion = screen.getByRole('region', { name: 'Stillness companion' });
+    expect(companion).toBeInTheDocument();
 
-    const readout = screen.getByRole('group', { name: 'Playback transitions' });
-    expect(readout).toHaveTextContent('CROSSFADE 5S');
-    expect(readout).toHaveTextContent('NEXT PREBUFFERED');
+    const lyricsTab = screen.getByRole('tab', { name: 'Lyrics' });
+    const queueTab = screen.getByRole('tab', { name: 'Up Next' });
+    expect(lyricsTab).toHaveAttribute('aria-selected', 'true');
+    expect(queueTab).toHaveAttribute('aria-selected', 'false');
+
+    await fireEvent.click(queueTab);
+    expect(queueTab).toHaveAttribute('aria-selected', 'true');
+    expect(lyricsTab).toHaveAttribute('aria-selected', 'false');
+    expect(screen.queryByRole('group', { name: 'Playback transitions' })).not.toBeInTheDocument();
   });
 
-  it('says OFF for crossfade and ON DEMAND when nothing is warmed', () => {
-    localStorage.setItem('resonance.crossfade_seconds', '0');
+  it('exposes Acoustic Comfort and Sleep Timer dialogs from desktop header controls', async () => {
+    render(FullPlayer, { props: { onClose: vi.fn(), isMobile: false } });
 
-    render(FullPlayer, { props: { onClose: vi.fn() } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Acoustic Comfort' }));
+    expect(screen.getByRole('dialog', { name: 'Acoustic Comfort' })).toBeInTheDocument();
 
-    const readout = screen.getByRole('group', { name: 'Playback transitions' });
-    expect(readout).toHaveTextContent('CROSSFADE OFF');
-    expect(readout).toHaveTextContent('NEXT ON DEMAND');
+    await fireEvent.click(screen.getByRole('button', { name: 'Sleep Timer' }));
+    expect(screen.queryByRole('dialog', { name: 'Acoustic Comfort' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Sleep Timer' })).toBeInTheDocument();
   });
 
-  it('does not claim a warm entry that the queue edit has invalidated', () => {
-    // The write-flag says "a warm entry was written"; only the companion
-    // check proves it still matches the queue it was written for.
-    nextTrackWarmed = true;
-    nextTrackIsWarmed = false;
+  it('keeps single-column mobile layout with sheet toggles and acoustic/sleep controls', () => {
+    render(FullPlayer, { props: { onClose: vi.fn(), isMobile: true } });
 
-    render(FullPlayer, { props: { onClose: vi.fn() } });
-
-    expect(screen.getByRole('group', { name: 'Playback transitions' })).toHaveTextContent(
-      'NEXT ON DEMAND',
-    );
+    expect(screen.queryByRole('region', { name: 'Stillness companion' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show queue' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Acoustic Comfort' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sleep Timer' })).toBeInTheDocument();
   });
 
-  it('states a blocked crossfade rather than failing silently', () => {
-    crossfadeBlocked = true;
+  it('opens the Signal Path inspection dialog from FullPlayer', async () => {
+    render(FullPlayer, { props: { onClose: vi.fn(), isMobile: false } });
 
-    render(FullPlayer, { props: { onClose: vi.fn() } });
-
-    expect(screen.getByRole('group', { name: 'Playback transitions' })).toHaveTextContent(
-      'CROSSFADE SKIPPED',
-    );
-  });
-
-  it('omits the skipped notice when crossfade is not blocked', () => {
-    render(FullPlayer, { props: { onClose: vi.fn() } });
-
-    expect(screen.getByRole('group', { name: 'Playback transitions' })).not.toHaveTextContent(
-      'CROSSFADE SKIPPED',
-    );
+    await fireEvent.click(screen.getByRole('button', { name: 'Inspect audio signal path' }));
+    expect(screen.getByRole('dialog', { name: 'Audio signal path' })).toBeInTheDocument();
+    expect(screen.getByText('Source')).toBeInTheDocument();
+    expect(screen.getByText('Processing')).toBeInTheDocument();
+    expect(screen.getByText('Output')).toBeInTheDocument();
   });
 });

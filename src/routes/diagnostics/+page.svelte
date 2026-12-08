@@ -172,8 +172,10 @@
         stroke-width="2"
         stroke-linecap="round"
         stroke-linejoin="round"
-        aria-hidden="true"><path d="m12 19-7-7 7-7" /><path d="M19 12H5" /></svg
+        aria-hidden="true"
       >
+        <path d="m12 19-7-7 7-7" /><path d="M19 12H5" />
+      </svg>
     </a>
     <div class="min-w-0">
       <h1 class="text-lg font-semibold flex items-center gap-2">
@@ -237,9 +239,9 @@
             class="px-4 py-3 {i > 0 ? 'border-t' : ''} flex items-baseline justify-between gap-3"
             style="border-color: var(--border);"
           >
-            <span class="text-sm break-all" style="color: var(--text-primary);"
-              >{sanitizeErrorMessage(entry.message)}</span
-            >
+            <span class="text-sm break-all" style="color: var(--text-primary);">
+              {sanitizeErrorMessage(entry.message)}
+            </span>
             <span class="meta shrink-0" style="color: var(--text-muted);">
               {entry.kind} · {new Date(entry.time).toLocaleTimeString()}
             </span>

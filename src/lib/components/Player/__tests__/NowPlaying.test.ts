@@ -236,4 +236,12 @@ describe('NowPlaying', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Next track' }));
     expect(onExpand).not.toHaveBeenCalled();
   });
+
+  it('omits Acoustic Comfort and Sleep Timer controls from the dock', () => {
+    render(NowPlaying, { props: { onExpand: vi.fn() } });
+    expect(screen.queryByRole('button', { name: 'Acoustic Comfort' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sleep Timer' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Toggle companion panel' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open full player' })).toBeInTheDocument();
+  });
 });

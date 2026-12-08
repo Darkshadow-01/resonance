@@ -91,7 +91,6 @@ describe('required copy is present where users read it', () => {
       'title="Favorite Tracks"',
       'title="No favorites yet"',
       'label="Sort favorite albums"',
-      "label: 'Favorites'", // tab
     ]) {
       expect(home).toContain(phrase);
     }

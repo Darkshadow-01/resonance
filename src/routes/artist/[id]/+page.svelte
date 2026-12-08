@@ -2,20 +2,23 @@
   import { page } from '$app/stores';
   import { onMount } from 'svelte';
   import { getArtist, getAlbumsByArtist, getArtistInfo, getTracksByAlbum } from '$lib/services/queries';
-  import type { ArtistRow, AlbumRow } from '$lib/services/types';
+  import { getTopSongs } from '$lib/services/discovery';
+  import type { ArtistRow, AlbumRow, TrackRow } from '$lib/services/types';
   import type { ArtistInfo as ArtistInfoData } from '$lib/services/queries';
   import { getCoverArtUrl, getRemoteImageUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import { player } from '$lib/stores/player.svelte';
   import { toast } from '$lib/stores/toast.svelte';
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
+  import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
   import VirtualList from '$lib/components/Library/VirtualList.svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
   import SectionHeader from '$lib/components/Common/SectionHeader.svelte';
-  import { ArrowLeft, Users, Play } from '@lucide/svelte';
+  import { ArrowLeft, Users, Play, Pin, PinOff } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
+  import { pinned } from '$lib/stores/pinned.svelte';
   import { Disc3 } from '@lucide/svelte';
   import { handleBackClick } from '$lib/utils/navigation';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
@@ -31,6 +34,7 @@
   let artistId = $page.params.id;
   let artist: ArtistRow | null = $state(null);
   let albums: AlbumRow[] = $state([]);
+  let topSongs: TrackRow[] = $state([]);
   let info: ArtistInfoData | null = $state(null);
   let isLoading = $state(true);
 
@@ -96,12 +100,22 @@
     } finally {
       isLoading = false;
     }
-    // Non-fatal enrichment: bio/image when server supports getArtistInfo2.
+    // Non-fatal enrichment: bio/image and top songs when server supports them.
     if (artistId) {
       try {
         info = await getArtistInfo(artistId);
       } catch {
         info = null;
+      }
+      if (artist?.name) {
+        try {
+          const top = await getTopSongs(artist.name, 6);
+          if (top.source === 'server' && top.tracks.length > 0) {
+            topSongs = top.tracks;
+          }
+        } catch {
+          topSongs = [];
+        }
       }
     }
   });
@@ -213,6 +227,36 @@
             <div class="flex items-center gap-3 justify-center md:justify-start">
               <h1 class="heading heading-1 heading-serif">{artist.name}</h1>
               <StarButton id={artist.id} type="artist" starred={!!artist.starred} />
+              <button
+                type="button"
+                onclick={() => {
+                  if (!artist) return;
+                  void pinned.toggle({
+                    kind: 'artist',
+                    entityId: artist.id,
+                    title: artist.name,
+                    subtitle: artist.album_count
+                      ? `${artist.album_count} ${artist.album_count === 1 ? 'album' : 'albums'}`
+                      : 'Artist',
+                    coverArt: artist.cover_art,
+                  });
+                }}
+                disabled={pinned.isSaving}
+                class="p-2 rounded-full disabled:opacity-50 touch-44"
+                style="color: {pinned.isPinned('artist', artist.id)
+                  ? 'var(--accent)'
+                  : 'var(--text-secondary)'};"
+                aria-label={pinned.isPinned('artist', artist.id)
+                  ? `Unpin ${artist.name}`
+                  : `Pin ${artist.name} to comforts`}
+                aria-pressed={pinned.isPinned('artist', artist.id)}
+              >
+                {#if pinned.isPinned('artist', artist.id)}
+                  <PinOff size={18} />
+                {:else}
+                  <Pin size={18} />
+                {/if}
+              </button>
             </div>
             {#if artist.album_count}
               <p class="meta mt-3" style="color: var(--text-secondary);">
@@ -240,8 +284,21 @@
       </div>
     </div>
 
-    <!-- Albums Grid -->
+    <!-- Top Songs + Albums Grid -->
     <div class="px-8 pb-12">
+      {#if topSongs.length > 0}
+        <section class="mb-10" aria-label="Top songs">
+          <SectionHeader title="Top Songs" count={topSongs.length} />
+          <div
+            class="rounded-[var(--radius-xl)] overflow-hidden"
+            style="background: var(--color-surface-2);"
+          >
+            {#each topSongs as song, i (song.id)}
+              <TrackRowComponent track={song} index={i} queue={topSongs} showYear />
+            {/each}
+          </div>
+        </section>
+      {/if}
       <SectionHeader title="Albums" count={albums.length} />
       {#if albums.length === 0}
         <EmptyState

@@ -327,7 +327,6 @@ describe('T28: glass is an overlay material, not a surface colour', () => {
       'src/lib/components/Player/FullPlayer.svelte',
       'src/lib/components/Player/NowPlaying.svelte',
       'src/lib/views/Landing.svelte',
-      'src/routes/+page.svelte',
     ]);
   });
 });

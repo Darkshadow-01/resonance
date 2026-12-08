@@ -186,12 +186,25 @@ vi.mock('$lib/services/prefs', () => ({
   get applyTransparencyPreference() {
     return mockApplyTransparency;
   },
+  get getLrclibEnabled() {
+    return () => false;
+  },
+  get setLrclibEnabled() {
+    return vi.fn();
+  },
+  get getDefaultSleepMinutes() {
+    return () => 30 as const;
+  },
+  get setDefaultSleepMinutes() {
+    return vi.fn();
+  },
   VALID_BITRATES: [0, 128, 192, 256, 320],
   VALID_CROSSFADE_SECONDS: [0, 2, 5, 10],
   VALID_REPLAYGAIN_MODES: ['off', 'track', 'album'],
   VALID_VINYL_MODES: ['full', 'simplified', 'off'],
   VALID_VINYL_MOTIONS: ['slow', 'fast', 'wobble'],
   VALID_ACCENTS: ['amber', 'coral', 'teal'],
+  VALID_SLEEP_MINUTES: [15, 30, 45, 60],
   migrateLegacyKeys: vi.fn(),
 }));
 

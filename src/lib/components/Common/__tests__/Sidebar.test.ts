@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, cleanup, screen } from '@testing-library/svelte';
-import userEvent from '@testing-library/user-event';
+import { render, cleanup, screen, within } from '@testing-library/svelte';
 
 // Pin the current route so active-item assertions are deterministic.
 const route = vi.hoisted(() => ({ pathname: '/' }));
@@ -14,15 +13,13 @@ vi.mock('$app/stores', () => ({
   },
 }));
 
-const { authMock, gotoMock } = vi.hoisted(() => ({
+const { authMock } = vi.hoisted(() => ({
   authMock: {
     isInsecureConnection: false,
     logout: vi.fn(),
   },
-  gotoMock: vi.fn(),
 }));
 vi.mock('$lib/stores/auth.svelte', () => ({ auth: authMock }));
-vi.mock('$app/navigation', () => ({ goto: gotoMock }));
 
 import Sidebar from '../Sidebar.svelte';
 
@@ -30,53 +27,52 @@ describe('Sidebar (desktop shell)', () => {
   beforeEach(() => {
     route.pathname = '/';
     authMock.isInsecureConnection = false;
-    authMock.logout.mockResolvedValue(undefined);
-    gotoMock.mockResolvedValue(undefined);
   });
 
   afterEach(() => cleanup());
 
-  it('renders main navigation and settings — no HTTP indicator when secure', () => {
+  it('renders core navigation, your library destinations, search, and settings', () => {
     render(Sidebar);
 
-    expect(screen.getByRole('navigation', { name: 'Main navigation' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
-    // Zero visual change for HTTPS users: no trigger, empty live region.
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.getByRole('status').textContent).toBe('');
-  });
+    const nav = screen.getByRole('navigation', { name: 'Main navigation' });
+    expect(nav).toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/');
+    expect(within(nav).getByRole('link', { name: 'Library' })).toHaveAttribute('href', '/library');
+    expect(within(nav).getByRole('link', { name: 'Albums' })).toHaveAttribute(
+      'href',
+      '/?tab=albums',
+    );
+    expect(within(nav).getByRole('link', { name: 'Artists' })).toHaveAttribute(
+      'href',
+      '/?tab=artists',
+    );
+    expect(within(nav).getByRole('link', { name: 'Browse' })).toHaveAttribute('href', '/genres');
 
-  it('shows the persistent HTTP indicator in the footer when the connection is insecure', () => {
-    authMock.isInsecureConnection = true;
-    const { container } = render(Sidebar);
+    const libraryNav = screen.getByRole('navigation', { name: 'Your library' });
+    expect(libraryNav).toBeInTheDocument();
+    expect(within(libraryNav).getByRole('link', { name: 'Favorites' })).toHaveAttribute(
+      'href',
+      '/?tab=starred',
+    );
+    expect(within(libraryNav).getByRole('link', { name: 'Playlists' })).toHaveAttribute(
+      'href',
+      '/playlists',
+    );
+    expect(within(libraryNav).getByRole('link', { name: 'Folders' })).toHaveAttribute(
+      'href',
+      '/folders',
+    );
+    expect(within(libraryNav).getByRole('link', { name: 'Downloads' })).toHaveAttribute(
+      'href',
+      '/downloads',
+    );
+    expect(within(libraryNav).getByRole('link', { name: 'Queue' })).toHaveAttribute(
+      'href',
+      '/queue',
+    );
 
-    const trigger = screen.getByRole('button', { name: /Unencrypted \(HTTP\)/i });
-    expect(trigger).toBeVisible();
-    expect(trigger.getAttribute('style')).toContain('var(--accent)');
-    expect(trigger.getAttribute('style')).toContain('var(--accent-muted)');
-    expect(trigger).toHaveAttribute('title', expect.stringMatching(/not encrypted \(HTTP\)/i));
-    expect(screen.getByRole('status')).toHaveTextContent(/not encrypted \(HTTP\)/i);
-
-    // Sits in the footer block, above the Settings link in document order.
-    const settings = screen.getByRole('link', { name: 'Settings' });
-    expect(
-      trigger.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(container).toContainElement(trigger);
-  });
-
-  it('opens the explanation and reconnects over HTTPS from the sidebar', async () => {
-    const user = userEvent.setup();
-    authMock.isInsecureConnection = true;
-    render(Sidebar);
-
-    await user.click(screen.getByRole('button', { name: /Unencrypted \(HTTP\)/i }));
-
-    const panel = screen.getByRole('group', { name: /Connection not encrypted/i });
-    expect(panel).toHaveTextContent(/not encrypted \(HTTP\)/i);
-
-    await user.click(screen.getByRole('button', { name: /reconnect with HTTPS/i }));
-    expect(authMock.logout).toHaveBeenCalledTimes(1);
-    expect(gotoMock).toHaveBeenCalledWith('/login');
+    expect(screen.getByRole('link', { name: 'Search' })).toHaveAttribute('href', '/search');
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings');
+    expect(screen.queryByRole('button', { name: /Unencrypted/i })).not.toBeInTheDocument();
   });
 });

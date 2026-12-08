@@ -41,17 +41,17 @@ test.describe('Sidebar', () => {
 
   test('sidebar shows all navigation links', async ({ page }) => {
     await page.goto('/');
-    const nav = page.getByRole('navigation', { name: 'Main navigation' });
-    for (const label of ['Home', 'Search', 'Browse', 'Folders', 'Playlists', 'Downloads']) {
-      await expect(nav.getByRole('link', { name: label, exact: true })).toBeVisible();
+    const aside = page.locator('aside');
+    const mainNav = aside.getByRole('navigation', { name: 'Main navigation' });
+    for (const label of ['Home', 'Library', 'Albums', 'Artists', 'Browse']) {
+      await expect(mainNav.getByRole('link', { name: label, exact: true })).toBeVisible();
     }
-    // Settings sits in the sidebar's footer block, *outside* the navigation
-    // landmark, so it is asserted against the rail rather than `nav`. The
-    // scope matters: the page footer repeats the app's destinations, so an
-    // unscoped "Settings" would now match two links.
-    await expect(
-      page.locator('aside').getByRole('link', { name: 'Settings', exact: true }),
-    ).toBeVisible();
+    const libraryNav = aside.getByRole('navigation', { name: 'Your library' });
+    for (const label of ['Favorites', 'Playlists', 'Folders', 'Downloads', 'Queue']) {
+      await expect(libraryNav.getByRole('link', { name: label, exact: true })).toBeVisible();
+    }
+    await expect(aside.getByRole('link', { name: 'Search', exact: true })).toBeVisible();
+    await expect(aside.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
     await expect(page.getByText(/Resonance v0\.1\.0/)).toBeVisible();
   });
 });

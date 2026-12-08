@@ -60,7 +60,7 @@
     step="0.01"
     value={player.volume}
     oninput={(e) => player.setVolume(Number(e.currentTarget.value))}
-    class="volume flex-1 cursor-pointer"
+    class="volume flex-1 min-w-0 cursor-pointer"
     style="--vol: {player.volume}"
     aria-label="Volume"
     disabled={!player.supportsVolume}

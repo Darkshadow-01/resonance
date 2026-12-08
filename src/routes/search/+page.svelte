@@ -1,25 +1,30 @@
 <script lang="ts">
   import { searchLibrary, searchLocal } from '$lib/services/queries';
+  import * as queries from '$lib/services/queries';
   import {
     getRecentSearches,
     addRecentSearch,
     clearRecentSearches,
     removeRecentSearch,
   } from '$lib/services/recent-searches';
+  import type { GenreCount } from '$lib/services/queries';
   import type { SearchResults, ArtistRow, AlbumRow, TrackRow } from '$lib/services/types';
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
+  import { player } from '$lib/stores/player.svelte';
+  import { downloads } from '$lib/stores/downloads.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
   import VirtualList from '$lib/components/Library/VirtualList.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import SectionHeader from '$lib/components/Common/SectionHeader.svelte';
   import FilterPills from '$lib/components/Common/FilterPills.svelte';
-  import { Search, Music, SearchX, History, X } from '@lucide/svelte';
+  import { Search, Music, SearchX, History, X, Play, CloudCheck, Disc } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
   import { paletteShortcutLabel } from '$lib/components/CommandPalette/platform';
   import { commandPalette } from '$lib/stores/commandPalette.svelte';
+  import { onMount } from 'svelte';
 
   let query = $state('');
   let results: SearchResults = $state({ artists: [], albums: [], tracks: [] });
@@ -35,8 +40,36 @@
   let retryTick = $state(0);
   // Section currently paging (per-section "Load more"), null when idle.
   let loadingSection: Section | null = $state(null);
+  let allGenres = $state<GenreCount[]>([]);
+  let downloadedOnly = $state(false);
+  let playingAlbumId = $state<string | null>(null);
 
   let searchField: HTMLInputElement | undefined = $state();
+
+  onMount(async () => {
+    try {
+      const g = await queries.getGenres?.();
+      if (Array.isArray(g)) allGenres = g;
+    } catch {
+      // Optional local genre lookup
+    }
+  });
+
+  async function playSearchAlbum(album: AlbumRow) {
+    if (playingAlbumId === album.id) return;
+    playingAlbumId = album.id;
+    try {
+      const tracks = await queries.getTracksByAlbum?.(album.id);
+      const first = tracks?.[0];
+      if (first && tracks) {
+        await player.playTrack(first, tracks);
+      }
+    } catch {
+      // Ignore transient play failure
+    } finally {
+      playingAlbumId = null;
+    }
+  }
 
   /** Replaces the suppressed native `::-webkit-search-cancel-button`
    *  (app.css hides it and nothing filled its place — the keyboard's Del
@@ -197,11 +230,32 @@
     { id: 'tracks', label: 'Tracks', count: results.tracks.length },
   ]);
 
-  const visibleArtists = $derived(filter === 'all' || filter === 'artists' ? results.artists : []);
-  const visibleAlbums = $derived(filter === 'all' || filter === 'albums' ? results.albums : []);
-  const visibleTracks = $derived(filter === 'all' || filter === 'tracks' ? results.tracks : []);
+  const downloadedIds = $derived(
+    new Set((downloads.downloadedTracks ?? []).map((t) => t.track_id)),
+  );
+
+  const matchingGenres = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    if (!q || downloadedOnly) return [];
+    return allGenres.filter((g) => g.genre.toLowerCase().includes(q)).slice(0, 8);
+  });
+
+  const scopedTracks = $derived(
+    downloadedOnly ? results.tracks.filter((t) => downloadedIds.has(t.id)) : results.tracks,
+  );
+  const visibleArtists = $derived(
+    !downloadedOnly && (filter === 'all' || filter === 'artists') ? results.artists : [],
+  );
+  const visibleAlbums = $derived(
+    !downloadedOnly && (filter === 'all' || filter === 'albums') ? results.albums : [],
+  );
+  const visibleTracks = $derived(filter === 'all' || filter === 'tracks' ? scopedTracks : []);
+  const visibleGenres = $derived(filter === 'all' ? matchingGenres : []);
   const nothingVisible = $derived(
-    visibleArtists.length === 0 && visibleAlbums.length === 0 && visibleTracks.length === 0,
+    visibleArtists.length === 0 &&
+      visibleAlbums.length === 0 &&
+      visibleTracks.length === 0 &&
+      visibleGenres.length === 0,
   );
 </script>
 
@@ -311,8 +365,9 @@
       <a
         href="/genres"
         class="underline underline-offset-4 hover:text-[var(--accent)] transition-colors"
-        >Browse all genres</a
       >
+        Browse all genres
+      </a>
     </p>
   {:else if errorMessage && !isSearching}
     <div
@@ -331,7 +386,7 @@
         Retry
       </button>
     </div>
-  {:else if !hasResults && !isSearching}
+  {:else if !hasResults && matchingGenres.length === 0 && !isSearching}
     <div role="status" class="mb-4">
       {#if remoteFailed}
         <div
@@ -382,13 +437,43 @@
     <!-- Pill filter row (decision 6) — active pill is a surface step + hairline,
          counts are mono; amber stays reserved for the single primary action -->
     {#if hasResults}
-      <FilterPills
-        options={filterOptions}
-        value={filter}
-        onchange={(id) => (filter = id)}
-        label="Filter results"
-        class="mb-6"
-      />
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <FilterPills
+          options={filterOptions}
+          value={filter}
+          onchange={(id) => (filter = id)}
+          label="Filter results"
+        />
+        <button
+          type="button"
+          onclick={() => (downloadedOnly = !downloadedOnly)}
+          aria-pressed={downloadedOnly}
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors duration-fast cursor-pointer {downloadedOnly
+            ? 'bg-[var(--accent-tint)] text-[var(--accent)] border-[var(--accent-tint-border)]'
+            : 'bg-[var(--color-surface-2)] text-[var(--text-secondary)] border-[var(--border)]'}"
+        >
+          <CloudCheck size={14} aria-hidden="true" />
+          Downloaded only
+        </button>
+      </div>
+    {/if}
+
+    {#if visibleGenres.length > 0}
+      <section class="mb-8" aria-label="Matching genres">
+        <SectionHeader title="Genres" count={visibleGenres.length} />
+        <div class="flex flex-wrap gap-2">
+          {#each visibleGenres as g (g.genre)}
+            <a
+              href="/genres/{encodeURIComponent(g.genre)}"
+              class="inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-medium no-underline transition-colors bg-[var(--color-surface-2)] border border-[var(--border)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+            >
+              <Disc size={13} class="text-[var(--accent)]" aria-hidden="true" />
+              <span>{g.genre}</span>
+              <span class="meta text-[var(--text-muted)] tabular-nums">{g.album_count}</span>
+            </a>
+          {/each}
+        </div>
+      </section>
     {/if}
     <!-- Artists -->
     {#if visibleArtists.length > 0}
@@ -439,26 +524,40 @@
         <SectionHeader title="Albums" count={visibleAlbums.length} />
         {#snippet searchAlbumRow(album: AlbumRow)}
           {@const albumCover = getCoverArtUrl(auth, album.cover_art, '100')}
-          <a
-            href="/album/{album.id}"
-            class="bg-transparent text-[var(--text-primary)] flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors no-underline hover:bg-white/[0.04]"
+          <div
+            class="flex items-center gap-2 px-2 py-1 rounded-xl transition-colors group hover:bg-white/[0.04]"
           >
-            <Artwork
-              src={albumCover}
-              alt={album.name}
-              fallbackIcon={Music}
-              fadeIn={false}
-              className="w-10 h-10 rounded-lg shrink-0"
-            />
-            <div class="min-w-0">
-              <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
-                {album.name}
-              </p>
-              <p class="meta truncate" style="color: var(--text-tertiary);">
-                {album.artist}{album.year ? ` · ${album.year}` : ''}
-              </p>
-            </div>
-          </a>
+            <a
+              href="/album/{album.id}"
+              class="bg-transparent text-[var(--text-primary)] flex-1 min-w-0 flex items-center gap-3 px-1 py-1.5 rounded-lg no-underline"
+            >
+              <Artwork
+                src={albumCover}
+                alt={album.name}
+                fallbackIcon={Music}
+                fadeIn={false}
+                className="w-10 h-10 rounded-lg shrink-0"
+              />
+              <div class="min-w-0">
+                <p class="text-sm font-medium truncate" style="color: var(--text-primary);">
+                  {album.name}
+                </p>
+                <p class="meta truncate" style="color: var(--text-tertiary);">
+                  {album.artist}{album.year ? ` · ${album.year}` : ''}
+                </p>
+              </div>
+            </a>
+            <button
+              type="button"
+              onclick={() => void playSearchAlbum(album)}
+              disabled={playingAlbumId === album.id}
+              aria-label="Play {album.name}"
+              title="Play {album.name}"
+              class="p-2 rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity shrink-0 text-[var(--text-secondary)] hover:text-[var(--accent)] touch-44"
+            >
+              <Play size={15} fill="currentColor" />
+            </button>
+          </div>
         {/snippet}
         <VirtualList items={visibleAlbums} ariaLabel="Albums" row={searchAlbumRow} />
         {#if results.has_more?.albums}

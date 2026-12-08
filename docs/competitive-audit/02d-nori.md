@@ -9,12 +9,12 @@
 
 ## 1. Product snapshot
 
-| | |
-| --- | --- |
-| Positioning | "One player, every screen" — Navidrome/Subsonic library + YouTube Music + SoundCloud, on Android/TV, desktop, terminal, Android Auto, jailbroken iPod touch (web client in dev) |
-| Licence / stars | **AGPL-3.0-or-later**, 53★, v1.1.1 (workspace version), actively pushed |
-| Privacy | No account, no analytics; every network request listed in `/docs/privacy` (site claim; list not re-verified in this pass) |
-| Business | Free; in-app support link |
+|                 |                                                                                                                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Positioning     | "One player, every screen" — Navidrome/Subsonic library + YouTube Music + SoundCloud, on Android/TV, desktop, terminal, Android Auto, jailbroken iPod touch (web client in dev) |
+| Licence / stars | **AGPL-3.0-or-later**, 53★, v1.1.1 (workspace version), actively pushed                                                                                                         |
+| Privacy         | No account, no analytics; every network request listed in `/docs/privacy` (site claim; list not re-verified in this pass)                                                       |
+| Business        | Free; in-app support link                                                                                                                                                       |
 
 **Philosophy (OBSERVED README):** "One Rust core plays, queues and decides, and
 each app only draws." Battery-first performance engineering is the brand — the
@@ -44,6 +44,7 @@ workspace of **~40 crates**, five groups:
    (architecture.md).
 
 **Notable engineering details (OBSERVED):**
+
 - **Vendored/forked codecs:** `vendor/symphonia-*` (flac, mp3, alac, vorbis)
   and `vendor/opus-rs` — Opus support Resonance's engine lacks (ADR-0005:
   symphonia 0.5.5 has no Opus codec).
@@ -58,7 +59,7 @@ workspace of **~40 crates**, five groups:
 
 - **Provider abstraction (OBSERVED `providers/subsonic/mod.rs`):** a `Provider`
   trait with `info/check/rules/configure/read/parse/write/sync/stream/
-  cover_address` — Subsonic, hosted, local, and **plugin-provided** sources
+cover_address` — Subsonic, hosted, local, and **plugin-provided** sources
   implement the same shape (`providers/{subsonic,hosted,local,plugged}`).
 - **Endpoints called (grep, `providers/subsonic/`):** `getIndexes`,
   `getMusicFolders`, `getMusicDirectory`, `getAlbum`, `getArtist`, `getArtists`,
@@ -66,7 +67,7 @@ workspace of **~40 crates**, five groups:
   `updatePlaylist`, `deletePlaylist`, `star`, `starred`, `unstar`,
   `scrobble`, `getRandomSongs`, `getSongsByGenre`, `getTopSongs`, `getGenres`,
   `getLyricsBySongId`, **internet-radio CRUD** (`create/
-  delete/getInternetRadioStations`), `createShare`, **`get/savePlayQueue`**,
+delete/getInternetRadioStations`), `createShare`, **`get/savePlayQueue`**,
   `getCoverArt`. Long requests are POSTed via OpenSubsonic `formPost`
   (`server.rs:22`).
 - **Streaming quality is network-aware (OBSERVED `core/src/stream.rs`):**
@@ -120,11 +121,11 @@ workspace of **~40 crates**, five groups:
   songs/genres with **metadata filters** — issue #186 asks for more) · search
   (instant local results; provider results after a pause — "octo-fiesta" is
   their codename for the provider-result search pass, INFERRED from site copy
-  + `library/search.rs`) · mixes (on-device taste model) · stats · smart
-  playlists (rules) · downloads/offline · lyrics (word-synced, 11 services
-  raced — `lyrics/src/services.rs` lists NetEase, Kugou, LRCLIB-class mirrors,
-  BetterLyrics, iTunes/TTML, LyricsPlus mirrors, Unison…) · settings ·
-  devices/remote/jam screens.
+  - `library/search.rs`) · mixes (on-device taste model) · stats · smart
+    playlists (rules) · downloads/offline · lyrics (word-synced, 11 services
+    raced — `lyrics/src/services.rs` lists NetEase, Kugou, LRCLIB-class mirrors,
+    BetterLyrics, iTunes/TTML, LyricsPlus mirrors, Unison…) · settings ·
+    devices/remote/jam screens.
 - **Terminal client** with cover art (kitty/sixel/iTerm2) — unique in the
   arena; **Android TV, widgets, Android Auto** supported.
 - **Remote + jam (`core/src/remote.rs`):** relay-based cross-device control
@@ -170,6 +171,7 @@ is shared but undocumented in-repo as canon — INFERRED); UI surfaces fewer
 than Naviamp (no cast UI yet beyond the sink protocol work; no CarPlay).
 
 **Top ideas worth adopting:**
+
 1. **Network-aware stream quality** (wifi/mobile/download + metered opus cap)
    — Resonance has only one global bitrate cap.
 2. **Download-first playback** (`resolve_now` prefers finished downloads) —

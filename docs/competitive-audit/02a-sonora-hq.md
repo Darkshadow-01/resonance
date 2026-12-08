@@ -7,17 +7,17 @@
 
 ## 1. Product snapshot
 
-| | |
-| --- | --- |
-| Positioning | "A native, familiar music streaming client" — one app for Spotify, Apple Music, YouTube Music, Tidal, Deezer, Jellyfin, Subsonic and local files |
-| Version / licence | v0.50.3, GPL-3.0-or-later (workspace `Cargo.toml`) |
-| Repo / activity | 3.1k★, pushed 2026-11-28 (actively developed), 109 open issues at audit time |
-| Platforms | macOS, Linux, Windows (site install section) |
-| Business | Free; donation links (Ko-fi); unsigned macOS builds with self-updatating DMG |
+|                   |                                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Positioning       | "A native, familiar music streaming client" — one app for Spotify, Apple Music, YouTube Music, Tidal, Deezer, Jellyfin, Subsonic and local files |
+| Version / licence | v0.50.3, GPL-3.0-or-later (workspace `Cargo.toml`)                                                                                               |
+| Repo / activity   | 3.1k★, pushed 2026-11-28 (actively developed), 109 open issues at audit time                                                                     |
+| Platforms         | macOS, Linux, Windows (site install section)                                                                                                     |
+| Business          | Free; donation links (Ko-fi); unsigned macOS builds with self-updatating DMG                                                                     |
 
 **Philosophy (OBSERVED):** native everything — no Electron, no webview. The
 README's anti-piracy statement and the `widevine` crate show a project that
-integrates *with* commercial services under their rules rather than around them.
+integrates _with_ commercial services under their rules rather than around them.
 
 ## 2. Architecture
 
@@ -28,20 +28,20 @@ anywhere in the app shell.
 
 Crate map (selected):
 
-| Crate | Role |
-| --- | --- |
-| `sonora` | binary/shell |
-| `views` (1,694 LOC) + `ui` + `router` | screens, ~40 reusable components, typed navigation |
-| `state` | app state entities: playback, queue, downloads, equalizer, pins, devices, outputs, lyrics, discord, remote (= OS media controls), network |
-| `logic` | queue state machine, lyrics, station (radio) |
-| `subsonic`, `jellyfin`, `plex`, `spotify`, `tidal`, `deezer`, `youtube`, `apple`, `local` | one crate per provider — **provider isolation is the core architectural bet** |
-| `sound` + `engine` | audio pipeline (rodio fork + cpal + symphonia) |
-| `scrobble` | direct Last.fm / Libre.fm / ListenBrainz / Maloja / TealFM clients |
-| `lyrics` + `lyric-sources` | lyrics providers layered over server lyrics |
-| `storage` | rusqlite persistence |
-| `i18n` | Fluent localisation |
-| `widevine` | DRM (YouTube Music playback) |
-| `soloist` | Spotify playback (librespot-class) |
+| Crate                                                                                     | Role                                                                                                                                      |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `sonora`                                                                                  | binary/shell                                                                                                                              |
+| `views` (1,694 LOC) + `ui` + `router`                                                     | screens, ~40 reusable components, typed navigation                                                                                        |
+| `state`                                                                                   | app state entities: playback, queue, downloads, equalizer, pins, devices, outputs, lyrics, discord, remote (= OS media controls), network |
+| `logic`                                                                                   | queue state machine, lyrics, station (radio)                                                                                              |
+| `subsonic`, `jellyfin`, `plex`, `spotify`, `tidal`, `deezer`, `youtube`, `apple`, `local` | one crate per provider — **provider isolation is the core architectural bet**                                                             |
+| `sound` + `engine`                                                                        | audio pipeline (rodio fork + cpal + symphonia)                                                                                            |
+| `scrobble`                                                                                | direct Last.fm / Libre.fm / ListenBrainz / Maloja / TealFM clients                                                                        |
+| `lyrics` + `lyric-sources`                                                                | lyrics providers layered over server lyrics                                                                                               |
+| `storage`                                                                                 | rusqlite persistence                                                                                                                      |
+| `i18n`                                                                                    | Fluent localisation                                                                                                                       |
+| `widevine`                                                                                | DRM (YouTube Music playback)                                                                                                              |
+| `soloist`                                                                                 | Spotify playback (librespot-class)                                                                                                        |
 
 **State management (INFERRED from `state/` structure):** GPUI entities +
 `Global` singletons (e.g. `Router` is a `Global`, `router/src/lib.rs:438-448`);
@@ -71,17 +71,17 @@ run — no remote).
   (`client.rs:1921-1930`). Wire layer comes from the community `opensubsonic`
   crate plus Sonora's own `client.rs` (4.4k lines).
 - **Smart playlists are client-built:** `create_smart_playlist(name,
-  &SmartRules)` (`client.rs:1162`) — rules authored in the client. Contrast:
+&SmartRules)` (`client.rs:1162`) — rules authored in the client. Contrast:
   Resonance deliberately never evaluates rules locally (`subsonic_client.rs:1676`).
 - **Streaming negotiation:** `Transcode { codec: Option<Codec>, bitrate:
-  Option<u32> }` where `Codec ∈ {mp3, opus, aac}` and `default()` leaves **both
+Option<u32> }` where `Codec ∈ {mp3, opus, aac}` and `default()` leaves **both
   choices to the server** (`music/src/lib.rs:609-646`); bitrate ladder
   320/256/192/160/128/96/64 (`lib.rs:634`). `open_stream` maps this to
   `maxBitRate`/`format` query params (`client.rs:1890-1915`). **Default =
   original/un transcoded** — same philosophy as Resonance's `format=raw`.
 - **Scrobbling is client-direct** — five backends ship in `crates/scrobble/`
   with their own API implementations (audioscrobbler 2.0, ListenBrainz REST,
-  Maloja…). Resonance instead scrobbles *through the server* (Navidrome then
+  Maloja…). Resonance instead scrobbles _through the server_ (Navidrome then
   forwards to Last.fm/ListenBrainz): Sonora's way works even on servers with
   no scrobble config, but ships its own credentials/keys story.
 
@@ -162,6 +162,7 @@ outbox story visible (downloads exist but cross-device mutation durability is
 differs); GPL-3.0 (Resonance is MIT — matters for reuse direction).
 
 **Top ideas worth adopting (detail in Deliverable 9):**
+
 1. Per-output EQ/device rules (`state/src/equalizer.rs`) — Resonance has the EQ
    engine but no UI and no per-device profiles.
 2. Fluent-style i18n from day one — Resonance has zero i18n.

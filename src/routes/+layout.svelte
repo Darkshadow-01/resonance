@@ -15,6 +15,7 @@
   import { toast } from '$lib/stores/toast.svelte';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import NowPlaying from '$lib/components/Player/NowPlaying.svelte';
+  import CompanionStage from '$lib/components/Player/CompanionStage.svelte';
   import Sidebar from '$lib/components/Common/Sidebar.svelte';
   import TopNav from '$lib/components/Common/TopNav.svelte';
   import BottomNav from '$lib/components/Common/BottomNav.svelte';
@@ -32,7 +33,9 @@
   import { downloads } from '$lib/stores/downloads.svelte';
   import { viewport } from '$lib/navigation/viewport.svelte';
   import { openNowPlaying } from '$lib/navigation/full_player';
+  import { installWebTauriShim } from '$lib/tauri-web-shim';
 
+  installWebTauriShim();
   migrateLegacyKeys();
   // ADR-0008 — reflect the "Reduce transparency" opt-out onto
   // `<html data-transparency>` before first paint of any glass surface, so the
@@ -175,22 +178,27 @@
           engine.dispose?.();
           return;
         }
-        console.warn('Native audio engine could not start:', sanitizeErrorMessage(error));
-        // The engine refused to open a device; count it. This is the one number
-        // that tells us whether the buffered browser fallback is a rare safety
-        // net or a daily reality (it decides if a streaming loopback server is
-        // worth building — see docs/operations).
-        recordEngineStartFailure();
+        const isWebShim = typeof window !== 'undefined' && '__RESONANCE_WEB_SHIM__' in window;
+        if (!isWebShim) {
+          console.warn('Native audio engine could not start:', sanitizeErrorMessage(error));
+          // The engine refused to open a device; count it. This is the one number
+          // that tells us whether the buffered browser fallback is a rare safety
+          // net or a daily reality (it decides if a streaming loopback server is
+          // worth building — see docs/operations).
+          recordEngineStartFailure();
+        }
         // A failed `start()` already released its own subscriptions (the
         // controller does that before throwing); disposing here is the same rule
         // the superseded path follows — a controller that never went live must
         // not be holding anything.
         engine.dispose();
-        toast.showToast({
-          type: 'warning',
-          title: 'Audio engine unavailable',
-          message: 'Playing through the browser player instead.',
-        });
+        if (!isWebShim) {
+          toast.showToast({
+            type: 'warning',
+            title: 'Audio engine unavailable',
+            message: 'Playing through the browser player instead.',
+          });
+        }
         bind(new HtmlAudioController(audioRef));
       },
     );
@@ -252,21 +260,21 @@
     <Sidebar />
   {/if}
 
-  <div class="flex-1 min-h-0 flex flex-col">
+  <div class="flex-1 min-w-0 min-h-0 flex flex-col relative">
     {#if auth.isAuthenticated && !isLoginPage && isTablet}
       <TopNav />
     {/if}
 
     <main
       id="main-content"
-      class="flex-1 min-h-0 overflow-y-auto scroll-smooth overscroll-none"
-    style={player.currentTrack
-      ? isMobile
-        ? 'padding-bottom: calc(8.5rem + env(safe-area-inset-bottom, 0));'
-        : 'padding-bottom: 5rem;'
-      : isMobile && auth.isAuthenticated && !isLoginPage
-        ? 'padding-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0));'
-        : ''}
+      class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden scroll-smooth overscroll-none"
+      style={player.currentTrack
+        ? isMobile
+          ? 'padding-bottom: calc(8.5rem + env(safe-area-inset-bottom, 0));'
+          : 'padding-bottom: 6.5rem;'
+        : isMobile && auth.isAuthenticated && !isLoginPage
+          ? 'padding-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0));'
+          : ''}
     >
       {@render children()}
 
@@ -280,19 +288,28 @@
         </div>
       {/if}
     </main>
+
+    {#if auth.isAuthenticated && !isLoginPage && !isMobile}
+      <div
+        class="pointer-events-none absolute bottom-4 left-0 right-0 z-40 px-4 sm:px-8 flex justify-center"
+      >
+        <NowPlaying {isMobile} onExpand={(trigger) => openNowPlaying(trigger)} />
+      </div>
+    {/if}
   </div>
+
+  {#if auth.isAuthenticated && !isLoginPage && (isDesktop || isTablet)}
+    <CompanionStage {isTablet} />
+  {/if}
 </div>
 
-{#if auth.isAuthenticated && !isLoginPage}
-  {#if isMobile}
-    <BottomNav />
-  {/if}
+{#if auth.isAuthenticated && !isLoginPage && isMobile}
+  <BottomNav />
 
   <!-- Non-interactive container: NowPlaying owns a dedicated expand control,
        so no interactive element is nested inside another one and transport
-       controls need no stopPropagation guards. Expanding pushes the
-       /now-playing route (ticket 25) — the player mounts there, Back closes
-       it, and focus returns to this trigger when the route unmounts. -->
+       controls need no stopPropagation guards. Pushing /now-playing mounts
+       FullPlayer, and focus returns to this trigger on close. -->
   <div class="w-full">
     <NowPlaying {isMobile} onExpand={(trigger) => openNowPlaying(trigger)} />
   </div>

@@ -7,12 +7,12 @@
 
 ## 1. Product snapshot
 
-| | |
-| --- | --- |
-| Positioning | "Your music, wherever it lives" — one player for Aurral, Navidrome, Subsonic/OpenSubsonic, Jellyfin, Bandcamp |
-| Licence / stars | GPL-3.0 (with a BASS linking exception, `BASS-LINKING-EXCEPTION.md`), 26★ — **small stars, large output** (v2.11.3, store releases) |
-| Platforms | Windows (MS Store), macOS (Mac App Store), Linux (signed Flatpak w/ bundled Java, DEB/RPM/ZIP), Android (APK + closed Play alpha), iOS (TestFlight beta), Android TV, tvOS |
-| Business | Free; no ads; "no third-party tracking SDKs" (site — dependency-level claim not independently grepped in full: **INFERRED** consistent with `THIRD_PARTY_NOTICES.md`) |
+|                 |                                                                                                                                                                            |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Positioning     | "Your music, wherever it lives" — one player for Aurral, Navidrome, Subsonic/OpenSubsonic, Jellyfin, Bandcamp                                                              |
+| Licence / stars | GPL-3.0 (with a BASS linking exception, `BASS-LINKING-EXCEPTION.md`), 26★ — **small stars, large output** (v2.11.3, store releases)                                        |
+| Platforms       | Windows (MS Store), macOS (Mac App Store), Linux (signed Flatpak w/ bundled Java, DEB/RPM/ZIP), Android (APK + closed Play alpha), iOS (TestFlight beta), Android TV, tvOS |
+| Business        | Free; no ads; "no third-party tracking SDKs" (site — dependency-level claim not independently grepped in full: **INFERRED** consistent with `THIRD_PARTY_NOTICES.md`)      |
 
 **Philosophy:** capability-honest multi-provider client — "hides or gracefully
 falls back from server-specific features instead of leaving broken controls
@@ -172,6 +172,7 @@ playback/queue/downloads state; a full offline library mirror was not
 evidenced, mark UNKNOWN).
 
 **Top ideas worth adopting:**
+
 1. **Five player layouts** driven by window size (Deliverable 9).
 2. **OpenSubsonic self-audit as a maintained document** — Resonance has the
    evidence matrix; adding a protocol-behaviour audit would match.

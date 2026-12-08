@@ -129,3 +129,22 @@ export interface PlayStat {
   play_count: number;
   last_played_at: string | null;
 }
+
+export type ComfortKind = 'album' | 'playlist' | 'artist';
+
+export interface PinnedComfort {
+  kind: ComfortKind;
+  entity_id: string;
+  title: string;
+  subtitle: string | null;
+  cover_art: string | null;
+  sort_order: number;
+  created_at: string;
+}
+
+export type QuietRitualId = 'unwind' | 'focus' | 'night_revisit';
+
+export interface EqProfileDto {
+  presetId: string;
+  bands: number[];
+}

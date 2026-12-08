@@ -7,6 +7,9 @@ use tauri::State;
 /// Tables wiped by Delete All Data, children before parents where no CASCADE
 /// rides along (CASCADE handles the rest).
 const WIPE_TABLES: &[&str] = &[
+    "pinned_comforts",
+    "eq_profiles",
+    "lyrics_cache",
     "queue_state",
     "scrobble_queue",
     "offline_mutations",

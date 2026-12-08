@@ -4,9 +4,9 @@
   "description": "Premium Navidrome client for Linux desktop (Android scaffold experimental)",
   "type": "module",
   "scripts": {
-    "dev": "vite dev",
-    "build": "vite build",
-    "preview": "vite preview",
+    "dev": "vite dev --host 0.0.0.0 --port 3000",
+    "build": "vite build && rm -rf dist && cp -r build dist",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "lint": "eslint .",

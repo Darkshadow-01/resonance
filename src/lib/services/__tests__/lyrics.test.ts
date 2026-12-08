@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -60,5 +61,49 @@ describe('fetchLyrics', () => {
   it('returns null on error', async () => {
     vi.mocked(invoke).mockRejectedValue(new Error('fail'));
     expect(await fetchLyrics('t1')).toBeNull();
+  });
+
+  it('does not query LRCLIB when external lyrics fallback is disabled', async () => {
+    localStorage.clear();
+    vi.mocked(invoke).mockResolvedValue([]);
+    const result = await fetchLyrics('t1', {
+      title: 'Clair de Lune',
+      artist: 'Debussy',
+      duration: 300,
+    });
+    expect(result).toBeNull();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('get_lyrics', { songId: 't1' });
+  });
+
+  it('falls back to LRCLIB when server has no lyrics and user opted in', async () => {
+    localStorage.setItem('resonance.lrclib_enabled', 'true');
+    vi.mocked(invoke)
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(
+        lyrics({
+          synced: true,
+          displayTitle: 'Clair de Lune',
+          line: [{ start: 1000, value: 'Quiet glow' }],
+        }),
+      );
+
+    const result = await fetchLyrics('t1', {
+      title: 'Clair de Lune',
+      artist: 'Debussy',
+      album: 'Suite',
+      duration: 300.4,
+    });
+
+    expect(invoke).toHaveBeenNthCalledWith(2, 'fetch_lrclib_lyrics', {
+      songId: 't1',
+      title: 'Clair de Lune',
+      artist: 'Debussy',
+      album: 'Suite',
+      durationSecs: 300,
+    });
+    expect(result?.synced).toBe(true);
+    expect(result?.source).toBe('lrclib');
+    localStorage.clear();
   });
 });

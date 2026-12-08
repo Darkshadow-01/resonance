@@ -2,7 +2,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { goto } from '$app/navigation';
 
 const {
   mockGetAllAlbums,
@@ -17,7 +16,7 @@ const {
   mockPlayTrack,
   mockGetTopSongs,
   mockGetNowPlaying,
-  mockGetRandomSongs,
+  mockGetQuietRitualTracks,
   pageState,
 } = vi.hoisted(() => ({
   mockGetAllAlbums: vi.fn(),
@@ -32,7 +31,7 @@ const {
   mockPlayTrack: vi.fn(),
   mockGetTopSongs: vi.fn(),
   mockGetNowPlaying: vi.fn(),
-  mockGetRandomSongs: vi.fn(),
+  mockGetQuietRitualTracks: vi.fn(),
   pageState: { url: 'http://localhost/' },
 }));
 
@@ -73,7 +72,7 @@ vi.mock('$lib/services/star', () => ({
 vi.mock('$lib/services/discovery', () => ({
   getTopSongs: mockGetTopSongs,
   getNowPlaying: mockGetNowPlaying,
-  getRandomSongs: mockGetRandomSongs,
+  getRandomSongs: vi.fn().mockResolvedValue({ source: 'unsupported', tracks: [] }),
   getSimilarSongs: vi.fn(),
 }));
 
@@ -103,10 +102,12 @@ vi.mock('$lib/services/download', () => ({ downloadAlbumTracks: vi.fn().mockReso
 vi.mock('$lib/services/playlists', () => ({ addTrackToPlaylist: vi.fn() }));
 vi.mock('$lib/services/star-queue', () => ({ enqueueStar: vi.fn() }));
 vi.mock('$lib/services/coverart', () => ({ getCoverArtUrl: vi.fn(() => null) }));
+vi.mock('$lib/services/pinned', () => ({
+  getQuietRitualTracks: mockGetQuietRitualTracks,
+}));
 
 import HomePage from '../+page.svelte';
 import { auth } from '$lib/stores/auth.svelte';
-import { toast } from '$lib/stores/toast.svelte';
 
 const PAGE_SIZE = 60;
 
@@ -175,7 +176,7 @@ describe('Home page', () => {
     mockRefreshStarred.mockResolvedValue(undefined);
     mockGetTopSongs.mockResolvedValue({ source: 'unsupported', tracks: [] });
     mockGetNowPlaying.mockResolvedValue({ source: 'unsupported', entries: [] });
-    mockGetRandomSongs.mockResolvedValue({ source: 'unsupported', tracks: [] });
+    mockGetQuietRitualTracks.mockResolvedValue([]);
 
     FakeIntersectionObserver.instances = [];
     vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
@@ -652,7 +653,7 @@ describe('Home page', () => {
       });
 
       render(HomePage);
-      await screen.findByText('Starred Album');
+      expect((await screen.findAllByText('Starred Album')).length).toBeGreaterThanOrEqual(1);
       expect(screen.getByLabelText('Sort favorite albums')).toBeInTheDocument();
       expect(screen.getByLabelText('Sort favorite artists')).toBeInTheDocument();
       expect(screen.getByLabelText('Sort favorite tracks')).toBeInTheDocument();
@@ -666,6 +667,10 @@ describe('Home page', () => {
 
     async function clickSync(): Promise<void> {
       const user = userEvent.setup();
+      mockGetAllAlbums.mockResolvedValue([]);
+      mockGetAllArtists.mockResolvedValue([]);
+      render(HomePage);
+      await waitFor(() => expect(mockRunSync).toHaveBeenCalledTimes(1));
       await user.click(await screen.findByRole('button', { name: 'Sync library' }));
     }
 
@@ -675,7 +680,6 @@ describe('Home page', () => {
         return Promise.resolve();
       });
 
-      render(HomePage);
       await clickSync();
 
       const banner = await screen.findByRole('alert');
@@ -693,7 +697,6 @@ describe('Home page', () => {
         return Promise.resolve();
       });
 
-      render(HomePage);
       await clickSync();
 
       const banner = await screen.findByRole('alert');
@@ -709,92 +712,10 @@ describe('Home page', () => {
         return Promise.resolve();
       });
 
-      render(HomePage);
       await clickSync();
 
       const banner = await screen.findByRole('alert');
       expect(banner.textContent).toContain('Network error: Connection failed');
-    });
-  });
-
-  describe('tablist semantics (issue 28)', () => {
-    it('one tab stop: roving tabindex, selected tab owns aria-controls', async () => {
-      render(HomePage);
-      await screen.findByRole('tablist', { name: 'Browse library' });
-
-      const tabs = screen.getAllByRole('tab');
-      expect(tabs.map((t) => t.textContent?.trim())).toEqual([
-        'Home',
-        'Albums',
-        'Artists',
-        'Favorites',
-      ]);
-      expect(tabs[0]).toHaveAttribute('tabindex', '0');
-      expect(tabs.slice(1).every((t) => t.getAttribute('tabindex') === '-1')).toBe(true);
-
-      expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
-      expect(tabs[1]).toHaveAttribute('aria-selected', 'false');
-
-      // Only the selected tab may point at a panel — the other three panels
-      // are not in the DOM, so their aria-controls dangled.
-      expect(tabs[0]).toHaveAttribute('aria-controls', 'tab-panel-discover');
-      expect(tabs.slice(1).every((t) => !t.hasAttribute('aria-controls'))).toBe(true);
-
-      const panel = document.getElementById('tab-panel-discover');
-      expect(panel).toHaveAttribute('role', 'tabpanel');
-      expect(panel).toHaveAttribute('aria-labelledby', 'tab-discover');
-    });
-
-    it('ArrowRight/ArrowLeft move focus and activate, wrapping at both ends', async () => {
-      const user = userEvent.setup();
-      render(HomePage);
-      await screen.findByRole('tablist', { name: 'Browse library' });
-      const tabs = screen.getAllByRole('tab');
-
-      tabs[0].focus();
-      await user.keyboard('{ArrowRight}');
-      expect(document.activeElement).toBe(tabs[1]);
-      expect(goto).toHaveBeenLastCalledWith('/?tab=albums', expect.anything());
-      expect(goto).toHaveBeenCalledTimes(1);
-
-      // Back onto the tab that is already selected: focus moves, navigation
-      // does not repeat (in the app the URL change has already flipped
-      // activeTab; `goto` is a stub here, so the guard is what we can see).
-      await user.keyboard('{ArrowLeft}');
-      expect(document.activeElement).toBe(tabs[0]);
-      expect(goto).toHaveBeenCalledTimes(1);
-
-      // Wraps: left from the first tab lands on the last one.
-      await user.keyboard('{ArrowLeft}');
-      expect(document.activeElement).toBe(tabs[3]);
-      expect(goto).toHaveBeenLastCalledWith('/?tab=starred', expect.anything());
-    });
-
-    it('Home/End jump to the ends, arrows are consumed, other keys are not', async () => {
-      const user = userEvent.setup();
-      render(HomePage);
-      await screen.findByRole('tablist', { name: 'Browse library' });
-      const tabs = screen.getAllByRole('tab');
-
-      tabs[1].focus();
-      await user.keyboard('{End}');
-      expect(document.activeElement).toBe(tabs[3]);
-      await user.keyboard('{Home}');
-      expect(document.activeElement).toBe(tabs[0]);
-
-      // Arrows are preventDefault-ed so the overflow-x strip does not scroll
-      // the selection out from under the focused tab; anything else passes.
-      const arrow = new KeyboardEvent('keydown', {
-        key: 'ArrowRight',
-        bubbles: true,
-        cancelable: true,
-      });
-      tabs[0].dispatchEvent(arrow);
-      expect(arrow.defaultPrevented).toBe(true);
-
-      const other = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true });
-      tabs[0].dispatchEvent(other);
-      expect(other.defaultPrevented).toBe(false);
     });
   });
 
@@ -867,7 +788,7 @@ describe('Home page', () => {
       ]);
 
       render(HomePage);
-      await screen.findByText('Song A');
+      expect((await screen.findAllByText('Song A')).length).toBeGreaterThanOrEqual(1);
 
       expect(screen.getByText('Listening History')).toBeInTheDocument();
       expect(screen.getByText('Song B')).toBeInTheDocument();
@@ -931,151 +852,38 @@ describe('Home page', () => {
       };
     }
 
-    function toastMock() {
-      return vi.mocked(toast.showToast);
-    }
-
-    it('shows a server Top Songs shelf seeded from the newest play', async () => {
+    it('renders sanctuary Continue Listening hero and Quiet Rituals instead of noisy remote shelves', async () => {
       mockGetRecentlyPlayed.mockResolvedValue([
         {
           id: 't1',
-          title: 'Song A',
-          album: 'Album A',
-          artist: 'Boards of Canada',
+          title: 'Evening Drift',
+          album: 'Still Waters',
+          artist: 'Aurora Vale',
           cover_art: null,
-          duration: 180,
-          play_count: 7,
+          duration: 210,
+          play_count: 3,
           last_played_at: '2026-10-01 10:00:00',
         },
       ]);
-      mockGetTopSongs.mockResolvedValue({
-        source: 'server',
-        tracks: [makeTrack('top-1', 'Top One'), makeTrack('top-2', 'Top Two')],
-      });
-
-      render(HomePage);
-      await screen.findByText('Top Songs');
-
-      // Seeded from play history, exactly once, server-labelled.
-      expect(mockGetTopSongs).toHaveBeenCalledWith('Boards of Canada', 10);
-      expect(screen.getByText('Server')).toBeInTheDocument();
-      expect(screen.getByText('Top One')).toBeInTheDocument();
-      expect(screen.getByText('Top Two')).toBeInTheDocument();
-      expect(screen.getByText(/Most played by Boards of Canada/)).toBeInTheDocument();
-    });
-
-    it('hides the Top Songs shelf when the server does not offer it', async () => {
-      mockGetTopSongs.mockResolvedValue({ source: 'unsupported', tracks: [] });
-      render(HomePage);
-      await screen.findByText('Recently Added');
-      await waitFor(() => expect(mockGetTopSongs).toHaveBeenCalledTimes(1));
-
-      expect(screen.queryByText('Top Songs')).not.toBeInTheDocument();
-      expect(screen.getByText('Recently Added')).toBeInTheDocument();
-    });
-
-    it('hides the Top Songs shelf when the command fails — no crash, no fake rows', async () => {
-      mockGetTopSongs.mockRejectedValue(new Error('network down'));
-      render(HomePage);
-      await screen.findByText('Recently Added');
-      await waitFor(() => expect(mockGetTopSongs).toHaveBeenCalledTimes(1));
-
-      expect(screen.queryByText('Top Songs')).not.toBeInTheDocument();
-      expect(screen.getByText('Recently Added')).toBeInTheDocument();
-    });
-
-    it('shows a server Listening Now shelf with a working play action', async () => {
-      mockGetNowPlaying.mockResolvedValue({
-        source: 'server',
-        entries: [
-          {
-            id: 'np-1',
-            title: 'Currently On',
-            artist: 'Someone Else',
-            album: 'Their Album',
-            duration: 200,
-            cover_art: null,
-            username: 'alice',
-            player_name: 'Web',
-          },
-        ],
-      });
+      mockGetQuietRitualTracks.mockResolvedValue([
+        makeTrack('rit-1', 'Soft Amber'),
+        makeTrack('rit-2', 'Quiet Study'),
+      ]);
       const user = userEvent.setup();
 
       render(HomePage);
-      await screen.findByText('Listening Now');
-      expect(screen.getByText('Currently On')).toBeInTheDocument();
-      expect(screen.getByText(/alice/)).toBeInTheDocument();
-
-      await user.click(screen.getByRole('button', { name: 'Play Currently On' }));
-      await waitFor(() => expect(mockPlayTrack).toHaveBeenCalledTimes(1));
-      const [track, queue] = mockPlayTrack.mock.calls[0]!;
-      expect(track).toMatchObject({ id: 'np-1', title: 'Currently On' });
-      expect(queue).toHaveLength(1);
-    });
-
-    it('hides Listening Now when the server does not answer', async () => {
-      mockGetNowPlaying.mockResolvedValue({ source: 'unsupported', entries: [] });
-      render(HomePage);
-      await screen.findByText('Recently Added');
-      await waitFor(() => expect(mockGetNowPlaying).toHaveBeenCalledTimes(1));
+      await screen.findByRole('region', { name: 'Continue Listening' });
+      expect(screen.getByRole('button', { name: 'Resume Evening Drift' })).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Quiet Rituals' })).toBeInTheDocument();
+      expect(screen.queryByText('Top Songs')).not.toBeInTheDocument();
       expect(screen.queryByText('Listening Now')).not.toBeInTheDocument();
-    });
 
-    it('"Shuffle something" plays a server sample and labels it Server', async () => {
-      mockGetRandomSongs.mockResolvedValue({
-        source: 'server',
-        tracks: [makeTrack('rnd-1', 'Random One')],
-      });
-      const user = userEvent.setup();
-
-      render(HomePage);
-      await screen.findByText('Recently Added');
-      await user.click(screen.getByRole('button', { name: 'Shuffle something' }));
-
+      await user.click(screen.getByRole('button', { name: /Unwind/ }));
+      await waitFor(() => expect(mockGetQuietRitualTracks).toHaveBeenCalledWith('unwind', 25));
       await waitFor(() => expect(mockPlayTrack).toHaveBeenCalledTimes(1));
-      expect(mockGetRandomSongs).toHaveBeenCalledWith(10);
-      expect(toastMock()).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'success', message: expect.stringContaining('Server') }),
-      );
-    });
-
-    it('labels the local Fisher–Yates fallback "Local shuffle"', async () => {
-      mockGetRandomSongs.mockResolvedValue({
-        source: 'local',
-        tracks: [makeTrack('rnd-2', 'Local One')],
-      });
-      const user = userEvent.setup();
-
-      render(HomePage);
-      await screen.findByText('Recently Added');
-      await user.click(screen.getByRole('button', { name: 'Shuffle something' }));
-
-      await waitFor(() => expect(mockPlayTrack).toHaveBeenCalledTimes(1));
-      expect(toastMock()).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: expect.stringContaining('Local shuffle'),
-        }),
-      );
-      // Never claim server provenance for a local sample.
-      const messages = toastMock().mock.calls.map((c) => c[0].message as string);
-      expect(messages.at(-1)).not.toContain('\u00b7 Server');
-    });
-
-    it('reports a failed shuffle instead of crashing, and re-enables the button', async () => {
-      mockGetRandomSongs.mockRejectedValue(new Error('server down'));
-      const user = userEvent.setup();
-
-      render(HomePage);
-      const button = await screen.findByRole('button', { name: 'Shuffle something' });
-      await user.click(button);
-
-      await waitFor(() => expect(toastMock()).toHaveBeenCalled());
-      expect(toastMock()).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'error', title: 'Shuffle failed' }),
-      );
-      expect(mockPlayTrack).not.toHaveBeenCalled();
-      await waitFor(() => expect(button).toBeEnabled());
+      const [first, queue] = mockPlayTrack.mock.calls[0]!;
+      expect(first).toMatchObject({ id: 'rit-1', title: 'Soft Amber' });
+      expect(queue).toHaveLength(2);
     });
   });
 });

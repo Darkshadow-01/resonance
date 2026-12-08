@@ -183,7 +183,7 @@ describe('Browse page (genres)', () => {
     render(GenresPage);
     const chip = await screen.findByRole('button', { name: /2024/ });
     await user.click(chip);
-    expect(await screen.findByText('Album One')).toBeInTheDocument();
+    expect((await screen.findAllByText('Album One')).length).toBeGreaterThanOrEqual(1);
     expect(mockGetAlbumsByYear).toHaveBeenCalledWith(2024, 60, 0);
 
     mockGetAlbumsByYear.mockResolvedValueOnce({
@@ -193,9 +193,9 @@ describe('Browse page (genres)', () => {
     await user.click(screen.getByRole('button', { name: 'Load more albums' }));
 
     expect(mockGetAlbumsByYear).toHaveBeenLastCalledWith(2024, 60, 1);
-    expect(await screen.findByText('Album Two')).toBeInTheDocument();
+    expect((await screen.findAllByText('Album Two')).length).toBeGreaterThanOrEqual(1);
     // both pages remain visible and the exhausted pager hides itself
-    expect(screen.getByText('Album One')).toBeInTheDocument();
+    expect(screen.getAllByText('Album One').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByRole('button', { name: 'Load more albums' })).not.toBeInTheDocument();
   });
 
@@ -207,7 +207,7 @@ describe('Browse page (genres)', () => {
     });
     render(GenresPage);
     await user.click(await screen.findByRole('button', { name: /2024/ }));
-    expect(await screen.findByText('Album One')).toBeInTheDocument();
+    expect((await screen.findAllByText('Album One')).length).toBeGreaterThanOrEqual(1);
 
     // switching years resets paging: 2023 starts back at offset 0
     mockGetAlbumsByYear.mockResolvedValueOnce({
@@ -216,7 +216,7 @@ describe('Browse page (genres)', () => {
     });
     await user.click(screen.getByRole('button', { name: /2023/ }));
 
-    expect(await screen.findByText('Old Album')).toBeInTheDocument();
+    expect((await screen.findAllByText('Old Album')).length).toBeGreaterThanOrEqual(1);
     expect(mockGetAlbumsByYear).toHaveBeenLastCalledWith(2023, 60, 0);
     expect(screen.getByText('Load more albums')).toBeInTheDocument();
   });

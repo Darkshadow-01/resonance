@@ -12,17 +12,39 @@
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
-  import { ArrowLeft, Play, Pause, ListPlus, Music, Disc3, Link2, Sparkles } from '@lucide/svelte';
+  import {
+    ArrowLeft,
+    Play,
+    Pause,
+    ListPlus,
+    CornerDownRight,
+    Music,
+    Disc3,
+    Link2,
+    Sparkles,
+  } from '@lucide/svelte';
   import { handleBackClick } from '$lib/utils/navigation';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
-  import { formatDuration } from '$lib/utils/format';
+  import { formatDuration, formatBytes } from '$lib/utils/format';
   import { playMoreLikeThis } from '$lib/services/more_like_this';
+  import {
+    buildSignalPathReport,
+    parseTrackAudioFormat,
+    probeDeviceAudioCapabilities,
+    type DeviceAudioCapabilities,
+  } from '$lib/services/audioQuality';
 
   let trackId = $page.params.id;
   let track: TrackRow | null = $state(null);
   let isLoading = $state(true);
+  let deviceCaps = $state<DeviceAudioCapabilities | null>(null);
 
   onMount(async () => {
+    void probeDeviceAudioCapabilities()
+      .then((c) => {
+        deviceCaps = c;
+      })
+      .catch(() => {});
     if (!trackId) return;
     try {
       track = await getSong(trackId);
@@ -97,8 +119,24 @@
     if (track?.track) entries.push({ label: 'Track', value: String(track.track) });
     if (track?.year) entries.push({ label: 'Released', value: String(track.year) });
     if (track?.genre) entries.push({ label: 'Genre', value: track.genre });
-    if (track?.bit_rate) entries.push({ label: 'Bitrate', value: `${track.bit_rate} kbps` });
-    if (track) entries.push({ label: 'Duration', value: formatDuration(track.duration, 'long') });
+    if (track) {
+      const fmt = parseTrackAudioFormat(track);
+      if (fmt.shortLabel) {
+        entries.push({ label: 'Format', value: fmt.detailLabel });
+      }
+      if (track.size) {
+        entries.push({ label: 'Size', value: formatBytes(track.size) });
+      }
+      if (deviceCaps) {
+        const report = buildSignalPathReport({
+          track,
+          capabilities: deviceCaps,
+          controllerKind: player.controllerKind ?? 'html',
+        });
+        entries.push({ label: 'Output', value: report.atmosLabel });
+      }
+      entries.push({ label: 'Duration', value: formatDuration(track.duration, 'long') });
+    }
     return entries;
   });
 </script>
@@ -139,6 +177,7 @@
 
         <div class="grid gap-6 md:grid-cols-[13.5rem_1fr] md:gap-8">
           <aside
+            aria-label="Song details"
             class="order-2 self-start md:order-none md:col-start-1 md:row-span-2 md:row-start-1 md:sticky md:top-4"
           >
             <dl class="flex flex-row flex-wrap gap-x-8 gap-y-4 md:flex-col md:gap-0">
@@ -198,6 +237,16 @@
                       <Play size={16} fill="currentColor" class="ml-0.5" />
                     {/if}
                     {isThisTrackPlaying ? 'Pause' : 'Play'}
+                  </button>
+
+                  <button
+                    onclick={() => {
+                      if (track) void player.playNextInQueue?.(track);
+                    }}
+                    class="btn btn-secondary flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold hover:scale-[1.02] active:scale-[0.98] touch-44"
+                  >
+                    <CornerDownRight size={16} />
+                    Play next
                   </button>
 
                   <button

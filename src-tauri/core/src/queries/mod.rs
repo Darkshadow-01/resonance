@@ -1,5 +1,6 @@
 mod albums;
 mod artists;
+mod comforts;
 mod playlists;
 mod search;
 pub mod sort;
@@ -7,6 +8,7 @@ mod tracks;
 
 pub use albums::*;
 pub use artists::*;
+pub use comforts::*;
 pub use playlists::*;
 pub use search::*;
 pub use tracks::*;

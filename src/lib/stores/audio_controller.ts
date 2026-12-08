@@ -188,8 +188,14 @@ export async function probeStreamReachability(url: string): Promise<boolean> {
   }
 }
 
+const HTML_EQ_FREQUENCIES = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
+
 export class HtmlAudioController implements AudioController {
   private el: HTMLAudioElement;
+  private audioCtx: AudioContext | null = null;
+  private mediaSource: MediaElementAudioSourceNode | null = null;
+  private eqFilters: BiquadFilterNode[] = [];
+  private eqFailed = false;
 
   /** The element exposes both controls natively. */
   readonly supportsVolume = true;
@@ -199,11 +205,62 @@ export class HtmlAudioController implements AudioController {
     this.el = el;
   }
 
+  private ensureEqGraph(): boolean {
+    if (this.eqFailed) return false;
+    if (this.audioCtx && this.eqFilters.length === HTML_EQ_FREQUENCIES.length) return true;
+    if (typeof window === 'undefined') return false;
+    const AudioCtx =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return false;
+    try {
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaElementSource(this.el);
+      const filters: BiquadFilterNode[] = [];
+      let prev: AudioNode = source;
+      for (const freq of HTML_EQ_FREQUENCIES) {
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'peaking';
+        filter.frequency.value = freq;
+        filter.Q.value = 1.4;
+        filter.gain.value = 0;
+        prev.connect(filter);
+        prev = filter;
+        filters.push(filter);
+      }
+      prev.connect(ctx.destination);
+      this.audioCtx = ctx;
+      this.mediaSource = source;
+      this.eqFilters = filters;
+      return true;
+    } catch {
+      this.eqFailed = true;
+      return false;
+    }
+  }
+
+  setEqBands(gainsDb: number[]) {
+    if (!Array.isArray(gainsDb)) return;
+    const clamped = HTML_EQ_FREQUENCIES.map((_, i) => {
+      const raw = gainsDb[i];
+      return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(-12, Math.min(12, raw)) : 0;
+    });
+    const isFlat = clamped.every((g) => Math.abs(g) < 0.01);
+    if (isFlat && !this.audioCtx) return;
+    if (!this.ensureEqGraph()) return;
+    for (let i = 0; i < this.eqFilters.length; i++) {
+      this.eqFilters[i]!.gain.value = clamped[i] ?? 0;
+    }
+  }
+
   setSrc(url: string) {
     this.el.src = url;
   }
 
   async play() {
+    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      void this.audioCtx.resume().catch(() => {});
+    }
     await this.el.play();
   }
 
@@ -315,6 +372,15 @@ export class HtmlAudioController implements AudioController {
 
   get paused() {
     return this.el.paused;
+  }
+
+  dispose() {
+    if (this.audioCtx) {
+      void this.audioCtx.close().catch(() => {});
+      this.audioCtx = null;
+      this.mediaSource = null;
+      this.eqFilters = [];
+    }
   }
 }
 

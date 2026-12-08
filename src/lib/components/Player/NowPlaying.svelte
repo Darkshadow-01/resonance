@@ -4,9 +4,11 @@
   import { auth } from '$lib/stores/auth.svelte';
   import { formatDuration } from '$lib/utils/format';
   import { applySeekKeys } from '$lib/utils/seek_keys';
-  import { Play, Pause, SkipBack, SkipForward, ChevronUp, Music } from '@lucide/svelte';
+  import { Play, Pause, SkipBack, SkipForward, ChevronUp, Music, PanelRight } from '@lucide/svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import VolumeControl from './VolumeControl.svelte';
+  import { companion } from '$lib/stores/companion.svelte';
+  import { parseTrackAudioFormat } from '$lib/services/audioQuality';
 
   let {
     isMobile = false,
@@ -30,6 +32,9 @@
 
   const coverUrl = $derived(
     player.currentTrack ? getCoverArtUrl(auth, player.currentTrack.cover_art, '120') : null,
+  );
+  const trackFormat = $derived(
+    parseTrackAudioFormat(player.getTrackMeta?.(player.currentTrack?.id) ?? null),
   );
 
   const displayTime = $derived(isDragging ? dragTime : player.currentTime);
@@ -69,14 +74,14 @@
 
 {#if player.currentTrack}
   <div
-    class="glass fixed left-0 right-0 z-50"
-    style="border-top: var(--border-w) solid var(--glass-border); {isMobile
-      ? 'bottom: calc(3rem + env(safe-area-inset-bottom, 0));'
-      : 'bottom: 0;'}"
+    class="glass {isMobile
+      ? 'fixed left-0 right-0 z-50 border-t border-[var(--glass-border)]'
+      : '@container pointer-events-auto relative w-full max-w-[58rem] mx-auto rounded-2xl shadow-2xl overflow-visible border border-[var(--glass-border)]'}"
+    style={isMobile ? 'bottom: calc(3rem + env(safe-area-inset-bottom, 0));' : undefined}
   >
     <!-- Progress bar at top of player -->
     <div
-      class="relative w-full cursor-pointer group py-1.5 -my-1.5"
+      class="relative w-full cursor-pointer group py-1.5 -my-1.5 {isMobile ? '' : 'px-4'}"
       style="touch-action: none;"
       role="slider"
       tabindex="0"
@@ -114,7 +119,10 @@
         }
       }}
     >
-      <div class="relative w-full h-0.5" style="background: var(--range-track);">
+      <div
+        class="relative w-full h-0.5 {isMobile ? '' : 'rounded-full overflow-hidden'}"
+        style="background: var(--range-track);"
+      >
         <!-- Buffered -->
         {#each bufferedPercents as range (range.start)}
           <div
@@ -182,7 +190,7 @@
 
           <button
             onclick={() => player.togglePlay()}
-            class="w-10 h-10 rounded-full flex items-center justify-center active:scale-90 btn btn-primary touch-44"
+            class="w-10 h-10 p-0 shrink-0 rounded-full flex items-center justify-center active:scale-90 btn btn-primary touch-44"
             aria-label={player.isPlaying ? 'Pause' : 'Play'}
           >
             {#if player.isPlaying}
@@ -213,10 +221,12 @@
         </div>
       </div>
     {:else}
-      <!-- Desktop: full layout -->
-      <div class="flex items-center h-16 px-4 gap-4">
+      <!-- Desktop & Tablet: Floating Glass Pill Dock -->
+      <div
+        class="flex items-center justify-between gap-3 h-16 px-4 @[46rem]:grid @[46rem]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @[46rem]:gap-4"
+      >
         <!-- Track info -->
-        <div class="flex items-center gap-3 w-1/4 min-w-0">
+        <div class="flex items-center gap-3 min-w-0 flex-1 @[46rem]:flex-none">
           <Artwork
             src={coverUrl}
             alt={player.currentTrack.title}
@@ -224,7 +234,7 @@
             fadeIn={false}
             className="w-11 h-11 rounded-lg shrink-0 shadow-md"
           />
-          <div class="min-w-0">
+          <div class="min-w-0 flex-1">
             <p
               class="text-sm font-medium truncate leading-snug"
               style="color: var(--text-primary);"
@@ -232,76 +242,100 @@
             >
               {player.currentTrack.title}
             </p>
-            <p
-              class="text-xs truncate leading-snug mt-0.5"
-              style="color: var(--text-tertiary);"
-              title={player.currentTrack.artist}
-            >
-              {player.currentTrack.artist}
-            </p>
-          </div>
-        </div>
-
-        <!-- Controls -->
-        <div class="flex flex-col items-center gap-1 flex-1">
-          <div class="flex items-center gap-5" style="color: var(--text-secondary);">
-            <button
-              onclick={() => player.playPrevious()}
-              class="transition-colors duration-fast hover:text-[var(--text-primary)]"
-              style="color: inherit;"
-              aria-label="Previous track"
-            >
-              <SkipBack size={16} fill="currentColor" />
-            </button>
-
-            <button
-              onclick={() => player.togglePlay()}
-              class="w-9 h-9 rounded-full flex items-center justify-center hover:scale-105 active:scale-95 btn btn-primary"
-              aria-label={player.isPlaying ? 'Pause' : 'Play'}
-            >
-              {#if player.isPlaying}
-                <Pause size={15} fill="currentColor" />
-              {:else}
-                <Play size={15} fill="currentColor" class="ml-0.5" />
+            <div class="flex items-center gap-1.5 mt-0.5 min-w-0">
+              <p
+                class="text-xs truncate leading-snug"
+                style="color: var(--text-tertiary);"
+                title={player.currentTrack.artist}
+              >
+                {player.currentTrack.artist}
+              </p>
+              {#if trackFormat.shortLabel}
+                <span class="hidden @[46rem]:inline meta shrink-0 text-[var(--text-muted)]">
+                  · {trackFormat.shortLabel}
+                </span>
               {/if}
-            </button>
-
-            <button
-              onclick={() => player.playNext()}
-              class="transition-colors duration-fast hover:text-[var(--text-primary)]"
-              style="color: inherit;"
-              aria-label="Next track"
-            >
-              <SkipForward size={16} fill="currentColor" />
-            </button>
+            </div>
           </div>
         </div>
 
-        <!-- Volume + Time — content-sized (`shrink-0`): a fixed `w-1/4` was
-             ~136px at 768px while the two .meta times + w-24 slider need ~182px,
-             so the group squeezed the controls column. -->
-        <div class="flex shrink-0 items-center justify-end gap-3">
-          <span class="meta" style="color: var(--text-muted);">
-            {formatDuration(displayTime)}
-          </span>
+        <!-- Transport Controls -->
+        <div
+          class="flex items-center justify-center gap-3.5 shrink-0 @[46rem]:gap-5 @[46rem]:justify-self-center"
+          style="color: var(--text-secondary);"
+        >
+          <button
+            onclick={() => player.playPrevious()}
+            class="w-8 h-8 rounded-full flex items-center justify-center transition-colors duration-fast hover:bg-[var(--track-row-bg-hover)] hover:text-[var(--text-primary)]"
+            style="color: inherit;"
+            aria-label="Previous track"
+          >
+            <SkipBack size={16} fill="currentColor" />
+          </button>
+
+          <button
+            onclick={() => player.togglePlay()}
+            class="w-9 h-9 p-0 shrink-0 rounded-full flex items-center justify-center hover:scale-105 active:scale-95 btn btn-primary"
+            aria-label={player.isPlaying ? 'Pause' : 'Play'}
+          >
+            {#if player.isPlaying}
+              <Pause size={15} fill="currentColor" />
+            {:else}
+              <Play size={15} fill="currentColor" class="ml-0.5" />
+            {/if}
+          </button>
+
+          <button
+            onclick={() => player.playNext()}
+            class="w-8 h-8 rounded-full flex items-center justify-center transition-colors duration-fast hover:bg-[var(--track-row-bg-hover)] hover:text-[var(--text-primary)]"
+            style="color: inherit;"
+            aria-label="Next track"
+          >
+            <SkipForward size={16} fill="currentColor" />
+          </button>
+        </div>
+
+        <!-- Time + Volume + Utilities -->
+        <div class="flex shrink-0 items-center justify-end gap-2.5 @[46rem]:justify-self-end">
+          <div
+            class="flex items-center gap-1 meta tabular-nums whitespace-nowrap text-[var(--text-secondary)]"
+          >
+            <span>{formatDuration(displayTime)}</span>
+            <span aria-hidden="true" class="text-[var(--text-tertiary)]">/</span>
+            <span class="text-[var(--text-tertiary)]">{formatDuration(player.duration)}</span>
+          </div>
+
+          <span aria-hidden="true" class="hidden @[40rem]:block h-4 w-px bg-[var(--border-subtle)]"
+          ></span>
 
           <!-- Shared control (ticket 42) — `dock` scopes its described-by id. -->
-          <VolumeControl idPrefix="dock" />
+          <VolumeControl idPrefix="dock" className="hidden @[40rem]:flex items-center gap-2 w-24" />
 
-          <span class="meta" style="color: var(--text-muted);">
-            {formatDuration(player.duration)}
-          </span>
+          <span aria-hidden="true" class="h-4 w-px bg-[var(--border-subtle)]"></span>
+
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              onclick={() => companion.toggle()}
+              class="w-8 h-8 rounded-full flex items-center justify-center transition-colors duration-fast hover:bg-[var(--track-row-bg-hover)] {companion.isOpen
+                ? 'text-[var(--accent)]'
+                : 'text-[var(--text-secondary)]'}"
+              aria-label="Toggle companion panel"
+              aria-pressed={companion.isOpen}
+            >
+              <PanelRight size={16} />
+            </button>
+
+            <button
+              bind:this={expandBtn}
+              onclick={() => expandBtn && onExpand(expandBtn)}
+              class="w-8 h-8 rounded-full flex items-center justify-center transition-colors duration-fast text-[var(--text-secondary)] hover:bg-[var(--track-row-bg-hover)] hover:text-[var(--text-primary)]"
+              aria-label="Open full player"
+            >
+              <ChevronUp size={17} />
+            </button>
+          </div>
         </div>
-
-        <button
-          bind:this={expandBtn}
-          onclick={() => expandBtn && onExpand(expandBtn)}
-          class="p-2 rounded-full transition-colors duration-fast hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
-          style="color: var(--text-secondary);"
-          aria-label="Open full player"
-        >
-          <ChevronUp size={18} />
-        </button>
       </div>
     {/if}
   </div>

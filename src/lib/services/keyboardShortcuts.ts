@@ -1,5 +1,6 @@
 import { player } from '$lib/stores/player.svelte';
 import { commandPalette } from '$lib/stores/commandPalette.svelte';
+import { companion } from '$lib/stores/companion.svelte';
 import { goto } from '$app/navigation';
 import { isMac } from '$lib/components/CommandPalette/platform';
 
@@ -50,6 +51,23 @@ const shortcuts: Shortcut[] = [
     description: 'Toggle command palette',
     action: () => commandPalette.toggle(),
   },
+  {
+    key: 'Backslash',
+    ctrl: true,
+    description: 'Toggle companion panel',
+    action: () => companion.toggle(),
+  },
+  {
+    key: 'KeyF',
+    description: 'Toggle stillness mode',
+    action: () => {
+      if (typeof window !== 'undefined' && window.location.pathname === '/now-playing') {
+        window.history.back();
+      } else {
+        void goto('/now-playing');
+      }
+    },
+  },
 ];
 
 /**
@@ -75,6 +93,7 @@ const KEY_LABELS: Record<string, string> = {
   ArrowLeft: '←',
   ArrowUp: '↑',
   ArrowDown: '↓',
+  Backslash: '\\',
 };
 
 function keyLabel(s: Shortcut): string {

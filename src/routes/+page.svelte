@@ -7,8 +7,6 @@
     getAllAlbums,
     getAllArtists,
     getStarred,
-    getDiscoverPicks,
-    getAlbumListRemote,
     getRecentlyPlayed,
   } from '$lib/services/queries';
   import { reconcilePlayStats } from '$lib/services/play_stats';
@@ -17,18 +15,10 @@
   import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
   import VirtualList from '$lib/components/Library/VirtualList.svelte';
-  import {
-    RefreshCw,
-    Heart,
-    Sparkles,
-    Disc3,
-    Users,
-    X,
-    Play,
-    Shuffle,
-    History,
-  } from '@lucide/svelte';
+  import { Heart, Disc3, Users, X, Play, History, RefreshCw } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
+  import ContinueListeningCard from '$lib/components/Home/ContinueListeningCard.svelte';
+  import QuietRituals from '$lib/components/Home/QuietRituals.svelte';
   import Landing from '$lib/views/Landing.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
@@ -62,9 +52,6 @@
     setFilterValue,
   } from '$lib/services/sortPrefs';
   import { getOrientationSeen, markOrientationSeen } from '$lib/services/prefs';
-  import { getTopSongs, getRandomSongs, getNowPlaying } from '$lib/services/discovery';
-  import type { NowPlayingEntry } from '$lib/services/discovery';
-  import { toast } from '$lib/stores/toast.svelte';
 
   const PAGE_SIZE = 60;
 
@@ -73,22 +60,11 @@
   let starredAlbums: AlbumRow[] = $state([]);
   let starredArtists: ArtistRowData[] = $state([]);
   let starredTracks: TrackRow[] = $state([]);
-  let randomAlbums: AlbumRow[] = $state([]);
-  let recentPlays: AlbumRow[] = $state([]);
-  let frequentPlays: AlbumRow[] = $state([]);
   /** Ticket 17 — local play history (offline-capable; newest first). */
   let playHistory: PlayedTrackRow[] = $state([]);
   let isSyncing = $state(false);
   let syncProgressText = $state('');
   let syncError = $state('');
-
-  // --- Ticket 34 — server-backed discovery surfaces ---------------------
-  /** Artist top songs: only set from a real `source: 'server'` answer. */
-  let topSongs: TrackRow[] = $state([]);
-  let topSongsArtist = $state('');
-  /** Server-wide now-playing snapshot; hidden unless the server answered. */
-  let listeningNow: NowPlayingEntry[] = $state([]);
-  let isShuffling = $state(false);
 
   /**
    * Ticket 05 — display boundary for the sync-failure banner (same policy as
@@ -255,38 +231,6 @@
     goto(url, { replaceState: true, noScroll: true });
   }
 
-  /**
-   * Tablist keyboard model (WAI-ARIA APG): the strip is a single tab stop —
-   * roving `tabindex` puts 0 on the selected tab and -1 on the rest — so the
-   * arrows have to do the moving. Activation follows focus (the APG's
-   * automatic activation), which keeps `aria-selected`, the panel and the URL
-   * in sync from one keystroke. Left/Right wrap, Home/End jump to the ends.
-   */
-  function tabKeydown(e: KeyboardEvent) {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') {
-      return;
-    }
-    const from = e.currentTarget as HTMLButtonElement;
-    const list = from.closest('[role="tablist"]');
-    const tabs = list ? [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')] : [];
-    const index = tabs.indexOf(from);
-    if (index < 0) return;
-    // The strip scrolls horizontally: without this the container would scroll
-    // the selection away from the tab that just took focus.
-    e.preventDefault();
-    const to =
-      e.key === 'Home'
-        ? 0
-        : e.key === 'End'
-          ? tabs.length - 1
-          : (index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-    const next = tabs[to];
-    if (!next) return;
-    next.focus();
-    const id = next.dataset.tab as typeof activeTab | undefined;
-    if (id && id !== activeTab) switchTab(id);
-  }
-
   $effect(() => {
     let unlisten: (() => void) | undefined;
     if (auth.isAuthenticated) {
@@ -311,16 +255,7 @@
       // fresh login never issues two first-page requests.
       if (artistsLoadedFor !== serverKey) await loadFirstArtistsPage();
       await loadStarred();
-
-      try {
-        randomAlbums = await getDiscoverPicks();
-      } catch {
-        // Discover unavailable — hide shelf rather than mislabel non-random picks.
-        randomAlbums = [];
-      }
-      await loadServerShelves();
       await loadPlayHistory();
-      await loadDiscoveryShelves();
 
       if (albums.length === 0 && artists.length === 0) {
         await sync();
@@ -328,112 +263,6 @@
     } catch (e: unknown) {
       console.error('Failed to load library:', sanitizeErrorMessage(e));
     }
-  }
-
-  /** Server-backed play-history shelves; non-fatal when offline. */
-  async function loadServerShelves() {
-    recentPlays = await getAlbumListRemote('recent', 6).catch(() => []);
-    frequentPlays = await getAlbumListRemote('frequent', 6).catch(() => []);
-  }
-
-  /**
-   * Ticket 34 — the two server-backed discovery shelves (top songs +
-   * listening now). Both hide themselves unless the server really answered
-   * (`source: 'server'`): an unsupported endpoint or a failed command leaves
-   * the shelf out entirely rather than faking rows or surfacing an error on
-   * Home. Top songs is seeded from the newest play, falling back to the
-   * newest album's artist; with no artist there is nothing to ask for.
-   */
-  async function loadDiscoveryShelves() {
-    topSongs = [];
-    topSongsArtist = '';
-    listeningNow = [];
-    const artist = playHistory[0]?.artist ?? albums[0]?.artist ?? null;
-    if (!artist) return;
-    try {
-      const top = await getTopSongs(artist, 10);
-      if (top.source === 'server' && top.tracks.length > 0) {
-        topSongs = top.tracks;
-        topSongsArtist = artist;
-      }
-    } catch {
-      // Hidden shelf — server offline / command failed.
-    }
-    try {
-      const now = await getNowPlaying();
-      if (now.source === 'server') listeningNow = now.entries;
-    } catch {
-      // Hidden shelf.
-    }
-  }
-
-  /**
-   * Ticket 34 — "Shuffle something": a fresh queue from `getRandomSongs`,
-   * which already degrades server → local Fisher–Yates sample. The toast
-   * names the provenance it actually got (`Server` vs `Local shuffle`), an
-   * empty answer is a friendly no-op, and a total failure gets a sanitized
-   * message — never a crash.
-   */
-  async function shuffleSomething() {
-    if (isShuffling) return;
-    isShuffling = true;
-    try {
-      const random = await getRandomSongs(10);
-      const first = random.tracks[0];
-      if (!first) {
-        toast.showToast({
-          type: 'info',
-          title: 'Shuffle something',
-          message: 'Nothing to shuffle yet \u2014 sync your library first.',
-        });
-        return;
-      }
-      player.playTrack(first, random.tracks);
-      toast.showToast({
-        type: 'success',
-        title: 'Shuffle something',
-        message:
-          random.source === 'server'
-            ? `Playing ${random.tracks.length} random tracks \u00b7 Server`
-            : `Playing ${random.tracks.length} random tracks \u00b7 Local shuffle`,
-      });
-    } catch (e: unknown) {
-      toast.showToast({
-        type: 'error',
-        title: 'Shuffle failed',
-        message: sanitizeErrorMessage(e, 'Could not fetch random tracks'),
-      });
-    } finally {
-      isShuffling = false;
-    }
-  }
-
-  /** Now-playing entry \u2192 playable queue row (same shape as `playedToTrack`). */
-  function entryToTrack(entry: NowPlayingEntry): TrackRow {
-    return {
-      id: entry.id,
-      title: entry.title,
-      album: entry.album,
-      artist: entry.artist,
-      track: null,
-      year: null,
-      genre: null,
-      cover_art: entry.cover_art,
-      size: null,
-      duration: entry.duration,
-      bit_rate: null,
-      path: null,
-      album_id: null,
-      artist_id: null,
-      starred: null,
-    };
-  }
-
-  /** Play a now-playing entry with the whole snapshot as its queue. */
-  function playNowPlaying(entry: NowPlayingEntry) {
-    const queue = listeningNow.map(entryToTrack);
-    const start = queue.find((t) => t.id === entry.id) ?? queue[0];
-    if (start) void player.playTrack(start, queue);
   }
 
   /**
@@ -676,13 +505,7 @@
           await loadFirstAlbumsPage();
           await loadFirstArtistsPage();
           await loadStarred();
-          try {
-            randomAlbums = await getDiscoverPicks();
-          } catch {
-            randomAlbums = [];
-          }
-          await loadServerShelves();
-          await loadDiscoveryShelves();
+          await loadPlayHistory();
         },
         onError: (msg) => {
           syncError = msg;
@@ -691,21 +514,6 @@
     } finally {
       isSyncing = false;
     }
-  }
-
-  function getGreeting() {
-    const h = new Date().getHours();
-    if (h < 12) return 'Good morning';
-    if (h < 18) return 'Good afternoon';
-    return 'Good evening';
-  }
-
-  // Doc hero eyebrow ("TUESDAY · 21:04"): the real clock above the greeting.
-  function dateEyebrow() {
-    const now = new Date();
-    const day = now.toLocaleDateString('en-GB', { weekday: 'long' }).toUpperCase();
-    const time = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    return `${day} · ${time}`;
   }
 </script>
 
@@ -716,87 +524,122 @@
 {:else if auth.isAuthenticated}
   <CommandPalette />
   <div class="min-h-full">
-    <!-- Header -->
-    <!-- `top` (inline) = same env() as `#main-content`'s padding-top: a sticky
-         child sticks to the scrollport edge, above the scroller's padding, so
-         it would otherwise slide under the status bar on an edge-to-edge
-         WebView (0px — i.e. `top-0` — everywhere else).
-         `glass` (ADR-0008 addendum): the header is a sticky child of the
-         scroller, so shelf rows scroll beneath it — measured pinned with a live
-         backdrop, which is the property the allow-list names. The opaque
-         `background` is deleted, not repainted: `.glass` owns the fill now
-         (surface-1 @ 0.82 with blur; solid `--glass-bg-solid` where the engine
-         has no `backdrop-filter`). -->
-    <header class="glass sticky top-0 z-30" style="top: env(safe-area-inset-top, 0);">
-      <div class="flex items-center justify-between px-4 sm:px-10 py-4">
-        <div class="flex flex-col gap-1">
-          <p class="eyebrow" style="color: var(--text-muted);">{dateEyebrow()}</p>
-          <h1 class="heading heading-1 heading-serif">
-            {getGreeting()}.
-          </h1>
-        </div>
-        <div class="flex items-center gap-2">
-          <!-- aria-label: below `sm` the visible text is `hidden`, leaving an
-               icon-only button with no accessible name (and the `.btn-sm`
-               halo gives it a full-size tap target). -->
-          <button
-            onclick={sync}
-            disabled={isSyncing}
-            class="btn btn-secondary btn-sm"
-            aria-label="Sync library"
-          >
-            <RefreshCw size={13} class={isSyncing ? 'animate-spin' : ''} />
-            <span class="hidden sm:inline"
-              >{isSyncing ? syncProgressText || 'Syncing' : 'Sync'}</span
-            >
-          </button>
-          <!-- Ticket 34 — "Shuffle something": one tap, a fresh labelled queue. -->
-          <button
-            type="button"
-            onclick={() => void shuffleSomething()}
-            disabled={isShuffling}
-            class="btn btn-secondary btn-sm"
-            aria-label="Shuffle something"
-          >
-            <Shuffle size={13} />
-            <span class="hidden sm:inline">Shuffle something</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Tabs — `min-h-11` (real 44px) rather than a `.touch-44` halo: the
-           strip is `overflow-x-auto`, which makes the block a scroll container
-           on both axes, so an overlay taller than the box would be clipped and
-           the target would never reach 44px. -->
-      <div
-        class="flex items-center gap-1 px-4 sm:px-10 pb-3 overflow-x-auto scrollbar-hide"
-        role="tablist"
-        aria-label="Browse library"
-      >
-        {#each [{ id: 'discover', label: 'Home', icon: Sparkles }, { id: 'albums', label: 'Albums', icon: Disc3 }, { id: 'artists', label: 'Artists', icon: Users }, { id: 'starred', label: 'Favorites', icon: Heart }] as tab (tab.id)}
-          <button
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            aria-controls={activeTab === tab.id ? `tab-panel-${tab.id}` : undefined}
-            id="tab-{tab.id}"
-            data-tab={tab.id}
-            tabindex={activeTab === tab.id ? 0 : -1}
-            onclick={() => switchTab(tab.id as typeof activeTab)}
-            onkeydown={tabKeydown}
-            class="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 min-h-11 rounded-full whitespace-nowrap btn-tactile"
-            style={activeTab === tab.id
-              ? 'background: var(--accent-tint); color: var(--accent); border: var(--border-w) solid var(--accent-tint-border);'
-              : 'color: var(--text-tertiary); border: var(--border-w) solid transparent;'}
-          >
-            <tab.icon size={14} />
-            {tab.label}
-          </button>
-        {/each}
-      </div>
-    </header>
-
     <!-- Content -->
-    <div class="px-4 sm:px-10 py-4 sm:py-6">
+    <div class="px-4 sm:px-10 pt-6 sm:pt-8 pb-2">
+      <header class="mb-7">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div class="min-w-0">
+            <h1 class="heading heading-1 heading-serif text-[var(--text-primary)]">
+              {activeTab === 'albums'
+                ? 'Albums'
+                : activeTab === 'artists'
+                  ? 'Artists'
+                  : activeTab === 'starred'
+                    ? 'Favorites'
+                    : 'Listen Now'}
+            </h1>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <a
+              href="/library"
+              class="md:hidden btn btn-secondary px-3 py-1.5 text-xs no-underline touch-44 inline-flex items-center"
+            >
+              Library
+            </a>
+            <button
+              type="button"
+              onclick={sync}
+              disabled={isSyncing}
+              aria-label="Sync library"
+              class="btn btn-secondary px-3 py-1.5 text-xs touch-44 inline-flex items-center gap-1.5"
+            >
+              <RefreshCw size={14} class={isSyncing ? 'animate-spin' : ''} />
+              <span>{isSyncing ? 'Syncing…' : 'Sync'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div
+          class="flex items-center gap-1 border-b border-[var(--border)] overflow-x-auto"
+          role="tablist"
+          aria-label="Home sections"
+        >
+          <button
+            id="tab-discover"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'discover'}
+            onclick={() => switchTab('discover')}
+            class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
+            'discover'
+              ? 'border-[var(--accent)] text-[var(--text-primary)]'
+              : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
+          >
+            Discover
+          </button>
+          <button
+            id="tab-albums"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'albums'}
+            onclick={() => switchTab('albums')}
+            class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
+            'albums'
+              ? 'border-[var(--accent)] text-[var(--text-primary)]'
+              : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
+          >
+            Albums
+          </button>
+          <button
+            id="tab-artists"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'artists'}
+            onclick={() => switchTab('artists')}
+            class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
+            'artists'
+              ? 'border-[var(--accent)] text-[var(--text-primary)]'
+              : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
+          >
+            Artists
+          </button>
+          <button
+            id="tab-starred"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'starred'}
+            onclick={() => switchTab('starred')}
+            class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
+            'starred'
+              ? 'border-[var(--accent)] text-[var(--text-primary)]'
+              : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
+          >
+            Favorites
+          </button>
+        </div>
+
+        <nav
+          aria-label="Quick library links"
+          class="md:hidden flex items-center gap-3 pt-3 text-xs overflow-x-auto"
+        >
+          <a href="/genres" class="text-[var(--text-tertiary)] hover:text-[var(--text-primary)] no-underline whitespace-nowrap">
+            Genres
+          </a>
+          <span aria-hidden="true" class="text-[var(--text-muted)]">·</span>
+          <a href="/playlists" class="text-[var(--text-tertiary)] hover:text-[var(--text-primary)] no-underline whitespace-nowrap">
+            Playlists
+          </a>
+          <span aria-hidden="true" class="text-[var(--text-muted)]">·</span>
+          <a href="/folders" class="text-[var(--text-tertiary)] hover:text-[var(--text-primary)] no-underline whitespace-nowrap">
+            Folders
+          </a>
+          <span aria-hidden="true" class="text-[var(--text-muted)]">·</span>
+          <a href="/settings" class="text-[var(--text-tertiary)] hover:text-[var(--text-primary)] no-underline whitespace-nowrap">
+            Settings
+          </a>
+        </nav>
+      </header>
+
       {#if syncError}
         <div
           class="p-3 rounded-xl text-sm mb-6"
@@ -877,7 +720,7 @@
           <span class="sr-only">{syncProgressText || 'Syncing your library...'}</span>
         </div>
       {:else if activeTab === 'discover'}
-        <div id="tab-panel-discover" role="tabpanel" aria-labelledby="tab-discover">
+        <div id="tab-panel-discover">
           {#if albums.length === 0}
             <EmptyState
               icon={Disc3}
@@ -886,6 +729,10 @@
               action={{ label: 'Sync library', onclick: sync }}
             />
           {:else}
+            <ContinueListeningCard {playHistory} />
+
+            <QuietRituals />
+
             <!-- Recently Added — local `created` order, date on cards -->
             <section class="mb-10 animate-fade-in">
               <SectionHeader
@@ -903,100 +750,8 @@
               </div>
             </section>
 
-            <!-- Recently Played — server getAlbumList2 type=recent -->
-            {#if recentPlays.length > 0}
-              <section class="mb-10 animate-fade-in">
-                <SectionHeader title="Recently Played" count={recentPlays.length} />
-                <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
-                  {#each recentPlays as album, i (album.id)}
-                    <div class="animate-fade-in-up stagger-{Math.min(i + 1, 8)}">
-                      <AlbumCard {album} />
-                    </div>
-                  {/each}
-                </div>
-              </section>
-            {/if}
-
-            <!-- Most Played — server getAlbumList2 type=frequent -->
-            {#if frequentPlays.length > 0}
-              <section class="mb-10 animate-fade-in">
-                <SectionHeader title="Most Played" count={frequentPlays.length} />
-                <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
-                  {#each frequentPlays as album, i (album.id)}
-                    <div class="animate-fade-in-up stagger-{Math.min(i + 1, 8)}">
-                      <AlbumCard {album} />
-                    </div>
-                  {/each}
-                </div>
-              </section>
-            {/if}
-
-            <!-- Top Songs — server getTopSongs, seeded from the newest play
-                 (ticket 34). Hidden unless the server answered: no seeded
-                 artist or an unsupported endpoint simply means no shelf. -->
-            {#if topSongs.length > 0}
-              <section class="mb-10 animate-fade-in" aria-label="Top songs">
-                <SectionHeader title="Top Songs" count={topSongs.length} badge="server" />
-                <p class="meta mb-3" style="color: var(--text-tertiary);">
-                  Most played by {topSongsArtist} on your server
-                </p>
-                <div class="rounded-xl overflow-hidden" style="background: var(--color-surface-2);">
-                  {#each topSongs as track, i (track.id)}
-                    <TrackRowComponent {track} index={i} queue={topSongs} />
-                  {/each}
-                </div>
-              </section>
-            {/if}
-
-            <!-- Listening Now — server getNowPlaying (ticket 34): pure
-                 presence, so it only renders from a real server answer. -->
-            {#if listeningNow.length > 0}
-              <section class="mb-10 animate-fade-in" aria-label="Listening now">
-                <SectionHeader title="Listening Now" count={listeningNow.length} badge="server" />
-                <ul class="space-y-0.5" role="list">
-                  {#each listeningNow as entry (entry.id)}
-                    {@const entryCover = getCoverArtUrl(auth, entry.cover_art, '60')}
-                    <li
-                      class="flex items-center gap-3 p-2 rounded-lg transition-colors hover:bg-[var(--track-row-bg-hover)]"
-                    >
-                      <Artwork
-                        src={entryCover}
-                        alt=""
-                        letterFallback={entry.title[0]?.toUpperCase()}
-                        fadeIn={false}
-                        className="w-10 h-10 rounded-lg shrink-0"
-                      />
-                      <div class="flex-1 min-w-0">
-                        <p class="text-sm truncate" style="color: var(--text-primary);">
-                          {entry.title}
-                        </p>
-                        <p class="text-xs truncate" style="color: var(--text-tertiary);">
-                          {entry.artist || entry.album || ''}
-                        </p>
-                      </div>
-                      {#if entry.username || entry.player_name}
-                        <span class="meta shrink-0 hidden sm:block" style="color: var(--text-muted);">
-                          {[entry.username, entry.player_name].filter(Boolean).join('\u00b7')}
-                        </span>
-                      {/if}
-                      <button
-                        onclick={() => playNowPlaying(entry)}
-                        class="p-2 rounded-full transition-colors hover:bg-[var(--track-row-bg-hover)] touch-44"
-                        style="color: var(--text-tertiary);"
-                        aria-label="Play {entry.title}"
-                      >
-                        <Play size={14} />
-                      </button>
-                    </li>
-                  {/each}
-                </ul>
-              </section>
-            {/if}
-
-            <!-- Listening History — LOCAL play counts (ticket 17). Unlike the
-                 server shelves above it reads the local table, so it renders
-                 offline and reflects what THIS device played. -->
-            <section class="mb-10 animate-fade-in" aria-label="Listening History">
+            <!-- Listening History — LOCAL play counts (ticket 17). -->
+            <section class="animate-fade-in" aria-label="Listening History">
               <SectionHeader title="Listening History" count={playHistory.length} />
               {#if playHistory.length === 0}
                 <!-- Was a one-off dashed box: a third visual dialect for the
@@ -1050,20 +805,6 @@
                 </ul>
               {/if}
             </section>
-
-            <!-- Random albums from your library (not personalized) -->
-            {#if randomAlbums.length > 0}
-              <section class="mb-10 animate-fade-in">
-                <SectionHeader title="Random From Your Library" count={randomAlbums.length} />
-                <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
-                  {#each randomAlbums as album, i (album.id)}
-                    <div class="animate-fade-in-up stagger-{Math.min(i + 1, 8)}">
-                      <AlbumCard {album} />
-                    </div>
-                  {/each}
-                </div>
-              </section>
-            {/if}
 
             <!-- Artists from your library (alphabetical/local order, not ranked) -->
             {#if artists.length > 0}
@@ -1147,7 +888,7 @@
           {/if}
         </div>
       {:else if activeTab === 'albums'}
-        <div id="tab-panel-albums" role="tabpanel" aria-labelledby="tab-albums">
+        <div id="tab-panel-albums">
           {#if albums.length === 0}
             <EmptyState
               icon={Disc3}
@@ -1214,7 +955,7 @@
           {/if}
         </div>
       {:else if activeTab === 'artists'}
-        <div id="tab-panel-artists" role="tabpanel" aria-labelledby="tab-artists">
+        <div id="tab-panel-artists">
           {#if artists.length === 0}
             {#if artistsInitialLoading}
               <div role="status" aria-busy="true" aria-label="Loading artists">
@@ -1336,7 +1077,7 @@
           {/if}
         </div>
       {:else if activeTab === 'starred'}
-        <div id="tab-panel-starred" role="tabpanel" aria-labelledby="tab-starred">
+        <div id="tab-panel-starred">
           {#if starredAlbums.length === 0 && starredArtists.length === 0 && starredTracks.length === 0}
             <EmptyState
               icon={Heart}

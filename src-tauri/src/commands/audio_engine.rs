@@ -101,6 +101,12 @@ impl AudioEngineState {
             .map(|running| Arc::clone(&running.engine))
     }
 
+    /// Snapshot of the active output device when the engine is running.
+    pub fn device_payload(&self) -> Option<AudioDevicePayload> {
+        self.engine()
+            .map(|engine| AudioDevicePayload::from(engine.device_config()))
+    }
+
     /// The running engine, or an error naming why there is none.
     fn engine_or_err(&self) -> AppResult<Arc<Engine>> {
         self.engine()

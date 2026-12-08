@@ -83,12 +83,12 @@ describe('Playlists page', () => {
     mockGetPlaylists.mockResolvedValue([playlist({ id: 'p1', cover_art: 'ca-1' })]);
 
     const { container } = render(PlaylistsPage);
-    await screen.findByText('Road Trip');
+    await screen.findAllByText('Road Trip');
 
     expect(mockGetCoverArtUrl).toHaveBeenCalled();
     const img = container.querySelector('img') as HTMLImageElement | null;
     expect(img).not.toBeNull();
-    expect(img!.getAttribute('src')).toBe('http://localhost/cover/ca-1_100.jpg');
+    expect(img!.getAttribute('src')).toBe('http://localhost/cover/ca-1_300.jpg');
     expect(img!.closest('[aria-hidden="true"]')).not.toBeNull();
   });
 
@@ -96,9 +96,9 @@ describe('Playlists page', () => {
     mockGetPlaylists.mockResolvedValue([playlist({ id: 'p2', cover_art: null })]);
 
     const { container } = render(PlaylistsPage);
-    await screen.findByText('Road Trip');
+    const titles = await screen.findAllByText('Road Trip');
 
-    const row = screen.getByText('Road Trip').closest('a')!;
+    const row = titles[0]!.closest('a')!;
     expect(row.querySelector('img')).toBeNull();
     const coverBox = row.querySelector('[aria-hidden="true"]');
     expect(coverBox).not.toBeNull();
@@ -113,7 +113,7 @@ describe('Playlists page', () => {
 
     render(PlaylistsPage);
 
-    expect(await screen.findByText('Focus')).toBeInTheDocument();
+    expect((await screen.findAllByText('Focus')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('5 tracks')).toBeInTheDocument();
   });
 
@@ -129,7 +129,7 @@ describe('Playlists page', () => {
     ]);
 
     const { container } = render(PlaylistsPage);
-    await screen.findByText('Road Trip');
+    await screen.findAllByText('Road Trip');
 
     // jsdom applies no layout, so the classes are the contract (Playwright at
     // 390×844 measured the fix: count 62×18 at an 18px line-height = one line).
@@ -178,7 +178,7 @@ describe('Smart playlist badge (ticket 36)', () => {
     mockGetPlaylists.mockResolvedValue([playlist({ id: 'p1', name: 'Five Stars', smart: true })]);
 
     render(PlaylistsPage);
-    const row = (await screen.findByText('Five Stars')).closest('a') as HTMLElement;
+    const row = (await screen.findAllByText('Five Stars'))[0]!.closest('a') as HTMLElement;
     const chip = within(row).getByText('Smart');
     expect(chip).toBeInTheDocument();
     // The hint spells the guarantee out on hover; the word is what SRs hear.
@@ -189,7 +189,7 @@ describe('Smart playlist badge (ticket 36)', () => {
     mockGetPlaylists.mockResolvedValue([playlist({ id: 'p1', name: 'Road Trip' })]);
 
     render(PlaylistsPage);
-    const row = (await screen.findByText('Road Trip')).closest('a') as HTMLElement;
+    const row = (await screen.findAllByText('Road Trip'))[0]!.closest('a') as HTMLElement;
     expect(within(row).queryByText('Smart')).toBeNull();
   });
 });

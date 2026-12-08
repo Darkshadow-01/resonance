@@ -51,13 +51,14 @@ import { toast } from './toast.svelte';
 import { getCoverArtUrl, isTauri } from '../services/coverart';
 import { sanitizeErrorMessage } from '../utils/redact';
 import { invoke } from '@tauri-apps/api/core';
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import {
   installMediaSession,
   setMediaSessionMetadata,
   setMediaSessionPlaybackState,
 } from '../services/media_session';
 import { onMediaCommand, reportPlayback, type MediaCommand } from '../services/mpris';
+import { acoustic } from './acoustic.svelte';
 
 export type { RepeatMode, QueuedTrack } from '../services/queue';
 
@@ -177,9 +178,24 @@ export function createDefaultRouter(
    * URL survives only as the fallback for unit tests and plain browsers,
    * where no custom protocol is registered.
    */
+  const isWebShim = () =>
+    typeof window !== 'undefined' && '__RESONANCE_WEB_SHIM__' in window;
+
   const remoteStreamUrl = (trackId: string, transcode = false): string => {
     if (!authStore.serverUrl || !authStore.username || !authStore.token || !authStore.salt)
       return '';
+    if (isWebShim()) {
+      const win = window as unknown as {
+        __RESONANCE_DEMO_HOST__?: string;
+        __RESONANCE_DEMO_STREAM_URL__?: (id: string) => string;
+      };
+      const isDemo =
+        authStore.serverUrl === win.__RESONANCE_DEMO_HOST__ ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(authStore.serverUrl);
+      if (isDemo && win.__RESONANCE_DEMO_STREAM_URL__) {
+        return win.__RESONANCE_DEMO_STREAM_URL__(trackId);
+      }
+    }
     if (isTauri()) return buildStreamUrl(trackId, getMaxBitRate(), transcode);
     const url = applyBitrate(
       buildSubsonicUrl(
@@ -200,7 +216,7 @@ export function createDefaultRouter(
       const transcode = opts.transcode === true;
       // A transcode fallback deliberately bypasses the local copy: the download
       // is the very file that could not be decoded.
-      if (!transcode) {
+      if (!transcode && !isWebShim()) {
         const localPath = downloadStore.getFilePath(track.id);
         if (localPath) return { url: `file://${localPath}`, isLocal: true };
       }
@@ -264,8 +280,27 @@ export class PlayerStore {
    * ticket 19's rule is that nothing about playback is silent.
    */
   crossfadeBlocked: boolean = $state(false);
+  /** Non-persisted sleep wind-down multiplier (1 -> 0 over final 15s). */
+  sleepGainMultiplier: number = $state(1);
+  currentIndex: number | null = $state(null);
+  controllerKind: 'engine' | 'native' | 'html' = $state('html');
+  currentIsLocal: boolean = $state(false);
+
+  private _trackMeta = new SvelteMap<
+    string,
+    {
+      album: string | null;
+      album_id: string | null;
+      artist_id: string | null;
+      bit_rate: number | null;
+      path: string | null;
+      genre: string | null;
+    }
+  >();
+  private _localTrackIds = new SvelteSet<string>();
 
   private audio: AudioController | null = null;
+  private _eqUnsub: (() => void) | null = null;
   /** Unsubscribers for the listeners on the currently bound controller. */
   private _audioCleanup: Array<() => void> = [];
   /** Monotonic id so a superseded controller swap can't finish its restore. */
@@ -359,6 +394,8 @@ export class PlayerStore {
 
   init(controller: AudioController) {
     this.bindController(controller);
+    this._eqUnsub?.();
+    this._eqUnsub = acoustic.subscribe((bands) => this.setEqBands(bands));
 
     this.qm.onChange(() => this._debouncedPersist());
 
@@ -432,6 +469,12 @@ export class PlayerStore {
     this.audio = controller;
     this.supportsVolume = controller.supportsVolume;
     this.supportsPlaybackRate = controller.supportsPlaybackRate;
+    this.controllerKind =
+      controller instanceof NativeAudioController
+        ? 'native'
+        : controller.handlesTransitions
+          ? 'engine'
+          : 'html';
     const on = (off: () => void) => this._audioCleanup.push(off);
     on(
       controller.onTimeUpdate((t) => {
@@ -502,6 +545,7 @@ export class PlayerStore {
       void this.handleTrackChange(generation);
     });
     if (offTrackChange) on(offTrackChange);
+    controller.setEqBands?.([...acoustic.bands]);
   }
 
   /**
@@ -732,8 +776,9 @@ export class PlayerStore {
     this.cancelCrossfade();
 
     let url: string;
+    let isLocal: boolean;
     try {
-      ({ url } = await this.router.resolveSource(track));
+      ({ url, isLocal } = await this.router.resolveSource(track));
     } catch (e) {
       // Never an unhandled rejection; the user must know playback didn't start.
       logPlaybackError(e);
@@ -744,9 +789,12 @@ export class PlayerStore {
       });
       return;
     }
-    const queuedTracks = (queue.length > 0 ? queue : [track]).map((t) =>
-      this.router.toQueuedTrack(t),
-    );
+    const sourceList = queue.length > 0 ? queue : [track];
+    this.captureTrackMeta(sourceList);
+    if (isLocal) this._localTrackIds.add(track.id);
+    else this._localTrackIds.delete(track.id);
+    this.currentIsLocal = isLocal;
+    const queuedTracks = sourceList.map((t) => this.router.toQueuedTrack(t));
     const target = this.router.toQueuedTrack(track);
     this.rememberUrl(target.id, url);
     this.rememberUrls(queuedTracks);
@@ -1007,6 +1055,7 @@ export class PlayerStore {
     // Ticket 18: a URL resolved by the prefetcher is used as-is — the id +
     // server checks are the invalidation (queue change / server switch miss).
     const url = this.takePrefetch(track) ?? (await this.resolvePlayUrl(track));
+    this.currentIsLocal = url.startsWith('file://') || this._localTrackIds.has(track.id);
     this.syncState();
     if (!(await this.setAudioSrc(url))) return;
     this.audio?.play().catch(logPlaybackError);
@@ -1078,6 +1127,18 @@ export class PlayerStore {
     this.reportMpris();
   }
 
+  /** Transient volume scalar driven by SleepTimerStore during wind-down. */
+  setSleepGainMultiplier(mult: number) {
+    if (!Number.isFinite(mult)) return;
+    this.sleepGainMultiplier = Math.max(0, Math.min(1, mult));
+    this.applyVolume();
+  }
+
+  /** Apply 10-band EQ curve to active audio controller. */
+  setEqBands(gainsDb: number[]) {
+    this.audio?.setEqBands?.(gainsDb);
+  }
+
   /** Recompute ReplayGain factor (call after mode change). */
   refreshReplayGain() {
     void this.updateGainForCurrent();
@@ -1145,7 +1206,7 @@ export class PlayerStore {
    */
   private get controllerVolume(): number {
     const gain = this.audio?.appliesReplayGain ? 1 : this._gainFactor;
-    return Math.max(0, Math.min(1, this.volume * gain));
+    return Math.max(0, Math.min(1, this.volume * gain * this.sleepGainMultiplier));
   }
 
   /** Push user volume × ReplayGain factor to the audio element. */
@@ -1592,8 +1653,9 @@ export class PlayerStore {
   async addToQueue(track: TrackRow) {
     if (!this.audio) return;
     let url: string;
+    let isLocal: boolean;
     try {
-      ({ url } = await this.router.resolveSource(track));
+      ({ url, isLocal } = await this.router.resolveSource(track));
     } catch (e) {
       logPlaybackError(e);
       toast.showToast({
@@ -1603,11 +1665,90 @@ export class PlayerStore {
       });
       return;
     }
+    this.captureTrackMeta([track]);
+    if (isLocal) this._localTrackIds.add(track.id);
     const queued = this.router.toQueuedTrack(track);
     this.rememberUrl(queued.id, url);
     this.rememberUrls([queued]);
     await this.qm.add(queued);
     this.syncState();
+  }
+
+  async playNextInQueue(track: TrackRow) {
+    if (!this.audio) return;
+    if (!this.currentTrack || this.qm.queue.length === 0) {
+      await this.playTrack(track);
+      return;
+    }
+    let url: string;
+    let isLocal: boolean;
+    try {
+      ({ url, isLocal } = await this.router.resolveSource(track));
+    } catch (e) {
+      logPlaybackError(e);
+      toast.showToast({
+        type: 'error',
+        title: 'Could not queue track next',
+        message: `Could not resolve a stream for ${track.title}`,
+      });
+      return;
+    }
+    this.captureTrackMeta([track]);
+    if (isLocal) this._localTrackIds.add(track.id);
+    const queued = this.router.toQueuedTrack(track);
+    this.rememberUrl(queued.id, url);
+    this.rememberUrls([queued]);
+    await this.qm.add(queued);
+    const addedIndex = this.qm.queue.length - 1;
+    const targetIndex = (this.qm.currentIndex ?? -1) + 1;
+    if (addedIndex > targetIndex) {
+      await this.qm.move(addedIndex, targetIndex);
+    }
+    this.syncState();
+    toast.showToast({
+      type: 'success',
+      title: 'Playing next',
+      message: track.title,
+    });
+  }
+
+  async clearUpcoming() {
+    const currentIdx = this.qm.currentIndex ?? -1;
+    for (let i = this.qm.queue.length - 1; i > currentIdx; i--) {
+      await this.qm.remove(i);
+    }
+    this.syncState();
+  }
+
+  getTrackMeta(trackId: string | null | undefined) {
+    if (!trackId) return null;
+    return this._trackMeta.get(trackId) ?? null;
+  }
+
+  get upcomingDurationSeconds(): number {
+    if (!this.currentTrack || this.queue.length === 0) return 0;
+    const idx = this.currentIndex ?? this.queue.findIndex((t) => t.id === this.currentTrack?.id);
+    if (idx < 0) return 0;
+    const currentRemaining = Math.max(0, (this.duration || this.currentTrack.duration || 0) - this.currentTime);
+    let upcoming = 0;
+    for (let i = idx + 1; i < this.queue.length; i++) {
+      upcoming += Math.max(0, this.queue[i]?.duration ?? 0);
+    }
+    return currentRemaining + upcoming;
+  }
+
+  private captureTrackMeta(tracks: TrackRow[]) {
+    for (const t of tracks) {
+      if (!t?.id) continue;
+      this._trackMeta.set(t.id, {
+        album: t.album ?? null,
+        album_id: t.album_id ?? null,
+        artist_id: t.artist_id ?? null,
+        bit_rate: t.bit_rate ?? null,
+        path: t.path ?? null,
+        genre: t.genre ?? null,
+      });
+    }
   }
 
   async clearQueue() {
@@ -1683,6 +1824,7 @@ export class PlayerStore {
 
   private syncState() {
     this.queue = this.qm.queue;
+    this.currentIndex = this.qm.currentIndex;
     // The queue is the only source of truth for what plays next, and a controller
     // that joins its own tracks holds a *copy* of that decision (19f-d-3): a
     // removal, a shuffle or a repeat change can each make its queued track the
@@ -1790,6 +1932,8 @@ export class PlayerStore {
   destroy() {
     this._mediaSessionCleanup?.();
     this._mediaSessionCleanup = null;
+    this._eqUnsub?.();
+    this._eqUnsub = null;
     this._mprisCleanup?.();
     this._mprisCleanup = null;
     if (this._mprisTimer !== null) {

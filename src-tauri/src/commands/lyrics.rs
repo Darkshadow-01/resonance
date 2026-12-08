@@ -68,6 +68,186 @@ pub async fn get_lyrics(
         .await
 }
 
+#[derive(serde::Deserialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+struct LrcLibResponse {
+    #[serde(default)]
+    track_name: Option<String>,
+    #[serde(default)]
+    artist_name: Option<String>,
+    #[serde(default)]
+    plain_lyrics: Option<String>,
+    #[serde(default)]
+    synced_lyrics: Option<String>,
+}
+
+fn parse_lrc_timestamp_ms(tag: &str) -> Option<i64> {
+    let (mins_str, secs_str) = tag.split_once(':')?;
+    let mins: i64 = mins_str.trim().parse().ok()?;
+    let mut parts = secs_str.trim().split('.');
+    let secs: i64 = parts.next()?.parse().ok()?;
+    let frac_ms: i64 = match parts.next() {
+        Some(f) if !f.is_empty() => {
+            let digits: String = f.chars().take(3).collect();
+            let val: i64 = digits.parse().ok()?;
+            match digits.len() {
+                1 => val * 100,
+                2 => val * 10,
+                _ => val,
+            }
+        }
+        _ => 0,
+    };
+    Some(mins * 60_000 + secs * 1_000 + frac_ms)
+}
+
+fn parse_lrc_lines(raw: &str) -> Vec<crate::subsonic_client::LyricsLine> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix('[') {
+            if let Some((tag, text)) = rest.split_once(']') {
+                if let Some(ms) = parse_lrc_timestamp_ms(tag) {
+                    let clean = text.trim();
+                    if !clean.is_empty() {
+                        out.push(crate::subsonic_client::LyricsLine {
+                            start: Some(ms),
+                            value: clean.to_string(),
+                        });
+                    }
+                    continue;
+                }
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn fetch_lrclib_lyrics(
+    db_state: State<'_, DbState>,
+    song_id: String,
+    title: String,
+    artist: Option<String>,
+    album: Option<String>,
+    duration_secs: Option<i64>,
+) -> AppResult<Option<StructuredLyrics>> {
+    let sid = db_state.active_server_id()?;
+    {
+        let conn = db_state
+            .reader
+            .lock()
+            .map_err(|e| AppError::System(e.to_string()))?;
+        if let Some(cached) =
+            resonance_core::queries::get_cached_lyrics_inner(&conn, &sid, &song_id)?
+        {
+            return Ok(Some(StructuredLyrics {
+                display_artist: artist,
+                display_title: Some(title),
+                lang: None,
+                offset: None,
+                synced: Some(cached.synced),
+                line: cached.lines,
+            }));
+        }
+    }
+
+    let clean_title = title.trim();
+    if clean_title.is_empty() {
+        return Ok(None);
+    }
+
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return Ok(None),
+    };
+
+    let mut params: Vec<(&str, String)> = vec![("track_name", clean_title.to_string())];
+    if let Some(ref a) = artist {
+        let trimmed = a.trim();
+        if !trimmed.is_empty() {
+            params.push(("artist_name", trimmed.to_string()));
+        }
+    }
+    if let Some(ref al) = album {
+        let trimmed = al.trim();
+        if !trimmed.is_empty() {
+            params.push(("album_name", trimmed.to_string()));
+        }
+    }
+    if let Some(d) = duration_secs {
+        if d > 0 {
+            params.push(("duration", d.to_string()));
+        }
+    }
+
+    let resp = match client
+        .get("https://lrclib.net/api/get")
+        .header("User-Agent", "Resonance/0.1.0")
+        .query(&params)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => return Ok(None),
+    };
+
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+
+    let payload: LrcLibResponse = match resp.json().await {
+        Ok(p) => p,
+        Err(_) => return Ok(None),
+    };
+
+    let synced_lines = payload
+        .synced_lyrics
+        .as_deref()
+        .map(parse_lrc_lines)
+        .unwrap_or_default();
+
+    let (is_synced, lines) = if !synced_lines.is_empty() {
+        (true, synced_lines)
+    } else if let Some(plain) = payload.plain_lyrics.as_deref() {
+        let plain_lines: Vec<crate::subsonic_client::LyricsLine> = plain
+            .lines()
+            .map(|l| crate::subsonic_client::LyricsLine {
+                start: None,
+                value: l.trim_end().to_string(),
+            })
+            .collect();
+        if plain_lines.is_empty() {
+            return Ok(None);
+        }
+        (false, plain_lines)
+    } else {
+        return Ok(None);
+    };
+
+    {
+        let conn = db_state
+            .conn
+            .lock()
+            .map_err(|e| AppError::System(e.to_string()))?;
+        let _ = resonance_core::queries::put_cached_lyrics_inner(
+            &conn, &sid, &song_id, is_synced, &lines, "lrclib",
+        );
+    }
+
+    Ok(Some(StructuredLyrics {
+        display_artist: payload.artist_name.or(artist),
+        display_title: payload.track_name.or(Some(title)),
+        lang: None,
+        offset: None,
+        synced: Some(is_synced),
+        line: lines,
+    }))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {

@@ -36,8 +36,10 @@
         stroke-width="2"
         stroke-linecap="round"
         stroke-linejoin="round"
-        aria-hidden="true"><path d="m12 19-7-7 7-7" /><path d="M19 12H5" /></svg
+        aria-hidden="true"
       >
+        <path d="m12 19-7-7 7-7" /><path d="M19 12H5" />
+      </svg>
     </a>
     <h1 class="text-2xl" style="font-family: var(--font-display);">Queue</h1>
     <div class="ml-auto">

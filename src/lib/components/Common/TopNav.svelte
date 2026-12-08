@@ -4,18 +4,11 @@
   import type { PlaylistRow } from '$lib/services/types';
   import InsecureHttpWarning from '$lib/components/Common/InsecureHttpWarning.svelte';
 
-  /**
-   * The tablet shell: a text nav bar in the top edge.
-   *
-   * Doc frame "Tablet 01 · Home" (design/resonance-design-system.figcraft,
-   * 11626) — the wordmark on the left, the destinations centred, a search
-   * affordance on the right, and a hairline under the whole bar. It is the
-   * step between the mobile tab bar and the desktop rail: the content keeps
-   * the full width, and the navigation does not cost a column.
-   */
   const navItems = [
     { href: '/', label: 'Home' },
-    { href: '/search', label: 'Search' },
+    { href: '/library', label: 'Library' },
+    { href: '/?tab=albums', label: 'Albums' },
+    { href: '/?tab=artists', label: 'Artists' },
     { href: '/genres', label: 'Browse' },
     { href: '/playlists', label: 'Playlists' },
     { href: '/downloads', label: 'Downloads' },
@@ -24,8 +17,15 @@
 
   let playlists = $state<PlaylistRow[]>([]);
 
-  function isActive(href: string, pathname: string) {
-    if (href === '/') return pathname === '/';
+  function isActive(href: string, url: URL) {
+    const pathname = url.pathname;
+    const currentTab = url.searchParams.get('tab');
+    if (href === '/') return pathname === '/' && !currentTab;
+    const qIdx = href.indexOf('?tab=');
+    if (qIdx >= 0) {
+      const targetTab = href.slice(qIdx + 5);
+      return pathname === '/' && currentTab === targetTab;
+    }
     return pathname.startsWith(href);
   }
 
@@ -45,27 +45,24 @@
   });
 </script>
 
-<!--
-  Flat bar, hairline bottom border — the tablet mirror of the mobile tab bar
-  and the desktop rail. No glass: the design's tablet bar is opaque, and the
-  bar's own background is the surface colour.
--->
 <header
-  class="sticky top-0 z-40 flex items-center gap-6 h-[88px] px-12 bg-[var(--color-surface-0)] border-b border-[var(--border)]"
+  class="sticky top-0 z-40 flex items-center gap-3 lg:gap-6 min-h-[76px] py-3 px-5 lg:px-10 bg-[var(--color-surface-0)] border-b border-[var(--border)]"
 >
   <a href="/" class="no-underline btn-tactile shrink-0">
     <span
-      class="text-2xl tracking-tight text-[var(--text-primary)]"
+      class="text-xl lg:text-2xl tracking-tight text-[var(--text-primary)]"
       style:font-family="var(--font-display)"
     >
       Resonance
     </span>
   </a>
 
-  <nav aria-label="Main navigation" class="flex-1 flex justify-center">
-    <ul class="flex items-center gap-6 list-none m-0 p-0">
+  <nav aria-label="Main navigation" class="flex-1 min-w-0 flex justify-center">
+    <ul
+      class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 lg:gap-5 list-none m-0 p-0"
+    >
       {#each navItems as item (item.href)}
-        {@const active = isActive(item.href, $page.url.pathname)}
+        {@const active = isActive(item.href, $page.url)}
         <li>
           <a
             href={item.href}
@@ -81,29 +78,29 @@
     </ul>
   </nav>
 
-  <div class="flex items-center gap-4 shrink-0">
+  <div class="flex items-center gap-3 shrink-0">
     <a
       href="/search"
       aria-label="Search"
-      class="text-sm no-underline btn-tactile text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
+      class="text-xs no-underline btn-tactile text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
     >
-      ⌕
+      Search
     </a>
-    <!-- Cleartext-HTTP security indicator (P0-4): renders nothing at all over
-         HTTPS, so a secure session sees no change. -->
+    <a
+      href="/settings"
+      aria-label="Settings"
+      class="text-xs no-underline btn-tactile text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
+    >
+      Settings
+    </a>
     <InsecureHttpWarning variant="sidebar" />
   </div>
 </header>
 
-<!--
-  YOUR LIBRARY: the playlists, as a horizontal strip under the bar. On the
-  desktop this list lives in the rail; the tablet has no rail, so it sits
-  here instead — the same destinations, reachable without a column.
--->
 {#if playlists.length > 0}
   <nav
     aria-label="Your library"
-    class="flex items-center gap-5 overflow-x-auto px-12 py-3 border-b border-[var(--border)] bg-[var(--color-surface-0)]"
+    class="flex items-center gap-4 overflow-x-auto px-5 lg:px-10 py-3 border-b border-[var(--border)] bg-[var(--color-surface-0)]"
   >
     <span class="meta text-[var(--text-muted)] tracking-wider shrink-0">YOUR LIBRARY</span>
     {#each playlists as pl (pl.id)}

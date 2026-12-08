@@ -32,17 +32,17 @@ Subsonic server (Navidrome)  +  OS keychain  +  local filesystem (covers, downlo
 
 ## 2. Frontend architecture
 
-| Concern            | Implementation                                                                                                                                                  | Evidence |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| Framework          | Svelte 5 runes (`$state`, `$derived`), SvelteKit routes, TypeScript strict + `noUncheckedIndexedAccess`                                                            | OBSERVED `package.json`, `tsconfig.json` |
-| Routing            | File-based: `home`, `album`, `artist`, `track`, `playlist(s)`, `search`, `queue`, `now-playing`, `downloads`, `genres`, `folders`, `login`, `settings`, `diagnostics`, `+error` | OBSERVED `src/routes/` |
-| State              | Class-based stores: `player.svelte.ts` (1,813 lines — the playback orchestrator), `queue_client.ts` (QueueManager wrapper), `auth`, `capabilities`, `downloads`, `sync-progress`, `commandPalette`, `toast` | OBSERVED `src/lib/stores/` |
-| Services           | Plain TS modules over `invoke`: `subsonic`, `sync`, `star`, `rating`, `playlists`, `scrobble`, `lyrics`, `download`, `discovery`, `play_stats`, `offline-outbox`, `coverart`, `prefs`, `metrics`, `mpris`, `keyboardShortcuts`, … | OBSERVED `src/lib/services/` |
-| Audio abstraction  | `audio_controller.ts` — interface with three implementations: `RustAudioController` (desktop default), `HtmlAudioController` (device-failure fallback), `NativeAudioController` (mobile plugin) | OBSERVED CONTEXT.md §AudioController, `audio_controller.ts:160` |
-| Prefs              | localStorage, namespaced (`resonance.*`): vinyl mode, crossfade seconds, replaygain mode, max bitrate, reduce-transparency, accent, sort prefs | OBSERVED `src/lib/services/prefs.ts` |
-| Search UI          | Debounced 150 ms → Rust FTS5 query; recent searches persisted | OBSERVED `docs/PRD.md:83`, `recent-searches.ts` |
-| Error handling     | `sanitizeErrorMessage`/redact (37 call sites — the largest frontend hub per graft), typed keychain errors with static user-safe copy, hidden `/diagnostics` log | OBSERVED `src/lib/utils/redact.ts`, `auth.ts:103`, README:24 |
-| i18n               | **None.** No locale/translation framework in `src/` | OBSERVED (grep for i18n/locales/`$t(` returns nothing) |
+| Concern           | Implementation                                                                                                                                                                                                                    | Evidence                                                        |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Framework         | Svelte 5 runes (`$state`, `$derived`), SvelteKit routes, TypeScript strict + `noUncheckedIndexedAccess`                                                                                                                           | OBSERVED `package.json`, `tsconfig.json`                        |
+| Routing           | File-based: `home`, `album`, `artist`, `track`, `playlist(s)`, `search`, `queue`, `now-playing`, `downloads`, `genres`, `folders`, `login`, `settings`, `diagnostics`, `+error`                                                   | OBSERVED `src/routes/`                                          |
+| State             | Class-based stores: `player.svelte.ts` (1,813 lines — the playback orchestrator), `queue_client.ts` (QueueManager wrapper), `auth`, `capabilities`, `downloads`, `sync-progress`, `commandPalette`, `toast`                       | OBSERVED `src/lib/stores/`                                      |
+| Services          | Plain TS modules over `invoke`: `subsonic`, `sync`, `star`, `rating`, `playlists`, `scrobble`, `lyrics`, `download`, `discovery`, `play_stats`, `offline-outbox`, `coverart`, `prefs`, `metrics`, `mpris`, `keyboardShortcuts`, … | OBSERVED `src/lib/services/`                                    |
+| Audio abstraction | `audio_controller.ts` — interface with three implementations: `RustAudioController` (desktop default), `HtmlAudioController` (device-failure fallback), `NativeAudioController` (mobile plugin)                                   | OBSERVED CONTEXT.md §AudioController, `audio_controller.ts:160` |
+| Prefs             | localStorage, namespaced (`resonance.*`): vinyl mode, crossfade seconds, replaygain mode, max bitrate, reduce-transparency, accent, sort prefs                                                                                    | OBSERVED `src/lib/services/prefs.ts`                            |
+| Search UI         | Debounced 150 ms → Rust FTS5 query; recent searches persisted                                                                                                                                                                     | OBSERVED `docs/PRD.md:83`, `recent-searches.ts`                 |
+| Error handling    | `sanitizeErrorMessage`/redact (37 call sites — the largest frontend hub per graft), typed keychain errors with static user-safe copy, hidden `/diagnostics` log                                                                   | OBSERVED `src/lib/utils/redact.ts`, `auth.ts:103`, README:24    |
+| i18n              | **None.** No locale/translation framework in `src/`                                                                                                                                                                               | OBSERVED (grep for i18n/locales/`$t(` returns nothing)          |
 
 **Notable:** `player.svelte.ts` is a 1,800-line orchestrator — INFERRED: the
 main maintainability concentration on the frontend; queue logic itself is kept
@@ -73,7 +73,7 @@ separate and pure (`QueueManager`, CONTEXT.md §QueueManager).
   `c=resonance`. OBSERVED `subsonic_client.rs:43`, `PRD.md:15`.
 - **Streaming negotiation (three-way):** `format=raw` (original quality,
   default) · `maxBitRate=N&format=mp3` (user cap) · `format=mp3&maxBitRate=…`
-  (transcode *fallback* when the engine can't decode the stored file).
+  (transcode _fallback_ when the engine can't decode the stored file).
   OBSERVED `subsonic_client.rs:76-124`. Named `mp3` deliberately so a server
   configured to emit Opus never delivers a codec the engine can't decode.
 - **Capability detection:** OpenSubsonic `getOpenSubsonicExtensions` probed per
@@ -81,12 +81,12 @@ separate and pure (`QueueManager`, CONTEXT.md §QueueManager).
   empty probe gates off, failed probe stays optimistic. OBSERVED
   `capabilities.svelte.ts:1-34`.
 - **Rate limiting:** a persisted local brute-force lockout
-  (3 failures → exponential backoff 30 s…15 min), documented in-code as *not* a
+  (3 failures → exponential backoff 30 s…15 min), documented in-code as _not_ a
   security boundary. OBSERVED `commands/rate_limit.rs:1-24`.
 - **Sync:** delta sync is the default (`getScanStatus` + `getIndexes`, fallback
   to full when no baseline); playlists refreshed outside getIndexes.
   OBSERVED `core/src/sync_engine.rs:475-797`.
-- **Playlist rules:** deliberately *never* evaluated client-side — smart
+- **Playlist rules:** deliberately _never_ evaluated client-side — smart
   playlists are server-owned and badged. OBSERVED `subsonic_client.rs:1676`.
 
 ## 5. Playback pipeline
@@ -95,7 +95,7 @@ Two paths share one credential-free URL scheme:
 
 1. **Desktop default — native Rust engine** (`core/src/audio/`, ADR-0005):
    `HTTP range fetch → 64 KB block cache (MRU 8) → symphonia decode → channel
-   mapping → rubato resample → ring (750 ms) → cpal output`. Two threads
+mapping → rubato resample → ring (750 ms) → cpal output`. Two threads
    (decode + device callback) meet at a mutex-guarded ring. OBSERVED
    CHANGELOG 19f-c1 entry, `audio/{engine,decode,source,mix,resample,output,dsp}.rs`.
 2. **Fallbacks:** HTML `<audio>` (device-open failure; not gapless), mobile
@@ -103,18 +103,18 @@ Two paths share one credential-free URL scheme:
 
 **DSP already in the engine (all unit-tested, measured):**
 
-| Capability            | State                                                                 | Evidence |
-| --------------------- | --------------------------------------------------------------------- | -------- |
-| Gapless               | Shipped (MP3/FLAC/WAV sample-exact; AAC-in-MP4 priming caveat, since patched — commit d2419bd) | OBSERVED `decode.rs` tests, git log |
-| 10-band EQ            | **Engine + IPC + controller method exist; no UI anywhere**            | OBSERVED `audio_engine_set_eq_bands` (`audio_engine.rs:559`), `audio_controller.ts:767`; grep of `src/**/*.svelte` for `setEqBands` = 0 hits |
-| ReplayGain            | Shipped, capability-gated, track/album modes + clip prevention        | OBSERVED `dsp.rs:318-493`, `prefs.ts:315` |
-| Crossfade             | Shipped (equal-power, 1–12 s; gapless rule table: never between album tracks / skips / streams) | OBSERVED `dsp.rs:39-43, 511+` |
-| Bitrate cap           | Shipped (pref `max_bitrate`)                                          | OBSERVED `prefs.ts:206` |
-| Vinyl mode / ambient  | Shipped (full player, motion pref)                                    | OBSERVED `prefs.ts:88-197` |
-| Sample-rate handling  | Shipped (rubato sinc; passthrough when rates match)                   | OBSERVED `resample.rs` |
-| Channel mapping       | Shipped for 1↔2 (unity mono→stereo, average stereo→mono); anything else **refused** (surround = ticket 53) | OBSERVED `mix.rs` |
-| Playback speed        | Only on HTML/mobile controllers — **not** the desktop engine          | OBSERVED README:19 |
-| EQ/AutoEQ UI, visualizers, waveform seek, per-output profiles | **Absent** | OBSERVED (no code) |
+| Capability                                                    | State                                                                                                      | Evidence                                                                                                                                     |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Gapless                                                       | Shipped (MP3/FLAC/WAV sample-exact; AAC-in-MP4 priming caveat, since patched — commit d2419bd)             | OBSERVED `decode.rs` tests, git log                                                                                                          |
+| 10-band EQ                                                    | **Engine + IPC + controller method exist; no UI anywhere**                                                 | OBSERVED `audio_engine_set_eq_bands` (`audio_engine.rs:559`), `audio_controller.ts:767`; grep of `src/**/*.svelte` for `setEqBands` = 0 hits |
+| ReplayGain                                                    | Shipped, capability-gated, track/album modes + clip prevention                                             | OBSERVED `dsp.rs:318-493`, `prefs.ts:315`                                                                                                    |
+| Crossfade                                                     | Shipped (equal-power, 1–12 s; gapless rule table: never between album tracks / skips / streams)            | OBSERVED `dsp.rs:39-43, 511+`                                                                                                                |
+| Bitrate cap                                                   | Shipped (pref `max_bitrate`)                                                                               | OBSERVED `prefs.ts:206`                                                                                                                      |
+| Vinyl mode / ambient                                          | Shipped (full player, motion pref)                                                                         | OBSERVED `prefs.ts:88-197`                                                                                                                   |
+| Sample-rate handling                                          | Shipped (rubato sinc; passthrough when rates match)                                                        | OBSERVED `resample.rs`                                                                                                                       |
+| Channel mapping                                               | Shipped for 1↔2 (unity mono→stereo, average stereo→mono); anything else **refused** (surround = ticket 53) | OBSERVED `mix.rs`                                                                                                                            |
+| Playback speed                                                | Only on HTML/mobile controllers — **not** the desktop engine                                               | OBSERVED README:19                                                                                                                           |
+| EQ/AutoEQ UI, visualizers, waveform seek, per-output profiles | **Absent**                                                                                                 | OBSERVED (no code)                                                                                                                           |
 
 **Stream URL security:** webview sees only `stream://localhost/<id>`; Rust
 resolves credentials at play time; `u`/`t`/`s` never appear in media URLs, DOM
@@ -131,7 +131,7 @@ or persisted queue. OBSERVED CONTEXT.md §Stream URL.
   probed and discarded, never clobbered. OBSERVED README:15,
   ADR-0004.
 - **Scrobble queue:** `scrobble_queue` table with retry; opt-in, off by
-  default; submits to the *server's* `scrobble` endpoint (server handles
+  default; submits to the _server's_ `scrobble` endpoint (server handles
   Last.fm/ListenBrainz). OBSERVED `scrobble.ts:25-39`, PRD:85.
 - **Play stats:** local `play_count`/`last_played_at` with presence-based
   reconciliation against `getTopSongs`/`getNowPlaying` (server exposes no play
@@ -146,7 +146,7 @@ or persisted queue. OBSERVED CONTEXT.md §Stream URL.
   (`core/src/cover_cache.rs` — `safe_cover_path`, `evict_to_cap`, `hydrate_dir`).
   OBSERVED.
 - Audio: 512 KB MRU block cache in the engine source layer. OBSERVED CHANGELOG 19c.
-- Metadata: the SQLite library *is* the cache ("Speed over Spinners" PRD §9).
+- Metadata: the SQLite library _is_ the cache ("Speed over Spinners" PRD §9).
 - No HTTP-level cache beyond that; every cover miss is a server request
   (INFERRED from `cover_fetch_url`).
 
@@ -176,7 +176,7 @@ or persisted queue. OBSERVED CONTEXT.md §Stream URL.
   OBSERVED DESIGN.md §1-§9.
 - Status honesty in the canon itself: **Shipped** vs **Specified** per item;
   §9 specs (accent system, configurable surfaces, Android widget) are marked
-  *not built*. OBSERVED DESIGN.md:5-22, 555.
+  _not built_. OBSERVED DESIGN.md:5-22, 555.
 
 ## 10. Testing & CI
 
@@ -210,20 +210,20 @@ or persisted queue. OBSERVED CONTEXT.md §Stream URL.
 
 ## 12. Weaknesses / tech debt (candidates for the roadmap)
 
-| # | Finding | Evidence | Class |
-| - | ------- | -------- | ----- |
-| W1 | **EQ is dead code for users** — engine, IPC command and controller method ship; no UI calls `setEqBands` | grep = 0 UI hits | Missing UX (cheap to surface) |
-| W2 | **No i18n** — English only; competitors ship 18 (Sonora) / community Weblate (Naviamp) | no i18n framework | Missing |
-| W3 | **Lyrics are server-only** — no LRCLIB/external fallback (Nori/Naviamp/Supersonic have one) | `commands/lyrics.rs:46-47` | Missing |
-| W4 | **No client-side smart-playlist rules** (deliberate; Naviamp/Nori offer editors) | `subsonic_client.rs:1676` | Deliberate trade-off — revisit only with evidence |
-| W5 | **No EQ/AutoEQ presets, per-output profiles, waveform, visualizers** | absent | Missing |
-| W6 | **No casting, radio, remote-control/jam features, Android Auto/CarPlay/widgets** | absent | Missing (platform-heavy) |
-| W7 | **`player.svelte.ts` 1,813 lines** — concentration risk | wc -l | Maintainability |
-| W8 | **Hand-rolled SQLite migrations** — no framework; every schema change is a rebuild script | `db.rs:407+` | Debt (works; risk grows) |
-| W9 | **CI never ran** — workflows untested against a real remote | implementation-plan:120 | Process |
-| W10 | **Android is a dev target** — logins don't survive restart, no background playback (ADR-0009) | README:76 | Known gap |
-| W11 | **Playback speed missing on desktop engine** | README:19 | Parity gap |
-| W12 | **No light theme** (PRD non-goal; competitors ship light themes) | PRD:54 | Product choice |
+| #   | Finding                                                                                                  | Evidence                   | Class                                             |
+| --- | -------------------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------- |
+| W1  | **EQ is dead code for users** — engine, IPC command and controller method ship; no UI calls `setEqBands` | grep = 0 UI hits           | Missing UX (cheap to surface)                     |
+| W2  | **No i18n** — English only; competitors ship 18 (Sonora) / community Weblate (Naviamp)                   | no i18n framework          | Missing                                           |
+| W3  | **Lyrics are server-only** — no LRCLIB/external fallback (Nori/Naviamp/Supersonic have one)              | `commands/lyrics.rs:46-47` | Missing                                           |
+| W4  | **No client-side smart-playlist rules** (deliberate; Naviamp/Nori offer editors)                         | `subsonic_client.rs:1676`  | Deliberate trade-off — revisit only with evidence |
+| W5  | **No EQ/AutoEQ presets, per-output profiles, waveform, visualizers**                                     | absent                     | Missing                                           |
+| W6  | **No casting, radio, remote-control/jam features, Android Auto/CarPlay/widgets**                         | absent                     | Missing (platform-heavy)                          |
+| W7  | **`player.svelte.ts` 1,813 lines** — concentration risk                                                  | wc -l                      | Maintainability                                   |
+| W8  | **Hand-rolled SQLite migrations** — no framework; every schema change is a rebuild script                | `db.rs:407+`               | Debt (works; risk grows)                          |
+| W9  | **CI never ran** — workflows untested against a real remote                                              | implementation-plan:120    | Process                                           |
+| W10 | **Android is a dev target** — logins don't survive restart, no background playback (ADR-0009)            | README:76                  | Known gap                                         |
+| W11 | **Playback speed missing on desktop engine**                                                             | README:19                  | Parity gap                                        |
+| W12 | **No light theme** (PRD non-goal; competitors ship light themes)                                         | PRD:54                     | Product choice                                    |
 
-*Test-suite counts and CI status will be updated with measured numbers from
-this audit's baseline run.*
+_Test-suite counts and CI status will be updated with measured numbers from
+this audit's baseline run._

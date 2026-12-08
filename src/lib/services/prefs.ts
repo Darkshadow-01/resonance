@@ -370,3 +370,42 @@ export function markRatingUnsupported(serverUrl: string | null): void {
   if (typeof localStorage === 'undefined') return;
   localStorage.setItem(ratingUnsupportedKey(serverUrl), 'true');
 }
+
+const PREF_LRCLIB_ENABLED = STORAGE_PREFIX + 'lrclib_enabled';
+
+/**
+ * External lyrics fallback (LRCLIB) is OFF by default: track metadata
+ * (title, artist, album, duration) is never sent to lrclib.net without explicit opt-in.
+ */
+export function getLrclibEnabled(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  return localStorage.getItem(PREF_LRCLIB_ENABLED) === 'true';
+}
+
+export function setLrclibEnabled(value: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(PREF_LRCLIB_ENABLED, String(value));
+}
+
+export const VALID_SLEEP_MINUTES = [15, 30, 45, 60] as const;
+export type SleepMinutes = (typeof VALID_SLEEP_MINUTES)[number];
+export const DEFAULT_SLEEP_MINUTES: SleepMinutes = 30;
+const PREF_DEFAULT_SLEEP_MINUTES = STORAGE_PREFIX + 'default_sleep_minutes';
+
+export function getDefaultSleepMinutes(): SleepMinutes {
+  if (typeof localStorage === 'undefined') return DEFAULT_SLEEP_MINUTES;
+  const raw = localStorage.getItem(PREF_DEFAULT_SLEEP_MINUTES);
+  if (raw === null) return DEFAULT_SLEEP_MINUTES;
+  const n = Number(raw);
+  return (VALID_SLEEP_MINUTES as readonly number[]).includes(n)
+    ? (n as SleepMinutes)
+    : DEFAULT_SLEEP_MINUTES;
+}
+
+export function setDefaultSleepMinutes(value: SleepMinutes): void {
+  if (typeof localStorage === 'undefined') return;
+  const clamped = (VALID_SLEEP_MINUTES as readonly number[]).includes(value)
+    ? value
+    : DEFAULT_SLEEP_MINUTES;
+  localStorage.setItem(PREF_DEFAULT_SLEEP_MINUTES, String(clamped));
+}

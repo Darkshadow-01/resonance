@@ -97,7 +97,7 @@ describe('Artist page', () => {
 
     expect(await screen.findByRole('heading', { name: 'John Coltrane' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Albums' })).toBeInTheDocument();
-    expect(await screen.findByText('Blue Train')).toBeInTheDocument();
+    expect((await screen.findAllByText('Blue Train')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('2 albums')).toBeInTheDocument();
   });
 

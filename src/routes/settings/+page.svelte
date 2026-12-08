@@ -56,8 +56,15 @@
     getReduceTransparency,
     setReduceTransparency,
     applyTransparencyPreference,
+    getLrclibEnabled,
+    setLrclibEnabled,
+    getDefaultSleepMinutes,
+    setDefaultSleepMinutes,
+    VALID_SLEEP_MINUTES,
+    type SleepMinutes,
   } from '$lib/services/prefs';
   import { ACCENT_PRESETS, setAccentPreference } from '$lib/services/accent';
+  import { acoustic, EQ_PRESETS, type EqPresetId } from '$lib/stores/acoustic.svelte';
   import { player } from '$lib/stores/player.svelte';
   import {
     clearOfflineMutations,
@@ -78,7 +85,12 @@
     X,
     Shield,
     FolderOpen,
+    Radio,
   } from '@lucide/svelte';
+  import {
+    probeDeviceAudioCapabilities,
+    type DeviceAudioCapabilities,
+  } from '$lib/services/audioQuality';
 
   let isSyncing = $state(false);
   let syncMessage = $state('');
@@ -96,10 +108,13 @@
   let maxBitRate = $state<MaxBitRate>(getMaxBitRate());
   let crossfade = $state(getCrossfadeSeconds());
   let replayGain = $state<ReplayGainMode>(getReplayGainMode());
+  let lrclibEnabled = $state(getLrclibEnabled());
+  let defaultSleepMinutes = $state<SleepMinutes>(getDefaultSleepMinutes());
   let requireHttps = $state(getRequireHttps());
   let switchError = $state('');
   let ackError = $state('');
   let ackRevoked = $state(false);
+  let deviceAudio = $state<DeviceAudioCapabilities | null>(null);
 
   // --- Ticket 38: music folder picker (multi-library servers only) ---
   let musicFolders = $state<MusicFolder[]>([]);
@@ -220,6 +235,12 @@
   onMount(() => {
     downloads.refreshStorageUsage();
     void auth.refreshServers();
+    void acoustic.load();
+    void probeDeviceAudioCapabilities()
+      .then((c) => {
+        deviceAudio = c;
+      })
+      .catch(() => {});
     // The bar and the inputs below reflect what the backend has stored; a
     // failed read keeps the 5 GB/30 day defaults rather than blank fields.
     void (async () => {
@@ -463,8 +484,9 @@
       <div class="rounded-xl p-5 space-y-4" style="background: var(--color-surface-2);">
         <div class="flex justify-between items-center">
           <span class="text-sm" style="color: var(--text-tertiary);">URL</span>
-          <span class="text-sm font-mono" style="color: var(--text-primary);">{auth.serverUrl}</span
-          >
+          <span class="text-sm font-mono" style="color: var(--text-primary);">
+            {auth.serverUrl}
+          </span>
         </div>
         <div class="flex justify-between items-center">
           <span class="text-sm" style="color: var(--text-tertiary);">Username</span>
@@ -907,6 +929,126 @@
           {/if}
         </div>
       </div>
+      <div class="flex items-start gap-3 mt-4">
+        <div class="w-full">
+          <span class="text-sm font-medium text-[var(--text-primary)]">
+            Acoustic comfort preset
+          </span>
+          <p class="text-sm mt-1 mb-2 text-[var(--text-tertiary)]">
+            Choose a default equalization curve. Fine-tuning bands is always reachable from the
+            dock.
+          </p>
+          <select
+            value={acoustic.presetId}
+            onchange={(e) => {
+              const id = (e.target as HTMLSelectElement).value;
+              if (id !== 'custom') {
+                void acoustic.selectPreset(id as Exclude<EqPresetId, 'custom'>);
+              }
+            }}
+            class="w-full rounded-lg px-3 py-3 text-sm bg-[var(--color-surface-3)] text-[var(--text-primary)] border border-[var(--border)]"
+            aria-label="Acoustic comfort preset"
+          >
+            {#each EQ_PRESETS as preset (preset.id)}
+              <option value={preset.id}>{preset.label}</option>
+            {/each}
+            {#if acoustic.presetId === 'custom'}
+              <option value="custom" disabled>Custom (band-tuned)</option>
+            {/if}
+          </select>
+        </div>
+      </div>
+      <div class="flex items-start gap-3 mt-4">
+        <div class="w-full">
+          <span class="text-sm font-medium text-[var(--text-primary)]"> Default sleep timer </span>
+          <p class="text-sm mt-1 mb-2 text-[var(--text-tertiary)]">
+            Starting length for sleep wind-down timers.
+          </p>
+          <select
+            bind:value={defaultSleepMinutes}
+            onchange={() => setDefaultSleepMinutes(defaultSleepMinutes)}
+            class="w-full rounded-lg px-3 py-3 text-sm bg-[var(--color-surface-3)] text-[var(--text-primary)] border border-[var(--border)]"
+            aria-label="Default sleep timer"
+          >
+            {#each VALID_SLEEP_MINUTES as mins (mins)}
+              <option value={mins}>{mins} minutes</option>
+            {/each}
+          </select>
+        </div>
+      </div>
+      <label class="flex items-start gap-3 cursor-pointer mt-4">
+        <input
+          type="checkbox"
+          checked={lrclibEnabled}
+          onchange={(e) => {
+            const val = (e.target as HTMLInputElement).checked;
+            lrclibEnabled = val;
+            setLrclibEnabled(val);
+          }}
+          class="mt-0.5 h-4 w-4 rounded accent-[var(--accent)]"
+        />
+        <div>
+          <span class="text-sm font-medium text-[var(--text-primary)]">
+            External lyrics fallback (LRCLIB)
+          </span>
+          <p class="text-sm mt-1 text-[var(--text-tertiary)]">
+            Off by default. When your server has no lyrics for a track, look up synced lyrics on
+            lrclib.net by sending only the track title, artist, album, and duration.
+          </p>
+        </div>
+      </label>
+
+      <!-- Device Audio Output & Spatial Capabilities -->
+      <div
+        class="mt-5 pt-4 border-t border-[var(--border-subtle)]"
+        aria-label="Audio output and capabilities"
+      >
+        <div class="flex items-center gap-2 mb-2">
+          <Radio size={14} class="text-[var(--accent)]" aria-hidden="true" />
+          <span class="text-sm font-medium text-[var(--text-primary)]">
+            Audio output &amp; capabilities
+          </span>
+        </div>
+        {#if deviceAudio}
+          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
+              <dt class="meta text-[var(--text-tertiary)]">Active Engine</dt>
+              <dd class="mt-0.5 font-medium text-[var(--text-primary)]">
+                {player.controllerKind === 'engine'
+                  ? 'Native Rust Audio Engine'
+                  : player.controllerKind === 'native'
+                    ? 'Mobile Native Audio'
+                    : 'Browser Web Audio'}
+              </dd>
+            </div>
+            <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
+              <dt class="meta text-[var(--text-tertiary)]">Device Output</dt>
+              <dd class="mt-0.5 font-medium text-[var(--text-primary)] tabular-nums">
+                {deviceAudio.sampleRate
+                  ? `${(deviceAudio.sampleRate / 1000).toFixed(1)} kHz`
+                  : 'Default rate'} · {deviceAudio.maxChannelCount}ch
+              </dd>
+            </div>
+            <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
+              <dt class="meta text-[var(--text-tertiary)]">Lossless &amp; Compressed</dt>
+              <dd class="mt-0.5 font-medium text-[var(--text-primary)]">
+                FLAC: {deviceAudio.supportsFlac ? 'Direct' : 'Fallback'} · AAC: {deviceAudio.supportsAac
+                  ? 'Direct'
+                  : 'Fallback'}
+              </dd>
+            </div>
+            <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
+              <dt class="meta text-[var(--text-tertiary)]">Dolby Atmos / Spatial</dt>
+              <dd class="mt-0.5 font-medium text-[var(--text-primary)]">
+                {deviceAudio.atmosSupported ? 'Supported (Multichannel E-AC-3)' : 'Stereo fallback'}
+              </dd>
+            </div>
+          </dl>
+          <p class="meta mt-2 text-[var(--text-tertiary)]">{deviceAudio.atmosReason}</p>
+        {:else}
+          <p class="meta text-[var(--text-tertiary)]">Inspecting active audio device…</p>
+        {/if}
+      </div>
     </div>
   </section>
 
@@ -1025,9 +1167,9 @@
         </span>
         <p class="text-sm mt-1" style="color: var(--text-tertiary);">
           {#if downloadsDir && !downloadsDir.is_default}
-            You chose this folder. It sits outside the app's normal data and <strong
-              >no backup is made of it</strong
-            > — keep your own copy of anything you want to be able to restore.
+            You chose this folder. It sits outside the app's normal data and <strong>
+              no backup is made of it
+            </strong> — keep your own copy of anything you want to be able to restore.
           {:else}
             The default sits inside the app's <em>cache</em> folder, which your system may clear automatically
             — an offline download kept there can disappear. Choose a folder you keep to avoid that.

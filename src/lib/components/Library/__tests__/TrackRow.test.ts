@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 const {
   mockPlayTrack,
   mockAddToQueue,
+  mockPlayNextInQueue,
   mockGetPlaylists,
   mockAddTrackToPlaylist,
   mockTogglePlay,
@@ -18,6 +19,7 @@ const {
 } = vi.hoisted(() => ({
   mockPlayTrack: vi.fn(),
   mockAddToQueue: vi.fn(),
+  mockPlayNextInQueue: vi.fn(),
   mockGetPlaylists: vi.fn().mockResolvedValue([]),
   mockAddTrackToPlaylist: vi.fn().mockResolvedValue(undefined),
   mockTogglePlay: vi.fn(),
@@ -45,6 +47,7 @@ vi.mock('$lib/stores/player.svelte', () => ({
       },
       playTrack: mockPlayTrack,
       addToQueue: mockAddToQueue,
+      playNextInQueue: mockPlayNextInQueue,
       togglePlay: mockTogglePlay,
       setVolume: mockSetVolume,
       playNext: mockPlayNext,
@@ -594,7 +597,15 @@ describe('TrackRow row-menu injection (playlist fold below md)', () => {
     render(TrackRow, { props: { track: makeTrack(), index: 0, queue: [] } });
     await fireEvent.click(screen.getByRole('button', { name: 'More actions for Test Song' }));
 
-    // Add to queue · Add to playlist · More like this · View track details
-    expect(screen.getAllByRole('menuitem')).toHaveLength(4);
+    // Play next · Add to queue · Add to playlist · More like this · View album · View artist · View track details
+    expect(screen.getAllByRole('menuitem')).toHaveLength(7);
+  });
+
+  it('invokes playNextInQueue when Play next is clicked', async () => {
+    const track = makeTrack();
+    render(TrackRow, { props: { track, index: 0, queue: [] } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Queue Test Song next' }));
+
+    expect(mockPlayNextInQueue).toHaveBeenCalledWith(track);
   });
 });

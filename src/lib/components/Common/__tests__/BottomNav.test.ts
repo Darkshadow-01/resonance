@@ -26,7 +26,7 @@ const { authMock, gotoMock } = vi.hoisted(() => ({
 vi.mock('$lib/stores/auth.svelte', () => ({ auth: authMock }));
 vi.mock('$app/navigation', () => ({ goto: gotoMock }));
 
-describe('BottomNav (doc tab bar)', () => {
+describe('BottomNav (mobile tab bar)', () => {
   beforeEach(() => {
     authMock.isInsecureConnection = false;
     authMock.logout.mockResolvedValue(undefined);
@@ -35,11 +35,6 @@ describe('BottomNav (doc tab bar)', () => {
 
   afterEach(() => cleanup());
 
-  // STALE (repaired): the floating pill dock (decision 11) was replaced by the
-  // design doc's full-width text tab bar (design/resonance-design-system.figcraft,
-  // "Mobile 01 · Home") — flat bar, hairline top border, amber active tab. The
-  // safe-area reserve survives as `padding-bottom: env()` so the labels clear
-  // the Android gesture bar while the bar's background extends under it.
   it('renders a full-width text tab bar with a safe-area reserve', () => {
     const { container } = render(BottomNav);
     const nav = container.querySelector('nav')!;
@@ -48,10 +43,6 @@ describe('BottomNav (doc tab bar)', () => {
     expect(nav.className).toContain('left-0');
     expect(nav.className).toContain('right-0');
     expect(nav.className).toContain('bottom-0');
-    // Flat bar: opaque fill, hairline top border — no glass, no pill. The
-    // safe-area reserve is a class-level arbitrary value, so a WebView that
-    // can't parse `env()` simply drops the padding (the bar sits at the very
-    // bottom edge — the pre-edge-to-edge look).
     expect(nav.className).toContain('bg-[var(--color-surface-1)]');
     expect(nav.className).toContain('border-t');
     expect(nav.className).toContain('pb-[env(safe-area-inset-bottom,0)]');
@@ -59,23 +50,20 @@ describe('BottomNav (doc tab bar)', () => {
     expect(nav.className).not.toContain('glass');
   });
 
-  it('renders six destinations (settings included) with home active on /', () => {
+  it('renders five core mobile destinations (Home, Search, Library, Downloads, Queue)', () => {
     route.pathname = '/';
     const { container } = render(BottomNav);
     const links = container.querySelectorAll('nav a');
 
-    expect(links).toHaveLength(6);
+    expect(links).toHaveLength(5);
     expect([...links].map((a) => a.getAttribute('href'))).toEqual([
       '/',
       '/search',
-      '/genres',
-      '/playlists',
+      '/library',
       '/downloads',
-      '/settings',
+      '/queue',
     ]);
     expect(links[0]).toHaveAttribute('aria-current', 'page');
-    // The doc's active treatment: a bright label plus a small amber tick
-    // above it. The label colour is a state signal; the tick is the brand.
     expect(links[0]!.className).toContain('var(--text-primary)');
     expect(links[0]!.querySelector('span[aria-hidden]')?.getAttribute('style')).toContain(
       'var(--accent)',
@@ -103,12 +91,11 @@ describe('BottomNav (doc tab bar)', () => {
     const { container } = render(BottomNav);
 
     expect(container.querySelector('button')).toBeNull();
-    // Only the empty (sr-only) live region remains — no visual change.
     expect(container.querySelector('[role="status"]')!.textContent).toBe('');
-    expect(container.querySelectorAll('nav a')).toHaveLength(6);
+    expect(container.querySelectorAll('nav a')).toHaveLength(5);
   });
 
-  it('shows the persistent HTTP chip above the pill when the connection is insecure', async () => {
+  it('shows the persistent HTTP chip above the bar when the connection is insecure', async () => {
     authMock.isInsecureConnection = true;
     const { container } = render(BottomNav);
 
@@ -118,11 +105,9 @@ describe('BottomNav (doc tab bar)', () => {
     expect(chip).toHaveAccessibleName(/not encrypted/i);
     expect(chip).toHaveAttribute('title', expect.stringMatching(/not encrypted \(HTTP\)/i));
     expect(chip.getAttribute('style')).toContain('var(--accent-muted)');
-    // Visible at rest, announced politely.
     expect(container.querySelector('[role="status"]')).toHaveTextContent(/not encrypted \(HTTP\)/i);
-    // Out of flow: the six destinations never shift.
     expect(chip.parentElement!.className).toContain('absolute');
-    expect(container.querySelectorAll('nav a')).toHaveLength(6);
+    expect(container.querySelectorAll('nav a')).toHaveLength(5);
   });
 
   it('the chip opens the explanation with a reconnect-over-HTTPS action', async () => {

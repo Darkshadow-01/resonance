@@ -21,7 +21,9 @@
   import { handleBackClick } from '$lib/utils/navigation';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import { playMoreLikeThis } from '$lib/services/more_like_this';
-  import { Sparkles } from '@lucide/svelte';
+  import { pinned } from '$lib/stores/pinned.svelte';
+  import { parseTrackAudioFormat } from '$lib/services/audioQuality';
+  import { Sparkles, Pin, PinOff } from '@lucide/svelte';
 
   let albumId = $page.params.id;
   let album: AlbumRow | null = $state(null);
@@ -150,11 +152,21 @@
     if (totalDuration > 0) {
       entries.push({ label: 'Runtime', value: formatTotalDuration(totalDuration) });
     }
+    const leadTrack = tracks[0];
+    if (leadTrack) {
+      const fmt = parseTrackAudioFormat(leadTrack);
+      if (fmt.shortLabel) {
+        entries.push({
+          label: 'Format',
+          value: fmt.isLossless ? `${fmt.tier} · ${fmt.shortLabel}` : fmt.shortLabel,
+        });
+      }
+    }
     return entries;
   });
 </script>
 
-<div class="min-h-full">
+<div class="min-h-full @container">
   {#if isLoading}
     <div class="flex items-center justify-center py-32" role="status">
       <div class="spinner w-8 h-8"></div>
@@ -178,7 +190,7 @@
         </div>
       {/if}
 
-      <div class="relative px-8 pt-6 pb-8">
+      <div class="relative px-4 @[36rem]:px-8 pt-6 pb-8">
         <!-- Back button — href is the stable fallback; the click prefers real
              history so the previous context (search / library) survives. -->
         <a
@@ -194,14 +206,15 @@
         <!-- Two-pane layout (decision 14): sticky key-value rail on the left,
              artefact + tracks on the right — recent.design's `aside 220px`
              meta rail (100/100 sampled pages) and threeui's sticky rail (100/100). -->
-        <div class="grid gap-6 md:grid-cols-[13.5rem_1fr] md:gap-8">
+        <div class="grid gap-6 @[48rem]:grid-cols-[13.5rem_1fr] @[48rem]:gap-8">
           <aside
-            class="order-2 self-start md:order-none md:col-start-1 md:row-span-2 md:row-start-1 md:sticky md:top-4"
+            aria-label="Album details"
+            class="order-2 self-start @[48rem]:order-none @[48rem]:col-start-1 @[48rem]:row-span-2 @[48rem]:row-start-1 @[48rem]:sticky @[48rem]:top-4"
           >
-            <dl class="flex flex-row flex-wrap gap-x-8 gap-y-4 md:flex-col md:gap-0">
+            <dl class="flex flex-row flex-wrap gap-x-8 gap-y-4 @[48rem]:flex-col @[48rem]:gap-0">
               {#each metaEntries as entry (entry.label)}
                 <div
-                  class="md:flex md:items-baseline md:justify-between md:gap-3 md:border-b md:py-2.5"
+                  class="@[48rem]:flex @[48rem]:items-baseline @[48rem]:justify-between @[48rem]:gap-3 @[48rem]:border-b @[48rem]:py-2.5"
                   style="border-color: var(--border-subtle);"
                 >
                   <dt class="eyebrow">{entry.label}</dt>
@@ -211,10 +224,12 @@
             </dl>
           </aside>
 
-          <div class="order-1 min-w-0 md:order-none md:col-start-2 md:row-start-1">
-            <div class="flex flex-col sm:flex-row items-start gap-6 md:gap-8">
+          <div
+            class="order-1 min-w-0 @container @[48rem]:order-none @[48rem]:col-start-2 @[48rem]:row-start-1"
+          >
+            <div class="flex flex-col @[28rem]:flex-row items-start gap-6 @[48rem]:gap-8">
               <!-- Artwork — hero radius 16px -->
-              <div class="w-44 h-44 sm:w-56 sm:h-56 shrink-0 animate-scale-in">
+              <div class="w-44 h-44 @[28rem]:w-56 @[28rem]:h-56 shrink-0 animate-scale-in">
                 <Artwork
                   src={coverUrl}
                   alt={album.name}
@@ -228,7 +243,11 @@
                 <p class="eyebrow mb-3">Album</p>
                 <h1 class="heading heading-1 heading-serif mb-2 break-words">{album.name}</h1>
                 <p class="text-base font-medium" style="color: var(--text-secondary);">
-                  {album.artist}
+                  {#if album.artist_id}
+                    <a href="/artist/{album.artist_id}" class="hover:underline">{album.artist}</a>
+                  {:else}
+                    {album.artist}
+                  {/if}
                 </p>
 
                 <!-- Action buttons — exactly one amber action (decision 7).
@@ -273,6 +292,35 @@
 
                   <StarButton id={album.id} type="album" starred={!!album.starred} />
 
+                  <button
+                    type="button"
+                    onclick={() => {
+                      if (!album) return;
+                      void pinned.toggle({
+                        kind: 'album',
+                        entityId: album.id,
+                        title: album.name,
+                        subtitle: album.artist,
+                        coverArt: album.cover_art,
+                      });
+                    }}
+                    disabled={pinned.isSaving}
+                    class="p-2.5 rounded-full disabled:opacity-50 touch-44"
+                    style="color: {pinned.isPinned('album', album.id)
+                      ? 'var(--accent)'
+                      : 'var(--text-secondary)'};"
+                    aria-label={pinned.isPinned('album', album.id)
+                      ? `Unpin ${album.name}`
+                      : `Pin ${album.name} to comforts`}
+                    aria-pressed={pinned.isPinned('album', album.id)}
+                  >
+                    {#if pinned.isPinned('album', album.id)}
+                      <PinOff size={18} />
+                    {:else}
+                      <Pin size={18} />
+                    {/if}
+                  </button>
+
                   <!-- Ticket 35 — album rating. Renders nothing when the
                        server has reported it cannot store ratings. -->
                   <RatingStars
@@ -287,7 +335,9 @@
           </div>
 
           <!-- Track List -->
-          <div class="order-3 min-w-0 md:order-none md:col-start-2 md:row-start-2">
+          <div
+            class="order-3 min-w-0 @[48rem]:order-none @[48rem]:col-start-2 @[48rem]:row-start-2"
+          >
             <div
               class="rounded-[var(--radius-xl)] overflow-hidden animate-fade-in"
               style="background: var(--color-surface-2);"

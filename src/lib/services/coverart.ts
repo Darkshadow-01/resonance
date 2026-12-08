@@ -2,13 +2,17 @@ import { buildSubsonicUrl } from './subsonic';
 
 /** True when running inside Tauri (custom cover:// protocol available). */
 export function isTauri(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+  return (
+    typeof window !== 'undefined' &&
+    '__TAURI_INTERNALS__' in window &&
+    !('__RESONANCE_WEB_SHIM__' in window)
+  );
 }
 
 /**
  * Cover image URL.
  * - In Tauri: credential-free `cover://` protocol (Rust signs + LRU-caches).
- * - Fallback (tests / non-Tauri): direct Subsonic URL with auth query params.
+ * - Fallback (tests / non-Tauri / web preview): SVG cover for demo mode or direct Subsonic URL.
  */
 export function getCoverArtUrl(
   auth: {
@@ -24,6 +28,18 @@ export function getCoverArtUrl(
   if (isTauri()) {
     // Matches Tauri origin form cover://localhost/<path> on Linux/macOS.
     return `cover://localhost/${encodeURIComponent(coverArt)}?size=${encodeURIComponent(size)}`;
+  }
+  if (typeof window !== 'undefined' && '__RESONANCE_WEB_SHIM__' in window) {
+    const win = window as unknown as {
+      __RESONANCE_DEMO_HOST__?: string;
+      __RESONANCE_DEMO_COVER_URL__?: (id: string) => string;
+    };
+    const isDemo =
+      auth.serverUrl === win.__RESONANCE_DEMO_HOST__ ||
+      (!!auth.serverUrl && /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(auth.serverUrl));
+    if (isDemo && win.__RESONANCE_DEMO_COVER_URL__) {
+      return win.__RESONANCE_DEMO_COVER_URL__(coverArt);
+    }
   }
   if (!auth.serverUrl || !auth.username || !auth.token || !auth.salt) return null;
   const url = buildSubsonicUrl(auth.serverUrl, 'getCoverArt', auth.username, auth.token, auth.salt);

@@ -202,32 +202,32 @@
           href="#ritual"
           class="text-sm no-underline transition-colors duration-fast touch-44 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)]"
         >
-          The ritual</a
-        >
+          The ritual
+        </a>
         <a
           href="#features"
           class="text-sm no-underline transition-colors duration-fast touch-44 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)]"
         >
-          Features</a
-        >
+          Features
+        </a>
         <a
           href="#trust"
           class="text-sm no-underline transition-colors duration-fast touch-44 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)]"
         >
-          Trust</a
-        >
+          Trust
+        </a>
         <a
           href="#how"
           class="text-sm no-underline transition-colors duration-fast touch-44 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)]"
         >
-          How it works</a
-        >
+          How it works
+        </a>
       </nav>
 
       <div class="flex items-center gap-2">
-        <a href="/login" class="btn btn-primary btn-sm no-underline hidden sm:inline-flex"
-          >Connect server</a
-        >
+        <a href="/login" class="btn btn-primary btn-sm no-underline hidden sm:inline-flex">
+          Connect server
+        </a>
         <button
           type="button"
           class="sm:hidden flex items-center justify-center min-w-11 min-h-11 rounded-full text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] transition-colors duration-fast touch-44"
@@ -260,32 +260,32 @@
           class="text-sm no-underline py-3 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] transition-colors duration-fast"
           onclick={() => (menuOpen = false)}
         >
-          The ritual</a
-        >
+          The ritual
+        </a>
         <a
           href="#features"
           class="text-sm no-underline py-3 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] transition-colors duration-fast"
           style="border-top: var(--border-w) solid var(--border-subtle);"
           onclick={() => (menuOpen = false)}
         >
-          Features</a
-        >
+          Features
+        </a>
         <a
           href="#trust"
           class="text-sm no-underline py-3 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] transition-colors duration-fast"
           style="border-top: var(--border-w) solid var(--border-subtle);"
           onclick={() => (menuOpen = false)}
         >
-          Trust</a
-        >
+          Trust
+        </a>
         <a
           href="#how"
           class="text-sm no-underline py-3 text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] transition-colors duration-fast"
           style="border-top: var(--border-w) solid var(--border-subtle);"
           onclick={() => (menuOpen = false)}
         >
-          How it works</a
-        >
+          How it works
+        </a>
         <a
           href="/login"
           class="btn btn-primary btn-sm no-underline mt-3 self-start"
@@ -419,8 +419,9 @@
                   {:else}
                     <span
                       class="w-9 shrink-0 text-center font-mono-num text-2xs text-[color:var(--text-muted)]"
-                      >{row.n}</span
                     >
+                      {row.n}
+                    </span>
                   {/if}
                   <span
                     class="text-sm font-medium truncate"
@@ -540,12 +541,13 @@
                 >
                   <span
                     class="font-mono-num text-lg sm:text-xl font-medium w-8 text-[color:var(--accent)]"
-                    >{album.n}</span
                   >
+                    {album.n}
+                  </span>
                   <span class="text-sm truncate text-[color:var(--text-primary)]">{album.t}</span>
-                  <span class="ml-auto font-mono-num text-2xs text-[color:var(--text-tertiary)]"
-                    >{album.y}</span
-                  >
+                  <span class="ml-auto font-mono-num text-2xs text-[color:var(--text-tertiary)]">
+                    {album.y}
+                  </span>
                 </div>
               {/each}
             </div>
@@ -823,8 +825,10 @@
             <li class="p-6 sm:p-8" style="background: var(--bg);">
               <span
                 class="font-mono-num text-3xl font-medium block mb-5"
-                style="color: var(--accent);">{step.n}</span
+                style="color: var(--accent);"
               >
+                {step.n}
+              </span>
               <h3
                 class="text-base font-semibold tracking-tight mb-2 text-[color:var(--text-primary)]"
               >
@@ -897,23 +901,27 @@
         <a
           href="#features"
           class="text-sm no-underline transition-colors duration-fast touch-44 text-[color:var(--text-tertiary)]"
-          >Features</a
         >
+          Features
+        </a>
         <a
           href="#trust"
           class="text-sm no-underline transition-colors duration-fast touch-44 text-[color:var(--text-tertiary)]"
-          >Trust</a
         >
+          Trust
+        </a>
         <a
           href="#how"
           class="text-sm no-underline transition-colors duration-fast touch-44 text-[color:var(--text-tertiary)]"
-          >How it works</a
         >
+          How it works
+        </a>
         <a
           href="/login"
           class="text-sm no-underline transition-colors duration-fast touch-44 text-[color:var(--text-tertiary)]"
-          >Sign in</a
         >
+          Sign in
+        </a>
       </div>
     </div>
   </footer>
@@ -929,7 +937,7 @@
     style="bottom: calc(env(safe-area-inset-bottom, 0) + 1rem); background: var(--text-primary); color: var(--bg);"
     aria-expanded={menuOpen}
     aria-controls="landing-menu"
-    aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+    aria-label={menuOpen ? 'Resonance — close menu' : 'Resonance — open menu'}
     onclick={() => (menuOpen = !menuOpen)}
   >
     <span class="text-sm font-medium tracking-tight">Resonance</span>

@@ -14,6 +14,8 @@
   import { DOWNLOAD_SORT_OPTIONS, DOWNLOAD_SORT_DEFAULT } from '$lib/services/sort';
   import type { SortDirection } from '$lib/services/sort';
   import type { DownloadedTrack } from '$lib/services/download';
+  import type { TrackRow } from '$lib/services/types';
+  import { parseTrackAudioFormat } from '$lib/services/audioQuality';
 
   // --- Sort (ticket 31): SQL-backed through the store (it owns the fetch),
   // persisted per surface; a change refetches instead of re-sorting rows.
@@ -35,6 +37,34 @@
     const track = downloads.downloadedTracks.find((t) => t.track_id === trackId);
     if (track) {
       await player.playLocalFile(track.file_path, track.title, track.artist);
+    }
+  }
+
+  async function playAllOffline() {
+    const list = downloads.downloadedTracks;
+    if (list.length === 0) return;
+    if (typeof player.playTrack === 'function') {
+      const queue: TrackRow[] = list.map((t, index) => ({
+        id: t.track_id,
+        title: t.title,
+        album: t.album,
+        artist: t.artist,
+        track: index + 1,
+        year: null,
+        genre: null,
+        cover_art: null,
+        size: t.file_size ?? null,
+        duration: 0,
+        bit_rate: null,
+        path: t.file_path,
+        album_id: null,
+        artist_id: null,
+        starred: null,
+      }));
+      await player.playTrack(queue[0]!, queue);
+    } else {
+      const first = list[0]!;
+      await player.playLocalFile(first.file_path, first.title, first.artist);
     }
   }
 
@@ -108,11 +138,9 @@
                   {#if download.artist}
                     {download.artist} ·
                   {/if}
-                  <span class="tabular-nums"
-                    >{formatBytes(download.bytesDownloaded)} / {formatBytes(
-                      download.totalBytes,
-                    )}</span
-                  >
+                  <span class="tabular-nums">
+                    {formatBytes(download.bytesDownloaded)} / {formatBytes(download.totalBytes)}
+                  </span>
                 </p>
               </div>
               <span class="text-xs shrink-0" style="color: {statusColor(download.status)}">
@@ -160,7 +188,15 @@
         action={{ label: 'Browse library', href: '/?tab=albums' }}
       />
     {:else}
-      <div class="mb-4 flex flex-wrap items-center justify-end gap-3">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onclick={() => void playAllOffline()}
+          class="btn btn-primary btn-sm rounded-full"
+        >
+          <Play size={14} fill="currentColor" />
+          Play all offline
+        </button>
         <SortControl
           options={DOWNLOAD_SORT_OPTIONS}
           value={downloads.sortChoice.key}
@@ -194,6 +230,16 @@
             <p class="text-xs truncate" style="color: var(--text-tertiary);">
               {row.artist} · {row.album}
             </p>
+            {#if row.file_path || row.file_size}
+              {@const fmt = parseTrackAudioFormat({ path: row.file_path }, 0)}
+              {#if fmt.shortLabel || row.file_size}
+                <p class="meta mt-0.5 truncate text-[var(--text-muted)]">
+                  {#if fmt.shortLabel}{fmt.codec}{/if}{#if fmt.shortLabel && row.file_size}
+                    ·
+                  {/if}{#if row.file_size}{formatBytes(row.file_size)}{/if}
+                </p>
+              {/if}
+            {/if}
           </div>
           <!-- Ticket 44 — these are the only two functional controls on this
                surface, so they must never be hover-only: `focus-within` for
