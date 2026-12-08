@@ -150,19 +150,18 @@ const AUTH_SCREENS: Screen[] = [
     name: 'home',
     path: '/',
     settle: async (page) => {
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-        /Good (morning|afternoon|evening)/,
-        { timeout: SETTLE_TIMEOUT },
-      );
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Listen Now', {
+        timeout: SETTLE_TIMEOUT,
+      });
     },
   },
   {
     name: 'search (empty)',
     path: '/search',
     settle: async (page) => {
-      await expect(page.getByRole('heading', { name: 'Search', exact: true })).toBeVisible({
-        timeout: SETTLE_TIMEOUT,
-      });
+      await expect(
+        page.getByRole('heading', { name: 'What are you in the mood for?' }),
+      ).toBeVisible({ timeout: SETTLE_TIMEOUT });
     },
   },
   {

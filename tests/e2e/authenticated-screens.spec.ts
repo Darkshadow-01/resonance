@@ -18,7 +18,7 @@ test.use({ tauriMock: { authenticated: true } });
 
 for (const [viewportName, size] of VIEWPORT_LIST) {
   test.describe(`${viewportName} ${size.width}x${size.height}`, () => {
-    test('home shows the greeting, shelf tabs and the seeded library', async ({
+    test('home shows the shelf tabs and the seeded library', async ({
       page,
       captureScreenshot,
       consoleErrors,
@@ -27,10 +27,8 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
       await page.setViewportSize(size);
       await page.goto('/');
 
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-        /Good (morning|afternoon|evening)/,
-      );
-      await expect(page.getByRole('tab', { name: 'Home' })).toHaveAttribute(
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Listen Now');
+      await expect(page.getByRole('tab', { name: 'Discover' })).toHaveAttribute(
         'aria-selected',
         'true',
       );
@@ -64,8 +62,9 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
       await page.setViewportSize(size);
       await page.goto('/search');
 
-      // `exact` — "Search your library" is a second heading containing "Search".
-      await expect(page.getByRole('heading', { name: 'Search', exact: true })).toBeVisible();
+      await expect(
+        page.getByRole('heading', { name: 'What are you in the mood for?' }),
+      ).toBeVisible();
       const input = page.getByLabel('Search library');
       await expect(input).toHaveAttribute('placeholder', 'Artists, albums, tracks...');
       await expect(page.getByText('Search your library')).toBeVisible();
@@ -188,8 +187,10 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
 
       await expect(page.getByRole('heading', { name: 'Playlists', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Sync' })).toBeVisible();
-      await expect(page.getByRole('link', { name: /Road Trip Mix/ })).toBeVisible();
-      await expect(page.getByRole('link', { name: /Late Night Focus/ })).toBeVisible();
+      // The sidebar's library list also links these playlists; the card is the
+      // one that carries the row's meta as its accessible name.
+      await expect(page.getByRole('link', { name: /^Road Trip Mix \d+ track/ })).toBeVisible();
+      await expect(page.getByRole('link', { name: /^Late Night Focus \d+ track/ })).toBeVisible();
 
       await captureScreenshot('playlists', viewportName);
       expectNoAppConsoleErrors(consoleErrors);
@@ -293,7 +294,13 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
 
       await captureScreenshot('player', viewportName);
 
-      await page.getByRole('button', { name: 'Show queue' }).click();
+      // Desktop shows the companion column permanently (tabs: Lyrics / Up Next);
+      // the phone sheet is opened by the header button.
+      if (viewportName === 'phone') {
+        await page.getByRole('button', { name: 'Show queue' }).click();
+      } else {
+        await player.getByRole('tab', { name: 'Up Next' }).click();
+      }
       const queue = player.getByRole('list', { name: 'Queue' });
       await expect(queue).toBeVisible();
       await expect(queue.getByText('Slow Tide')).toBeVisible();

@@ -72,7 +72,9 @@ test.describe('Folder browsing', () => {
 
   test('the sidebar reaches it, and Browse links it for the phone dock', async ({ page }) => {
     await page.goto('/folders');
-    await expect(page.getByRole('link', { name: 'Folders', exact: true })).toHaveCount(1);
+    await expect(
+      page.locator('aside').getByRole('link', { name: 'Folders', exact: true }),
+    ).toHaveCount(1);
 
     // The mobile dock is capped at six destinations, so the Browse hub carries
     // the link that a phone user needs.

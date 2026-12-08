@@ -5,7 +5,7 @@ import type { Page, Route } from '@playwright/test';
  * installed before the first navigation, dispatching by URL:
  *
  *   cover://localhost/…  → generated SVG artwork (distinct hue per cover id)
- *   localhost:1420       → the Vite dev server (the app under test)
+ *   localhost:3000       → the Vite dev server (the app under test)
  *   fonts.googleapis.com,
  *   fonts.gstatic.com    → the two font hosts `src/app.css` @-imports
  *   127.0.0.1:4533       → the demo Navidrome *stream* endpoint, stubbed with
@@ -19,7 +19,7 @@ import type { Page, Route } from '@playwright/test';
  */
 
 /** Dev server: the origin the app itself is served from. */
-const DEV_SERVER_HOSTS = new Set(['localhost:1420', '127.0.0.1:1420']);
+const DEV_SERVER_HOSTS = new Set(['localhost:3000', '127.0.0.1:3000']);
 /** Font hosts referenced by the `@import` at the top of `src/app.css`. */
 const FONT_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
 /** Demo Navidrome from the secure-storage seed — stubbed, never dialled. */

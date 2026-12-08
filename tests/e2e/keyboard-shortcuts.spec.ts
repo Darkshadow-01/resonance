@@ -80,12 +80,14 @@ test.describe('Global shortcut scoping', () => {
     await page.goto('/');
     await waitForShortcuts(page);
 
-    const link = page.locator('nav[aria-label="Main navigation"] a[href="/search"]');
+    // The home card also renders a "Try search." link inside the aside; the
+    // sidebar's own search row is the first.
+    const link = page.locator('aside a[href="/search"]').first();
     await link.focus();
     expect(
       await probeKey(page, {
         code: 'Space',
-        target: 'nav[aria-label="Main navigation"] a[href="/search"]',
+        target: 'aside a[href="/search"]',
       }),
     ).toBe(false);
 

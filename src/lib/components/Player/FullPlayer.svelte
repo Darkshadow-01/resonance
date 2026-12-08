@@ -470,7 +470,7 @@
                     showSleep = false;
                     showSignalPath = !showSignalPath;
                   }}
-                  aria-label="Inspect audio signal path"
+                  aria-label={`Audio signal path: ${signalLine || 'Signal Path'}${player.currentIsLocal ? ' · Offline' : ''} — inspect details`}
                   aria-expanded={showSignalPath}
                   aria-haspopup="dialog"
                   class="inline-flex items-center gap-1.5 px-2.5 py-1 max-w-full rounded-md meta transition-colors duration-fast hover:bg-white/[0.06] cursor-pointer"

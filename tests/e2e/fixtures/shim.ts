@@ -34,6 +34,13 @@ export interface ShimConfig {
    * a hanging sync in any other test would be a slow, confusing failure.
    */
   syncNeverCompletes?: boolean;
+  /**
+   * Make `audio_engine_start` reject, which is how the app reaches its
+   * `HtmlAudioController` fallback on desktop (the browser-player safety net).
+   * The signal line then renders its longest branch:
+   * `… → browser output · HTML fallback (not gapless)`.
+   */
+  engineUnavailable?: boolean;
 }
 
 export function tauriShimMain(cfg: ShimConfig): void {
@@ -658,6 +665,41 @@ export function tauriShimMain(cfg: ShimConfig): void {
     // Linux-only in the app (`/proc/self/status`); the shim answers with a
     // plausible MiB figure so the row renders a value rather than "unavailable".
     get_process_rss_mb: () => 184,
+
+    // --- audio device / EQ ------------------------------------------------
+    // The signal-path line compares the decoded source rate with the device
+    // rate. 44.1 kHz is the demo output, so the 96 kHz source the load handler
+    // above reports reads as resampled (`format-readout.spec.ts`).
+    get_audio_output_device: () => ({
+      id: 'e2e-output',
+      name: 'E2E Output',
+      host: 'alsa',
+      isDefault: true,
+      sharedMode: false,
+      sampleRate: 44100,
+      channels: 2,
+    }),
+    // No stored profile: the flat preset the store already defaults to.
+    get_eq_profile: () => null,
+    // One device, the same one `get_audio_output_device` reports. The settings
+    // page lists it on mount; the value is only read, never applied.
+    list_audio_output_devices: () => [
+      {
+        id: 'e2e-output',
+        name: 'E2E Output',
+        host: 'alsa',
+        isDefault: true,
+        sharedMode: false,
+        sampleRate: 44100,
+        channels: 2,
+        minBufferFrames: null,
+        maxBufferFrames: null,
+      },
+    ],
+
+    // --- pinned comforts --------------------------------------------------
+    // A fresh browser session has none; the home shelf renders its empty state.
+    get_pinned_comforts: () => [],
   };
 
   // ------------------------------------------------- plugin (namespaced) commands
@@ -870,6 +912,7 @@ export function tauriShimMain(cfg: ShimConfig): void {
     engineLog.push(command);
     switch (command) {
       case 'audio_engine_start':
+        if (cfg.engineUnavailable) throw { message: 'no audio device' };
         return { sampleRate: 44100, channels: 2 };
       case 'audio_engine_load': {
         // A load is a new track, and the engine's generation counter is monotonic
@@ -884,8 +927,14 @@ export function tauriShimMain(cfg: ShimConfig): void {
         };
         pushEngineState();
         return {
-          sampleRate: 44100,
+          // What the Rust payload carries: the *decoder's* view of the source.
+          // 96 kHz/24-bit on a 44.1 kHz device is the resample case, and it is
+          // what the signal-path readout is exercised with in
+          // `format-readout.spec.ts`.
+          sampleRate: 96000,
           channels: 2,
+          codec: 'flac',
+          bitsPerSample: 24,
           durationSeconds: engineState.durationSeconds,
           // ReplayGain is per-track and comes from the settings the caller just
           // set; 0 dB is the unmodified case the seeded library uses.
@@ -914,8 +963,10 @@ export function tauriShimMain(cfg: ShimConfig): void {
         engineState = { ...engineState, hasNext: true };
         pushEngineState();
         return {
-          sampleRate: 44100,
+          sampleRate: 96000,
           channels: 2,
+          codec: 'flac',
+          bitsPerSample: 24,
           durationSeconds: engineDuration(str(args?.url)),
           gainDb: 0,
         };
@@ -1015,12 +1066,14 @@ export function seededStorage(authenticated: boolean): Record<string, string> {
 export function buildShimInitScript(options: {
   authenticated: boolean;
   syncNeverCompletes?: boolean;
+  engineUnavailable?: boolean;
 }): string {
   const cfg: ShimConfig = {
     authenticated: options.authenticated,
     library,
     storage: seededStorage(options.authenticated),
     ...(options.syncNeverCompletes ? { syncNeverCompletes: true } : {}),
+    ...(options.engineUnavailable ? { engineUnavailable: true } : {}),
   };
   const src = `(${tauriShimMain.toString()})(${JSON.stringify(cfg)});`;
   new Function(src);

@@ -151,9 +151,7 @@ test.describe('authenticated evidence', () => {
         // Anchor on the greeting (not a nav link): the home page also renders
         // the orientation card, whose "Try search." link makes a substring
         // `name: 'Search'` resolve to two elements.
-        await expect(
-          page.getByRole('heading', { level: 1, name: /Good (morning|afternoon|evening)/ }),
-        ).toBeVisible();
+        await expect(page.getByRole('heading', { level: 1, name: 'Listen Now' })).toBeVisible();
 
         // Tab off the document start; the first stop must be a real control
         // (not <body>), and it must carry the focus-visible styling.

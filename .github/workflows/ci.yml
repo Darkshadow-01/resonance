@@ -63,7 +63,7 @@ name: CI
 #     (audit already fetches the same RustSec database).
 #
 # E2E: playwright.config.ts owns the webServer (`npm run dev`, strictPort
-# 1420, 180s cold-start budget) — the job must not start its own server.
+# 3000, 180s cold-start budget) — the job must not start its own server.
 # CI=true (set by GitHub) turns on forbidOnly, retries=2 and
 # trace-on-first-retry: retries are flake *instrumentation* (a test that only
 # passes on retry is a flake to root-cause, not to ship), and traces attach

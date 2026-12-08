@@ -187,7 +187,9 @@ test.describe('Full player dismissal', () => {
     // Unmount the dock the way the app really does it: clearing the queue
     // nulls `player.currentTrack`, so NowPlaying (and the expand control that
     // opened this dialog) stops rendering while the dialog is still open.
-    await player.getByRole('button', { name: 'Show queue' }).click();
+    // Desktop renders the queue as a permanent companion column behind the
+    // "Up Next" tab; only the phone layout uses the sheet button.
+    await player.getByRole('tab', { name: 'Up Next' }).click();
     await player.getByRole('button', { name: 'Clear queue' }).click();
     await expect(page.locator('[aria-label="Open full player"]')).toHaveCount(0);
 

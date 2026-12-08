@@ -668,290 +668,301 @@ test.describe('glass probe (slice 18a)', () => {
     console.log(lines.join('\n'));
   });
 
-  /**
-   * Sticky-header glass — the third arrangement, and the one the bar probe's
-   * geometry check *cannot* read.
-   *
-   * The bar probe decides "does content pass beneath this bar?" from the overlap
-   * between the bar's box and the scroller's box. That works for the sidebar (a
-   * flex sibling: exactly 0 px²) and for the dock (fixed, outside the scroller:
-   * an honest overlap). It does **not** work for a sticky *child* of the
-   * scroller — Home's header and the landing nav are inside `#main-content` by
-   * definition (`+page.svelte`, `Landing.svelte`, both `sticky top-0`), so their
-   * boxes overlap it with or without a backdrop. The number is true and says
-   * nothing. A second notion is therefore needed before this arrangement can be
-   * priced:
-   *
-   *   - **pinned** — after the scroller advances, does the bar's viewport box
-   *     stay put (within 1 px) while `scrollTop` moved? An in-flow element rides
-   *     up with the content; a sticky one does not. *Pinned and overlapping the
-   *     scroller* is what "content passes beneath it" means for a child of the
-   *     scroller — and it is also what excludes a non-sticky child, which the
-   *     overlap figure alone would wrongly admit.
-   *   - **pixels** — the bar probe's live-backdrop test, unchanged: the bar's
-   *     own rendering must change when the content beneath it moves. An opaque
-   *     bar fails this by construction.
-   *
-   * Unlike the bar probe, the admissibility findings *are* asserted: this is the
-   * evidence that justifies glass on the header, so a layout change that
-   * unpins it or stops content from passing beneath must fail here rather than
-   * quietly invalidate the ADR. The cost half stays reported — a headless
-   * Chromium interval is not the WebKitGTK or Android figure.
-   */
-  test('sticky header glass: pinned over moving content, and what blurring it costs', async ({
-    page,
-    captureScreenshot,
-  }) => {
-    test.slow();
+  test.describe('the signed-out landing nav', () => {
+    test.use({ tauriMock: { authenticated: false } });
 
-    const lines: string[] = [];
-    lines.push('');
-    lines.push('STICKY HEADER GLASS — the third arrangement (a bar inside the scroller)');
-    lines.push(
-      "  Home's shelf header (`#main-content header.sticky`); the landing nav is the same" +
-        ' arrangement and is asserted rendered in glass-surfaces.spec.ts',
-    );
+    /**
+     * Sticky-header glass — the third arrangement, and the one the bar probe's
+     * geometry check *cannot* read. The one shipped instance after the doc-frame
+     * redesign is the signed-out landing nav; it is measured here because it still
+     * carries `.glass`.
+     *
+     * The bar probe decides "does content pass beneath this bar?" from the overlap
+     * between the bar's box and the scroller's box. That works for the sidebar (a
+     * flex sibling: exactly 0 px²) and for the dock (fixed, outside the scroller:
+     * an honest overlap). It does **not** work for a sticky *child* of the
+     * scroller — Home's header and the landing nav are inside `#main-content` by
+     * definition (`+page.svelte`, `Landing.svelte`, both `sticky top-0`), so their
+     * boxes overlap it with or without a backdrop. The number is true and says
+     * nothing. A second notion is therefore needed before this arrangement can be
+     * priced:
+     *
+     *   - **pinned** — after the scroller advances, does the bar's viewport box
+     *     stay put (within 1 px) while `scrollTop` moved? An in-flow element rides
+     *     up with the content; a sticky one does not. *Pinned and overlapping the
+     *     scroller* is what "content passes beneath it" means for a child of the
+     *     scroller — and it is also what excludes a non-sticky child, which the
+     *     overlap figure alone would wrongly admit.
+     *   - **pixels** — the bar probe's live-backdrop test, unchanged: the bar's
+     *     own rendering must change when the content beneath it moves. An opaque
+     *     bar fails this by construction.
+     *
+     * Unlike the bar probe, the admissibility findings *are* asserted: this is the
+     * evidence that justifies glass on the header, so a layout change that
+     * unpins it or stops content from passing beneath must fail here rather than
+     * quietly invalidate the ADR. The cost half stays reported — a headless
+     * Chromium interval is not the WebKitGTK or Android figure.
+     */
+    test('sticky header glass: pinned over moving content, and what blurring it costs', async ({
+      page,
+      captureScreenshot,
+    }) => {
+      test.slow();
 
-    for (const [name, size] of [
-      ['desktop', DESKTOP_VIEWPORT],
-      ['phone', PHONE_VIEWPORT],
-    ] as const) {
-      await page.setViewportSize(size);
-      await page.goto('/');
-      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-
-      const sel = '#main-content header.sticky';
-
-      // --- setup: guaranteed scrollable content + the candidate treatment ----
-      const before = await page.evaluate(
-        ({
-          sel: selector,
-          alpha,
-          saturate,
-          blur,
-        }: {
-          sel: string;
-          alpha: number;
-          saturate: number;
-          blur: number;
-        }) => {
-          const bar = document.querySelector(selector);
-          const main = document.getElementById('main-content');
-          if (!(bar instanceof HTMLElement) || !(main instanceof HTMLElement)) {
-            throw new Error(`missing ${selector} or #main-content`);
-          }
-
-          const style = document.createElement('style');
-          style.id = 'gp-sticky-style';
-          style.textContent = [
-            '#main-content { scroll-behavior: auto !important; }',
-            '#gp-filler { height: 6000px;',
-            '  background: linear-gradient(180deg, #141414, #b0b0b0, #262626, #d0d0d0); }',
-          ].join('\n');
-          document.head.appendChild(style);
-
-          const filler = document.createElement('div');
-          filler.id = 'gp-filler';
-          main.appendChild(filler);
-
-          // Same candidate treatment as the bar probe, from the real token.
-          const hex = getComputedStyle(document.documentElement)
-            .getPropertyValue('--color-surface-1')
-            .trim();
-          const r = parseInt(hex.slice(1, 3), 16);
-          const g = parseInt(hex.slice(3, 5), 16);
-          const b = parseInt(hex.slice(5, 7), 16);
-          bar.dataset.gpPriorBackground = bar.style.background;
-          bar.dataset.gpPriorFilter = bar.style.backdropFilter;
-          bar.style.background = `rgba(${r},${g},${b},${alpha})`;
-          bar.style.backdropFilter = `blur(${blur}px) saturate(${saturate}%)`;
-
-          const barRect = bar.getBoundingClientRect();
-          const mainRect = main.getBoundingClientRect();
-          const overlapW = Math.max(
-            0,
-            Math.min(barRect.right, mainRect.right) - Math.max(barRect.left, mainRect.left),
-          );
-          const overlapH = Math.max(
-            0,
-            Math.min(barRect.bottom, mainRect.bottom) - Math.max(barRect.top, mainRect.top),
-          );
-
-          return {
-            barW: Math.round(barRect.width),
-            barH: Math.round(barRect.height),
-            barTop: barRect.top,
-            mainW: Math.round(mainRect.width),
-            mainH: Math.round(mainRect.height),
-            scrollable: main.scrollHeight - main.clientHeight,
-            overlapArea: Math.round(overlapW * overlapH),
-          };
-        },
-        { sel, alpha: PROBE_ALPHA, saturate: SATURATE, blur: BLURS[0] ?? 20 },
-      );
-
-      // --- pinned + pixels: does the bar hold still while content moves? -----
-      const settle = () =>
-        page.evaluate(
-          () =>
-            new Promise<void>((resolve) =>
-              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-            ),
-        );
-      const scrollTo = (top: number) =>
-        page.evaluate((y: number) => {
-          const main = document.getElementById('main-content');
-          if (main) main.scrollTop = y;
-        }, top);
-
-      const bar = page.locator(sel).first();
-      await scrollTo(0);
-      await settle();
-      const unscrolled = await bar.screenshot();
-      await scrollTo(3000);
-      await settle();
-      const scrolled = await bar.screenshot();
-      const backdropMoved = !unscrolled.equals(scrolled);
-
-      const after = await page.evaluate((selector: string) => {
-        const el = document.querySelector(selector);
-        const main = document.getElementById('main-content');
-        return {
-          barTop: el ? el.getBoundingClientRect().top : Number.NaN,
-          scrollTop: main?.scrollTop ?? 0,
-        };
-      }, sel);
-      // Pinned = the box's viewport top did not ride up with the scroller.
-      const pinned = Math.abs(after.barTop - before.barTop) <= 1 && after.scrollTop > 500;
-
-      // --- evidence, with the candidate treatment live and content under it --
-      await captureScreenshot('glass-candidate-sticky-header', name);
-
-      // --- cost: shipped header vs the candidate, over the real shell --------
-      const cost = await page.evaluate(
-        async (opts: {
-          sel: string;
-          blurs: number[];
-          saturate: number;
-          alpha: number;
-          frames: number;
-        }) => {
-          const barEl = document.querySelector(opts.sel);
-          const main = document.getElementById('main-content');
-          if (!(barEl instanceof HTMLElement) || !(main instanceof HTMLElement)) {
-            throw new Error('missing header or #main-content');
-          }
-          const hex = getComputedStyle(document.documentElement)
-            .getPropertyValue('--color-surface-1')
-            .trim();
-          const r = parseInt(hex.slice(1, 3), 16);
-          const g = parseInt(hex.slice(3, 5), 16);
-          const b = parseInt(hex.slice(5, 7), 16);
-
-          const setBar = (blur: number | null) => {
-            barEl.style.backdropFilter =
-              blur === null ? 'none' : `blur(${blur}px) saturate(${opts.saturate}%)`;
-            barEl.style.background =
-              blur === null ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${opts.alpha})`;
-          };
-
-          const run = (blur: number | null) =>
-            new Promise<number[]>((resolve) => {
-              setBar(blur);
-              main.scrollTop = 0;
-              const deltas: number[] = [];
-              let last = performance.now();
-              let n = 0;
-              const tick = () => {
-                const now = performance.now();
-                deltas.push(now - last);
-                last = now;
-                main.scrollTop += 8;
-                n += 1;
-                if (n < opts.frames) requestAnimationFrame(tick);
-                else resolve(deltas);
-              };
-              requestAnimationFrame(tick);
-            });
-
-          const stats = (samples: number[]) => {
-            const sorted = [...samples].sort((x, y) => x - y);
-            const at = (q: number) =>
-              sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
-            return { p50: at(0.5) ?? 0, p95: at(0.95) ?? 0 };
-          };
-
-          // Discard one warm-up run so layer creation isn't charged to a sample.
-          await run(null);
-          const solid = stats(await run(null));
-          const glass: Array<{ blur: number; p50: number; p95: number }> = [];
-          for (const blur of opts.blurs) glass.push({ blur, ...stats(await run(blur)) });
-          return { solid, glass };
-        },
-        { sel, blurs: BLURS, saturate: SATURATE, alpha: PROBE_ALPHA, frames: FRAMES },
-      );
-
+      const lines: string[] = [];
       lines.push('');
+      lines.push('STICKY HEADER GLASS — the third arrangement (a bar inside the scroller)');
       lines.push(
-        `  ${name.padEnd(8)} header ${before.barW}×${before.barH} · scroller ${before.mainW}×${before.mainH}` +
-          ` · scrollable ${before.scrollable}px`,
+        '  The signed-out landing nav (`#main-content header.sticky`); the authenticated' +
+          ' Home lost its shelf header in the doc-frame redesign',
       );
-      lines.push(
-        `           pinned over the scroller: ${pinned ? 'yes' : 'NO'}` +
-          ` (viewport top ${before.barTop.toFixed(0)} → ${after.barTop.toFixed(0)}px` +
-          ` while scrollTop went 0 → ${after.scrollTop.toFixed(0)}px)`,
-      );
-      lines.push(
-        `           box overlap with the scroller: ${before.overlapArea}px² (true for any child —` +
-          ' the pinning above is the part that carries the verdict)',
-      );
-      lines.push(
-        `           pixels after scrolling content 3000px: ${backdropMoved ? 'changed' : 'unchanged'}` +
-          (backdropMoved ? '  → the backdrop is live' : '  → static; blur costs and shows nothing'),
-      );
-      lines.push(
-        `           paint over the real shell, alpha ${PROBE_ALPHA}:` +
-          ` shipped p50 ${cost.solid.p50.toFixed(2)}ms  p95 ${cost.solid.p95.toFixed(2)}ms`,
-      );
-      for (const g of cost.glass) {
-        const delta = g.p50 - cost.solid.p50;
-        lines.push(
-          `             glass ${String(g.blur).padStart(2)}px: p50 ${g.p50.toFixed(2)}ms` +
-            `  p95 ${g.p95.toFixed(2)}ms   (delta p50 ${delta.toFixed(2)}ms,` +
-            ` +${((delta / cost.solid.p50) * 100).toFixed(0)}%)`,
+
+      for (const [name, size] of [
+        ['desktop', DESKTOP_VIEWPORT],
+        ['phone', PHONE_VIEWPORT],
+      ] as const) {
+        await page.setViewportSize(size);
+        await page.goto('/');
+        await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+        const sel = '#main-content header.sticky';
+
+        // --- setup: guaranteed scrollable content + the candidate treatment ----
+        const before = await page.evaluate(
+          ({
+            sel: selector,
+            alpha,
+            saturate,
+            blur,
+          }: {
+            sel: string;
+            alpha: number;
+            saturate: number;
+            blur: number;
+          }) => {
+            const bar = document.querySelector(selector);
+            const main = document.getElementById('main-content');
+            if (!(bar instanceof HTMLElement) || !(main instanceof HTMLElement)) {
+              throw new Error(`missing ${selector} or #main-content`);
+            }
+
+            const style = document.createElement('style');
+            style.id = 'gp-sticky-style';
+            style.textContent = [
+              '#main-content { scroll-behavior: auto !important; }',
+              '#gp-filler { height: 6000px;',
+              '  background: linear-gradient(180deg, #141414, #b0b0b0, #262626, #d0d0d0); }',
+            ].join('\n');
+            document.head.appendChild(style);
+
+            const filler = document.createElement('div');
+            filler.id = 'gp-filler';
+            main.appendChild(filler);
+
+            // Same candidate treatment as the bar probe, from the real token.
+            const hex = getComputedStyle(document.documentElement)
+              .getPropertyValue('--color-surface-1')
+              .trim();
+            const r = parseInt(hex.slice(1, 3), 16);
+            const g = parseInt(hex.slice(3, 5), 16);
+            const b = parseInt(hex.slice(5, 7), 16);
+            bar.dataset.gpPriorBackground = bar.style.background;
+            bar.dataset.gpPriorFilter = bar.style.backdropFilter;
+            bar.style.background = `rgba(${r},${g},${b},${alpha})`;
+            bar.style.backdropFilter = `blur(${blur}px) saturate(${saturate}%)`;
+
+            const barRect = bar.getBoundingClientRect();
+            const mainRect = main.getBoundingClientRect();
+            const overlapW = Math.max(
+              0,
+              Math.min(barRect.right, mainRect.right) - Math.max(barRect.left, mainRect.left),
+            );
+            const overlapH = Math.max(
+              0,
+              Math.min(barRect.bottom, mainRect.bottom) - Math.max(barRect.top, mainRect.top),
+            );
+
+            return {
+              barW: Math.round(barRect.width),
+              barH: Math.round(barRect.height),
+              barTop: barRect.top,
+              mainW: Math.round(mainRect.width),
+              mainH: Math.round(mainRect.height),
+              scrollable: main.scrollHeight - main.clientHeight,
+              overlapArea: Math.round(overlapW * overlapH),
+            };
+          },
+          { sel, alpha: PROBE_ALPHA, saturate: SATURATE, blur: BLURS[0] ?? 20 },
         );
-      }
 
-      // --- restore the shell to exactly what shipped ------------------------
-      await page.evaluate((selector: string) => {
-        const barEl = document.querySelector(selector);
-        if (barEl instanceof HTMLElement) {
-          barEl.style.background = barEl.dataset.gpPriorBackground ?? '';
-          barEl.style.backdropFilter = barEl.dataset.gpPriorFilter ?? '';
-          delete barEl.dataset.gpPriorBackground;
-          delete barEl.dataset.gpPriorFilter;
+        // --- pinned + pixels: does the bar hold still while content moves? -----
+        const settle = () =>
+          page.evaluate(
+            () =>
+              new Promise<void>((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+              ),
+          );
+        const scrollTo = (top: number) =>
+          page.evaluate((y: number) => {
+            const main = document.getElementById('main-content');
+            if (main) main.scrollTop = y;
+          }, top);
+
+        const bar = page.locator(sel).first();
+        await scrollTo(0);
+        await settle();
+        const unscrolled = await bar.screenshot();
+        await scrollTo(3000);
+        await settle();
+        const scrolled = await bar.screenshot();
+        const backdropMoved = !unscrolled.equals(scrolled);
+
+        const after = await page.evaluate((selector: string) => {
+          const el = document.querySelector(selector);
+          const main = document.getElementById('main-content');
+          return {
+            barTop: el ? el.getBoundingClientRect().top : Number.NaN,
+            scrollTop: main?.scrollTop ?? 0,
+          };
+        }, sel);
+        // Pinned = the box's viewport top did not ride up with the scroller.
+        const pinned = Math.abs(after.barTop - before.barTop) <= 1 && after.scrollTop > 500;
+
+        // --- evidence, with the candidate treatment live and content under it --
+        await captureScreenshot('glass-candidate-sticky-header', name);
+
+        // --- cost: shipped header vs the candidate, over the real shell --------
+        const cost = await page.evaluate(
+          async (opts: {
+            sel: string;
+            blurs: number[];
+            saturate: number;
+            alpha: number;
+            frames: number;
+          }) => {
+            const barEl = document.querySelector(opts.sel);
+            const main = document.getElementById('main-content');
+            if (!(barEl instanceof HTMLElement) || !(main instanceof HTMLElement)) {
+              throw new Error('missing header or #main-content');
+            }
+            const hex = getComputedStyle(document.documentElement)
+              .getPropertyValue('--color-surface-1')
+              .trim();
+            const r = parseInt(hex.slice(1, 3), 16);
+            const g = parseInt(hex.slice(3, 5), 16);
+            const b = parseInt(hex.slice(5, 7), 16);
+
+            const setBar = (blur: number | null) => {
+              barEl.style.backdropFilter =
+                blur === null ? 'none' : `blur(${blur}px) saturate(${opts.saturate}%)`;
+              barEl.style.background =
+                blur === null ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${opts.alpha})`;
+            };
+
+            const run = (blur: number | null) =>
+              new Promise<number[]>((resolve) => {
+                setBar(blur);
+                main.scrollTop = 0;
+                const deltas: number[] = [];
+                let last = performance.now();
+                let n = 0;
+                const tick = () => {
+                  const now = performance.now();
+                  deltas.push(now - last);
+                  last = now;
+                  main.scrollTop += 8;
+                  n += 1;
+                  if (n < opts.frames) requestAnimationFrame(tick);
+                  else resolve(deltas);
+                };
+                requestAnimationFrame(tick);
+              });
+
+            const stats = (samples: number[]) => {
+              const sorted = [...samples].sort((x, y) => x - y);
+              const at = (q: number) =>
+                sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+              return { p50: at(0.5) ?? 0, p95: at(0.95) ?? 0 };
+            };
+
+            // Discard one warm-up run so layer creation isn't charged to a sample.
+            await run(null);
+            const solid = stats(await run(null));
+            const glass: Array<{ blur: number; p50: number; p95: number }> = [];
+            for (const blur of opts.blurs) glass.push({ blur, ...stats(await run(blur)) });
+            return { solid, glass };
+          },
+          { sel, blurs: BLURS, saturate: SATURATE, alpha: PROBE_ALPHA, frames: FRAMES },
+        );
+
+        lines.push('');
+        lines.push(
+          `  ${name.padEnd(8)} header ${before.barW}×${before.barH} · scroller ${before.mainW}×${before.mainH}` +
+            ` · scrollable ${before.scrollable}px`,
+        );
+        lines.push(
+          `           pinned over the scroller: ${pinned ? 'yes' : 'NO'}` +
+            ` (viewport top ${before.barTop.toFixed(0)} → ${after.barTop.toFixed(0)}px` +
+            ` while scrollTop went 0 → ${after.scrollTop.toFixed(0)}px)`,
+        );
+        lines.push(
+          `           box overlap with the scroller: ${before.overlapArea}px² (true for any child —` +
+            ' the pinning above is the part that carries the verdict)',
+        );
+        lines.push(
+          `           pixels after scrolling content 3000px: ${backdropMoved ? 'changed' : 'unchanged'}` +
+            (backdropMoved
+              ? '  → the backdrop is live'
+              : '  → static; blur costs and shows nothing'),
+        );
+        lines.push(
+          `           paint over the real shell, alpha ${PROBE_ALPHA}:` +
+            ` shipped p50 ${cost.solid.p50.toFixed(2)}ms  p95 ${cost.solid.p95.toFixed(2)}ms`,
+        );
+        for (const g of cost.glass) {
+          const delta = g.p50 - cost.solid.p50;
+          lines.push(
+            `             glass ${String(g.blur).padStart(2)}px: p50 ${g.p50.toFixed(2)}ms` +
+              `  p95 ${g.p95.toFixed(2)}ms   (delta p50 ${delta.toFixed(2)}ms,` +
+              ` +${((delta / cost.solid.p50) * 100).toFixed(0)}%)`,
+          );
         }
-        document.getElementById('gp-filler')?.remove();
-        document.getElementById('gp-sticky-style')?.remove();
-      }, sel);
 
-      // The admissibility findings are asserted (see the doc comment): pinned,
-      // overlapping, and a live backdrop are what let glass onto this surface.
-      expect(before.scrollable, `${name}: the scroller must actually scroll`).toBeGreaterThan(3000);
-      expect(before.overlapArea, `${name}: the header must sit over the scroller`).toBeGreaterThan(
-        0,
-      );
-      expect(pinned, `${name}: the header must be pinned while content moves`).toBe(true);
-      expect(backdropMoved, `${name}: the header's backdrop must be live`).toBe(true);
+        // --- restore the shell to exactly what shipped ------------------------
+        await page.evaluate((selector: string) => {
+          const barEl = document.querySelector(selector);
+          if (barEl instanceof HTMLElement) {
+            barEl.style.background = barEl.dataset.gpPriorBackground ?? '';
+            barEl.style.backdropFilter = barEl.dataset.gpPriorFilter ?? '';
+            delete barEl.dataset.gpPriorBackground;
+            delete barEl.dataset.gpPriorFilter;
+          }
+          document.getElementById('gp-filler')?.remove();
+          document.getElementById('gp-sticky-style')?.remove();
+        }, sel);
 
-      // Cost stays reported — samples must arrive, no budget is pinned.
-      expect(cost.solid.p50).toBeGreaterThan(0);
-      expect(cost.glass.length).toBe(BLURS.length);
-      for (const g of cost.glass) {
-        expect(pct([g.p50, g.p95], 0.5)).toBeGreaterThan(0);
+        // The admissibility findings are asserted (see the doc comment): pinned,
+        // overlapping, and a live backdrop are what let glass onto this surface.
+        expect(before.scrollable, `${name}: the scroller must actually scroll`).toBeGreaterThan(
+          3000,
+        );
+        expect(
+          before.overlapArea,
+          `${name}: the header must sit over the scroller`,
+        ).toBeGreaterThan(0);
+        expect(pinned, `${name}: the header must be pinned while content moves`).toBe(true);
+        expect(backdropMoved, `${name}: the header's backdrop must be live`).toBe(true);
+
+        // Cost stays reported — samples must arrive, no budget is pinned.
+        expect(cost.solid.p50).toBeGreaterThan(0);
+        expect(cost.glass.length).toBe(BLURS.length);
+        for (const g of cost.glass) {
+          expect(pct([g.p50, g.p95], 0.5)).toBeGreaterThan(0);
+        }
       }
-    }
 
-    console.log(lines.join('\n'));
+      console.log(lines.join('\n'));
+    });
   });
 });

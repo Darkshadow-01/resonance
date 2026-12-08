@@ -764,7 +764,7 @@ describe('FullPlayer destination completeness (ticket 42)', () => {
   it('opens the Signal Path inspection dialog from FullPlayer', async () => {
     render(FullPlayer, { props: { onClose: vi.fn(), isMobile: false } });
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Inspect audio signal path' }));
+    await fireEvent.click(screen.getByRole('button', { name: /audio signal path/i }));
     expect(screen.getByRole('dialog', { name: 'Audio signal path' })).toBeInTheDocument();
     expect(screen.getByText('Source')).toBeInTheDocument();
     expect(screen.getByText('Processing')).toBeInTheDocument();

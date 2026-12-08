@@ -25,6 +25,8 @@ test.describe('Login Page', () => {
     // ("Pre-1.0 beta · unsigned builds · …"), so a substring match is two
     // elements and strict mode fails.
     await expect(page.getByText('Beta', { exact: true })).toBeVisible();
+    // The honesty line lives inside a collapsed <details>; open it like a user.
+    await page.getByText('Verify build integrity').click();
     await expect(page.getByText(/unsigned builds/)).toBeVisible();
   });
 

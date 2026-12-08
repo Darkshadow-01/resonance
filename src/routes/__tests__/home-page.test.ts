@@ -833,7 +833,6 @@ describe('Home page', () => {
   });
 
   describe('discovery surfaces (ticket 34)', () => {
-
     it('renders honest Recently Played hero, Local Mixes, and Listening Stats instead of noisy remote shelves', async () => {
       mockGetRecentlyPlayed.mockResolvedValue([
         {
@@ -868,7 +867,7 @@ describe('Home page', () => {
       expect(screen.queryByText('Top Songs')).not.toBeInTheDocument();
       expect(screen.queryByText('Listening Now')).not.toBeInTheDocument();
 
-      await user.click(screen.getByRole('button', { name: 'Play On Repeat' }));
+      await user.click(screen.getByRole('button', { name: 'Play mix: On Repeat' }));
       await waitFor(() => expect(mockPlayTrack).toHaveBeenCalledTimes(1));
       const [first, queue] = mockPlayTrack.mock.calls[0]!;
       expect(first).toMatchObject({ id: 't1', title: 'Evening Drift' });

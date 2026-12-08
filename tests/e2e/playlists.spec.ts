@@ -26,8 +26,10 @@ test.describe('Playlists Page', () => {
   // deterministic, so the test now waits on the condition itself and asserts
   // the seeded playlists it is entitled to expect.
   test('loads the seeded playlists without a loading stall', async ({ page }) => {
-    await expect(page.getByRole('link', { name: /Road Trip Mix/ })).toBeVisible();
-    await expect(page.getByRole('link', { name: /Late Night Focus/ })).toBeVisible();
+    // Cards, not the sidebar's library links: the card's accessible name carries
+    // the row meta, so the two surfaces cannot satisfy each other's assertion.
+    await expect(page.getByRole('link', { name: /^Road Trip Mix \d+ track/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /^Late Night Focus \d+ track/ })).toBeVisible();
   });
 
   // STALE (repaired): the premise "no playlists" contradicts the fixture-owned
@@ -35,7 +37,7 @@ test.describe('Playlists Page', () => {
   // true for every possible render). With owned data the only honest assertion
   // is: the seeded rows are there and the empty state is not.
   test('shows the seeded playlists instead of the empty state', async ({ page }) => {
-    await expect(page.locator('[href^="/playlist/"]')).toHaveCount(2);
+    await expect(page.locator('#main-content [href^="/playlist/"]')).toHaveCount(2);
     await expect(page.getByText('No playlists found')).toHaveCount(0);
   });
 
@@ -59,13 +61,13 @@ test.describe('Playlists Responsive', () => {
     await page.setViewportSize({ width: 375, height: 667 });
     await page.goto('/playlists');
     await expect(page.getByRole('heading', { name: 'Playlists', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: /Road Trip Mix/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /^Road Trip Mix \d+ track/ })).toBeVisible();
   });
 
   test('playlists page works on desktop', async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto('/playlists');
     await expect(page.getByRole('heading', { name: 'Playlists', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: /Road Trip Mix/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /^Road Trip Mix \d+ track/ })).toBeVisible();
   });
 });

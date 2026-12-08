@@ -91,7 +91,7 @@
             type="button"
             onclick={() => playMix(mix.tracks)}
             class="btn btn-secondary rounded-full px-4 py-2 text-xs font-medium self-start inline-flex items-center gap-1.5 touch-44"
-            aria-label="Play {mix.title}"
+            aria-label="Play mix: {mix.title}"
           >
             <Play size={13} fill="currentColor" />
             Play mix

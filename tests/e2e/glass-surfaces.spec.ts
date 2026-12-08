@@ -14,12 +14,12 @@ import { DESKTOP_VIEWPORT, PHONE_VIEWPORT, expect, test } from './fixtures/test'
  *
  * Covered:
  *   1. the now-playing bar (the surface the probe priced),
- *   2. the nav dock — added by ADR-0008's addendum, admissible because it is
- *      `fixed` over the scroller rather than because it is a bar,
- *   3. the full player — glass header, the ambient cover wash behind it, and
+ *   2. the full player — glass header, the ambient cover wash behind it, and
  *      the queue sheet,
- *   4. the "Reduce transparency" opt-out, which must render the *same* layout
- *      with no `backdrop-filter` at all.
+ *   3. the "Reduce transparency" opt-out, which must render the *same* layout
+ *      with no `backdrop-filter` at all,
+ *   4. the signed-out landing nav, the one sticky-glass surface left after the
+ *      doc-frame redesign dropped the shelf header and the dock material.
  *
  * Deliberately NOT asserted here: frame cost. Chromium's numbers are not the
  * Android WebView's or WebKitGTK's; both are named as unverified risks in
@@ -124,22 +124,6 @@ test.describe('glass surfaces (slice 18d)', () => {
       await captureScreenshot('glass-dock', name);
     }
 
-    // --- 1b. the nav dock (ADR-0008 addendum) ----------------------------
-    // Rendered only at phone width. It is the surface the bar probe measured,
-    // and it is admissible because it is `fixed` over the scroller — content
-    // really passes beneath it — not because it is a bar.
-    await page.setViewportSize(PHONE_VIEWPORT);
-    const dock = page.locator('nav[aria-label="Bottom navigation"]');
-    await expect(dock).toBeVisible();
-    const dockStyle = await dock.evaluate((el) => {
-      const style = getComputedStyle(el);
-      return { backdropFilter: style.backdropFilter, backgroundColor: style.backgroundColor };
-    });
-    expect(dockStyle.backdropFilter, 'the dock applies the material').toContain('blur');
-    expect(dockStyle.backgroundColor, 'the dock fill is the calibrated 0.82').toMatch(
-      /rgba\(28, 26, 23, 0\.82\)/,
-    );
-
     // --- 2. the full player ---------------------------------------------
     await page.setViewportSize(PHONE_VIEWPORT);
     await page.locator('[aria-label="Open full player"]').first().click();
@@ -171,43 +155,6 @@ test.describe('glass surfaces (slice 18d)', () => {
   });
 
   /**
-   * The sticky page headers — the third arrangement the allow-list's *property*
-   * admits. Home's shelf header and the signed-out landing nav are both
-   * `sticky top-0` children of `#main-content`, so their content scrolls beneath
-   * them; the probe measured that (pinned + live backdrop) and asserts it, so
-   * this test only has to prove the *shipped* class renders the material with no
-   * inline `background` still fighting it.
-   */
-  test('the Home shelf header wears the envelope over moving content', async ({
-    page,
-    captureScreenshot,
-  }) => {
-    await page.goto('/');
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-    const header = page.locator('#main-content header.sticky').first();
-    await expect(header).toBeVisible();
-
-    const style = await header.evaluate((el) => {
-      const s = getComputedStyle(el);
-      return { backdropFilter: s.backdropFilter, backgroundColor: s.backgroundColor };
-    });
-    expect(style.backdropFilter, 'the Home header applies the material').toContain('blur');
-    expect(style.backgroundColor, 'the Home header fill is the calibrated 0.82').toMatch(
-      /rgba\(28, 26, 23, 0\.82\)/,
-    );
-
-    // Scroll the real scroller so shelf rows actually sit under the header —
-    // glass with nothing behind it has nothing to show.
-    await page.evaluate(() => {
-      const scroller = document.getElementById('main-content');
-      if (scroller) scroller.scrollTop = 600;
-    });
-    await captureScreenshot('glass-sticky-header', 'desktop');
-    await page.setViewportSize(PHONE_VIEWPORT);
-    await captureScreenshot('glass-sticky-header', 'phone');
-  });
-
-  /**
    * The geometry half of the ambient contract. `ambient-contrast.test.ts`
    * proves the scrim keeps text readable *given* the text is inside the
    * plateau; this proves it actually is, in the rendered layout, at both
@@ -229,9 +176,9 @@ test.describe('glass surfaces (slice 18d)', () => {
     ] as const) {
       await resizeTo(page, size);
 
-      // The topmost and bottom-most text that sits over the artwork: the title
-      // and the boundary readout row.
-      const anchors = [player.locator('h2').first(), player.getByText(/CROSSFADE/).first()];
+      // The topmost and bottom-most controls over the artwork: the title and
+      // the volume row.
+      const anchors = [player.locator('h2').first(), player.getByLabel('Volume').first()];
       for (const anchor of anchors) {
         const box = await anchor.boundingBox();
         expect(box, `${label}: anchor should be rendered`).not.toBeNull();

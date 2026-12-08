@@ -26,6 +26,8 @@ export interface TauriMockOptions {
    * flight can be photographed. Off by default; see `ShimConfig`.
    */
   syncNeverCompletes?: boolean;
+  /** Make the native engine refuse to start, forcing the HTML fallback. */
+  engineUnavailable?: boolean;
 }
 
 type TestFixtures = {

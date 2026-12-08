@@ -9,7 +9,7 @@ export default defineConfig({
   workers: 1,
   reporter: [['html', { open: 'never' }], ['list']],
   use: {
-    baseURL: 'http://localhost:1420',
+    baseURL: 'http://localhost:3000',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
@@ -34,7 +34,7 @@ export default defineConfig({
   ],
   webServer: {
     command: 'npm run dev',
-    port: 1420,
+    port: 3000,
     reuseExistingServer: !process.env.CI,
     // Cold `npm run dev` (vite optimize + svelte-kit sync) can exceed 60s.
     timeout: 180000,

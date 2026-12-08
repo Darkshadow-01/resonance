@@ -52,7 +52,7 @@ test.describe('Sidebar', () => {
     }
     await expect(aside.getByRole('link', { name: 'Search', exact: true })).toBeVisible();
     await expect(aside.getByRole('link', { name: 'Settings', exact: true })).toBeVisible();
-    await expect(page.getByText(/Resonance v0\.1\.0/)).toBeVisible();
+    await expect(aside.getByRole('link', { name: 'Resonance', exact: true })).toBeVisible();
   });
 });
 
