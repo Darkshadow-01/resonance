@@ -2,10 +2,20 @@
   import { onMount } from 'svelte';
   import { runSync } from '$lib/services/sync';
   import { getPlaylists } from '$lib/services/queries';
+  import * as queries from '$lib/services/queries';
   import { createPlaylist } from '$lib/services/playlists';
-  import type { PlaylistRow } from '$lib/services/types';
+  import * as playlistSvc from '$lib/services/playlists';
+  import type { PlaylistRow, TrackRow } from '$lib/services/types';
   import { formatDuration } from '$lib/utils/format';
-  import { ListMusic, RefreshCw, Plus } from '@lucide/svelte';
+  import {
+    ListMusic,
+    RefreshCw,
+    Plus,
+    SlidersHorizontal,
+    Play,
+    Trash2,
+    BookmarkPlus,
+  } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
@@ -13,6 +23,8 @@
   import SmartBadge from '$lib/components/Common/SmartBadge.svelte';
   import { toast } from '$lib/stores/toast.svelte';
   import { auth } from '$lib/stores/auth.svelte';
+  import { player } from '$lib/stores/player.svelte';
+  import { downloads } from '$lib/stores/downloads.svelte';
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
@@ -20,6 +32,14 @@
   import { PLAYLIST_SORT_OPTIONS, PLAYLIST_SORT_DEFAULT } from '$lib/services/sort';
   import type { SortChoice, SortDirection } from '$lib/services/sort';
   import { getSortChoice, setSortChoice } from '$lib/services/sortPrefs';
+  import {
+    loadSmartFilters,
+    saveSmartFilter,
+    deleteSmartFilter,
+    evaluateSmartFilter,
+    describeSmartFilter,
+    type SmartFilterRule,
+  } from '$lib/services/smartFilters';
 
   let playlists: PlaylistRow[] = $state([]);
   let isLoading = $state(true);
@@ -27,6 +47,39 @@
   let showCreate = $state(false);
   let newName = $state('');
   let isCreating = $state(false);
+
+  // Saved Smart Filters (client-side rule builder persisted locally; materializable to server playlists)
+  let smartFilters = $state<SmartFilterRule[]>(loadSmartFilters());
+  let showSmartBuilder = $state(false);
+  let filterName = $state('');
+  let filterGenre = $state('');
+  let filterMinYear = $state('');
+  let filterMaxYear = $state('');
+  let filterFavoritesOnly = $state(false);
+  let filterDownloadedOnly = $state(false);
+  let libraryTracks = $state<TrackRow[]>([]);
+  let availableGenres = $state<string[]>([]);
+  let libraryTracksLoaded = $state(false);
+  let materializingId = $state<string | null>(null);
+
+  const downloadedIds = $derived(new Set(downloads.downloadedTracks.map((d) => d.track_id)));
+
+  const draftRule = $derived<SmartFilterRule>({
+    id: 'draft',
+    name: filterName.trim() || 'Draft filter',
+    genre: filterGenre.trim(),
+    minYear: filterMinYear.trim() ? Number(filterMinYear) || null : null,
+    maxYear: filterMaxYear.trim() ? Number(filterMaxYear) || null : null,
+    favoritesOnly: filterFavoritesOnly,
+    downloadedOnly: filterDownloadedOnly,
+    limit: 50,
+  });
+
+  const draftMatches = $derived(
+    libraryTracksLoaded
+      ? evaluateSmartFilter(draftRule, { tracks: libraryTracks, downloadedIds })
+      : [],
+  );
 
   // --- Sort (ticket 31): SQL-backed via get_playlists sort args, persisted
   // per surface; a change re-fetches instead of re-sorting loaded rows.
@@ -42,6 +95,28 @@
     playlistSort = { key, dir };
     setSortChoice('playlists', playlistSort);
     void loadPlaylists();
+  }
+
+  async function loadLibraryCatalogForFilters() {
+    if (libraryTracksLoaded) return;
+    try {
+      const [albums, genres] = await Promise.all([
+        queries.getAllAlbums?.(80, 0).catch(() => []) ?? Promise.resolve([]),
+        queries.getGenres?.().catch(() => []) ?? Promise.resolve([]),
+      ]);
+      if (Array.isArray(genres)) {
+        availableGenres = genres.map((g) => g.genre).filter(Boolean);
+      }
+      if (Array.isArray(albums) && albums.length > 0 && queries.getTracksByAlbum) {
+        const trackLists = await Promise.all(
+          albums.slice(0, 60).map((a) => queries.getTracksByAlbum(a.id).catch(() => [])),
+        );
+        libraryTracks = trackLists.flat();
+      }
+      libraryTracksLoaded = true;
+    } catch {
+      libraryTracksLoaded = true;
+    }
   }
 
   async function loadPlaylists() {
@@ -87,7 +162,110 @@
     }
   }
 
-  onMount(loadPlaylists);
+  async function toggleSmartBuilder() {
+    showSmartBuilder = !showSmartBuilder;
+    if (showSmartBuilder) {
+      await loadLibraryCatalogForFilters();
+    }
+  }
+
+  function submitSmartFilter() {
+    const name = filterName.trim();
+    if (!name) return;
+    smartFilters = saveSmartFilter({
+      name,
+      genre: filterGenre,
+      minYear: filterMinYear.trim() ? Number(filterMinYear) || null : null,
+      maxYear: filterMaxYear.trim() ? Number(filterMaxYear) || null : null,
+      favoritesOnly: filterFavoritesOnly,
+      downloadedOnly: filterDownloadedOnly,
+      limit: 50,
+    });
+    filterName = '';
+    filterGenre = '';
+    filterMinYear = '';
+    filterMaxYear = '';
+    filterFavoritesOnly = false;
+    filterDownloadedOnly = false;
+    showSmartBuilder = false;
+    toast.showToast({ type: 'success', title: 'Smart filter saved', message: name });
+  }
+
+  function removeSmartFilter(id: string) {
+    smartFilters = deleteSmartFilter(id);
+  }
+
+  async function playSmartFilter(rule: SmartFilterRule) {
+    await loadLibraryCatalogForFilters();
+    const matched = evaluateSmartFilter(rule, { tracks: libraryTracks, downloadedIds });
+    if (matched.length === 0) {
+      toast.showToast({
+        type: 'info',
+        title: 'No matching tracks',
+        message: `${rule.name} matched 0 synced tracks`,
+      });
+      return;
+    }
+    await player.playTrack(matched[0]!, matched);
+  }
+
+  async function materializeSmartFilter(rule: SmartFilterRule) {
+    if (materializingId) return;
+    materializingId = rule.id;
+    try {
+      await loadLibraryCatalogForFilters();
+      const matched = evaluateSmartFilter(rule, { tracks: libraryTracks, downloadedIds });
+      if (matched.length === 0) {
+        toast.showToast({
+          type: 'info',
+          title: 'Nothing to save',
+          message: 'No synced tracks matched this filter.',
+        });
+        return;
+      }
+      const prevIds = new Set(playlists.map((p) => p.id));
+      const applied = await createPlaylist(rule.name);
+      if (!applied) {
+        toast.showToast({
+          type: 'info',
+          title: 'Playlist queued',
+          message: `${rule.name} will sync when back online`,
+        });
+        return;
+      }
+      const refreshed = await getPlaylists(playlistSort);
+      playlists = refreshed;
+      const created =
+        refreshed.find((p) => !prevIds.has(p.id) && p.name === rule.name) ??
+        refreshed.find((p) => p.name === rule.name);
+      if (created && playlistSvc.addTrackToPlaylist) {
+        for (const tr of matched) {
+          await playlistSvc.addTrackToPlaylist(created.id, tr.id);
+        }
+        playlists = await getPlaylists(playlistSort);
+      }
+      toast.showToast({
+        type: 'success',
+        title: 'Saved as playlist',
+        message: `${rule.name} (${matched.length} ${matched.length === 1 ? 'track' : 'tracks'})`,
+      });
+    } catch (e: unknown) {
+      toast.showToast({
+        type: 'error',
+        title: 'Save failed',
+        message: sanitizeErrorMessage(e, 'Could not create playlist from filter'),
+      });
+    } finally {
+      materializingId = null;
+    }
+  }
+
+  onMount(() => {
+    void loadPlaylists();
+    if (smartFilters.length > 0) {
+      void loadLibraryCatalogForFilters();
+    }
+  });
 </script>
 
 <div class="p-6 max-w-5xl mx-auto">
@@ -105,6 +283,10 @@
       {/if}
     </div>
     <div class="flex items-center gap-2">
+      <button onclick={() => void toggleSmartBuilder()} class="btn btn-secondary btn-sm">
+        <SlidersHorizontal size={14} />
+        Smart Filter
+      </button>
       <button onclick={() => (showCreate = !showCreate)} class="btn btn-primary btn-sm">
         <Plus size={14} />
         New
@@ -136,6 +318,112 @@
       <button type="submit" class="btn btn-primary btn-sm" disabled={isCreating || !newName.trim()}>
         {isCreating ? 'Creating…' : 'Create'}
       </button>
+    </form>
+  {/if}
+
+  {#if showSmartBuilder}
+    <form
+      class="rounded-xl p-4 mb-6"
+      style="background: var(--bg-elevated); border: var(--border-w) solid var(--border);"
+      onsubmit={(e) => {
+        e.preventDefault();
+        submitSmartFilter();
+      }}
+    >
+      <div class="flex items-center justify-between gap-2 mb-3">
+        <div>
+          <p class="text-sm font-medium text-[var(--text-primary)]">New Smart Filter</p>
+          <p class="meta text-[var(--text-tertiary)]">
+            Matches synced tracks locally; play anytime or save as a playlist.
+          </p>
+        </div>
+        <span class="meta text-[var(--accent)]">
+          {libraryTracksLoaded
+            ? `${draftMatches.length} ${draftMatches.length === 1 ? 'match' : 'matches'}`
+            : 'Scanning…'}
+        </span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
+        <input
+          type="text"
+          bind:value={filterName}
+          placeholder="Filter name (e.g. 2020s Ambient)"
+          aria-label="Smart filter name"
+          class="rounded-lg px-3 py-2 text-sm md:col-span-2"
+          style="background: var(--color-surface-2); border: var(--border-w) solid var(--border); color: var(--input-text);"
+        />
+        <select
+          bind:value={filterGenre}
+          aria-label="Smart filter genre"
+          class="rounded-lg px-3 py-2 text-sm"
+          style="background: var(--color-surface-2); border: var(--border-w) solid var(--border); color: var(--input-text);"
+        >
+          <option value="">Any genre</option>
+          {#each availableGenres as g (g)}
+            <option value={g}>{g}</option>
+          {/each}
+        </select>
+        <div class="flex items-center gap-2">
+          <input
+            type="number"
+            bind:value={filterMinYear}
+            placeholder="From year"
+            aria-label="Minimum year"
+            min="1900"
+            max="2100"
+            class="w-1/2 rounded-lg px-2.5 py-2 text-sm"
+            style="background: var(--color-surface-2); border: var(--border-w) solid var(--border); color: var(--input-text);"
+          />
+          <input
+            type="number"
+            bind:value={filterMaxYear}
+            placeholder="To year"
+            aria-label="Maximum year"
+            min="1900"
+            max="2100"
+            class="w-1/2 rounded-lg px-2.5 py-2 text-sm"
+            style="background: var(--color-surface-2); border: var(--border-w) solid var(--border); color: var(--input-text);"
+          />
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-4">
+          <label
+            class="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              bind:checked={filterFavoritesOnly}
+              class="accent-[var(--accent)]"
+            />
+            <span>Favorites only</span>
+          </label>
+          <label
+            class="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              bind:checked={filterDownloadedOnly}
+              class="accent-[var(--accent)]"
+            />
+            <span>Downloaded only</span>
+          </label>
+        </div>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            onclick={() => (showSmartBuilder = false)}
+            class="btn btn-secondary btn-sm"
+          >
+            Cancel
+          </button>
+          <button type="submit" class="btn btn-primary btn-sm" disabled={!filterName.trim()}>
+            Save filter
+          </button>
+        </div>
+      </div>
     </form>
   {/if}
 
@@ -267,6 +555,67 @@
         </a>
       {/each}
     </div>
+  {/if}
+
+  {#if smartFilters.length > 0}
+    <section class="mt-10 pt-6" style="border-top: var(--border-w) solid var(--border);">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <p class="eyebrow mb-1" style="color: var(--text-muted);">Local Rules</p>
+          <Heading level={2}>Saved Smart Filters</Heading>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {#each smartFilters as rule (rule.id)}
+          {@const count = libraryTracksLoaded
+            ? evaluateSmartFilter(rule, { tracks: libraryTracks, downloadedIds }).length
+            : null}
+          <div
+            class="flex items-center justify-between gap-3 p-3.5 rounded-xl"
+            style="background: var(--bg-elevated); border: var(--border-w) solid var(--border);"
+          >
+            <div class="min-w-0">
+              <p class="text-sm font-medium truncate text-[var(--text-primary)]">{rule.name}</p>
+              <p class="meta truncate text-[var(--text-tertiary)]">
+                {describeSmartFilter(rule)}{count !== null
+                  ? ` · ${count} ${count === 1 ? 'track' : 'tracks'}`
+                  : ''}
+              </p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onclick={() => void playSmartFilter(rule)}
+                class="btn btn-primary btn-sm"
+                title="Play smart filter"
+              >
+                <Play size={12} />
+                Play
+              </button>
+              <button
+                type="button"
+                onclick={() => void materializeSmartFilter(rule)}
+                disabled={materializingId === rule.id}
+                class="btn btn-secondary btn-sm"
+                title="Save matched tracks as a Navidrome playlist"
+              >
+                <BookmarkPlus size={12} />
+                {materializingId === rule.id ? 'Saving…' : 'Save as playlist'}
+              </button>
+              <button
+                type="button"
+                onclick={() => removeSmartFilter(rule.id)}
+                class="btn btn-secondary btn-sm"
+                aria-label="Delete smart filter {rule.name}"
+                title="Delete smart filter"
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+          </div>
+        {/each}
+      </div>
+    </section>
   {/if}
 </div>
 

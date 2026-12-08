@@ -62,6 +62,10 @@
     setDefaultSleepMinutes,
     VALID_SLEEP_MINUTES,
     type SleepMinutes,
+    getAutoBitrateEnabled,
+    setAutoBitrateEnabled,
+    getAutoplayEnabled,
+    setAutoplayEnabled,
   } from '$lib/services/prefs';
   import { ACCENT_PRESETS, setAccentPreference } from '$lib/services/accent';
   import { acoustic, EQ_PRESETS, type EqPresetId } from '$lib/stores/acoustic.svelte';
@@ -88,6 +92,8 @@
     Radio,
   } from '@lucide/svelte';
   import {
+    formatBufferBounds,
+    formatHostLabel,
     probeDeviceAudioCapabilities,
     type DeviceAudioCapabilities,
   } from '$lib/services/audioQuality';
@@ -110,6 +116,8 @@
   let replayGain = $state<ReplayGainMode>(getReplayGainMode());
   let lrclibEnabled = $state(getLrclibEnabled());
   let defaultSleepMinutes = $state<SleepMinutes>(getDefaultSleepMinutes());
+  let autoBitrateEnabled = $state(getAutoBitrateEnabled());
+  let autoplayEnabled = $state(getAutoplayEnabled());
   let requireHttps = $state(getRequireHttps());
   let switchError = $state('');
   let ackError = $state('');
@@ -232,15 +240,50 @@
     }
   }
 
+  $effect(() => {
+    const kind = player.controllerKind ?? 'html';
+    const engineDevice = acoustic.deviceInfo;
+    let active = true;
+    void probeDeviceAudioCapabilities({
+      controllerKind: kind,
+      engineDevice,
+    })
+      .then((c) => {
+        if (active) deviceAudio = c;
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  });
+
+  $effect(() => {
+    if (player.controllerKind === 'engine') {
+      void acoustic.loadOutputDevices();
+    }
+  });
+
+  async function selectOutputDevice(deviceId: string | null) {
+    const prevName = acoustic.deviceInfo?.name ?? 'previous output device';
+    const updated = await acoustic.setOutputDevice(deviceId);
+    if (!updated) {
+      toast.showToast({
+        type: 'error',
+        title: 'Output switch failed',
+        message:
+          acoustic.outputError || `Could not switch output device; kept ${prevName}.`,
+      });
+    }
+  }
+
+  function formatOptionBuffer(minFrames: number | null, maxFrames: number | null): string {
+    return formatBufferBounds(minFrames, maxFrames) ?? 'OS default buffer';
+  }
+
   onMount(() => {
     downloads.refreshStorageUsage();
     void auth.refreshServers();
     void acoustic.load();
-    void probeDeviceAudioCapabilities()
-      .then((c) => {
-        deviceAudio = c;
-      })
-      .catch(() => {});
     // The bar and the inputs below reflect what the backend has stored; a
     // failed read keeps the 5 GB/30 day defaults rather than blank fields.
     void (async () => {
@@ -882,6 +925,47 @@
           </select>
         </div>
       </label>
+      <label class="flex items-start gap-3 cursor-pointer mt-4">
+        <input
+          type="checkbox"
+          checked={autoBitrateEnabled}
+          onchange={(e) => {
+            const val = (e.target as HTMLInputElement).checked;
+            autoBitrateEnabled = val;
+            setAutoBitrateEnabled(val);
+          }}
+          class="mt-0.5 h-4 w-4 rounded accent-[var(--accent)]"
+        />
+        <div>
+          <span class="text-sm font-medium text-[var(--text-primary)]">
+            Network-aware quality (Auto)
+          </span>
+          <p class="text-sm mt-1 text-[var(--text-tertiary)]">
+            Automatically step down stream bitrate on slower cellular connections (2G/3G) or when
+            data saver is active.
+          </p>
+        </div>
+      </label>
+      <label class="flex items-start gap-3 cursor-pointer mt-4">
+        <input
+          type="checkbox"
+          checked={autoplayEnabled}
+          onchange={(e) => {
+            const val = (e.target as HTMLInputElement).checked;
+            autoplayEnabled = val;
+            setAutoplayEnabled(val);
+          }}
+          class="mt-0.5 h-4 w-4 rounded accent-[var(--accent)]"
+        />
+        <div>
+          <span class="text-sm font-medium text-[var(--text-primary)]">
+            Autoplay similar tracks
+          </span>
+          <p class="text-sm mt-1 text-[var(--text-tertiary)]">
+            Continue listening seamlessly with similar tracks when the queue reaches its end.
+          </p>
+        </div>
+      </label>
       <div class="flex items-start gap-3 mt-4">
         <div class="w-full">
           <span class="text-sm font-medium" style="color: var(--text-primary);"> Crossfade </span>
@@ -997,58 +1081,180 @@
           </p>
         </div>
       </label>
+    </div>
+  </section>
 
-      <!-- Device Audio Output & Spatial Capabilities -->
-      <div
-        class="mt-5 pt-4 border-t border-[var(--border-subtle)]"
-        aria-label="Audio output and capabilities"
-      >
-        <div class="flex items-center gap-2 mb-2">
-          <Radio size={14} class="text-[var(--accent)]" aria-hidden="true" />
-          <span class="text-sm font-medium text-[var(--text-primary)]">
-            Audio output &amp; capabilities
-          </span>
+  <!-- Output -->
+  <section class="mb-8" aria-label="Output">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <h2 class="flex items-center gap-2 eyebrow">
+        <Radio size={14} />
+        Output
+      </h2>
+      {#if player.controllerKind === 'engine'}
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            onclick={() => void selectOutputDevice(null)}
+            disabled={acoustic.switchingDevice}
+            class="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors text-[var(--text-secondary)] hover:bg-[var(--color-surface-2)] disabled:opacity-50"
+          >
+            Use System Default
+          </button>
+          <button
+            type="button"
+            onclick={() => void acoustic.loadOutputDevices()}
+            disabled={acoustic.loadingDevices || acoustic.switchingDevice}
+            class="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg transition-colors text-[var(--text-secondary)] hover:bg-[var(--color-surface-2)] disabled:opacity-50"
+            aria-label="Refresh audio output devices"
+          >
+            <RefreshCw
+              size={12}
+              class={acoustic.loadingDevices ? 'animate-spin' : ''}
+              aria-hidden="true"
+            />
+            {acoustic.loadingDevices ? 'Refreshing…' : 'Refresh devices'}
+          </button>
         </div>
-        {#if deviceAudio}
-          <dl class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-            <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
-              <dt class="meta text-[var(--text-tertiary)]">Active Engine</dt>
-              <dd class="mt-0.5 font-medium text-[var(--text-primary)]">
-                {player.controllerKind === 'engine'
-                  ? 'Native Rust Audio Engine'
-                  : player.controllerKind === 'native'
-                    ? 'Mobile Native Audio'
-                    : 'Browser Web Audio'}
-              </dd>
-            </div>
-            <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
-              <dt class="meta text-[var(--text-tertiary)]">Device Output</dt>
-              <dd class="mt-0.5 font-medium text-[var(--text-primary)] tabular-nums">
-                {deviceAudio.sampleRate
-                  ? `${(deviceAudio.sampleRate / 1000).toFixed(1)} kHz`
-                  : 'Default rate'} · {deviceAudio.maxChannelCount}ch
-              </dd>
-            </div>
-            <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
-              <dt class="meta text-[var(--text-tertiary)]">Lossless &amp; Compressed</dt>
-              <dd class="mt-0.5 font-medium text-[var(--text-primary)]">
-                FLAC: {deviceAudio.supportsFlac ? 'Direct' : 'Fallback'} · AAC: {deviceAudio.supportsAac
-                  ? 'Direct'
-                  : 'Fallback'}
-              </dd>
-            </div>
-            <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
-              <dt class="meta text-[var(--text-tertiary)]">Dolby Atmos / Spatial</dt>
-              <dd class="mt-0.5 font-medium text-[var(--text-primary)]">
-                {deviceAudio.atmosSupported ? 'Supported (Multichannel E-AC-3)' : 'Stereo fallback'}
-              </dd>
-            </div>
-          </dl>
-          <p class="meta mt-2 text-[var(--text-tertiary)]">{deviceAudio.atmosReason}</p>
-        {:else}
-          <p class="meta text-[var(--text-tertiary)]">Inspecting active audio device…</p>
+      {/if}
+    </div>
+
+    <div class="rounded-xl p-5 space-y-4 bg-[var(--color-surface-2)]">
+      {#if acoustic.fallbackNotice}
+        <div
+          class="rounded-lg p-3 text-xs bg-[var(--warning-muted)] border border-[var(--warning)] text-[var(--warning-light)]"
+          role="status"
+        >
+          {acoustic.fallbackNotice}
+        </div>
+      {/if}
+
+      {#if player.controllerKind === 'engine'}
+        <div class="space-y-2" role="radiogroup" aria-label="Audio output device">
+          {#if acoustic.outputDevices.length === 0}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={true}
+              disabled={acoustic.switchingDevice}
+              onclick={() => void selectOutputDevice(null)}
+              class="flex items-center justify-between gap-3 w-full rounded-lg px-4 py-3 text-left transition-colors border disabled:opacity-60 bg-[var(--accent-tint)] border-[var(--accent-tint-border)]"
+            >
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-medium text-[var(--text-primary)]">System Default</span>
+                  <span class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
+                    <span class="h-2 w-2 rounded-full bg-[var(--accent)]" aria-hidden="true"></span>
+                    Active
+                  </span>
+                </div>
+                <p class="text-xs mt-0.5 text-[var(--text-tertiary)]">
+                  Follows your operating system default audio output device
+                </p>
+              </div>
+            </button>
+          {:else}
+            {#each acoustic.outputDevices as device (device.id)}
+              {@const isActive = acoustic.deviceInfo?.id === device.id}
+              {@const hostLabel = formatHostLabel(device.host, device.sharedMode)}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={isActive}
+                disabled={acoustic.switchingDevice}
+                onclick={() => void selectOutputDevice(device.id)}
+                class="flex items-center justify-between gap-3 w-full rounded-lg px-4 py-3 text-left transition-colors border disabled:opacity-60 {isActive
+                  ? 'bg-[var(--accent-tint)] border-[var(--accent-tint-border)]'
+                  : 'bg-[var(--color-surface-3)] border-[var(--border)] hover:border-[var(--text-tertiary)]'}"
+              >
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-sm font-medium text-[var(--text-primary)] truncate">
+                      {device.name}
+                    </span>
+                    {#if isActive}
+                      <span class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
+                        <span class="h-2 w-2 rounded-full bg-[var(--accent)]" aria-hidden="true"></span>
+                        Active
+                      </span>
+                    {/if}
+                    {#if device.isDefault}
+                      <span class="text-xs text-[var(--text-tertiary)]">OS Default</span>
+                    {/if}
+                  </div>
+                  <p class="text-xs mt-0.5 tabular-nums text-[var(--text-tertiary)]">
+                    {(device.sampleRate / 1000).toFixed(1)} kHz · {device.channels}ch · {formatOptionBuffer(
+                      device.minBufferFrames,
+                      device.maxBufferFrames,
+                    )}{#if hostLabel} · {hostLabel}{/if}
+                  </p>
+                </div>
+              </button>
+            {/each}
+          {/if}
+        </div>
+      {/if}
+
+      {#if player.controllerKind === 'engine' && acoustic.outputError}
+        <InlineError message={acoustic.outputError} />
+      {/if}
+
+      {#if deviceAudio}
+        <dl class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
+            <dt class="meta text-[var(--text-tertiary)]">Active Engine</dt>
+            <dd class="mt-0.5 font-medium text-[var(--text-primary)]">
+              {player.controllerKind === 'engine'
+                ? 'Native Rust Audio Engine'
+                : player.controllerKind === 'native'
+                  ? 'Mobile Native Audio'
+                  : 'Browser Web Audio'}
+            </dd>
+          </div>
+          <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
+            <dt class="meta text-[var(--text-tertiary)]">Device Output</dt>
+            <dd class="mt-0.5 font-medium text-[var(--text-primary)] tabular-nums">
+              {deviceAudio.deviceName ? `${deviceAudio.deviceName} · ` : ''}{deviceAudio.sampleRate
+                ? `${(deviceAudio.sampleRate / 1000).toFixed(1)} kHz`
+                : 'Default rate'} · {deviceAudio.maxChannelCount}ch
+            </dd>
+          </div>
+          <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
+            <dt class="meta text-[var(--text-tertiary)]">Buffer Size</dt>
+            <dd class="mt-0.5 font-medium text-[var(--text-primary)] tabular-nums">
+              {#if player.controllerKind === 'engine'}
+                {deviceAudio.bufferSummary ?? 'OS default buffer'}
+              {:else}
+                Browser / OS managed
+              {/if}
+            </dd>
+          </div>
+          <div class="rounded-lg p-3 bg-[var(--color-surface-3)] border border-[var(--border)]">
+            <dt class="meta text-[var(--text-tertiary)]">Output Path</dt>
+            <dd class="mt-0.5 font-medium text-[var(--text-primary)]">
+              {#if deviceAudio.sharedMode || deviceAudio.host === 'wasapi'}
+                WASAPI · Shared mode (Windows mixer)
+              {:else}
+                {deviceAudio.outputSummary}
+              {/if}
+            </dd>
+          </div>
+        </dl>
+
+        {#if player.controllerKind === 'engine' && (deviceAudio.sharedMode || deviceAudio.host === 'wasapi')}
+          <p class="text-xs text-[var(--text-tertiary)]">
+            Windows playback uses WASAPI shared mode through the Windows audio mixer; host sample-rate
+            conversion may apply and exclusive mode is not used.
+          </p>
+        {:else if player.controllerKind !== 'engine'}
+          <p class="text-xs text-[var(--text-tertiary)]">
+            Hardware device switching is active when running the native desktop audio engine. Current
+            playback follows your browser or OS default output.
+          </p>
         {/if}
-      </div>
+      {:else}
+        <p class="meta text-[var(--text-tertiary)]">Inspecting active audio device…</p>
+      {/if}
     </div>
   </section>
 

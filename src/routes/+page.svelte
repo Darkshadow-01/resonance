@@ -18,7 +18,7 @@
   import { Heart, Disc3, Users, X, Play, History, RefreshCw } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import ContinueListeningCard from '$lib/components/Home/ContinueListeningCard.svelte';
-  import QuietRituals from '$lib/components/Home/QuietRituals.svelte';
+  import LocalDiscovery from '$lib/components/Home/LocalDiscovery.svelte';
   import Landing from '$lib/views/Landing.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
@@ -731,7 +731,7 @@
           {:else}
             <ContinueListeningCard {playHistory} />
 
-            <QuietRituals />
+            <LocalDiscovery {albums} {starredTracks} {playHistory} />
 
             <!-- Recently Added — local `created` order, date on cards -->
             <section class="mb-10 animate-fade-in">

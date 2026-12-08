@@ -50,6 +50,16 @@ import {
   setAccentId,
   VALID_ACCENTS,
   DEFAULT_ACCENT_ID,
+  getAutoBitrateEnabled,
+  setAutoBitrateEnabled,
+  resolveEffectiveMaxBitRate,
+  getAutoplayEnabled,
+  setAutoplayEnabled,
+  getSavedPlaybackPosition,
+  setSavedPlaybackPosition,
+  clearSavedPlaybackPosition,
+  getTrackLyricsOffsetMs,
+  setTrackLyricsOffsetMs,
 } from '../prefs';
 
 describe('prefs', () => {
@@ -407,5 +417,78 @@ describe('require HTTPS pref', () => {
   it('a non-"false" stored value keeps the ON default', () => {
     localStorage.setItem('resonance.require_https', 'banana');
     expect(getRequireHttps()).toBe(true);
+  });
+});
+
+describe('network-aware bitrate & autoplay prefs', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.unstubAllGlobals();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store[key] ?? null,
+      setItem: (key: string, value: string) => {
+        store[key] = value;
+      },
+      removeItem: (key: string) => {
+        delete store[key];
+      },
+      clear: () => {
+        for (const k of Object.keys(store)) delete store[k];
+      },
+      key: (i: number) => Object.keys(store)[i] ?? null,
+      get length() {
+        return Object.keys(store).length;
+      },
+    });
+  });
+
+  it('caps bitrate on 2g / 3g / saveData when auto bitrate is enabled', () => {
+    setMaxBitRate(0);
+    setAutoBitrateEnabled(true);
+    expect(getAutoBitrateEnabled()).toBe(true);
+
+    vi.stubGlobal('navigator', { connection: { effectiveType: '2g', saveData: false } });
+    expect(resolveEffectiveMaxBitRate()).toBe(128);
+
+    vi.stubGlobal('navigator', { connection: { effectiveType: '3g', saveData: false } });
+    expect(resolveEffectiveMaxBitRate()).toBe(192);
+
+    vi.stubGlobal('navigator', { connection: { effectiveType: '4g', saveData: true } });
+    expect(resolveEffectiveMaxBitRate()).toBe(128);
+
+    vi.stubGlobal('navigator', { connection: { effectiveType: '4g', saveData: false } });
+    expect(resolveEffectiveMaxBitRate()).toBe(0);
+  });
+
+  it('defaults autoplay to true and persists explicit disable', () => {
+    expect(getAutoplayEnabled()).toBe(true);
+    setAutoplayEnabled(false);
+    expect(getAutoplayEnabled()).toBe(false);
+  });
+});
+
+describe('playback position resume & lyrics offset prefs', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('persists and clears saved playback position per server key', () => {
+    setSavedPlaybackPosition('https://a.example', 'tr-1', 42.34);
+    expect(getSavedPlaybackPosition('https://a.example')?.trackId).toBe('tr-1');
+    expect(getSavedPlaybackPosition('https://a.example')?.positionSeconds).toBe(42.3);
+    expect(getSavedPlaybackPosition('https://b.example')).toBeNull();
+
+    clearSavedPlaybackPosition('https://a.example');
+    expect(getSavedPlaybackPosition('https://a.example')).toBeNull();
+  });
+
+  it('clamps per-track lyrics sync offset to [-5000, +5000] ms', () => {
+    expect(getTrackLyricsOffsetMs('tr-1')).toBe(0);
+    setTrackLyricsOffsetMs('tr-1', 750);
+    expect(getTrackLyricsOffsetMs('tr-1')).toBe(750);
+    setTrackLyricsOffsetMs('tr-1', -9000);
+    expect(getTrackLyricsOffsetMs('tr-1')).toBe(-5000);
+    setTrackLyricsOffsetMs('tr-1', 0);
+    expect(getTrackLyricsOffsetMs('tr-1')).toBe(0);
   });
 });

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { EqProfileDto } from '../services/types';
 import { sanitizeErrorMessage } from '../utils/redact';
+import { toast } from './toast.svelte';
 
 export const EQ_BANDS_HZ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
 export const EQ_BAND_LABELS = [
@@ -46,15 +47,41 @@ export const EQ_PRESETS: readonly EqPreset[] = [
 ];
 
 export interface AudioDeviceInfo {
+  id?: string | null;
+  name?: string | null;
+  host?: string | null;
+  isDefault?: boolean;
+  sharedMode?: boolean;
   sampleRate: number;
   channels: number;
+  minBufferFrames?: number | null;
+  maxBufferFrames?: number | null;
+  fallbackNotice?: string | null;
+}
+
+export interface AudioOutputDeviceOption {
+  id: string;
+  name: string;
+  host: string;
+  isDefault: boolean;
+  sharedMode: boolean;
+  sampleRate: number;
+  channels: number;
+  minBufferFrames: number | null;
+  maxBufferFrames: number | null;
 }
 
 const STORAGE_KEY = 'resonance.eq_profile';
+const PREAMP_STORAGE_KEY = 'resonance.eq_preamp';
 
 function clampDb(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(-12, Math.min(12, Math.round(value * 2) / 2));
+}
+
+function clampPreampDb(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(-12, Math.min(0, Math.round(value * 2) / 2));
 }
 
 function normalizeBands(raw: unknown): number[] {
@@ -92,6 +119,30 @@ function writeLocalProfile(presetId: string, bands: number[]): void {
   }
 }
 
+function readPreampSettings(): { preampDb: number; clipGuard: boolean } {
+  if (typeof localStorage === 'undefined') return { preampDb: 0, clipGuard: true };
+  try {
+    const raw = localStorage.getItem(PREAMP_STORAGE_KEY);
+    if (!raw) return { preampDb: 0, clipGuard: true };
+    const parsed = JSON.parse(raw) as { preampDb?: unknown; clipGuard?: unknown };
+    return {
+      preampDb: typeof parsed.preampDb === 'number' ? clampPreampDb(parsed.preampDb) : 0,
+      clipGuard: typeof parsed.clipGuard === 'boolean' ? parsed.clipGuard : true,
+    };
+  } catch {
+    return { preampDb: 0, clipGuard: true };
+  }
+}
+
+function writePreampSettings(preampDb: number, clipGuard: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(PREAMP_STORAGE_KEY, JSON.stringify({ preampDb, clipGuard }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function isMissingTauriBridge(err: unknown): boolean {
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     return false;
@@ -103,18 +154,35 @@ function isMissingTauriBridge(err: unknown): boolean {
 export class AcousticStore {
   presetId: string = $state('flat');
   bands: number[] = $state([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  preampDb: number = $state(0);
+  clipGuard: boolean = $state(true);
   deviceInfo: AudioDeviceInfo | null = $state(null);
+  outputDevices: AudioOutputDeviceOption[] = $state([]);
+  loadingDevices: boolean = $state(false);
+  switchingDevice: boolean = $state(false);
+  outputError: string = $state('');
+  fallbackNotice: string | null = $state(null);
   loaded: boolean = $state(false);
 
-  private listeners: Array<(bands: number[]) => void> = [];
+  private listeners: Array<(bands: number[], preampDb: number) => void> = [];
+  private lastToastedFallback: string | null = null;
+  private switchQueue: Promise<unknown> = Promise.resolve();
 
   isNonFlat = $derived(this.bands.some((b) => Math.abs(b) > 0.01));
 
-  subscribe(cb: (bands: number[]) => void): () => void {
+  peakBoostDb = $derived(Math.max(0, ...this.bands));
+
+  effectivePreampDb = $derived.by(() => {
+    const base = clampPreampDb(this.preampDb);
+    if (!this.clipGuard || this.peakBoostDb <= 0) return base;
+    return Math.max(-18, Math.min(0, Math.round((base - this.peakBoostDb) * 2) / 2));
+  });
+
+  subscribe(cb: (bands: number[], preampDb: number) => void): () => void {
     if (!this.listeners.includes(cb)) {
       this.listeners.push(cb);
     }
-    cb([...this.bands]);
+    cb([...this.bands], this.effectivePreampDb);
     return () => {
       this.listeners = this.listeners.filter((item) => item !== cb);
     };
@@ -122,8 +190,23 @@ export class AcousticStore {
 
   private notify(): void {
     const snapshot = [...this.bands];
+    const preamp = this.effectivePreampDb;
     for (const cb of [...this.listeners]) {
-      cb(snapshot);
+      cb(snapshot, preamp);
+    }
+  }
+
+  applyEngineDevice(device: AudioDeviceInfo | null): void {
+    this.deviceInfo = device ?? null;
+    const notice = device?.fallbackNotice?.trim() || null;
+    this.fallbackNotice = notice;
+    if (notice && notice !== this.lastToastedFallback) {
+      this.lastToastedFallback = notice;
+      toast.showToast({
+        type: 'warning',
+        title: 'Audio output fallback',
+        message: notice,
+      });
     }
   }
 
@@ -131,12 +214,16 @@ export class AcousticStore {
     if (this.loaded) return;
     this.loaded = true;
 
+    const preampSaved = readPreampSettings();
+    this.preampDb = preampSaved.preampDb;
+    this.clipGuard = preampSaved.clipGuard;
+
     const local = readLocalProfile();
     if (local) {
       this.presetId = local.presetId;
       this.bands = local.bands;
-      this.notify();
     }
+    this.notify();
 
     try {
       const remote = await invoke<EqProfileDto | null>('get_eq_profile');
@@ -158,10 +245,51 @@ export class AcousticStore {
   async refreshDeviceInfo(): Promise<void> {
     try {
       const device = await invoke<AudioDeviceInfo | null>('get_audio_output_device');
-      this.deviceInfo = device ?? null;
+      this.applyEngineDevice(device ?? null);
     } catch {
-      this.deviceInfo = null;
+      this.applyEngineDevice(null);
     }
+  }
+
+  async loadOutputDevices(): Promise<AudioOutputDeviceOption[]> {
+    this.loadingDevices = true;
+    try {
+      const devices = await invoke<AudioOutputDeviceOption[]>('list_audio_output_devices');
+      this.outputDevices = Array.isArray(devices) ? devices : [];
+      return this.outputDevices;
+    } catch (e) {
+      if (!isMissingTauriBridge(e)) {
+        this.outputError = sanitizeErrorMessage(e, 'Could not list audio output devices.');
+      }
+      return this.outputDevices;
+    } finally {
+      this.loadingDevices = false;
+    }
+  }
+
+  async setOutputDevice(deviceId: string | null): Promise<AudioDeviceInfo | null> {
+    const run = async (): Promise<AudioDeviceInfo | null> => {
+      this.switchingDevice = true;
+      this.outputError = '';
+      try {
+        const normalized = deviceId && deviceId !== 'default' ? deviceId : null;
+        const updated = await invoke<AudioDeviceInfo>('set_audio_output_device', {
+          deviceId: normalized,
+        });
+        this.applyEngineDevice(updated);
+        void this.loadOutputDevices();
+        return updated;
+      } catch (e) {
+        this.outputError = sanitizeErrorMessage(e, 'Could not switch audio output device.');
+        return null;
+      } finally {
+        this.switchingDevice = false;
+      }
+    };
+
+    const next = this.switchQueue.then(run, run);
+    this.switchQueue = next.catch(() => {});
+    return next;
   }
 
   async selectPreset(id: Exclude<EqPresetId, 'custom'>): Promise<void> {
@@ -185,7 +313,22 @@ export class AcousticStore {
     await this.persistRemote();
   }
 
+  setPreamp(db: number): void {
+    this.preampDb = clampPreampDb(db);
+    writePreampSettings(this.preampDb, this.clipGuard);
+    this.notify();
+  }
+
+  setClipGuard(enabled: boolean): void {
+    this.clipGuard = enabled;
+    writePreampSettings(this.preampDb, this.clipGuard);
+    this.notify();
+  }
+
   async reset(): Promise<void> {
+    this.preampDb = 0;
+    this.clipGuard = true;
+    writePreampSettings(this.preampDb, this.clipGuard);
     await this.selectPreset('flat');
   }
 

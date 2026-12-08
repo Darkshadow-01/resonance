@@ -138,11 +138,45 @@
     {/each}
   </div>
 
+  <!-- Preamp & Headroom Clip Guard -->
+  <div class="pt-3 mt-2 border-t border-[var(--border-subtle)] space-y-2">
+    <div class="flex items-center justify-between gap-2">
+      <label for="acoustic-preamp" class="meta text-[var(--text-secondary)]">Preamp headroom</label>
+      <span class="meta tabular-nums text-[var(--text-primary)]">
+        {formatGain(acoustic.effectivePreampDb)} dB
+      </span>
+    </div>
+    <input
+      id="acoustic-preamp"
+      type="range"
+      min="-12"
+      max="0"
+      step="0.5"
+      value={acoustic.preampDb}
+      oninput={(e) => acoustic.setPreamp(Number((e.target as HTMLInputElement).value))}
+      aria-label="Preamp headroom"
+      class="w-full cursor-pointer accent-[var(--accent)]"
+    />
+    <label class="flex items-center justify-between gap-2 cursor-pointer">
+      <span class="meta text-[var(--text-secondary)]">Auto clip guard (match peak boost)</span>
+      <input
+        type="checkbox"
+        checked={acoustic.clipGuard}
+        onchange={(e) => acoustic.setClipGuard((e.target as HTMLInputElement).checked)}
+        aria-label="Auto clip guard"
+        class="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+      />
+    </label>
+  </div>
+
   {#if acoustic.deviceInfo}
-    <div class="pt-2 mt-2 border-t border-[var(--border-subtle)] flex items-center justify-between">
-      <span class="meta text-[var(--text-secondary)]">Output device</span>
-      <span class="meta tabular-nums text-[var(--text-secondary)]">
+    <div class="pt-2 mt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+      <span class="meta text-[var(--text-secondary)] truncate">
+        {acoustic.deviceInfo.name || 'Output device'}
+      </span>
+      <span class="meta tabular-nums text-[var(--text-secondary)] shrink-0">
         {acoustic.deviceInfo.sampleRate} Hz · {acoustic.deviceInfo.channels}ch
+        {#if acoustic.deviceInfo.sharedMode}· Shared{/if}
       </span>
     </div>
   {/if}

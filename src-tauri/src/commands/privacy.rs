@@ -9,6 +9,7 @@ use tauri::State;
 const WIPE_TABLES: &[&str] = &[
     "pinned_comforts",
     "eq_profiles",
+    "audio_output_preferences",
     "lyrics_cache",
     "queue_state",
     "scrobble_queue",

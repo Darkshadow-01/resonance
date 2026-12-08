@@ -1,6 +1,7 @@
+use crate::audio::output::AudioOutputDeviceInfo;
 use crate::commands::audio_engine::{AudioDevicePayload, AudioEngineState};
 use crate::db::DbState;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::queries::{EqProfileDto, PinnedComfortRow, TrackRow};
 use tauri::State;
 
@@ -63,4 +64,14 @@ pub async fn save_eq_profile(
 #[tauri::command]
 pub fn get_audio_output_device(state: State<'_, AudioEngineState>) -> Option<AudioDevicePayload> {
     state.device_payload()
+}
+
+#[tauri::command]
+pub async fn list_audio_output_devices() -> AppResult<Vec<AudioOutputDeviceInfo>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        resonance_core::audio::output::list_output_devices()
+            .map_err(|err| AppError::System(err.to_string()))
+    })
+    .await
+    .map_err(|err| AppError::System(format!("failed to list audio output devices: {err}")))?
 }

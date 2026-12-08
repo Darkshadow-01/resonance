@@ -26,6 +26,13 @@ pub struct EqProfileDto {
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioOutputPreferenceDto {
+    pub device_id: Option<String>,
+    pub device_name: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub struct CachedLyricsRow {
     pub synced: bool,
     pub lines: Vec<LyricsLine>,
@@ -332,6 +339,88 @@ pub(crate) fn save_eq_profile_inner(
     Ok(())
 }
 
+pub async fn get_audio_output_preference(
+    db_state: &DbState,
+) -> AppResult<Option<AudioOutputPreferenceDto>> {
+    let conn = db_state
+        .reader
+        .lock()
+        .map_err(|e| AppError::System(e.to_string()))?;
+    let sid = db_state.active_server_id()?;
+    get_audio_output_preference_inner(&conn, &sid)
+}
+
+pub(crate) fn get_audio_output_preference_inner(
+    conn: &Connection,
+    server_id: &str,
+) -> AppResult<Option<AudioOutputPreferenceDto>> {
+    let row: Option<(Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT device_id, device_name FROM audio_output_preferences WHERE server_id = ?1",
+            rusqlite::params![server_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((device_id, device_name)) = row else {
+        return Ok(None);
+    };
+    let device_id = device_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    if device_id.is_none() {
+        return Ok(None);
+    }
+    let device_name = device_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Ok(Some(AudioOutputPreferenceDto {
+        device_id,
+        device_name,
+    }))
+}
+
+pub async fn save_audio_output_preference(
+    device_id: Option<String>,
+    device_name: Option<String>,
+    db_state: &DbState,
+) -> AppResult<()> {
+    let conn = db_state
+        .conn
+        .lock()
+        .map_err(|e| AppError::System(e.to_string()))?;
+    let sid = db_state.active_server_id()?;
+    save_audio_output_preference_inner(&conn, &sid, device_id.as_deref(), device_name.as_deref())
+}
+
+pub(crate) fn save_audio_output_preference_inner(
+    conn: &Connection,
+    server_id: &str,
+    device_id: Option<&str>,
+    device_name: Option<&str>,
+) -> AppResult<()> {
+    let normalized_id = device_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    let Some(id) = normalized_id else {
+        conn.execute(
+            "DELETE FROM audio_output_preferences WHERE server_id = ?1",
+            rusqlite::params![server_id],
+        )?;
+        return Ok(());
+    };
+    let normalized_name = device_name.map(str::trim).filter(|s| !s.is_empty());
+    conn.execute(
+        "INSERT INTO audio_output_preferences (server_id, device_id, device_name, updated_at)
+         VALUES (?1, ?2, ?3, datetime('now'))
+         ON CONFLICT(server_id) DO UPDATE SET
+           device_id = excluded.device_id,
+           device_name = excluded.device_name,
+           updated_at = datetime('now')",
+        rusqlite::params![server_id, id, normalized_name],
+    )?;
+    Ok(())
+}
+
 pub fn get_cached_lyrics_inner(
     conn: &Connection,
     server_id: &str,
@@ -463,5 +552,46 @@ mod tests {
         let rows = get_quiet_ritual_tracks_inner(&conn, "srv-1", "unwind", Some(10)).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "t1");
+    }
+
+    #[test]
+    fn audio_output_preference_is_server_scoped_and_clearable() {
+        let conn = db::in_memory_db();
+        save_audio_output_preference_inner(
+            &conn,
+            "srv-1",
+            Some("wasapi:Speakers (USB DAC)"),
+            Some("Speakers (USB DAC)"),
+        )
+        .unwrap();
+        save_audio_output_preference_inner(
+            &conn,
+            "srv-2",
+            Some("coreaudio:MacBook Pro Speakers"),
+            Some("MacBook Pro Speakers"),
+        )
+        .unwrap();
+
+        let p1 = get_audio_output_preference_inner(&conn, "srv-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(p1.device_id.as_deref(), Some("wasapi:Speakers (USB DAC)"));
+        assert_eq!(p1.device_name.as_deref(), Some("Speakers (USB DAC)"));
+
+        let p2 = get_audio_output_preference_inner(&conn, "srv-2")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            p2.device_id.as_deref(),
+            Some("coreaudio:MacBook Pro Speakers")
+        );
+
+        save_audio_output_preference_inner(&conn, "srv-1", Some("default"), None).unwrap();
+        assert!(get_audio_output_preference_inner(&conn, "srv-1")
+            .unwrap()
+            .is_none());
+        assert!(get_audio_output_preference_inner(&conn, "srv-2")
+            .unwrap()
+            .is_some());
     }
 }

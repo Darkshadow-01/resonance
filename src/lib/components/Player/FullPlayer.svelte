@@ -240,7 +240,7 @@
   <!-- Header — glass (ADR-0008) -->
   <div
     bind:this={headerRef}
-    class="glass relative flex items-center justify-between px-6 py-4"
+    class="glass relative z-30 flex items-center justify-between px-6 py-4"
     style="border-bottom: var(--border-w) solid var(--glass-border); {isMobile
       ? 'touch-action: none;'
       : ''}"

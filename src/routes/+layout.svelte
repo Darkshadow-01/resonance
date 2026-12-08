@@ -5,6 +5,7 @@
   import { page } from '$app/stores';
   import { player } from '$lib/stores/player.svelte';
   import { auth } from '$lib/stores/auth.svelte';
+  import { acoustic } from '$lib/stores/acoustic.svelte';
   import { capabilities } from '$lib/stores/capabilities.svelte';
   import {
     HtmlAudioController,
@@ -112,6 +113,8 @@
     await Promise.race([initPromise, timeoutPromise]);
     // Retry any scrobbles queued while the app was closed.
     void flushScrobbles();
+    // Apply saved EQ bands and preamp headroom before playback begins.
+    void acoustic.load();
   });
 
   // Replay durable outbox rows (offline star/playlist mutations) once the

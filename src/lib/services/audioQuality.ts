@@ -1,24 +1,22 @@
-import {
-  getCrossfadeSeconds,
-  getMaxBitRate,
-  getReplayGainMode,
-  type ReplayGainMode,
-} from './prefs';
-import { isEngineDecodedFormat } from './formats';
+import type { TrackRow } from './types';
+import { getMaxBitRate, resolveEffectiveMaxBitRate } from './prefs';
 
 export type AudioQualityTier =
   'Hi-Res Lossless' | 'Lossless' | 'Standard' | 'Transcoded' | 'Unknown';
 
-export interface TrackAudioFormat {
+export interface ParsedTrackAudio {
   codec: string;
-  extension: string | null;
+  extension: string;
+  bitrateKbps: number | null;
+  bitDepth: number | null;
+  samplingRate: number | null;
   tier: AudioQualityTier;
   isLossless: boolean;
-  bitrateKbps: number | null;
   transcoded: boolean;
-  maxBitRateCap: number;
   nativeEngineSupported: boolean;
+  /** Compact one-line readout (e.g. "FLAC · 960 kbps", "AAC · 256 kbps"). */
   shortLabel: string;
+  /** Richer descriptor for metadata rails and signal-path inspection. */
   detailLabel: string;
 }
 
@@ -27,338 +25,475 @@ export interface DeviceAudioCapabilities {
   sampleRate: number | null;
   supportsFlac: boolean;
   supportsAac: boolean;
-  supportsDolbyAtmosEac3: boolean;
-  atmosSupported: boolean;
-  atmosReason: string;
-  spatialSummary: string;
+  outputSource: 'engine' | 'native' | 'html';
+  outputSummary: string;
+  deviceId?: string | null;
+  deviceName?: string | null;
+  host?: string | null;
+  sharedMode?: boolean;
+  minBufferFrames?: number | null;
+  maxBufferFrames?: number | null;
+  bufferSummary?: string | null;
 }
 
 export interface SignalPathStage {
-  label: string;
+  label: 'Source' | 'Processing' | 'Output';
   value: string;
   note?: string;
 }
 
 export interface SignalPathReport {
-  format: TrackAudioFormat;
-  capabilities: DeviceAudioCapabilities;
+  tier: AudioQualityTier;
   stages: SignalPathStage[];
-  atmosSupported: boolean;
-  atmosLabel: string;
-  fallbackNote: string | null;
+  outputSummary: string;
+  note?: string;
 }
 
-const EXTENSION_MAP: Record<
-  string,
-  { codec: string; engineId: string; lossless: boolean; hiResKbpsThreshold?: number }
-> = {
-  flac: { codec: 'FLAC', engineId: 'flac', lossless: true, hiResKbpsThreshold: 1200 },
-  alac: { codec: 'ALAC', engineId: 'alac', lossless: true, hiResKbpsThreshold: 1200 },
-  wav: { codec: 'WAV', engineId: 'wav', lossless: true, hiResKbpsThreshold: 1600 },
-  aiff: { codec: 'AIFF', engineId: 'aiff', lossless: true, hiResKbpsThreshold: 1600 },
-  aif: { codec: 'AIFF', engineId: 'aiff', lossless: true, hiResKbpsThreshold: 1600 },
-  m4a: { codec: 'AAC', engineId: 'aac', lossless: false },
-  aac: { codec: 'AAC', engineId: 'aac', lossless: false },
-  mp3: { codec: 'MP3', engineId: 'mp3', lossless: false },
-  ogg: { codec: 'Ogg Vorbis', engineId: 'vorbis', lossless: false },
-  oga: { codec: 'Ogg Vorbis', engineId: 'vorbis', lossless: false },
-  opus: { codec: 'Opus', engineId: 'opus', lossless: false },
-  wv: { codec: 'WavPack', engineId: 'pcm', lossless: true },
+interface CodecRule {
+  codec: string;
+  isLossless: boolean;
+  nativeEngineSupported: boolean;
+}
+
+const CODEC_RULES: Record<string, CodecRule> = {
+  flac: { codec: 'FLAC', isLossless: true, nativeEngineSupported: true },
+  wav: { codec: 'WAV PCM', isLossless: true, nativeEngineSupported: true },
+  aiff: { codec: 'AIFF PCM', isLossless: true, nativeEngineSupported: true },
+  aif: { codec: 'AIFF PCM', isLossless: true, nativeEngineSupported: true },
+  alac: { codec: 'ALAC', isLossless: true, nativeEngineSupported: true },
+  m4a: { codec: 'AAC / M4A', isLossless: false, nativeEngineSupported: true },
+  aac: { codec: 'AAC', isLossless: false, nativeEngineSupported: true },
+  mp3: { codec: 'MP3', isLossless: false, nativeEngineSupported: true },
+  ogg: { codec: 'Ogg Vorbis', isLossless: false, nativeEngineSupported: true },
+  oga: { codec: 'Ogg Vorbis', isLossless: false, nativeEngineSupported: true },
+  opus: { codec: 'Opus', isLossless: false, nativeEngineSupported: false },
+  wma: { codec: 'WMA', isLossless: false, nativeEngineSupported: false },
+  dsf: { codec: 'DSD', isLossless: true, nativeEngineSupported: false },
+  dff: { codec: 'DSD', isLossless: true, nativeEngineSupported: false },
 };
 
-function extractExtension(path: string | null | undefined): string | null {
-  if (!path) return null;
-  const clean = path.split('?')[0]?.split('#')[0] ?? '';
-  const dot = clean.lastIndexOf('.');
-  if (dot < 0 || dot === clean.length - 1) return null;
-  const ext = clean
-    .slice(dot + 1)
-    .trim()
-    .toLowerCase();
-  return ext || null;
+function extractExtension(path: string | null | undefined): string {
+  if (!path) return '';
+  const clean = path.split('?')[0] ?? path;
+  const lastDot = clean.lastIndexOf('.');
+  if (lastDot < 0 || lastDot === clean.length - 1) return '';
+  return clean.slice(lastDot + 1).toLowerCase();
+}
+
+export function formatSampleRateKhz(sampleRate: number | null | undefined): string | null {
+  if (!sampleRate || !Number.isFinite(sampleRate) || sampleRate <= 0) return null;
+  const khz = sampleRate / 1000;
+  return Number.isInteger(khz) ? `${khz} kHz` : `${khz.toFixed(1)} kHz`;
 }
 
 /**
- * Parse honest source codec, bitrate, and active transcode cap from a track's
- * path + bitrate metadata. Returns empty `shortLabel` when both `path` and
- * `bit_rate` are missing so UI never invents fake quality labels.
+ * Derive honest audio format metadata from known container extension, explicit
+ * sample rate / bit depth metadata (never guessed from bitrate), and the active
+ * streaming bitrate limit.
  */
 export function parseTrackAudioFormat(
-  track: { path?: string | null; bit_rate?: number | null } | null | undefined,
+  track:
+    | (Partial<Pick<TrackRow, 'path' | 'bit_rate'>> & {
+        bit_depth?: number | null;
+        sampling_rate?: number | null;
+      })
+    | null
+    | undefined,
   maxBitRateOverride?: number,
-): TrackAudioFormat {
-  const maxBitRateCap =
-    typeof maxBitRateOverride === 'number' ? maxBitRateOverride : getMaxBitRate();
+): ParsedTrackAudio {
+  const effectiveDefault =
+    typeof resolveEffectiveMaxBitRate === 'function'
+      ? resolveEffectiveMaxBitRate()
+      : getMaxBitRate();
+  const maxBitRate = maxBitRateOverride ?? effectiveDefault;
   const ext = extractExtension(track?.path);
-  const rawBitrate =
-    typeof track?.bit_rate === 'number' && Number.isFinite(track.bit_rate) && track.bit_rate > 0
+  const bitrateKbps =
+    track?.bit_rate && Number.isFinite(track.bit_rate) && track.bit_rate > 0
       ? Math.round(track.bit_rate)
       : null;
+  const bitDepth =
+    track?.bit_depth && Number.isFinite(track.bit_depth) && track.bit_depth > 0
+      ? Math.round(track.bit_depth)
+      : null;
+  const samplingRate =
+    track?.sampling_rate && Number.isFinite(track.sampling_rate) && track.sampling_rate > 0
+      ? Math.round(track.sampling_rate)
+      : null;
 
-  if (!ext && rawBitrate === null) {
+  const rule = ext ? CODEC_RULES[ext] : undefined;
+  const codec = rule?.codec ?? (ext ? ext.toUpperCase() : 'Audio');
+  const isSourceLossless = rule?.isLossless ?? false;
+  const nativeEngineSupported = rule?.nativeEngineSupported ?? true;
+
+  if (maxBitRate > 0) {
+    const sourceHint = rule ? ` (from ${codec})` : '';
     return {
-      codec: 'Unknown',
-      extension: null,
+      codec: 'MP3',
+      extension: ext,
+      bitrateKbps: maxBitRate,
+      bitDepth,
+      samplingRate,
+      tier: 'Transcoded',
+      isLossless: false,
+      transcoded: true,
+      nativeEngineSupported: true,
+      shortLabel: `MP3 ${maxBitRate} kbps${sourceHint}`,
+      detailLabel: `Server transcode · MP3 ${maxBitRate} kbps${sourceHint}`,
+    };
+  }
+
+  if (!ext && !bitrateKbps && !bitDepth && !samplingRate) {
+    return {
+      codec: 'Audio',
+      extension: '',
+      bitrateKbps: null,
+      bitDepth: null,
+      samplingRate: null,
       tier: 'Unknown',
       isLossless: false,
-      bitrateKbps: null,
-      transcoded: maxBitRateCap > 0,
-      maxBitRateCap,
+      transcoded: false,
       nativeEngineSupported: true,
       shortLabel: '',
-      detailLabel:
-        maxBitRateCap > 0
-          ? `Server transcode enabled (MP3 <= ${maxBitRateCap} kbps)`
-          : 'Original stream quality',
+      detailLabel: 'Metadata unavailable',
     };
   }
 
-  const mapped = ext ? EXTENSION_MAP[ext] : undefined;
-  let codec = mapped?.codec ?? (ext ? ext.toUpperCase() : 'Audio');
-  let isLossless = mapped?.lossless ?? false;
-  let engineId = mapped?.engineId ?? ext ?? 'mp3';
+  const isHiRes =
+    isSourceLossless &&
+    ((samplingRate !== null && samplingRate > 48000) || (bitDepth !== null && bitDepth > 16));
 
-  // `.m4a` containers frequently carry lossless ALAC in self-hosted libraries (>= 450 kbps).
-  if (ext === 'm4a' && rawBitrate !== null && rawBitrate >= 450) {
-    codec = 'ALAC';
-    isLossless = true;
-    engineId = 'alac';
+  const tier: AudioQualityTier = isSourceLossless
+    ? isHiRes
+      ? 'Hi-Res Lossless'
+      : 'Lossless'
+    : 'Standard';
+
+  const rateKhz = formatSampleRateKhz(samplingRate);
+  const pcmPart =
+    bitDepth && rateKhz
+      ? `${bitDepth}-bit/${rateKhz}`
+      : rateKhz
+        ? rateKhz
+        : bitrateKbps
+          ? `${bitrateKbps} kbps`
+          : null;
+
+  const parts = [codec];
+  if (pcmPart) parts.push(pcmPart);
+  if (pcmPart !== `${bitrateKbps} kbps` && bitrateKbps && !bitDepth && !rateKhz) {
+    // covered by pcmPart above
+  } else if ((bitDepth || rateKhz) && bitrateKbps) {
+    parts.push(`${bitrateKbps} kbps`);
+  }
+  const compactParts = [codec];
+  if (bitDepth && rateKhz) {
+    compactParts.push(`${bitDepth}-bit/${rateKhz}`);
+  } else if (rateKhz) {
+    compactParts.push(rateKhz);
+  } else if (bitrateKbps) {
+    compactParts.push(`${bitrateKbps} kbps`);
+  }
+  const shortLabel = compactParts.join(' · ');
+
+  let detailLabel = `${tier} · ${parts.join(' · ')}`;
+  if (!nativeEngineSupported) {
+    detailLabel += ' · server transcode fallback on desktop';
   }
 
-  const transcoded = maxBitRateCap > 0;
-  const nativeEngineSupported = isEngineDecodedFormat(engineId);
-
-  let tier: AudioQualityTier = 'Standard';
-  if (transcoded) {
-    tier = 'Transcoded';
-  } else if (isLossless) {
-    const hiResThreshold = mapped?.hiResKbpsThreshold ?? 1200;
-    tier = rawBitrate !== null && rawBitrate >= hiResThreshold ? 'Hi-Res Lossless' : 'Lossless';
-  }
-
-  const parts: string[] = [codec];
-  if (rawBitrate !== null) {
-    parts.push(`${rawBitrate} kbps`);
-  }
-  const sourceLabel = parts.join(' · ');
-
-  if (transcoded) {
-    return {
-      codec,
-      extension: ext,
-      tier,
-      isLossless: false,
-      bitrateKbps: maxBitRateCap,
-      transcoded: true,
-      maxBitRateCap,
-      nativeEngineSupported: true,
-      shortLabel: `MP3 ${maxBitRateCap} kbps (from ${codec})`,
-      detailLabel: `Transcoded to MP3 <= ${maxBitRateCap} kbps (source: ${sourceLabel})`,
-    };
-  }
-
-  const tierPrefix = isLossless ? `${tier} · ` : '';
   return {
     codec,
     extension: ext,
+    bitrateKbps,
+    bitDepth,
+    samplingRate,
     tier,
-    isLossless,
-    bitrateKbps: rawBitrate,
+    isLossless: isSourceLossless,
     transcoded: false,
-    maxBitRateCap: 0,
     nativeEngineSupported,
-    shortLabel: sourceLabel,
-    detailLabel: `${tierPrefix}${sourceLabel}${!nativeEngineSupported ? ' (server transcode fallback on native engine)' : ''}`,
+    shortLabel,
+    detailLabel,
   };
 }
 
-let cachedCapabilities: DeviceAudioCapabilities | null = null;
-let pendingProbe: Promise<DeviceAudioCapabilities> | null = null;
+let cachedHtmlCapabilities: DeviceAudioCapabilities | null = null;
 
-async function canDecodeContentType(contentType: string): Promise<boolean> {
+async function checkContentType(contentType: string): Promise<boolean> {
   if (typeof navigator === 'undefined') return false;
-  const mc = navigator.mediaCapabilities;
-  if (mc && typeof mc.decodingInfo === 'function') {
+  const mc = (
+    navigator as Navigator & {
+      mediaCapabilities?: {
+        decodingInfo?: (cfg: {
+          type: 'file';
+          audio: { contentType: string };
+        }) => Promise<{ supported?: boolean }>;
+      };
+    }
+  ).mediaCapabilities;
+  if (mc?.decodingInfo) {
     try {
-      const info = await mc.decodingInfo({
-        type: 'file',
-        audio: { contentType },
-      });
-      if (info.supported) return true;
+      const info = await mc.decodingInfo({ type: 'file', audio: { contentType } });
+      return Boolean(info?.supported);
     } catch {
-      // Fall through to <audio>.canPlayType
+      // fall through to HTMLAudioElement probe
     }
   }
   if (typeof document !== 'undefined') {
-    try {
-      const el = document.createElement('audio');
-      const res = el.canPlayType(contentType);
-      return res === 'probably' || res === 'maybe';
-    } catch {
-      return false;
-    }
+    const audio = document.createElement('audio');
+    return audio.canPlayType(contentType) !== '';
   }
   return false;
 }
 
-export function clearAudioCapabilityCache(): void {
-  cachedCapabilities = null;
-  pendingProbe = null;
+export interface ProbeAudioCapabilitiesOptions {
+  controllerKind?: 'html' | 'native' | 'engine';
+  engineDevice?: {
+    id?: string | null;
+    name?: string | null;
+    host?: string | null;
+    isDefault?: boolean;
+    sharedMode?: boolean;
+    sampleRate: number;
+    channels: number;
+    minBufferFrames?: number | null;
+    maxBufferFrames?: number | null;
+  } | null;
+}
+
+export function formatHostLabel(host: string | null | undefined, sharedMode?: boolean): string | null {
+  const slug = host?.trim().toLowerCase() ?? '';
+  if (slug === 'wasapi') {
+    return sharedMode === false ? 'WASAPI' : 'WASAPI · Shared mode (Windows mixer)';
+  }
+  const base =
+    slug === 'coreaudio'
+      ? 'CoreAudio'
+      : slug === 'alsa'
+        ? 'ALSA'
+        : slug === 'jack'
+          ? 'JACK'
+          : slug === 'asio'
+            ? 'ASIO'
+            : slug === 'aaudio'
+              ? 'AAudio'
+              : slug === 'oboe'
+                ? 'Oboe'
+                : host?.trim()
+                  ? host.trim().toUpperCase()
+                  : null;
+  if (sharedMode) {
+    return base ? `${base} · Shared mode (OS mixer)` : 'Shared mode (OS mixer)';
+  }
+  return base;
+}
+
+export function formatBufferBounds(
+  minFrames: number | null | undefined,
+  maxFrames: number | null | undefined,
+): string | null {
+  if (minFrames != null && maxFrames != null) {
+    return minFrames === maxFrames ? `${minFrames} frames` : `${minFrames}–${maxFrames} frames`;
+  }
+  if (minFrames != null) return `>= ${minFrames} frames`;
+  if (maxFrames != null) return `<= ${maxFrames} frames`;
+  return null;
 }
 
 /**
- * Probe live browser/device audio output and decoder capabilities.
- * Never claims Dolby Atmos unless E-AC-3 JOC decoding and multichannel/spatial output are present.
+ * Report capabilities from the active audio backend as the single source of truth:
+ * - `'engine'`: reads the native host cpal output device metadata without spinning up a browser AudioContext.
+ * - `'native'`: reports OS mobile audio output without probing desktop/browser hardware.
+ * - `'html'`: probes browser Web Audio output & container decoding support cleanly.
  */
-export async function probeDeviceAudioCapabilities(): Promise<DeviceAudioCapabilities> {
-  if (cachedCapabilities) return cachedCapabilities;
-  if (pendingProbe) return pendingProbe;
+export async function probeDeviceAudioCapabilities(
+  options: ProbeAudioCapabilitiesOptions = {},
+): Promise<DeviceAudioCapabilities> {
+  const kind = options.controllerKind ?? 'html';
 
-  pendingProbe = (async () => {
-    let maxChannelCount = 2;
-    let sampleRate: number | null = null;
+  if (kind === 'engine') {
+    const dev = options.engineDevice;
+    const rate = dev?.sampleRate ?? null;
+    const channels = Math.max(1, dev?.channels ?? 2);
+    const rateStr = formatSampleRateKhz(rate);
+    const host = dev?.host ?? null;
+    const sharedMode = dev?.sharedMode === true || host?.toLowerCase() === 'wasapi';
+    const hostLabel = formatHostLabel(host, sharedMode);
+    const bufferSummary = formatBufferBounds(dev?.minBufferFrames, dev?.maxBufferFrames);
+    const deviceLabel = dev?.name?.trim() || 'Desktop audio device';
+    const shapeStr = rateStr ? `${rateStr} · ${channels}ch` : `${channels}ch`;
+    const summaryParts = [`${deviceLabel} (${shapeStr})`];
+    if (hostLabel) summaryParts.push(hostLabel);
+    return {
+      maxChannelCount: channels,
+      sampleRate: rate,
+      supportsFlac: true,
+      supportsAac: true,
+      outputSource: 'engine',
+      outputSummary: summaryParts.join(' · '),
+      deviceId: dev?.id ?? null,
+      deviceName: dev?.name ?? null,
+      host,
+      sharedMode,
+      minBufferFrames: dev?.minBufferFrames ?? null,
+      maxBufferFrames: dev?.maxBufferFrames ?? null,
+      bufferSummary,
+    };
+  }
 
-    if (typeof window !== 'undefined') {
-      const Ctx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (typeof Ctx === 'function') {
-        let ctx: AudioContext | null = null;
-        try {
-          ctx = new Ctx();
-          sampleRate = typeof ctx.sampleRate === 'number' ? ctx.sampleRate : null;
-          maxChannelCount = Math.max(2, ctx.destination?.maxChannelCount ?? 2);
-        } catch {
-          // AudioContext unavailable or blocked
-        } finally {
-          if (ctx && typeof ctx.close === 'function') {
-            await ctx.close().catch(() => {});
-          }
-        }
+  if (kind === 'native') {
+    return {
+      maxChannelCount: 2,
+      sampleRate: null,
+      supportsFlac: true,
+      supportsAac: true,
+      outputSource: 'native',
+      outputSummary: 'Mobile OS audio session (2ch)',
+    };
+  }
+
+  if (cachedHtmlCapabilities) return cachedHtmlCapabilities;
+
+  let maxChannelCount = 2;
+  let sampleRate: number | null = null;
+
+  if (typeof window !== 'undefined') {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      try {
+        const ctx = new AudioCtx();
+        maxChannelCount = Math.max(2, ctx.destination?.maxChannelCount || 2);
+        sampleRate = Number.isFinite(ctx.sampleRate) ? ctx.sampleRate : null;
+        void ctx.close?.().catch(() => {});
+      } catch {
+        // Headless environment without Web Audio device
       }
     }
-
-    const [supportsFlac, supportsAac, supportsDolbyAtmosEac3] = await Promise.all([
-      canDecodeContentType('audio/flac'),
-      canDecodeContentType('audio/mp4; codecs="mp4a.40.2"'),
-      canDecodeContentType('audio/mp4; codecs="ec-3"'),
-    ]);
-
-    const atmosSupported = supportsDolbyAtmosEac3 && maxChannelCount > 2;
-    let atmosReason: string;
-    let spatialSummary: string;
-    if (atmosSupported) {
-      atmosReason = `E-AC-3 spatial decoding active across ${maxChannelCount} channels.`;
-      spatialSummary = `Dolby Atmos (E-AC-3) · ${maxChannelCount}ch`;
-    } else if (supportsDolbyAtmosEac3) {
-      atmosReason =
-        'E-AC-3 codec supported, but active output is 2-channel stereo — spatial fallback to stereo.';
-      spatialSummary = 'Stereo output (E-AC-3 stereo fold-down)';
-    } else {
-      atmosReason =
-        'Dolby Atmos (E-AC-3) is unavailable on this browser/output path and Navidrome serves stereo tracks cleanly.';
-      spatialSummary = 'Stereo PCM output';
-    }
-
-    const result: DeviceAudioCapabilities = {
-      maxChannelCount,
-      sampleRate,
-      supportsFlac,
-      supportsAac,
-      supportsDolbyAtmosEac3,
-      atmosSupported,
-      atmosReason,
-      spatialSummary,
-    };
-    cachedCapabilities = result;
-    return result;
-  })();
-
-  try {
-    return await pendingProbe;
-  } finally {
-    pendingProbe = null;
   }
+
+  const [supportsFlac, supportsAac] = await Promise.all([
+    checkContentType('audio/flac'),
+    checkContentType('audio/mp4; codecs="mp4a.40.2"'),
+  ]);
+
+  const rateStr = formatSampleRateKhz(sampleRate);
+  const outputSummary = rateStr
+    ? `Browser Web Audio (${rateStr} · ${maxChannelCount}ch)`
+    : `Browser Web Audio (${maxChannelCount}ch)`;
+
+  cachedHtmlCapabilities = {
+    maxChannelCount,
+    sampleRate,
+    supportsFlac,
+    supportsAac,
+    outputSource: 'html',
+    outputSummary,
+  };
+  return cachedHtmlCapabilities;
+}
+
+export function clearAudioCapabilityCache(): void {
+  cachedHtmlCapabilities = null;
 }
 
 export interface SignalPathInput {
-  track: { path?: string | null; bit_rate?: number | null } | null;
+  track:
+    | (Partial<Pick<TrackRow, 'path' | 'bit_rate'>> & {
+        bit_depth?: number | null;
+        sampling_rate?: number | null;
+      })
+    | null
+    | undefined;
   capabilities: DeviceAudioCapabilities;
-  replayGainMode?: ReplayGainMode;
+  replayGainMode?: 'off' | 'track' | 'album';
   acousticPreset?: string;
   acousticActive?: boolean;
+  preampDb?: number;
+  clipGuardActive?: boolean;
   crossfadeSeconds?: number;
-  controllerKind?: 'engine' | 'native' | 'html';
+  controllerKind?: 'html' | 'native' | 'engine';
   isLocalOffline?: boolean;
+  maxBitRateOverride?: number;
 }
 
 export function buildSignalPathReport(input: SignalPathInput): SignalPathReport {
-  const format = parseTrackAudioFormat(input.track);
-  const replayGainMode = input.replayGainMode ?? getReplayGainMode();
-  const crossfadeSeconds = input.crossfadeSeconds ?? getCrossfadeSeconds();
-
-  const sourceNote = input.isLocalOffline
-    ? 'Playing verified offline copy'
-    : format.transcoded
-      ? `Streaming transcoded MP3 capped at ${format.maxBitRateCap} kbps`
-      : 'Streaming original file (format=raw)';
-
-  const dspParts: string[] = [];
-  if (replayGainMode !== 'off') {
-    dspParts.push(`ReplayGain (${replayGainMode})`);
-  }
-  if (input.acousticActive && input.acousticPreset && input.acousticPreset !== 'flat') {
-    dspParts.push(`EQ (${input.acousticPreset})`);
-  } else {
-    dspParts.push('EQ bypass (flat)');
-  }
-  if (crossfadeSeconds > 0) {
-    dspParts.push(`${crossfadeSeconds}s equal-power crossfade`);
-  }
-
-  const engineName =
+  const source = parseTrackAudioFormat(input.track, input.maxBitRateOverride);
+  const engineLabel =
     input.controllerKind === 'engine'
-      ? 'Native Rust Audio Engine'
+      ? 'Native Rust Engine'
       : input.controllerKind === 'native'
         ? 'Mobile Native Audio'
         : 'Browser Web Audio';
 
-  const rateText = input.capabilities.sampleRate
-    ? `${(input.capabilities.sampleRate / 1000).toFixed(1)} kHz`
-    : 'Device default';
+  const dspParts: string[] = [];
+  if (input.replayGainMode && input.replayGainMode !== 'off') {
+    dspParts.push(`ReplayGain (${input.replayGainMode})`);
+  }
+  if (input.acousticActive && input.acousticPreset && input.acousticPreset !== 'flat') {
+    dspParts.push(`EQ (${input.acousticPreset})`);
+  }
+  if (typeof input.preampDb === 'number' && input.preampDb !== 0) {
+    dspParts.push(`Preamp ${input.preampDb > 0 ? '+' : ''}${input.preampDb.toFixed(1)} dB`);
+  }
+  if (input.clipGuardActive) {
+    dspParts.push('Clip guard');
+  }
+  if (input.crossfadeSeconds && input.crossfadeSeconds > 0) {
+    dspParts.push(`Crossfade ${input.crossfadeSeconds}s`);
+  }
+
+  const rateKhz = formatSampleRateKhz(input.capabilities.sampleRate);
+  const channelText = `${input.capabilities.maxChannelCount}ch`;
+  const outputHardware = rateKhz ? `${rateKhz} · ${channelText}` : channelText;
+
+  let note: string | undefined;
+  if (
+    source.samplingRate &&
+    input.capabilities.sampleRate &&
+    source.samplingRate !== input.capabilities.sampleRate
+  ) {
+    const srcKhz = formatSampleRateKhz(source.samplingRate);
+    note = `Resampled from ${srcKhz} to active ${rateKhz} output rate.`;
+  }
+
+  const outputValue =
+    input.controllerKind === 'engine'
+      ? input.capabilities.deviceName
+        ? `${input.capabilities.deviceName} (${outputHardware})`
+        : `${outputHardware} (${input.capabilities.sharedMode ? 'Shared mode' : 'Native output'})`
+      : `${outputHardware} OS mixer`;
+
+  const outputNotes = [input.capabilities.outputSummary];
+  if (input.capabilities.bufferSummary) {
+    outputNotes.push(`Buffer ${input.capabilities.bufferSummary}`);
+  }
 
   const stages: SignalPathStage[] = [
     {
       label: 'Source',
-      value: format.shortLabel
-        ? `${format.tier === 'Unknown' ? '' : `${format.tier} · `}${format.shortLabel}`
-        : 'Original stream',
-      note: sourceNote,
+      value: source.shortLabel || 'Unknown source',
+      note: source.transcoded
+        ? 'Server transcoding applied'
+        : input.isLocalOffline
+          ? 'Playing from offline cache'
+          : 'Direct server stream',
     },
     {
       label: 'Processing',
-      value: dspParts.join(' · '),
+      value: dspParts.length > 0 ? dspParts.join(' · ') : 'Lossless decode',
+      note: engineLabel,
     },
     {
       label: 'Output',
-      value: `${engineName} · ${rateText} · ${input.capabilities.maxChannelCount}ch`,
-      note: input.capabilities.spatialSummary,
+      value: outputValue,
+      note: outputNotes.join(' · '),
     },
   ];
 
-  let fallbackNote: string | null = null;
-  if (!input.capabilities.atmosSupported) {
-    fallbackNote = input.capabilities.atmosReason;
-  } else if (!format.nativeEngineSupported && input.controllerKind === 'engine') {
-    fallbackNote = `${format.codec} uses automatic MP3 server transcode fallback on the native engine.`;
-  }
-
   return {
-    format,
-    capabilities: input.capabilities,
+    tier: source.tier,
     stages,
-    atmosSupported: input.capabilities.atmosSupported,
-    atmosLabel: input.capabilities.atmosSupported ? 'Dolby Atmos ready' : 'Stereo fallback',
-    fallbackNote,
+    outputSummary: input.capabilities.outputSummary,
+    note,
   };
 }

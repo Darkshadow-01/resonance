@@ -142,6 +142,19 @@
       <Trash2 size={14} />
     </button>
   {/if}
+  {#if typeof player.toggleAutoplay === 'function'}
+    <button
+      type="button"
+      onclick={() => player.toggleAutoplay?.()}
+      aria-pressed={player.autoplayEnabled ?? true}
+      class="text-xs font-medium px-2.5 rounded-lg min-h-11 inline-flex items-center transition-colors border {player.autoplayEnabled
+        ? 'bg-[var(--accent-tint)] text-[var(--accent)] border-[var(--accent-tint-border)]'
+        : 'bg-transparent text-[var(--text-tertiary)] border-[var(--border)]'}"
+      title="Queue similar tracks automatically when queue ends"
+    >
+      Autoplay
+    </button>
+  {/if}
   <span class="text-sm tabular-nums" style="color: var(--text-tertiary);">
     {player.queue.length} tracks
   </span>

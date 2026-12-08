@@ -198,6 +198,18 @@ vi.mock('$lib/services/prefs', () => ({
   get setDefaultSleepMinutes() {
     return vi.fn();
   },
+  get getAutoBitrateEnabled() {
+    return () => false;
+  },
+  get setAutoBitrateEnabled() {
+    return vi.fn();
+  },
+  get getAutoplayEnabled() {
+    return () => true;
+  },
+  get setAutoplayEnabled() {
+    return vi.fn();
+  },
   VALID_BITRATES: [0, 128, 192, 256, 320],
   VALID_CROSSFADE_SECONDS: [0, 2, 5, 10],
   VALID_REPLAYGAIN_MODES: ['off', 'track', 'album'],

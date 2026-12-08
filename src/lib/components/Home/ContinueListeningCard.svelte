@@ -11,6 +11,7 @@
 
   const recentRow = $derived(playHistory[0] ?? null);
   const current = $derived(player.currentTrack);
+  const isResumableSession = $derived(Boolean(current));
 
   function toTrack(row: PlayedTrackRow): TrackRow {
     return {
@@ -56,8 +57,9 @@
     current?.artist || (recentRow ? recentRow.artist || recentRow.album || '' : ''),
   );
   const eyebrow = $derived(
-    current ? (player.isPlaying ? 'Now Playing' : 'Paused Session') : 'Continue Listening',
+    current ? (player.isPlaying ? 'Now Playing' : 'Paused Session') : 'Recently Played',
   );
+  const sectionLabel = $derived(isResumableSession ? 'Continue Listening' : 'Recently Played');
   const durationLabel = $derived(
     current
       ? `${formatDuration(player.currentTime)} / ${formatDuration(player.duration || current.duration)}`
@@ -70,7 +72,7 @@
 {#if title}
   <section
     class="mb-10 rounded-2xl p-5 sm:p-6 border border-[var(--border)] bg-[var(--color-surface-2)] flex flex-col sm:flex-row sm:items-center gap-5"
-    aria-label="Continue Listening"
+    aria-label={sectionLabel}
   >
     <Artwork
       src={coverUrl}
@@ -93,7 +95,11 @@
       type="button"
       onclick={handleAction}
       class="btn btn-primary rounded-full px-5 py-2.5 text-sm font-semibold shrink-0 flex items-center gap-2 self-start sm:self-center touch-44"
-      aria-label={current && player.isPlaying ? `Pause ${title}` : `Resume ${title}`}
+      aria-label={current
+        ? player.isPlaying
+          ? `Pause ${title}`
+          : `Resume ${title}`
+        : `Play recent ${title}`}
     >
       {#if current && player.isPlaying}
         <Pause size={15} fill="currentColor" />

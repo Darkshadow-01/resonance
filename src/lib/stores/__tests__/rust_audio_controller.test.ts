@@ -132,6 +132,32 @@ describe('RustAudioController start', () => {
     await expect(controller.start()).resolves.toBeUndefined();
     expect(mockInvoke).toHaveBeenLastCalledWith(ENGINE_COMMANDS.start);
   });
+
+  it('exposes output device metadata returned by start', async () => {
+    const device = {
+      id: 'coreaudio:MacBook Pro Speakers',
+      name: 'MacBook Pro Speakers',
+      host: 'coreaudio',
+      isDefault: true,
+      sharedMode: false,
+      sampleRate: 48000,
+      channels: 2,
+      minBufferFrames: 15,
+      maxBufferFrames: 4096,
+      fallbackNotice: null,
+    };
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === ENGINE_COMMANDS.start) return device;
+      return undefined;
+    });
+    const onDevice = vi.fn();
+    const controller = new RustAudioController();
+    controller.onDeviceChange(onDevice);
+    await controller.start();
+
+    expect(controller.deviceInfo).toEqual(device);
+    expect(onDevice).toHaveBeenCalledWith(device);
+  });
 });
 
 describe('RustAudioController transport', () => {

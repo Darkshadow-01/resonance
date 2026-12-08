@@ -25,6 +25,7 @@
   import { paletteShortcutLabel } from '$lib/components/CommandPalette/platform';
   import { commandPalette } from '$lib/stores/commandPalette.svelte';
   import { onMount } from 'svelte';
+  import { parseTrackAudioFormat } from '$lib/services/audioQuality';
 
   let query = $state('');
   let results: SearchResults = $state({ artists: [], albums: [], tracks: [] });
@@ -41,17 +42,28 @@
   // Section currently paging (per-section "Load more"), null when idle.
   let loadingSection: Section | null = $state(null);
   let allGenres = $state<GenreCount[]>([]);
+  let libraryAlbums = $state<AlbumRow[]>([]);
+  let libraryArtists = $state<ArtistRow[]>([]);
   let downloadedOnly = $state(false);
+  let losslessOnly = $state(false);
+  let selectedGenre = $state('');
+  let selectedDecade = $state('');
   let playingAlbumId = $state<string | null>(null);
 
   let searchField: HTMLInputElement | undefined = $state();
 
   onMount(async () => {
     try {
-      const g = await queries.getGenres?.();
+      const [g, albs, arts] = await Promise.all([
+        queries.getGenres?.().catch(() => []) ?? Promise.resolve([]),
+        queries.getAllAlbums?.(200, 0).catch(() => []) ?? Promise.resolve([]),
+        queries.getAllArtists?.(200, 0).catch(() => []) ?? Promise.resolve([]),
+      ]);
       if (Array.isArray(g)) allGenres = g;
+      if (Array.isArray(albs)) libraryAlbums = albs;
+      if (Array.isArray(arts)) libraryArtists = arts;
     } catch {
-      // Optional local genre lookup
+      // Optional local catalog helpers
     }
   });
 
@@ -233,6 +245,101 @@
   const downloadedIds = $derived(
     new Set((downloads.downloadedTracks ?? []).map((t) => t.track_id)),
   );
+  const downloadedAlbumNames = $derived(
+    new Set((downloads.downloadedTracks ?? []).map((t) => t.album).filter(Boolean)),
+  );
+  const downloadedArtistNames = $derived(
+    new Set((downloads.downloadedTracks ?? []).map((t) => t.artist).filter(Boolean)),
+  );
+
+  const availableDecades = $derived.by(() => {
+    const years: number[] = [];
+    for (const a of results.albums) {
+      if (a.year) {
+        const d = Math.floor(a.year / 10) * 10;
+        if (!years.includes(d)) years.push(d);
+      }
+    }
+    for (const t of results.tracks) {
+      if (t.year) {
+        const d = Math.floor(t.year / 10) * 10;
+        if (!years.includes(d)) years.push(d);
+      }
+    }
+    return years.sort((a, b) => b - a);
+  });
+
+  const resultGenres = $derived.by(() => {
+    const list: string[] = [];
+    for (const g of allGenres) if (g.genre && !list.includes(g.genre)) list.push(g.genre);
+    for (const a of results.albums) if (a.genre && !list.includes(a.genre)) list.push(a.genre);
+    for (const t of results.tracks) if (t.genre && !list.includes(t.genre)) list.push(t.genre);
+    return list.sort((a, b) => a.localeCompare(b));
+  });
+
+  function matchesDecade(year: number | null | undefined, decadeStr: string): boolean {
+    if (!decadeStr) return true;
+    if (!year) return false;
+    const dec = Number(decadeStr);
+    return Math.floor(year / 10) * 10 === dec;
+  }
+
+  function editDistance(a: string, b: string): number {
+    if (a === b) return 0;
+    const m = a.length;
+    const n = b.length;
+    if (m === 0) return n;
+    if (n === 0) return m;
+    const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      let prev = dp[0]!;
+      dp[0] = i;
+      for (let j = 1; j <= n; j++) {
+        const temp = dp[j]!;
+        dp[j] = a[i - 1] === b[j - 1] ? prev : 1 + Math.min(prev, dp[j]!, dp[j - 1]!);
+        prev = temp;
+      }
+    }
+    return dp[n]!;
+  }
+
+  function fuzzyScore(text: string, q: string): number {
+    const t = text.toLowerCase();
+    const target = q.toLowerCase();
+    if (!t || !target) return 0;
+    if (t.includes(target)) return 1;
+    const words = t.split(/\s+/);
+    let best = Infinity;
+    for (const w of [t, ...words]) {
+      if (Math.abs(w.length - target.length) > 3) continue;
+      best = Math.min(best, editDistance(w, target));
+    }
+    const maxDist = target.length >= 6 ? 2 : 1;
+    return best <= maxDist ? 1 - best / (target.length + 1) : 0;
+  }
+
+  const fuzzySuggestions = $derived.by(() => {
+    const q = query.trim();
+    if (q.length < 3 || hasResults || isSearching) {
+      return { artists: [] as ArtistRow[], albums: [] as AlbumRow[] };
+    }
+    const artists = libraryArtists
+      .map((ar) => ({ ar, score: fuzzyScore(ar.name, q) }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4)
+      .map((x) => x.ar);
+    const albums = libraryAlbums
+      .map((al) => ({
+        al,
+        score: Math.max(fuzzyScore(al.name, q), fuzzyScore(al.artist, q)),
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6)
+      .map((x) => x.al);
+    return { artists, albums };
+  });
 
   const matchingGenres = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -240,15 +347,32 @@
     return allGenres.filter((g) => g.genre.toLowerCase().includes(q)).slice(0, 8);
   });
 
-  const scopedTracks = $derived(
-    downloadedOnly ? results.tracks.filter((t) => downloadedIds.has(t.id)) : results.tracks,
+  const scopedTracks = $derived.by(() =>
+    results.tracks.filter((t) => {
+      if (downloadedOnly && !downloadedIds.has(t.id)) return false;
+      if (selectedGenre && (t.genre ?? '').toLowerCase() !== selectedGenre.toLowerCase())
+        return false;
+      if (!matchesDecade(t.year, selectedDecade)) return false;
+      if (losslessOnly && !parseTrackAudioFormat(t).isLossless) return false;
+      return true;
+    }),
   );
-  const visibleArtists = $derived(
-    !downloadedOnly && (filter === 'all' || filter === 'artists') ? results.artists : [],
+  const scopedAlbums = $derived.by(() =>
+    results.albums.filter((a) => {
+      if (downloadedOnly && !downloadedAlbumNames.has(a.name)) return false;
+      if (selectedGenre && (a.genre ?? '').toLowerCase() !== selectedGenre.toLowerCase())
+        return false;
+      if (!matchesDecade(a.year, selectedDecade)) return false;
+      return true;
+    }),
   );
-  const visibleAlbums = $derived(
-    !downloadedOnly && (filter === 'all' || filter === 'albums') ? results.albums : [],
+  const scopedArtists = $derived.by(() =>
+    downloadedOnly
+      ? results.artists.filter((ar) => downloadedArtistNames.has(ar.name))
+      : results.artists,
   );
+  const visibleArtists = $derived(filter === 'all' || filter === 'artists' ? scopedArtists : []);
+  const visibleAlbums = $derived(filter === 'all' || filter === 'albums' ? scopedAlbums : []);
   const visibleTracks = $derived(filter === 'all' || filter === 'tracks' ? scopedTracks : []);
   const visibleGenres = $derived(filter === 'all' ? matchingGenres : []);
   const nothingVisible = $derived(
@@ -396,13 +520,57 @@
           Server unreachable — showing local results only.
         </div>
       {/if}
-      <EmptyState
-        icon={SearchX}
-        title="No results for &ldquo;{query}&rdquo;"
-        description="Try checking spelling or syncing your library."
-        action={{ label: 'Clear search', onclick: () => (query = '') }}
-        secondaryAction={{ label: 'Browse library', href: '/?tab=albums' }}
-      />
+      {#if fuzzySuggestions.artists.length > 0 || fuzzySuggestions.albums.length > 0}
+        <section class="mb-6" aria-label="Close matches">
+          <p class="eyebrow mb-3 text-[var(--text-muted)]">
+            No exact matches — closest in your library
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {#each fuzzySuggestions.artists as artist (artist.id)}
+              <a
+                href="/artist/{artist.id}"
+                class="flex items-center gap-3 p-3 rounded-xl bg-[var(--color-surface-2)] border border-[var(--border)] no-underline text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+              >
+                <Artwork
+                  letterFallback={artist.name[0]?.toUpperCase()}
+                  fadeIn={false}
+                  className="w-9 h-9 rounded-full shrink-0"
+                />
+                <div class="min-w-0">
+                  <p class="text-sm font-medium truncate">{artist.name}</p>
+                  <p class="meta text-[var(--text-tertiary)]">Artist</p>
+                </div>
+              </a>
+            {/each}
+            {#each fuzzySuggestions.albums as album (album.id)}
+              <a
+                href="/album/{album.id}"
+                class="flex items-center gap-3 p-3 rounded-xl bg-[var(--color-surface-2)] border border-[var(--border)] no-underline text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+              >
+                <Artwork
+                  src={getCoverArtUrl(auth, album.cover_art, '100')}
+                  alt={album.name}
+                  fallbackIcon={Music}
+                  fadeIn={false}
+                  className="w-9 h-9 rounded-lg shrink-0"
+                />
+                <div class="min-w-0">
+                  <p class="text-sm font-medium truncate">{album.name}</p>
+                  <p class="meta truncate text-[var(--text-tertiary)]">{album.artist}</p>
+                </div>
+              </a>
+            {/each}
+          </div>
+        </section>
+      {:else}
+        <EmptyState
+          icon={SearchX}
+          title="No results for &ldquo;{query}&rdquo;"
+          description="Try checking spelling or syncing your library."
+          action={{ label: 'Clear search', onclick: () => (query = '') }}
+          secondaryAction={{ label: 'Browse library', href: '/?tab=albums' }}
+        />
+      {/if}
     </div>
   {:else}
     {#if remoteFailed}
@@ -444,17 +612,53 @@
           onchange={(id) => (filter = id)}
           label="Filter results"
         />
-        <button
-          type="button"
-          onclick={() => (downloadedOnly = !downloadedOnly)}
-          aria-pressed={downloadedOnly}
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors duration-fast cursor-pointer {downloadedOnly
-            ? 'bg-[var(--accent-tint)] text-[var(--accent)] border-[var(--accent-tint-border)]'
-            : 'bg-[var(--color-surface-2)] text-[var(--text-secondary)] border-[var(--border)]'}"
-        >
-          <CloudCheck size={14} aria-hidden="true" />
-          Downloaded only
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          {#if resultGenres.length > 0}
+            <select
+              bind:value={selectedGenre}
+              aria-label="Filter by genre"
+              class="rounded-full px-3 py-1.5 text-xs bg-[var(--color-surface-2)] text-[var(--text-secondary)] border border-[var(--border)]"
+            >
+              <option value="">All genres</option>
+              {#each resultGenres as g (g)}
+                <option value={g}>{g}</option>
+              {/each}
+            </select>
+          {/if}
+          {#if availableDecades.length > 0}
+            <select
+              bind:value={selectedDecade}
+              aria-label="Filter by decade"
+              class="rounded-full px-3 py-1.5 text-xs bg-[var(--color-surface-2)] text-[var(--text-secondary)] border border-[var(--border)]"
+            >
+              <option value="">All years</option>
+              {#each availableDecades as dec (dec)}
+                <option value={String(dec)}>{dec}s</option>
+              {/each}
+            </select>
+          {/if}
+          <button
+            type="button"
+            onclick={() => (losslessOnly = !losslessOnly)}
+            aria-pressed={losslessOnly}
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors duration-fast cursor-pointer {losslessOnly
+              ? 'bg-[var(--accent-tint)] text-[var(--accent)] border-[var(--accent-tint-border)]'
+              : 'bg-[var(--color-surface-2)] text-[var(--text-secondary)] border-[var(--border)]'}"
+          >
+            Lossless
+          </button>
+          <button
+            type="button"
+            onclick={() => (downloadedOnly = !downloadedOnly)}
+            aria-pressed={downloadedOnly}
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors duration-fast cursor-pointer {downloadedOnly
+              ? 'bg-[var(--accent-tint)] text-[var(--accent)] border-[var(--accent-tint-border)]'
+              : 'bg-[var(--color-surface-2)] text-[var(--text-secondary)] border-[var(--border)]'}"
+          >
+            <CloudCheck size={14} aria-hidden="true" />
+            Downloaded only
+          </button>
+        </div>
       </div>
     {/if}
 

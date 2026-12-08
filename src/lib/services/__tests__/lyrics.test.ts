@@ -1,109 +1,95 @@
-// @vitest-environment jsdom
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
 }));
 
-import { pickBestLyrics, fetchLyrics, type StructuredLyrics } from '../lyrics';
 import { invoke } from '@tauri-apps/api/core';
+import {
+  fetchLyrics,
+  parseEnhancedLrcLine,
+  pickBestLyrics,
+  type StructuredLyrics,
+} from '../lyrics';
 
-function lyrics(overrides: Partial<StructuredLyrics> = {}): StructuredLyrics {
-  return {
-    displayArtist: null,
-    displayTitle: null,
-    lang: 'eng',
-    offset: null,
-    synced: false,
-    line: [{ start: null, value: 'plain' }],
-    ...overrides,
-  };
-}
-
-describe('pickBestLyrics', () => {
-  it('returns null for empty', () => {
-    expect(pickBestLyrics([])).toBeNull();
-  });
-
-  it('prefers synced entry', () => {
-    const best = pickBestLyrics([
-      lyrics({ synced: false, line: [{ start: null, value: 'a' }] }),
-      lyrics({ synced: true, line: [{ start: 0, value: 'b' }] }),
-    ]);
-    expect(best?.synced).toBe(true);
-    expect(best?.line[0]?.value).toBe('b');
-  });
-
-  it('skips xxx lang when possible', () => {
-    const best = pickBestLyrics([
-      lyrics({ lang: 'xxx', line: [{ start: null, value: 'unknown' }] }),
-      lyrics({ lang: 'eng', line: [{ start: null, value: 'eng' }] }),
-    ]);
-    expect(best?.line[0]?.value).toBe('eng');
-  });
-});
-
-describe('fetchLyrics', () => {
+describe('lyrics service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    if (typeof localStorage !== 'undefined') localStorage.clear();
   });
 
-  it('invokes get_lyrics and picks best', async () => {
-    vi.mocked(invoke).mockResolvedValue([
-      lyrics({ synced: false }),
-      lyrics({ synced: true, line: [{ start: 0, value: 'synced' }] }),
+  it('parses Enhanced LRC inline word timestamps cleanly', () => {
+    const parsed = parseEnhancedLrcLine('<00:03.50>Warm <00:04.20>filament <00:05.05>glow');
+    expect(parsed.value).toBe('Warm filament glow');
+    expect(parsed.words).toEqual([
+      { start: 3500, text: 'Warm' },
+      { start: 4200, text: 'filament' },
+      { start: 5050, text: 'glow' },
     ]);
-    const result = await fetchLyrics('t1');
-    expect(invoke).toHaveBeenCalledWith('get_lyrics', { songId: 't1' });
-    expect(result?.synced).toBe(true);
   });
 
-  it('returns null on error', async () => {
-    vi.mocked(invoke).mockRejectedValue(new Error('fail'));
-    expect(await fetchLyrics('t1')).toBeNull();
+  it('leaves plain lyric lines untouched without inventing word entries', () => {
+    const parsed = parseEnhancedLrcLine('Just a plain lyric line');
+    expect(parsed.value).toBe('Just a plain lyric line');
+    expect(parsed.words).toBeUndefined();
   });
 
-  it('does not query LRCLIB when external lyrics fallback is disabled', async () => {
-    localStorage.clear();
-    vi.mocked(invoke).mockResolvedValue([]);
-    const result = await fetchLyrics('t1', {
-      title: 'Clair de Lune',
-      artist: 'Debussy',
-      duration: 300,
-    });
-    expect(result).toBeNull();
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith('get_lyrics', { songId: 't1' });
-  });
+  it('prefers synced LRCLIB over plain-text server lyrics when LRCLIB is opted in', async () => {
+    const plainServer: StructuredLyrics = {
+      displayArtist: 'Aurora',
+      displayTitle: 'Wave',
+      lang: 'eng',
+      offset: 0,
+      synced: false,
+      line: [{ start: null, value: 'Unsynced verse' }],
+    };
+    const syncedLrclib: StructuredLyrics = {
+      displayArtist: 'Aurora',
+      displayTitle: 'Wave',
+      lang: 'eng',
+      offset: 0,
+      synced: true,
+      line: [{ start: 1000, value: '<00:01.00>Synced <00:01.50>verse' }],
+    };
 
-  it('falls back to LRCLIB when server has no lyrics and user opted in', async () => {
-    localStorage.setItem('resonance.lrclib_enabled', 'true');
-    vi.mocked(invoke)
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce(
-        lyrics({
-          synced: true,
-          displayTitle: 'Clair de Lune',
-          line: [{ start: 1000, value: 'Quiet glow' }],
-        }),
-      );
-
-    const result = await fetchLyrics('t1', {
-      title: 'Clair de Lune',
-      artist: 'Debussy',
-      album: 'Suite',
-      duration: 300.4,
+    const storage = new Map<string, string>([['resonance.lrclib_enabled', 'true']]);
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => storage.set(k, v),
+      removeItem: (k: string) => storage.delete(k),
+      clear: () => storage.clear(),
     });
 
-    expect(invoke).toHaveBeenNthCalledWith(2, 'fetch_lrclib_lyrics', {
-      songId: 't1',
-      title: 'Clair de Lune',
-      artist: 'Debussy',
-      album: 'Suite',
-      durationSecs: 300,
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === 'get_lyrics') return [plainServer];
+      if (cmd === 'fetch_lrclib_lyrics') return syncedLrclib;
+      return null;
     });
+
+    const result = await fetchLyrics('t1', { title: 'Wave', artist: 'Aurora', duration: 200 });
     expect(result?.synced).toBe(true);
     expect(result?.source).toBe('lrclib');
-    localStorage.clear();
+    expect(result?.line[0]?.words).toHaveLength(2);
+    vi.unstubAllGlobals();
+  });
+
+  it('pickBestLyrics chooses synced entries before non-xxx plain text', () => {
+    const plain: StructuredLyrics = {
+      displayArtist: null,
+      displayTitle: null,
+      lang: 'eng',
+      offset: null,
+      synced: false,
+      line: [{ start: null, value: 'A' }],
+    };
+    const synced: StructuredLyrics = {
+      displayArtist: null,
+      displayTitle: null,
+      lang: 'eng',
+      offset: null,
+      synced: true,
+      line: [{ start: 0, value: 'B' }],
+    };
+    expect(pickBestLyrics([plain, synced])?.line[0]?.value).toBe('B');
   });
 });

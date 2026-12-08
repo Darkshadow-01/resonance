@@ -47,12 +47,14 @@
 //! startup) and, when the app links `c++_shared`, cpal's `oboe-shared-stdcxx`
 //! feature. Neither is exercised by a test here — it is device work for 19f.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
+use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig, SupportedBufferSize};
+use serde::{Deserialize, Serialize};
 
 use super::source::RingBuffer;
 
@@ -71,6 +73,58 @@ pub struct DeviceConfig {
 impl fmt::Display for DeviceConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} Hz, {} ch", self.sample_rate, self.channels)
+    }
+}
+
+/// Hardware buffer bounds reported by the backend, in frames per callback.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BufferSizeRange {
+    pub min_frames: Option<u32>,
+    pub max_frames: Option<u32>,
+}
+
+/// Identity and capabilities of an audio output device, independent of cpal types.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioOutputDeviceInfo {
+    /// Deterministic device identifier: `<host>:<normalized_name>` for the first
+    /// occurrence on `<host>`, or `<host>:<normalized_name>#<n>` (`n >= 2`) when
+    /// duplicate names exist (e.g. identical USB DACs or ALSA virtual nodes).
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub is_default: bool,
+    /// True on Windows WASAPI where cpal opens streams in shared mode through the
+    /// Windows audio mixer rather than exclusive bit-perfect mode.
+    pub shared_mode: bool,
+    pub sample_rate: u32,
+    pub channels: usize,
+    pub min_buffer_frames: Option<u32>,
+    pub max_buffer_frames: Option<u32>,
+}
+
+/// Metadata attached to a running [`AudioOutput`] instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputDeviceMetadata {
+    pub id: Option<String>,
+    pub name: String,
+    pub host: String,
+    pub is_default: bool,
+    pub shared_mode: bool,
+    pub buffer_size: BufferSizeRange,
+}
+
+impl Default for OutputDeviceMetadata {
+    fn default() -> Self {
+        Self {
+            id: None,
+            name: "Audio output".to_string(),
+            host: "native".to_string(),
+            is_default: true,
+            shared_mode: false,
+            buffer_size: BufferSizeRange::default(),
+        }
     }
 }
 
@@ -200,6 +254,11 @@ pub trait AudioOutput {
     /// The device's own rate and channel count.
     fn config(&self) -> DeviceConfig;
 
+    /// Device identity, host, shared-mode flag, and buffer bounds.
+    fn metadata(&self) -> OutputDeviceMetadata {
+        OutputDeviceMetadata::default()
+    }
+
     /// Start pulling from `producer`, which runs on the device's callback thread
     /// from here on. Starting an already-playing output replaces the producer.
     fn play(&mut self, producer: Box<dyn SampleProducer>) -> Result<(), OutputError>;
@@ -218,12 +277,317 @@ pub trait AudioOutput {
     fn error_count(&self) -> u64;
 }
 
+/// Normalize an OS audio device name by collapsing whitespace runs and trimming.
+pub fn normalize_device_name(raw: &str) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        "Unknown audio device".to_string()
+    } else {
+        collapsed
+    }
+}
+
+/// Canonical lowercase host slug derived from `cpal::HostId` without
+/// OS-conditional enum arms (e.g. `"alsa"`, `"wasapi"`, `"coreaudio"`).
+pub fn host_slug_from_id(host_id: cpal::HostId) -> String {
+    match format!("{host_id:?}").as_str() {
+        "Alsa" => "alsa".to_string(),
+        "Jack" => "jack".to_string(),
+        "Wasapi" => "wasapi".to_string(),
+        "Asio" => "asio".to_string(),
+        "CoreAudio" => "coreaudio".to_string(),
+        "AAudio" => "aaudio".to_string(),
+        "Oboe" => "oboe".to_string(),
+        other => other.to_ascii_lowercase(),
+    }
+}
+
+/// Windows WASAPI streams built through `cpal::Device::build_output_stream`
+/// run in shared mode through the Windows audio mixer.
+pub fn is_shared_mode_host(host_slug: &str) -> bool {
+    host_slug == "wasapi"
+}
+
+/// Deterministic device-ID derivation for `cpal 0.15.3` (which exposes only
+/// `Device::name()` and no OS-stable `Device::id()`):
+///
+/// 1. Normalize the raw device name with [`normalize_device_name`].
+/// 2. Format `<host_slug>:<normalized_name>` for the first occurrence of that
+///    name on the host.
+/// 3. For any duplicate (`n >= 2`) with the same normalized name on that host
+///    (common with ALSA virtual/hardware PCMs or identical USB DACs), append
+///    `#<n>` -> `<host_slug>:<normalized_name>#<n>`.
+pub fn derive_device_ids(host_slug: &str, normalized_names: &[String]) -> Vec<String> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    let mut ids = Vec::with_capacity(normalized_names.len());
+    for name in normalized_names {
+        let count = counts.entry(name.as_str()).or_insert(0);
+        *count += 1;
+        if *count == 1 {
+            ids.push(format!("{host_slug}:{name}"));
+        } else {
+            ids.push(format!("{host_slug}:{name}#{count}"));
+        }
+    }
+    ids
+}
+
+/// Strip the `<host>:` prefix and optional `#<digits>` disambiguation suffix
+/// from a derived device ID so name-based secondary matching can recover when
+/// a device shifts port or duplicate index.
+pub fn extract_name_from_device_id(id: &str) -> String {
+    let without_host = match id.split_once(':') {
+        Some((prefix, rest))
+            if !prefix.is_empty()
+                && !prefix.contains(char::is_whitespace)
+                && prefix.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+        {
+            rest
+        }
+        _ => id,
+    };
+    let without_suffix = match without_host.rsplit_once('#') {
+        Some((base, suffix))
+            if !base.is_empty()
+                && !suffix.is_empty()
+                && suffix.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            base
+        }
+        _ => without_host,
+    };
+    normalize_device_name(without_suffix)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MatchResolution {
+    Default,
+    ExactId,
+    NameSecondary,
+    FallbackToDefault { requested_label: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedCandidate {
+    pub index: usize,
+    pub resolution: MatchResolution,
+}
+
+/// Resolve a saved `(preferred_id, preferred_name)` against enumerated devices:
+/// 1. `None`, `""`, or `"default"` -> host default device.
+/// 2. Primary match -> exact `device.id == preferred_id`.
+/// 3. Secondary match -> case-insensitive normalized name match (preferring
+///    default if multiple devices share that name).
+/// 4. Fallback -> host default device with `FallbackToDefault`.
+pub(crate) fn resolve_candidate_index(
+    devices: &[AudioOutputDeviceInfo],
+    preferred_id: Option<&str>,
+    preferred_name: Option<&str>,
+) -> Option<ResolvedCandidate> {
+    if devices.is_empty() {
+        return None;
+    }
+    let default_idx = devices.iter().position(|d| d.is_default).unwrap_or(0);
+    let trimmed_id = preferred_id.map(str::trim).filter(|s| !s.is_empty());
+    let Some(target_id) = trimmed_id else {
+        return Some(ResolvedCandidate {
+            index: default_idx,
+            resolution: MatchResolution::Default,
+        });
+    };
+    if target_id.eq_ignore_ascii_case("default") {
+        return Some(ResolvedCandidate {
+            index: default_idx,
+            resolution: MatchResolution::Default,
+        });
+    }
+
+    if let Some(exact) = devices.iter().position(|d| d.id == target_id) {
+        return Some(ResolvedCandidate {
+            index: exact,
+            resolution: MatchResolution::ExactId,
+        });
+    }
+
+    let lookup_name = preferred_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_device_name)
+        .unwrap_or_else(|| extract_name_from_device_id(target_id));
+
+    if let Some(by_name) = devices
+        .iter()
+        .position(|d| d.is_default && d.name.eq_ignore_ascii_case(&lookup_name))
+        .or_else(|| {
+            devices
+                .iter()
+                .position(|d| d.name.eq_ignore_ascii_case(&lookup_name))
+        })
+    {
+        return Some(ResolvedCandidate {
+            index: by_name,
+            resolution: MatchResolution::NameSecondary,
+        });
+    }
+
+    let requested_label = preferred_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_device_name)
+        .unwrap_or_else(|| extract_name_from_device_id(target_id));
+    Some(ResolvedCandidate {
+        index: default_idx,
+        resolution: MatchResolution::FallbackToDefault { requested_label },
+    })
+}
+
+fn buffer_range_from_supported(buffer_size: &SupportedBufferSize) -> BufferSizeRange {
+    match buffer_size {
+        SupportedBufferSize::Range { min, max } => BufferSizeRange {
+            min_frames: Some(*min),
+            max_frames: Some(*max),
+        },
+        SupportedBufferSize::Unknown => BufferSizeRange::default(),
+    }
+}
+
+fn probe_buffer_range(
+    device: &cpal::Device,
+    default_cfg: &cpal::SupportedStreamConfig,
+) -> BufferSizeRange {
+    // CoreAudio aggregate/Bluetooth devices can report Unknown on default_output_config
+    // or fail supported_output_configs(); merge matching range bounds defensively.
+    let mut range = buffer_range_from_supported(default_cfg.buffer_size());
+    let Ok(configs) = device.supported_output_configs() else {
+        return range;
+    };
+    let target_rate = default_cfg.sample_rate();
+    let target_channels = default_cfg.channels();
+    for cfg in configs {
+        if cfg.channels() != target_channels
+            || target_rate < cfg.min_sample_rate()
+            || target_rate > cfg.max_sample_rate()
+        {
+            continue;
+        }
+        if let SupportedBufferSize::Range { min, max } = cfg.buffer_size() {
+            range.min_frames = Some(match range.min_frames {
+                Some(prev) => prev.min(*min),
+                None => *min,
+            });
+            range.max_frames = Some(match range.max_frames {
+                Some(prev) => prev.max(*max),
+                None => *max,
+            });
+        }
+    }
+    range
+}
+
+struct EnumeratedDevice {
+    device: cpal::Device,
+    info: AudioOutputDeviceInfo,
+    sample_format: SampleFormat,
+}
+
+fn enumerate_host_devices() -> Result<Vec<EnumeratedDevice>, OutputError> {
+    let host = cpal::default_host();
+    let host_slug = host_slug_from_id(host.id());
+    let shared_mode = is_shared_mode_host(&host_slug);
+    let default_device = host.default_output_device();
+    let default_name = default_device
+        .as_ref()
+        .and_then(|d| d.name().ok())
+        .map(|n| normalize_device_name(&n));
+
+    let mut raw_entries: Vec<(cpal::Device, String, cpal::SupportedStreamConfig)> = Vec::new();
+    if let Ok(devices) = host.output_devices() {
+        for device in devices {
+            // ALSA enumerates virtual/busy PCMs whose name or config probe can fail;
+            // skip unusable nodes rather than failing the whole list.
+            let Ok(supported) = device.default_output_config() else {
+                continue;
+            };
+            let raw_name = device
+                .name()
+                .unwrap_or_else(|_| "Unknown audio device".to_string());
+            let name = normalize_device_name(&raw_name);
+            raw_entries.push((device, name, supported));
+        }
+    }
+
+    // Some ALSA / headless setups expose `default_output_device()` even when it
+    // was omitted or filtered from `output_devices()`. Keep it reachable.
+    let default_present = default_name
+        .as_ref()
+        .is_some_and(|dn| raw_entries.iter().any(|(_, n, _)| n == dn));
+    if !default_present {
+        if let Some(def) = default_device {
+            if let Ok(supported) = def.default_output_config() {
+                let name = def
+                    .name()
+                    .map(|n| normalize_device_name(&n))
+                    .unwrap_or_else(|_| "Default Output".to_string());
+                raw_entries.insert(0, (def, name, supported));
+            }
+        }
+    }
+
+    let names: Vec<String> = raw_entries.iter().map(|(_, n, _)| n.clone()).collect();
+    let ids = derive_device_ids(&host_slug, &names);
+
+    let mut default_assigned = false;
+    let mut out = Vec::with_capacity(raw_entries.len());
+    for ((device, name, supported), id) in raw_entries.into_iter().zip(ids.into_iter()) {
+        let is_default = if !default_assigned
+            && default_name.as_ref().is_some_and(|dn| dn == &name)
+        {
+            default_assigned = true;
+            true
+        } else {
+            false
+        };
+        let buffer_range = probe_buffer_range(&device, &supported);
+        let info = AudioOutputDeviceInfo {
+            id,
+            name,
+            host: host_slug.clone(),
+            is_default,
+            shared_mode,
+            sample_rate: supported.sample_rate().0,
+            channels: supported.channels() as usize,
+            min_buffer_frames: buffer_range.min_frames,
+            max_buffer_frames: buffer_range.max_frames,
+        };
+        out.push(EnumeratedDevice {
+            device,
+            info,
+            sample_format: supported.sample_format(),
+        });
+    }
+
+    if !default_assigned {
+        if let Some(first) = out.first_mut() {
+            first.info.is_default = true;
+        }
+    }
+
+    Ok(out)
+}
+
+/// Enumerate available host audio output devices with capabilities.
+pub fn list_output_devices() -> Result<Vec<AudioOutputDeviceInfo>, OutputError> {
+    let devices = enumerate_host_devices()?;
+    Ok(devices.into_iter().map(|d| d.info).collect())
+}
+
 /// A [`AudioOutput`] backed by cpal: ALSA/PipeWire on Linux, AAudio on Android,
-/// WASAPI and CoreAudio elsewhere.
+/// WASAPI (shared mode) on Windows, CoreAudio on macOS.
 pub struct CpalOutput {
     device: cpal::Device,
     sample_format: SampleFormat,
     config: DeviceConfig,
+    metadata: OutputDeviceMetadata,
     stream: Option<cpal::Stream>,
     /// Errors reported by the device's callback. Counted rather than logged:
     /// this runs on the audio thread, and a player that quietly drops a device
@@ -232,25 +596,82 @@ pub struct CpalOutput {
 }
 
 impl CpalOutput {
+    fn from_enumerated(entry: EnumeratedDevice) -> Self {
+        let config = DeviceConfig {
+            sample_rate: entry.info.sample_rate,
+            channels: entry.info.channels,
+        };
+        let metadata = OutputDeviceMetadata {
+            id: Some(entry.info.id),
+            name: entry.info.name,
+            host: entry.info.host,
+            is_default: entry.info.is_default,
+            shared_mode: entry.info.shared_mode,
+            buffer_size: BufferSizeRange {
+                min_frames: entry.info.min_buffer_frames,
+                max_frames: entry.info.max_buffer_frames,
+            },
+        };
+        Self {
+            device: entry.device,
+            sample_format: entry.sample_format,
+            config,
+            metadata,
+            stream: None,
+            errors: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
     /// Open the default output device and read its configuration.
     ///
     /// Nothing is streamed until [`AudioOutput::play`], which is what lets the
     /// engine size its ring and its resampler against the real device rate first.
     pub fn open() -> Result<Self, OutputError> {
-        let host = cpal::default_host();
-        let device = host.default_output_device().ok_or(OutputError::NoDevice)?;
-        let supported = device.default_output_config().map_err(OutputError::from)?;
-        let config = DeviceConfig {
-            sample_rate: supported.sample_rate().0,
-            channels: supported.channels() as usize,
+        let (output, _) = Self::open_with_preference(None, None)?;
+        Ok(output)
+    }
+
+    /// Open a saved device by `(preferred_id, preferred_name)`, trying exact ID
+    /// first, then name-based secondary matching, then falling back to the
+    /// default device and returning a human-readable notice for the UI.
+    pub fn open_with_preference(
+        preferred_id: Option<&str>,
+        preferred_name: Option<&str>,
+    ) -> Result<(Self, Option<String>), OutputError> {
+        let mut entries = enumerate_host_devices()?;
+        let infos: Vec<AudioOutputDeviceInfo> = entries.iter().map(|e| e.info.clone()).collect();
+        let Some(resolved) = resolve_candidate_index(&infos, preferred_id, preferred_name) else {
+            return Err(OutputError::NoDevice);
         };
-        Ok(Self {
-            device,
-            sample_format: supported.sample_format(),
-            config,
-            stream: None,
-            errors: Arc::new(AtomicU64::new(0)),
-        })
+        let notice = match &resolved.resolution {
+            MatchResolution::FallbackToDefault { requested_label } => Some(format!(
+                "Saved output device \"{requested_label}\" is unavailable; fell back to system default."
+            )),
+            _ => None,
+        };
+        let chosen = entries.swap_remove(resolved.index);
+        Ok((Self::from_enumerated(chosen), notice))
+    }
+
+    /// Open an explicit target device (for user-triggered switches). Returns an
+    /// error instead of silently falling back if a specific non-default device
+    /// cannot be matched or opened, enabling safe rollback to the previous output.
+    pub fn open_target(
+        target_id: Option<&str>,
+        target_name: Option<&str>,
+    ) -> Result<Self, OutputError> {
+        let mut entries = enumerate_host_devices()?;
+        let infos: Vec<AudioOutputDeviceInfo> = entries.iter().map(|e| e.info.clone()).collect();
+        let Some(resolved) = resolve_candidate_index(&infos, target_id, target_name) else {
+            return Err(OutputError::NoDevice);
+        };
+        if let MatchResolution::FallbackToDefault { requested_label } = resolved.resolution {
+            return Err(OutputError::NoConfig(format!(
+                "selected output device \"{requested_label}\" is no longer connected"
+            )));
+        }
+        let chosen = entries.swap_remove(resolved.index);
+        Ok(Self::from_enumerated(chosen))
     }
 
     /// Open a device description as a [`cpal::Stream`] of the device's own type.
@@ -288,6 +709,10 @@ impl CpalOutput {
 impl AudioOutput for CpalOutput {
     fn config(&self) -> DeviceConfig {
         self.config
+    }
+
+    fn metadata(&self) -> OutputDeviceMetadata {
+        self.metadata.clone()
     }
 
     fn play(&mut self, producer: Box<dyn SampleProducer>) -> Result<(), OutputError> {
@@ -620,6 +1045,89 @@ mod tests {
             channels: 2,
         };
         assert_eq!(config.to_string(), "48000 Hz, 2 ch");
+    }
+
+    // -----------------------------------------------------------------------
+    // Device ID derivation & name-based secondary matching
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn device_ids_disambiguate_duplicates_deterministically() {
+        let names = vec![
+            normalize_device_name("  Built-in   Audio "),
+            normalize_device_name("USB Audio DAC"),
+            normalize_device_name("USB Audio DAC"),
+            normalize_device_name("USB Audio DAC"),
+        ];
+        let ids = derive_device_ids("alsa", &names);
+        assert_eq!(
+            ids,
+            vec![
+                "alsa:Built-in Audio",
+                "alsa:USB Audio DAC",
+                "alsa:USB Audio DAC#2",
+                "alsa:USB Audio DAC#3",
+            ]
+        );
+    }
+
+    #[test]
+    fn resolver_uses_exact_id_then_name_secondary_match_then_default_fallback() {
+        let devices = vec![
+            AudioOutputDeviceInfo {
+                id: "wasapi:Speakers (Realtek)".to_string(),
+                name: "Speakers (Realtek)".to_string(),
+                host: "wasapi".to_string(),
+                is_default: true,
+                shared_mode: true,
+                sample_rate: 48_000,
+                channels: 2,
+                min_buffer_frames: Some(480),
+                max_buffer_frames: Some(4800),
+            },
+            AudioOutputDeviceInfo {
+                id: "wasapi:Schiit Modi 3E#2".to_string(),
+                name: "Schiit Modi 3E".to_string(),
+                host: "wasapi".to_string(),
+                is_default: false,
+                shared_mode: true,
+                sample_rate: 96_000,
+                channels: 2,
+                min_buffer_frames: Some(256),
+                max_buffer_frames: Some(4096),
+            },
+        ];
+
+        // Exact ID match.
+        let exact = resolve_candidate_index(&devices, Some("wasapi:Schiit Modi 3E#2"), None)
+            .expect("candidate");
+        assert_eq!(exact.index, 1);
+        assert_eq!(exact.resolution, MatchResolution::ExactId);
+
+        // Index shifted (`#1` -> `#2`): secondary name match recovers the DAC.
+        let secondary = resolve_candidate_index(
+            &devices,
+            Some("wasapi:Schiit Modi 3E"),
+            Some("Schiit Modi 3E"),
+        )
+        .expect("candidate");
+        assert_eq!(secondary.index, 1);
+        assert_eq!(secondary.resolution, MatchResolution::NameSecondary);
+
+        // Missing device falls back to default and reports requested label.
+        let fallback = resolve_candidate_index(
+            &devices,
+            Some("coreaudio:Missing DAC"),
+            Some("Missing DAC"),
+        )
+        .expect("candidate");
+        assert_eq!(fallback.index, 0);
+        assert_eq!(
+            fallback.resolution,
+            MatchResolution::FallbackToDefault {
+                requested_label: "Missing DAC".to_string()
+            }
+        );
     }
 
     // -----------------------------------------------------------------------

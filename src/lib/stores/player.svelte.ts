@@ -13,7 +13,10 @@ import {
   loadQueueState,
   loadQueueTrackJson,
   pruneStaleQueueState,
+  getAllAlbums,
+  getTracksByAlbum,
 } from '../services/queries';
+import { getSimilarSongs } from '../services/discovery';
 import {
   getRestoreQueueOnStartup,
   getVolume,
@@ -21,9 +24,14 @@ import {
   getPlaybackSpeed,
   setPlaybackSpeedPreference,
   VALID_SPEEDS,
-  getMaxBitRate,
+  resolveEffectiveMaxBitRate,
   getCrossfadeSeconds,
   getReplayGainMode,
+  getAutoplayEnabled,
+  setAutoplayEnabled,
+  getSavedPlaybackPosition,
+  setSavedPlaybackPosition,
+  clearSavedPlaybackPosition,
 } from '../services/prefs';
 import {
   NO_REPLAY_GAIN,
@@ -152,7 +160,7 @@ export function createDefaultRouter(
    * configured default, which can be Opus — a codec this build cannot decode.
    */
   const applyBitrate = (url: URL, transcode = false) => {
-    const max = getMaxBitRate();
+    const max = resolveEffectiveMaxBitRate();
     url.searchParams.delete('format');
     url.searchParams.delete('maxBitRate');
     if (transcode) {
@@ -196,7 +204,7 @@ export function createDefaultRouter(
         return win.__RESONANCE_DEMO_STREAM_URL__(trackId);
       }
     }
-    if (isTauri()) return buildStreamUrl(trackId, getMaxBitRate(), transcode);
+    if (isTauri()) return buildStreamUrl(trackId, resolveEffectiveMaxBitRate(), transcode);
     const url = applyBitrate(
       buildSubsonicUrl(
         authStore.serverUrl,
@@ -285,6 +293,13 @@ export class PlayerStore {
   currentIndex: number | null = $state(null);
   controllerKind: 'engine' | 'native' | 'html' = $state('html');
   currentIsLocal: boolean = $state(false);
+  autoplayEnabled: boolean = $state(getAutoplayEnabled());
+  hasResumablePosition: boolean = $state(false);
+
+  private _pendingResumePosition: number | null = null;
+  private _seekAfterLoad: number | null = null;
+  private _lastSavedPosAt = 0;
+  private _autoplayInFlight = false;
 
   private _trackMeta = new SvelteMap<
     string,
@@ -295,6 +310,8 @@ export class PlayerStore {
       bit_rate: number | null;
       path: string | null;
       genre: string | null;
+      bit_depth: number | null;
+      sampling_rate: number | null;
     }
   >();
   private _localTrackIds = new SvelteSet<string>();
@@ -395,18 +412,20 @@ export class PlayerStore {
   init(controller: AudioController) {
     this.bindController(controller);
     this._eqUnsub?.();
-    this._eqUnsub = acoustic.subscribe((bands) => this.setEqBands(bands));
+    this._eqUnsub = acoustic.subscribe((bands, preampDb) => this.setEqProfile(bands, preampDb));
 
     this.qm.onChange(() => this._debouncedPersist());
 
     this._onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         this._flushPersist();
+        this.persistPositionNow();
         void flushScrobbles();
       }
     };
     this._onBeforeUnload = () => {
       this._flushPersist();
+      this.persistPositionNow();
       void flushScrobbles();
     };
     if (typeof document !== 'undefined') {
@@ -478,15 +497,25 @@ export class PlayerStore {
     const on = (off: () => void) => this._audioCleanup.push(off);
     on(
       controller.onTimeUpdate((t) => {
+        if (this._pendingResumePosition !== null && t < 0.25 && !this.isPlaying) return;
         this.currentTime = t;
         this.maybeScrobble(t);
         this.maybePrefetch(t);
         this.maybeStartCrossfade(t);
+        if (this.isPlaying && t > 1 && Date.now() - this._lastSavedPosAt >= 3000) {
+          this.persistPositionNow();
+        }
       }),
     );
     on(
       controller.onLoadedMetadata((d) => {
         this.duration = d;
+        if (this._seekAfterLoad !== null && Number.isFinite(d) && d > 0) {
+          const target = Math.min(this._seekAfterLoad, Math.max(0, d - 1));
+          this._seekAfterLoad = null;
+          controller.seek(target);
+          this.currentTime = target;
+        }
       }),
     );
     on(
@@ -500,6 +529,7 @@ export class PlayerStore {
     on(
       controller.onPause(() => {
         this.isPlaying = false;
+        this.persistPositionNow();
         setMediaSessionPlaybackState('paused');
         this.reportMpris();
       }),
@@ -509,7 +539,9 @@ export class PlayerStore {
         // Safety net: a track that reached its end without a crossing
         // timeupdate still records its play (ticket 17).
         this.maybeRecordPlay(this.currentTime);
-        this.playNext();
+        clearSavedPlaybackPosition(this.serverKey());
+        this.hasResumablePosition = false;
+        void this.playNext();
       }),
     );
     on(
@@ -545,6 +577,18 @@ export class PlayerStore {
       void this.handleTrackChange(generation);
     });
     if (offTrackChange) on(offTrackChange);
+    const offDeviceChange = controller.onDeviceChange?.((device) => {
+      acoustic.applyEngineDevice(device);
+    });
+    if (offDeviceChange) on(offDeviceChange);
+    if (this.controllerKind === 'engine') {
+      if (controller.deviceInfo) {
+        acoustic.applyEngineDevice(controller.deviceInfo);
+      } else {
+        void acoustic.refreshDeviceInfo();
+      }
+    }
+    controller.setPreampGain?.(acoustic.effectivePreampDb);
     controller.setEqBands?.([...acoustic.bands]);
   }
 
@@ -774,6 +818,10 @@ export class PlayerStore {
   async playTrack(track: TrackRow, queue: TrackRow[] = []) {
     if (!this.audio) return;
     this.cancelCrossfade();
+    this._pendingResumePosition = null;
+    this._seekAfterLoad = null;
+    this.hasResumablePosition = false;
+    clearSavedPlaybackPosition(this.serverKey());
 
     let url: string;
     let isLocal: boolean;
@@ -858,6 +906,10 @@ export class PlayerStore {
 
   async playQueuedTrack(track: QueuedTrack, queue: QueuedTrack[] = []) {
     if (!this.audio) return;
+    this._pendingResumePosition = null;
+    this._seekAfterLoad = null;
+    this.hasResumablePosition = false;
+    clearSavedPlaybackPosition(this.serverKey());
     const playing = queue.length > 0 ? queue : [track];
     this.rememberUrls(playing);
     await this.qm.playTrack(track, playing);
@@ -1008,12 +1060,50 @@ export class PlayerStore {
     this.audio?.play().catch(logPlaybackError);
   }
 
+  toggleAutoplay() {
+    this.autoplayEnabled = !this.autoplayEnabled;
+    setAutoplayEnabled(this.autoplayEnabled);
+  }
+
   togglePlay() {
     if (!this.audio) return;
     if (this.isPlaying) {
       this.audio.pause();
-    } else {
-      this.audio.play().catch(logPlaybackError);
+      return;
+    }
+    if (this._pendingResumePosition !== null && this.currentTrack) {
+      const resumeAt = this._pendingResumePosition;
+      const track = this.currentTrack;
+      this._pendingResumePosition = null;
+      this.hasResumablePosition = false;
+      void this.resumeRestoredTrack(track, resumeAt);
+      return;
+    }
+    this.audio.play().catch(logPlaybackError);
+  }
+
+  private async resumeRestoredTrack(track: QueuedTrack, positionSeconds: number) {
+    if (!this.audio) return;
+    try {
+      this.beginScrobbleSession(track.id);
+      await this.updateGainForCurrent();
+      const url = await this.resolvePlayUrl(track);
+      this.currentIsLocal = url.startsWith('file://') || this._localTrackIds.has(track.id);
+      this._seekAfterLoad = positionSeconds;
+      if (!(await this.setAudioSrc(url))) {
+        this._seekAfterLoad = null;
+        return;
+      }
+      if (Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
+        const clamped = Math.min(positionSeconds, Math.max(0, this.audio.duration - 1));
+        this._seekAfterLoad = null;
+        this.audio.seek(clamped);
+        this.currentTime = clamped;
+      }
+      this.updateMediaSession();
+      await this.audio.play();
+    } catch (e) {
+      logPlaybackError(e);
     }
   }
 
@@ -1021,6 +1111,86 @@ export class PlayerStore {
     const next = await this.qm.next();
     if (next) {
       void this.playAtCurrent(next);
+      return;
+    }
+    if (
+      this.autoplayEnabled &&
+      this.repeat === 'off' &&
+      this.currentTrack &&
+      this.currentTrack.id !== 'local' &&
+      auth.serverUrl &&
+      !this._autoplayInFlight
+    ) {
+      void this.appendAndPlayAutoplay(this.currentTrack);
+    }
+  }
+
+  private async appendAndPlayAutoplay(seed: QueuedTrack) {
+    if (!this.audio || this._autoplayInFlight) return;
+    this._autoplayInFlight = true;
+    try {
+      const existingIds = this.queue.map((t) => t.id);
+      let candidates: TrackRow[] = [];
+      try {
+        const res = await getSimilarSongs(seed.id, 10);
+        if (res.source === 'server' && res.tracks.length > 0) {
+          candidates = res.tracks.filter((t) => !existingIds.includes(t.id));
+        }
+      } catch {
+        // Offline or server lacks getSimilarSongs2 — try local library match below
+      }
+
+      if (candidates.length === 0) {
+        const seedMeta = this._trackMeta.get(seed.id);
+        const albums = await getAllAlbums(30, 0).catch(() => []);
+        const matching = albums.filter(
+          (a) =>
+            (seedMeta?.genre && a.genre === seedMeta.genre) ||
+            (seedMeta?.artist_id && a.artist_id === seedMeta.artist_id),
+        );
+        const poolAlbums = matching.length > 0 ? matching : albums;
+        for (const alb of poolAlbums.slice(0, 4)) {
+          const tracks = await getTracksByAlbum(alb.id).catch(() => []);
+          for (const t of tracks) {
+            if (!existingIds.includes(t.id)) {
+              candidates.push(t);
+              existingIds.push(t.id);
+            }
+            if (candidates.length >= 5) break;
+          }
+          if (candidates.length >= 5) break;
+        }
+      }
+
+      const toAdd = candidates.slice(0, 5);
+      if (toAdd.length === 0) return;
+
+      this.captureTrackMeta(toAdd);
+      for (const track of toAdd) {
+        const queued = this.router.toQueuedTrack(track);
+        const { url, isLocal } = await this.router.resolveSource(track).catch(() => ({
+          url: '',
+          isLocal: false,
+        }));
+        if (!url) continue;
+        if (isLocal) this._localTrackIds.add(track.id);
+        this.rememberUrl(queued.id, url);
+        await this.qm.add(queued);
+      }
+      this.syncState();
+      const next = await this.qm.next();
+      if (next) {
+        toast.showToast({
+          type: 'info',
+          title: 'Autoplay active',
+          message: `Playing ${next.title} next`,
+        });
+        await this.playAtCurrent(next);
+      }
+    } catch (e) {
+      logPlaybackError(e);
+    } finally {
+      this._autoplayInFlight = false;
     }
   }
 
@@ -1082,6 +1252,9 @@ export class PlayerStore {
   seek(time: number) {
     if (!this.audio) return;
     this.cancelCrossfade();
+    this._pendingResumePosition = null;
+    this._seekAfterLoad = null;
+    this.hasResumablePosition = false;
     // Reported once the seek actually lands (below), so MPRIS `Seeked`
     // carries the new position rather than the old one.
     this._mprisSeeked = true;
@@ -1089,6 +1262,8 @@ export class PlayerStore {
       // Fading a controller whose volume does nothing would seek while
       // pretending to duck — just seek.
       this.audio.seek(time);
+      this.currentTime = time;
+      this.persistPositionNow();
       this.reportMpris();
       return;
     }
@@ -1098,6 +1273,8 @@ export class PlayerStore {
     const down = () => {
       if (i >= steps) {
         this.audio?.seek(time);
+        this.currentTime = time;
+        this.persistPositionNow();
         this.reportMpris();
         let j = 0;
         const up = () => {
@@ -1132,6 +1309,12 @@ export class PlayerStore {
     if (!Number.isFinite(mult)) return;
     this.sleepGainMultiplier = Math.max(0, Math.min(1, mult));
     this.applyVolume();
+  }
+
+  /** Apply 10-band EQ curve + preamp headroom to active audio controller. */
+  setEqProfile(gainsDb: number[], preampDb = acoustic.effectivePreampDb) {
+    this.audio?.setPreampGain?.(preampDb);
+    this.audio?.setEqBands?.(gainsDb);
   }
 
   /** Apply 10-band EQ curve to active audio controller. */
@@ -1747,12 +1930,18 @@ export class PlayerStore {
         bit_rate: t.bit_rate ?? null,
         path: t.path ?? null,
         genre: t.genre ?? null,
+        bit_depth: t.bit_depth ?? null,
+        sampling_rate: t.sampling_rate ?? null,
       });
     }
   }
 
   async clearQueue() {
     this.cancelCrossfade();
+    this._pendingResumePosition = null;
+    this._seekAfterLoad = null;
+    this.hasResumablePosition = false;
+    clearSavedPlaybackPosition(this.serverKey());
     if (this.audio) {
       this.audio.pause();
     }
@@ -1923,10 +2112,31 @@ export class PlayerStore {
       this.shuffle = this.qm.shuffle;
       this.repeat = this.qm.repeat;
       this.syncState();
+      const savedPos = getSavedPlaybackPosition(this.serverKey());
+      if (
+        savedPos &&
+        this.currentTrack?.id === savedPos.trackId &&
+        savedPos.positionSeconds > 0 &&
+        (this.currentTrack.duration <= 0 || savedPos.positionSeconds < this.currentTrack.duration - 2)
+      ) {
+        this._pendingResumePosition = savedPos.positionSeconds;
+        this.currentTime = savedPos.positionSeconds;
+        this.duration = this.currentTrack.duration || this.duration;
+        this.hasResumablePosition = true;
+      }
       this.updateMediaSession();
     } catch (e) {
       console.error('Failed to restore queue:', sanitizeErrorMessage(e));
     }
+  }
+
+  private persistPositionNow() {
+    const t = this.currentTrack;
+    if (!t || t.id === 'local') return;
+    if (this._pendingResumePosition !== null) return;
+    if (!Number.isFinite(this.currentTime) || this.currentTime <= 0) return;
+    this._lastSavedPosAt = Date.now();
+    setSavedPlaybackPosition(this.serverKey(), t.id, this.currentTime);
   }
 
   destroy() {

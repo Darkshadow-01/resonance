@@ -6,6 +6,7 @@
   import { player } from '$lib/stores/player.svelte';
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
+  import { acoustic } from '$lib/stores/acoustic.svelte';
   import { toast } from '$lib/stores/toast.svelte';
   import StarButton from '$lib/components/Common/StarButton.svelte';
   import RatingStars from '$lib/components/Common/RatingStars.svelte';
@@ -39,12 +40,24 @@
   let isLoading = $state(true);
   let deviceCaps = $state<DeviceAudioCapabilities | null>(null);
 
-  onMount(async () => {
-    void probeDeviceAudioCapabilities()
+  $effect(() => {
+    const kind = player.controllerKind ?? 'html';
+    const engineDevice = acoustic.deviceInfo;
+    let active = true;
+    void probeDeviceAudioCapabilities({
+      controllerKind: kind,
+      engineDevice,
+    })
       .then((c) => {
-        deviceCaps = c;
+        if (active) deviceCaps = c;
       })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
+  });
+
+  onMount(async () => {
     if (!trackId) return;
     try {
       track = await getSong(trackId);
@@ -133,7 +146,7 @@
           capabilities: deviceCaps,
           controllerKind: player.controllerKind ?? 'html',
         });
-        entries.push({ label: 'Output', value: report.atmosLabel });
+        entries.push({ label: 'Output', value: report.outputSummary });
       }
       entries.push({ label: 'Duration', value: formatDuration(track.duration, 'long') });
     }

@@ -48,6 +48,8 @@ export interface TrackRow {
   album_gain?: number | null;
   track_peak?: number | null;
   album_peak?: number | null;
+  bit_depth?: number | null;
+  sampling_rate?: number | null;
 }
 
 export interface PlaylistRow {

@@ -570,6 +570,18 @@ impl Crossfade {
             self.position += 1;
         }
     }
+
+    /// Re-scale elapsed and total sample counts when the output sample rate changes mid-fade.
+    pub fn retarget_sample_rate(&mut self, old_rate: u32, new_rate: u32) {
+        if old_rate == 0 || new_rate == 0 || old_rate == new_rate {
+            return;
+        }
+        let ratio = f64::from(new_rate) / f64::from(old_rate);
+        let new_total = ((self.total_samples as f64) * ratio).round().max(1.0) as u64;
+        let new_pos = ((self.position as f64) * ratio).round() as u64;
+        self.total_samples = new_total;
+        self.position = new_pos.min(new_total);
+    }
 }
 
 /// Why the player is moving from one track to the next.

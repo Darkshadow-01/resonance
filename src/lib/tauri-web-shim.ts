@@ -1028,6 +1028,37 @@ export function installWebTauriShim(): void {
     get_lyrics: (args) => {
       const track = lib.tracks.find((t) => t.id === str(args?.songId));
       if (!track) return [];
+      if (track.id === 'tr-tidal-1') {
+        return [
+          {
+            lang: 'eng',
+            synced: true,
+            displayTitle: track.title,
+            displayArtist: track.artist,
+            line: [
+              {
+                start: 0,
+                value: `<00:00.00>${track.title} <00:01.00>— <00:01.60>${track.artist ?? 'Resonance'}`,
+              },
+              {
+                start: 3500,
+                value:
+                  '<00:03.50>Warm <00:04.20>filament <00:05.10>over <00:05.90>quiet <00:06.70>grooves',
+              },
+              {
+                start: 7500,
+                value:
+                  '<00:07.50>Listening <00:08.50>in <00:09.10>the <00:09.70>amber <00:10.50>glow',
+              },
+              {
+                start: 11500,
+                value:
+                  '<00:11.50>Every <00:12.20>record <00:13.00>stays <00:13.80>on <00:14.30>your <00:14.90>shelf',
+              },
+            ],
+          },
+        ];
+      }
       return [
         {
           lang: 'eng',
@@ -1125,6 +1156,8 @@ export function installWebTauriShim(): void {
       return null;
     },
     get_audio_output_device: () => null,
+    list_audio_output_devices: () => [],
+    set_audio_output_device: () => null,
     audio_engine_set_eq_bands: () => null,
     get_recently_played: (args) => {
       const limit = args?.limit == null ? 20 : num(args.limit, 20);

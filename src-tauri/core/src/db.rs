@@ -251,6 +251,14 @@ pub const SCHEMA: &str = "
         updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    -- Per-server preferred native audio output device.
+    CREATE TABLE IF NOT EXISTS audio_output_preferences (
+        server_id TEXT NOT NULL PRIMARY KEY,
+        device_id TEXT,
+        device_name TEXT,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     -- Locally cached lyrics (opt-in external LRCLIB lookup).
     CREATE TABLE IF NOT EXISTS lyrics_cache (
         server_id TEXT NOT NULL DEFAULT '',
@@ -830,6 +838,7 @@ pub fn backfill_legacy_server_id(conn: &Connection, sid: &str) -> AppResult<()> 
             "scrobble_queue",
             "pinned_comforts",
             "eq_profiles",
+            "audio_output_preferences",
             "lyrics_cache",
         ] {
             conn.execute(

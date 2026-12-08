@@ -18,7 +18,7 @@ describe('audioQuality service', () => {
     vi.restoreAllMocks();
   });
 
-  it('parses FLAC tracks as Lossless and upgrades high bitrate to Hi-Res Lossless', () => {
+  it('parses FLAC tracks as Lossless and upgrades to Hi-Res Lossless only with real PCM metadata', () => {
     const flac = parseTrackAudioFormat({
       path: '/music/Aurora Vale/Tidal Rooms/01 Breakwater.flac',
       bit_rate: 960,
@@ -29,30 +29,40 @@ describe('audioQuality service', () => {
     expect(flac.shortLabel).toBe('FLAC · 960 kbps');
     expect(flac.detailLabel).toContain('Lossless · FLAC · 960 kbps');
 
+    // High bitrate without >48kHz / >16-bit stays Lossless (never inferred from bitrate).
+    const highBitrateOnly = parseTrackAudioFormat({
+      path: '/music/Aurora Vale/CD.flac',
+      bit_rate: 2400,
+    });
+    expect(highBitrateOnly.tier).toBe('Lossless');
+
     const hiRes = parseTrackAudioFormat({
       path: '/music/Aurora Vale/Master.flac',
-      bit_rate: 2400,
+      bit_rate: 2800,
+      bit_depth: 24,
+      sampling_rate: 96000,
     });
     expect(hiRes.tier).toBe('Hi-Res Lossless');
     expect(hiRes.isLossless).toBe(true);
+    expect(hiRes.shortLabel).toBe('FLAC · 24-bit/96 kHz');
   });
 
-  it('distinguishes ALAC vs AAC inside .m4a containers by bitrate', () => {
-    const alac = parseTrackAudioFormat({
+  it('does not guess ALAC from bitrate on ambiguous .m4a containers', () => {
+    const highRateM4a = parseTrackAudioFormat({
       path: '/music/Neon Harbor/Midnight Ferry/01 Last Crossing.m4a',
       bit_rate: 920,
     });
-    expect(alac.codec).toBe('ALAC');
-    expect(alac.isLossless).toBe(true);
-    expect(alac.tier).toBe('Lossless');
+    expect(highRateM4a.codec).toBe('AAC / M4A');
+    expect(highRateM4a.isLossless).toBe(false);
+    expect(highRateM4a.tier).toBe('Standard');
 
-    const aac = parseTrackAudioFormat({
-      path: '/music/Neon Harbor/Harbor Lights/01 Pier 9.m4a',
-      bit_rate: 256,
+    const explicitAlac = parseTrackAudioFormat({
+      path: '/music/Neon Harbor/Midnight Ferry/01 Last Crossing.alac',
+      bit_rate: 920,
     });
-    expect(aac.codec).toBe('AAC');
-    expect(aac.isLossless).toBe(false);
-    expect(aac.tier).toBe('Standard');
+    expect(explicitAlac.codec).toBe('ALAC');
+    expect(explicitAlac.isLossless).toBe(true);
+    expect(explicitAlac.tier).toBe('Lossless');
   });
 
   it('flags Opus as unsupported natively with honest fallback detail', () => {
@@ -83,16 +93,48 @@ describe('audioQuality service', () => {
     expect(empty.shortLabel).toBe('');
   });
 
-  it('reports stereo fallback honestly when Dolby Atmos E-AC-3 or multichannel output is absent', async () => {
-    const caps = await probeDeviceAudioCapabilities();
-    expect(caps.atmosSupported).toBe(false);
-    expect(caps.maxChannelCount).toBeGreaterThanOrEqual(2);
-    expect(caps.atmosReason.toLowerCase()).toContain('unavailable');
+  it('uses native engine device metadata when controllerKind is engine without opening browser AudioContext', async () => {
+    const FakeCtx = vi.fn();
+    vi.stubGlobal('AudioContext', FakeCtx);
+
+    const caps = await probeDeviceAudioCapabilities({
+      controllerKind: 'engine',
+      engineDevice: {
+        id: 'wasapi:Speakers (USB DAC)',
+        name: 'Speakers (USB DAC)',
+        host: 'wasapi',
+        isDefault: false,
+        sharedMode: true,
+        sampleRate: 96000,
+        channels: 2,
+        minBufferFrames: 448,
+        maxBufferFrames: 4096,
+      },
+    });
+
+    expect(FakeCtx).not.toHaveBeenCalled();
+    expect(caps.outputSource).toBe('engine');
+    expect(caps.sampleRate).toBe(96000);
+    expect(caps.maxChannelCount).toBe(2);
+    expect(caps.sharedMode).toBe(true);
+    expect(caps.bufferSummary).toBe('448–4096 frames');
+    expect(caps.outputSummary).toContain('Speakers (USB DAC)');
+    expect(caps.outputSummary).toContain('96 kHz');
+    expect(caps.outputSummary).toContain('WASAPI · Shared mode (Windows mixer)');
+
+    const report = buildSignalPathReport({
+      track: { path: '/music/01.flac', bit_rate: 2400, bit_depth: 24, sampling_rate: 96000 },
+      capabilities: caps,
+      controllerKind: 'engine',
+    });
+    expect(report.stages[2]?.value).toBe('Speakers (USB DAC) (96 kHz · 2ch)');
+    expect(report.stages[2]?.note).toContain('WASAPI · Shared mode (Windows mixer)');
+    expect(report.stages[2]?.note).toContain('Buffer 448–4096 frames');
   });
 
-  it('detects Dolby Atmos support only when E-AC-3 decodes AND >2 output channels exist', async () => {
+  it('probes browser AudioContext only for html controller and never checks E-AC-3', async () => {
     const decodingInfo = vi.fn(async ({ audio }: { audio: { contentType: string } }) => ({
-      supported: audio.contentType.includes('ec-3') || audio.contentType.includes('flac'),
+      supported: audio.contentType.includes('flac') || audio.contentType.includes('mp4a'),
       smooth: true,
       powerEfficient: true,
     }));
@@ -107,38 +149,38 @@ describe('audioQuality service', () => {
       close: () => Promise<void>;
     }) {
       this.sampleRate = 48000;
-      this.destination = { maxChannelCount: 6 };
+      this.destination = { maxChannelCount: 2 };
       this.close = vi.fn().mockResolvedValue(undefined);
     });
     vi.stubGlobal('AudioContext', FakeCtx);
 
-    const caps = await probeDeviceAudioCapabilities();
-    expect(caps.supportsDolbyAtmosEac3).toBe(true);
+    const caps = await probeDeviceAudioCapabilities({ controllerKind: 'html' });
+    expect(caps.outputSource).toBe('html');
     expect(caps.supportsFlac).toBe(true);
-    expect(caps.maxChannelCount).toBe(6);
+    expect(caps.supportsAac).toBe(true);
+    expect(caps.maxChannelCount).toBe(2);
     expect(caps.sampleRate).toBe(48000);
-    expect(caps.atmosSupported).toBe(true);
-    expect(caps.spatialSummary).toContain('Dolby Atmos');
+    expect(decodingInfo.mock.calls.some(([c]) => c.audio.contentType.includes('ec-3'))).toBe(false);
   });
 
-  it('builds a transparent signal path report', () => {
+  it('builds a transparent signal path report with preamp and resampling note', () => {
     const capabilities: DeviceAudioCapabilities = {
       maxChannelCount: 2,
       sampleRate: 48000,
       supportsFlac: true,
       supportsAac: true,
-      supportsDolbyAtmosEac3: false,
-      atmosSupported: false,
-      atmosReason: 'Dolby Atmos (E-AC-3) is unavailable on this output path.',
-      spatialSummary: 'Stereo PCM output',
+      outputSource: 'html',
+      outputSummary: 'Browser Web Audio (48 kHz · 2ch)',
     };
 
     const report = buildSignalPathReport({
-      track: { path: '/music/01.flac', bit_rate: 960 },
+      track: { path: '/music/01.flac', bit_rate: 2400, bit_depth: 24, sampling_rate: 96000 },
       capabilities,
       replayGainMode: 'track',
       acousticPreset: 'Warmth',
       acousticActive: true,
+      preampDb: -3,
+      clipGuardActive: true,
       crossfadeSeconds: 2,
       controllerKind: 'html',
       isLocalOffline: true,
@@ -148,8 +190,8 @@ describe('audioQuality service', () => {
     expect(report.stages[0]?.note).toContain('offline');
     expect(report.stages[1]?.value).toContain('ReplayGain (track)');
     expect(report.stages[1]?.value).toContain('EQ (Warmth)');
-    expect(report.stages[2]?.value).toContain('48.0 kHz');
-    expect(report.atmosLabel).toBe('Stereo fallback');
-    expect(report.fallbackNote).toContain('unavailable');
+    expect(report.stages[1]?.value).toContain('Clip guard');
+    expect(report.stages[2]?.value).toContain('48 kHz');
+    expect(report.note).toContain('Resampled from 96 kHz');
   });
 });

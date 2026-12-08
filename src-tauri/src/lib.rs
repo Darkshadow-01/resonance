@@ -315,6 +315,7 @@ pub fn run() {
             crate::commands::comforts::get_eq_profile,
             crate::commands::comforts::save_eq_profile,
             crate::commands::comforts::get_audio_output_device,
+            crate::commands::comforts::list_audio_output_devices,
             crate::commands::search::search_remote,
             crate::commands::search::get_album_list_remote,
             crate::commands::search::get_artist_info,
@@ -352,6 +353,7 @@ pub fn run() {
             crate::commands::audio_engine::audio_engine_queue_next,
             crate::commands::audio_engine::audio_engine_clear_next,
             crate::commands::audio_engine::audio_engine_status,
+            crate::commands::audio_engine::set_audio_output_device,
             panic_stats::get_panic_count,
             crate::commands::perf::get_process_rss_mb,
         ])

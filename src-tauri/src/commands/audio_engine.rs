@@ -43,8 +43,11 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::audio::dsp::{ReplayGainSettings, Transition};
 use crate::audio::engine::{Engine, EngineError, EngineState, TrackInfo};
-use crate::audio::output::DeviceConfig;
+use crate::audio::output::{
+    list_output_devices, AudioOutput, CpalOutput, DeviceConfig, OutputDeviceMetadata,
+};
 use crate::auth::AuthState;
+use crate::db::DbState;
 use crate::error::{AppError, AppResult};
 use resonance_core::track::TrackHandle;
 
@@ -84,14 +87,28 @@ struct Running {
 /// `None` until `audio_engine_start` has opened a device. Every accessor returns
 /// an error when it is `None` — a command arriving before the controller started
 /// the engine is a caller mistake to report, not a panic in an app.
-#[derive(Default)]
 pub struct AudioEngineState {
     inner: Mutex<Option<Running>>,
+    /// Serializes `audio_engine_start` and `set_audio_output_device` in the
+    /// command handler so overlapping switches cannot interleave stream teardown.
+    switch_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Launch fallback notice when a previously saved device was unavailable.
+    fallback_notice: Mutex<Option<String>>,
+}
+
+impl Default for AudioEngineState {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AudioEngineState {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            inner: Mutex::new(None),
+            switch_lock: Arc::new(tokio::sync::Mutex::new(())),
+            fallback_notice: Mutex::new(None),
+        }
     }
 
     /// The running engine, if there is one.
@@ -101,10 +118,26 @@ impl AudioEngineState {
             .map(|running| Arc::clone(&running.engine))
     }
 
+    pub fn set_fallback_notice(&self, notice: Option<String>) {
+        let mut guard = self
+            .fallback_notice
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        *guard = notice;
+    }
+
+    pub fn fallback_notice(&self) -> Option<String> {
+        self.fallback_notice
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone()
+    }
+
     /// Snapshot of the active output device when the engine is running.
     pub fn device_payload(&self) -> Option<AudioDevicePayload> {
+        let notice = self.fallback_notice();
         self.engine()
-            .map(|engine| AudioDevicePayload::from(engine.device_config()))
+            .map(|engine| AudioDevicePayload::from_engine(&engine, notice))
     }
 
     /// The running engine, or an error naming why there is none.
@@ -149,20 +182,65 @@ impl AudioEngineState {
 // ---------------------------------------------------------------------------
 
 /// What device the engine is on, and at what shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioDevicePayload {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub host: Option<String>,
+    pub is_default: bool,
+    pub shared_mode: bool,
     /// Frames per second the device runs at — not the track's rate.
     pub sample_rate: u32,
     /// Interleaved channels the device expects.
     pub channels: usize,
+    pub min_buffer_frames: Option<u32>,
+    pub max_buffer_frames: Option<u32>,
+    pub fallback_notice: Option<String>,
+}
+
+impl AudioDevicePayload {
+    pub fn from_parts(
+        device: DeviceConfig,
+        meta: OutputDeviceMetadata,
+        fallback_notice: Option<String>,
+    ) -> Self {
+        Self {
+            id: meta.id,
+            name: Some(meta.name),
+            host: Some(meta.host),
+            is_default: meta.is_default,
+            shared_mode: meta.shared_mode,
+            sample_rate: device.sample_rate,
+            channels: device.channels,
+            min_buffer_frames: meta.buffer_size.min_frames,
+            max_buffer_frames: meta.buffer_size.max_frames,
+            fallback_notice,
+        }
+    }
+
+    pub fn from_engine(engine: &Engine, fallback_notice: Option<String>) -> Self {
+        Self::from_parts(
+            engine.device_config(),
+            engine.device_metadata(),
+            fallback_notice,
+        )
+    }
 }
 
 impl From<DeviceConfig> for AudioDevicePayload {
     fn from(device: DeviceConfig) -> Self {
         Self {
+            id: None,
+            name: None,
+            host: None,
+            is_default: true,
+            shared_mode: false,
             sample_rate: device.sample_rate,
             channels: device.channels,
+            min_buffer_frames: None,
+            max_buffer_frames: None,
+            fallback_notice: None,
         }
     }
 }
@@ -172,7 +250,7 @@ impl From<DeviceConfig> for AudioDevicePayload {
 /// `gain_db` is the gain **actually applied**, after the preamp and after clip
 /// prevention pulled anything back — reported rather than recomputed in TS, since
 /// the clip-prevention ceiling depends on the peak the server supplied.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioTrackPayload {
     pub sample_rate: u32,
@@ -180,6 +258,22 @@ pub struct AudioTrackPayload {
     pub duration_seconds: Option<f64>,
     pub device: AudioDevicePayload,
     pub gain_db: f32,
+}
+
+impl AudioTrackPayload {
+    pub fn from_track_and_engine(
+        info: TrackInfo,
+        engine: &Engine,
+        fallback_notice: Option<String>,
+    ) -> Self {
+        Self {
+            sample_rate: info.sample_rate,
+            channels: info.channels,
+            duration_seconds: info.duration_seconds,
+            device: AudioDevicePayload::from_engine(engine, fallback_notice),
+            gain_db: info.gain_db,
+        }
+    }
 }
 
 impl From<TrackInfo> for AudioTrackPayload {
@@ -452,6 +546,12 @@ fn spawn_reporter(app: AppHandle, engine: Arc<Engine>, stop: Arc<AtomicBool>) {
 // Commands
 // ---------------------------------------------------------------------------
 
+fn normalize_device_target(device_id: Option<String>) -> Option<String> {
+    device_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+}
+
 /// Open the output device and start the engine. Idempotent.
 ///
 /// The device is opened **on the engine thread** (a cpal stream must be created
@@ -462,28 +562,174 @@ fn spawn_reporter(app: AppHandle, engine: Arc<Engine>, stop: Arc<AtomicBool>) {
 pub async fn audio_engine_start(
     app: AppHandle,
     state: State<'_, AudioEngineState>,
+    db_state: State<'_, DbState>,
 ) -> AppResult<AudioDevicePayload> {
-    if let Some(engine) = state.engine() {
-        return Ok(engine.device_config().into());
+    let _guard = state.switch_lock.lock().await;
+    if let Some(payload) = state.device_payload() {
+        return Ok(payload);
     }
+    let pref = resonance_core::queries::get_audio_output_preference(db_state.inner())
+        .await
+        .ok()
+        .flatten();
+    let pref_id = pref.as_ref().and_then(|p| p.device_id.clone());
+    let pref_name = pref.as_ref().and_then(|p| p.device_name.clone());
+
     let started = tauri::async_runtime::spawn_blocking(move || {
         let runtime = tauri::async_runtime::handle().inner().clone();
-        let engine = Arc::new(Engine::start(runtime).map_err(engine_error)?);
+        let notice_slot = Arc::new(Mutex::new(None::<String>));
+        let notice_writer = Arc::clone(&notice_slot);
+        let engine = Arc::new(
+            Engine::start_with(runtime, move || {
+                let (output, notice) =
+                    CpalOutput::open_with_preference(pref_id.as_deref(), pref_name.as_deref())?;
+                if let Ok(mut guard) = notice_writer.lock() {
+                    *guard = notice;
+                }
+                Ok(Box::new(output))
+            })
+            .map_err(engine_error)?,
+        );
+        let fallback_notice = notice_slot
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .take();
         let stop = Arc::new(AtomicBool::new(false));
         spawn_reporter(app, Arc::clone(&engine), Arc::clone(&stop));
-        Ok::<_, AppError>(Running { engine, stop })
+        Ok::<_, AppError>((Running { engine, stop }, fallback_notice))
     })
     .await
     .map_err(join_error)?;
-    let running = started?;
-    let device = running.engine.device_config().into();
+    let (running, fallback_notice) = started?;
+    state.set_fallback_notice(fallback_notice.clone());
+    let device = AudioDevicePayload::from_engine(&running.engine, fallback_notice);
     state.set(running);
     Ok(device)
+}
+
+/// Switch the native audio output device without dropping the active decode
+/// pipeline. Serialized by `switch_lock` in the command handler; opens the new
+/// output before tearing down the old one and rolls back if opening or starting
+/// the replacement fails.
+#[tauri::command]
+pub async fn set_audio_output_device(
+    state: State<'_, AudioEngineState>,
+    db_state: State<'_, DbState>,
+    device_id: Option<String>,
+) -> AppResult<AudioDevicePayload> {
+    let _guard = state.switch_lock.lock().await;
+    let target_id = normalize_device_target(device_id);
+
+    let target_for_lookup = target_id.clone();
+    let devices = tauri::async_runtime::spawn_blocking(list_output_devices)
+        .await
+        .map_err(join_error)?
+        .map_err(|err| engine_error(EngineError::Output(err)))?;
+
+    let matched = if let Some(ref wanted_id) = target_for_lookup {
+        devices.iter().find(|d| &d.id == wanted_id).cloned()
+    } else {
+        devices.iter().find(|d| d.is_default).cloned()
+    };
+
+    if target_for_lookup.is_some() && matched.is_none() {
+        return Err(AppError::System(
+            "Selected output device is no longer connected".to_string(),
+        ));
+    }
+
+    let target_name = matched.as_ref().map(|d| d.name.clone());
+
+    if let Some(engine) = state.engine() {
+        let current_meta = engine.device_metadata();
+        let already_active = match (&target_id, &current_meta.id) {
+            (None, _) => current_meta.is_default,
+            (Some(wanted), Some(active)) => wanted == active,
+            (Some(_), None) => false,
+        };
+
+        if already_active {
+            let (persist_id, persist_name) = if target_id.is_some() {
+                (
+                    current_meta.id.clone().or(target_id),
+                    Some(current_meta.name.clone()).or(target_name),
+                )
+            } else {
+                (None, None)
+            };
+            resonance_core::queries::save_audio_output_preference(
+                persist_id,
+                persist_name,
+                db_state.inner(),
+            )
+            .await?;
+            state.set_fallback_notice(None);
+            return Ok(AudioDevicePayload::from_engine(&engine, None));
+        }
+
+        let open_id = target_id.clone();
+        let open_name = target_name.clone();
+        let engine_for_switch = Arc::clone(&engine);
+        let (device_cfg, metadata) = tauri::async_runtime::spawn_blocking(move || {
+            engine_for_switch.switch_output_with(move || {
+                let output = CpalOutput::open_target(open_id.as_deref(), open_name.as_deref())?;
+                Ok(Box::new(output))
+            })
+        })
+        .await
+        .map_err(join_error)?
+        .map_err(engine_error)?;
+
+        let (persist_id, persist_name) = if target_id.is_some() {
+            (
+                metadata.id.clone().or(target_id),
+                Some(metadata.name.clone()).or(target_name),
+            )
+        } else {
+            (None, None)
+        };
+        resonance_core::queries::save_audio_output_preference(
+            persist_id,
+            persist_name,
+            db_state.inner(),
+        )
+        .await?;
+        state.set_fallback_notice(None);
+        return Ok(AudioDevicePayload::from_parts(device_cfg, metadata, None));
+    }
+
+    let probe_id = target_id.clone();
+    let probe_name = target_name.clone();
+    let (device_cfg, metadata) = tauri::async_runtime::spawn_blocking(move || {
+        let output = CpalOutput::open_target(probe_id.as_deref(), probe_name.as_deref())
+            .map_err(|err| engine_error(EngineError::Output(err)))?;
+        Ok::<_, AppError>((output.config(), output.metadata()))
+    })
+    .await
+    .map_err(join_error)??;
+
+    let (persist_id, persist_name) = if target_id.is_some() {
+        (
+            metadata.id.clone().or(target_id),
+            Some(metadata.name.clone()).or(target_name),
+        )
+    } else {
+        (None, None)
+    };
+    resonance_core::queries::save_audio_output_preference(
+        persist_id,
+        persist_name,
+        db_state.inner(),
+    )
+    .await?;
+    state.set_fallback_notice(None);
+    Ok(AudioDevicePayload::from_parts(device_cfg, metadata, None))
 }
 
 /// Stop the engine, its reporter and its audio. `false` if none was running.
 #[tauri::command]
 pub fn audio_engine_shutdown(state: State<'_, AudioEngineState>) -> bool {
+    state.set_fallback_notice(None);
     state.shutdown()
 }
 
@@ -509,6 +755,7 @@ pub async fn audio_engine_load(
     replay_gain: ReplayGainArgs,
 ) -> AppResult<AudioTrackPayload> {
     let engine = state.engine_or_err()?;
+    let engine_meta = Arc::clone(&engine);
     let auth = auth_state.get()?;
     let gain = ReplayGainSettings::from(replay_gain);
     // The webview addresses a track with a `stream://` URL; the engine takes
@@ -518,7 +765,11 @@ pub async fn audio_engine_load(
         .await
         .map_err(join_error)?
         .map_err(engine_error)?;
-    Ok(info.into())
+    Ok(AudioTrackPayload::from_track_and_engine(
+        info,
+        &engine_meta,
+        state.fallback_notice(),
+    ))
 }
 
 /// Start or resume playback.
@@ -586,6 +837,7 @@ pub async fn audio_engine_queue_next(
     crossfade_seconds: f32,
 ) -> AppResult<AudioTrackPayload> {
     let engine = state.engine_or_err()?;
+    let engine_meta = Arc::clone(&engine);
     let auth = auth_state.get()?;
     let gain = ReplayGainSettings::from(replay_gain);
     let transition = parse_transition(&transition)?;
@@ -596,7 +848,11 @@ pub async fn audio_engine_queue_next(
     .await
     .map_err(join_error)?
     .map_err(engine_error)?;
-    Ok(info.into())
+    Ok(AudioTrackPayload::from_track_and_engine(
+        info,
+        &engine_meta,
+        state.fallback_notice(),
+    ))
 }
 
 /// Forget a queued next track — the caller skipped, so there is a different next.
@@ -900,5 +1156,65 @@ mod tests {
         // for a track with no tags rather than guessing zeros itself.
         let args: ReplayGainArgs = serde_json::from_str("{}").unwrap();
         assert_eq!(ReplayGainSettings::from(args).linear_gain(), 1.0);
+    }
+
+    #[test]
+    fn audio_device_payload_serializes_device_capabilities_and_wasapi_shared_flag() {
+        use crate::audio::output::BufferSizeRange;
+        let payload = AudioDevicePayload::from_parts(
+            DeviceConfig {
+                sample_rate: 96_000,
+                channels: 2,
+            },
+            OutputDeviceMetadata {
+                id: Some("wasapi:Speakers (USB DAC)".to_string()),
+                name: "Speakers (USB DAC)".to_string(),
+                host: "wasapi".to_string(),
+                is_default: false,
+                shared_mode: true,
+                buffer_size: BufferSizeRange {
+                    min_frames: Some(448),
+                    max_frames: Some(4096),
+                },
+            },
+            Some("Saved output device missing; fell back to system default.".to_string()),
+        );
+        let value = serde_json::to_value(payload).unwrap();
+        assert_eq!(value["id"], "wasapi:Speakers (USB DAC)");
+        assert_eq!(value["name"], "Speakers (USB DAC)");
+        assert_eq!(value["host"], "wasapi");
+        assert_eq!(value["isDefault"], false);
+        assert_eq!(value["sharedMode"], true);
+        assert_eq!(value["sampleRate"], 96_000);
+        assert_eq!(value["channels"], 2);
+        assert_eq!(value["minBufferFrames"], 448);
+        assert_eq!(value["maxBufferFrames"], 4096);
+        assert_eq!(
+            value["fallbackNotice"],
+            "Saved output device missing; fell back to system default."
+        );
+    }
+
+    #[test]
+    fn normalize_device_target_maps_blank_and_default_to_none() {
+        assert_eq!(normalize_device_target(None), None);
+        assert_eq!(normalize_device_target(Some("   ".to_string())), None);
+        assert_eq!(normalize_device_target(Some("default".to_string())), None);
+        assert_eq!(normalize_device_target(Some("DEFAULT".to_string())), None);
+        assert_eq!(
+            normalize_device_target(Some(" coreaudio:Built-in Output ".to_string())),
+            Some("coreaudio:Built-in Output".to_string())
+        );
+    }
+
+    #[test]
+    fn audio_engine_state_tracks_and_clears_fallback_notice() {
+        let state = AudioEngineState::new();
+        assert_eq!(state.fallback_notice(), None);
+        state.set_fallback_notice(Some("Fallback active".to_string()));
+        assert_eq!(state.fallback_notice().as_deref(), Some("Fallback active"));
+        assert!(!state.shutdown());
+        state.set_fallback_notice(None);
+        assert_eq!(state.fallback_notice(), None);
     }
 }

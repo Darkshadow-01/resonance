@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Radio, CheckCircle2, Info, X } from '@lucide/svelte';
+  import { Radio, Info, X } from '@lucide/svelte';
   import { player } from '$lib/stores/player.svelte';
   import { acoustic } from '$lib/stores/acoustic.svelte';
   import {
     buildSignalPathReport,
+    parseTrackAudioFormat,
     probeDeviceAudioCapabilities,
     type DeviceAudioCapabilities,
   } from '$lib/services/audioQuality';
@@ -27,29 +28,43 @@
     sampleRate: null,
     supportsFlac: true,
     supportsAac: true,
-    supportsDolbyAtmosEac3: false,
-    atmosSupported: false,
-    atmosReason: 'Probing active audio device capabilities…',
-    spatialSummary: 'Stereo PCM output',
+    outputSource: 'html',
+    outputSummary: 'Inspecting active audio output…',
   });
 
+  const controllerKind = $derived(player.controllerKind ?? 'html');
   const trackMeta = $derived(player.getTrackMeta?.(player.currentTrack?.id) ?? null);
+  const trackFormat = $derived(parseTrackAudioFormat(trackMeta));
   const report = $derived(
     buildSignalPathReport({
       track: trackMeta,
       capabilities: caps,
       acousticPreset: acoustic.presetId,
       acousticActive: acoustic.isNonFlat,
-      controllerKind: player.controllerKind ?? 'html',
+      preampDb: acoustic.effectivePreampDb,
+      clipGuardActive: acoustic.clipGuard && acoustic.peakBoostDb > 0,
+      controllerKind,
       isLocalOffline: player.currentIsLocal ?? false,
     }),
   );
 
-  onMount(() => {
+  $effect(() => {
+    const kind = controllerKind;
+    const engineDevice = acoustic.deviceInfo;
     let active = true;
-    void probeDeviceAudioCapabilities().then((detected) => {
+    void probeDeviceAudioCapabilities({
+      controllerKind: kind,
+      engineDevice,
+    }).then((detected) => {
       if (active) caps = detected;
     });
+    return () => {
+      active = false;
+    };
+  });
+
+  onMount(() => {
+    void acoustic.refreshDeviceInfo();
     const onKeydown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -67,7 +82,6 @@
     window.addEventListener('keydown', onKeydown);
     window.addEventListener('pointerdown', onPointerDown, true);
     return () => {
-      active = false;
       window.removeEventListener('keydown', onKeydown);
       window.removeEventListener('pointerdown', onPointerDown, true);
     };
@@ -86,7 +100,7 @@
       <div class="min-w-0">
         <p class="eyebrow">Signal Path</p>
         <p class="text-xs mt-0.5 truncate text-[var(--text-secondary)]">
-          {report.format.detailLabel}
+          {trackFormat.detailLabel}
         </p>
       </div>
     </div>
@@ -118,21 +132,14 @@
     {/each}
   </ol>
 
-  <div
-    class="mt-3 rounded-xl p-2.5 flex items-start gap-2 bg-[var(--color-surface-2)] border border-[var(--border-subtle)]"
-  >
-    {#if report.atmosSupported}
-      <CheckCircle2 size={14} class="shrink-0 mt-0.5 text-[var(--accent)]" aria-hidden="true" />
-    {:else}
+  {#if report.note}
+    <div
+      class="mt-3 rounded-xl p-2.5 flex items-start gap-2 bg-[var(--color-surface-2)] border border-[var(--border-subtle)]"
+    >
       <Info size={14} class="shrink-0 mt-0.5 text-[var(--text-secondary)]" aria-hidden="true" />
-    {/if}
-    <div class="min-w-0">
-      <p class="text-xs font-medium text-[var(--text-primary)]">{report.atmosLabel}</p>
-      {#if report.fallbackNote}
-        <p class="meta mt-0.5 text-[var(--text-secondary)]">{report.fallbackNote}</p>
-      {/if}
+      <p class="meta text-[var(--text-secondary)]">{report.note}</p>
     </div>
-  </div>
+  {/if}
 
   <div class="mt-3 pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between">
     <span class="meta text-[var(--text-tertiary)]">

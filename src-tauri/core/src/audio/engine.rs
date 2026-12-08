@@ -45,7 +45,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -57,7 +57,9 @@ use super::dsp::{
     EQ_BANDS_HZ,
 };
 use super::mix::{ChannelMixer, MixError};
-use super::output::{AudioOutput, CpalOutput, DeviceConfig, OutputError, SampleProducer};
+use super::output::{
+    AudioOutput, CpalOutput, DeviceConfig, OutputDeviceMetadata, OutputError, SampleProducer,
+};
 use super::resample::{ResampleError, Resampler};
 use super::source::{BlockSource, RangeFetcher, RingBuffer, SourceError};
 use crate::subsonic_client::AuthConfig;
@@ -693,6 +695,34 @@ impl Pipeline {
         self.device
     }
 
+    /// Re-target the channel mapper and resampler to a newly selected output
+    /// device without dropping [`TrackDecoder`].
+    ///
+    /// Builds the new mixer and resampler before mutating `self`, so a
+    /// rejected configuration (for example, an unsupported channel count) leaves
+    /// the current pipeline intact. If a crossfade is in progress, the incoming
+    /// chain is reconfigured recursively and the fade envelope is rescaled.
+    pub fn reconfigure_device(&mut self, device: DeviceConfig) -> Result<(), EngineError> {
+        if device == self.device {
+            return Ok(());
+        }
+        let old_rate = self.device.sample_rate;
+        let new_mixer = ChannelMixer::new(self.track_channels, device.channels)?;
+        let new_resampler = Resampler::new(self.track_rate, device.sample_rate, device.channels)?;
+        if let Some(incoming) = self.mixing.as_mut() {
+            incoming.chain.reconfigure_device(device)?;
+            incoming.fade.retarget_sample_rate(old_rate, device.sample_rate);
+            incoming.old_lead.clear();
+            incoming.new_lead.clear();
+        }
+        self.mixer = new_mixer;
+        self.resampler = new_resampler;
+        self.device = device;
+        self.mixed.clear();
+        self.device_out.clear();
+        Ok(())
+    }
+
     /// The gain applied to this track, in dB — the resolved ReplayGain, after the
     /// preamp and after clip prevention.
     pub fn track_gain_db(&self) -> f32 {
@@ -898,11 +928,24 @@ enum Command {
     /// Forget a queued next track — the user skipped, so there is a different next
     /// track now (or none).
     ClearNext,
+    /// Open and switch to a replacement audio output without dropping the decode
+    /// pipeline, rolling back to the previous output if open or stream start fails.
+    SwitchOutput {
+        open: Box<dyn FnOnce() -> Result<Box<dyn AudioOutput>, OutputError> + Send>,
+        reply: Sender<Result<(DeviceConfig, OutputDeviceMetadata), EngineError>>,
+    },
     Play,
     Pause,
     Seek(f64),
     Stop,
     Shutdown,
+}
+
+/// Shared snapshot of the active output and ring buffer read by control-plane callers.
+struct ActiveOutputState {
+    device: DeviceConfig,
+    metadata: OutputDeviceMetadata,
+    ring: Arc<RingBuffer>,
 }
 
 /// The engine thread's own state, owned by that thread and nothing else.
@@ -922,6 +965,7 @@ struct Running {
     output: Box<dyn AudioOutput>,
     device: DeviceConfig,
     ring: Arc<RingBuffer>,
+    active_output: Arc<RwLock<ActiveOutputState>>,
     status: Arc<Status>,
     volume: Arc<AtomicU32>,
     eq: Arc<EqControl>,
@@ -998,6 +1042,10 @@ impl Running {
             Command::ClearNext => {
                 self.next = None;
                 self.next_queued.store(false, Ordering::Relaxed);
+            }
+            Command::SwitchOutput { open, reply } => {
+                let result = self.switch_output(open);
+                let _ = reply.send(result);
             }
             Command::Play => {
                 if self.pipeline.is_some() {
@@ -1270,18 +1318,128 @@ impl Running {
             .store((audible * 1000.0).round() as u64, Ordering::Relaxed);
     }
 
+    fn build_producer(&self, ring: &Arc<RingBuffer>, device: DeviceConfig) -> EngineProducer {
+        // Seed the freshly constructed biquads with the active EQ bands so EQ
+        // persists immediately across device switches and stream restarts.
+        let mut eq = Eq::new(device.sample_rate as f32, device.channels.max(1));
+        eq.set_all_gains_db(&self.eq.bands());
+        EngineProducer {
+            ring: Arc::clone(ring),
+            status: Arc::clone(&self.status),
+            volume: Arc::clone(&self.volume),
+            eq,
+            eq_control: Arc::clone(&self.eq),
+            // Start from the current counter: a fresh filter has nothing to
+            // forget, so an old request should not be honoured twice.
+            eq_reset_seen: self.eq.resets.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Open a new output device BEFORE tearing down the old one, reconfiguring
+    /// the live decode pipeline and rolling back to the previous output if open,
+    /// reconfiguration, or starting the new stream fails.
+    ///
+    /// Platform compromise for seamlessness: `old_ring` can hold up to
+    /// `RING_TARGET_MS` (750 ms) of unplayed samples at the previous device's
+    /// rate/channels. Rather than dropping playback or jumping 750 ms ahead,
+    /// switching seeks `pipeline` back to the last audible `position_ms` on
+    /// seekable sources; on non-seekable streams it gracefully continues from
+    /// the decoder's current frame position. On Linux ALSA `hw:` exclusive
+    /// nodes or WASAPI exclusive drivers (not used here — cpal opens WASAPI in
+    /// shared mode), two streams to the same hardware device could contend;
+    /// callers skip reopening when target ID already matches the active device.
+    fn switch_output(
+        &mut self,
+        open: Box<dyn FnOnce() -> Result<Box<dyn AudioOutput>, OutputError> + Send>,
+    ) -> Result<(DeviceConfig, OutputDeviceMetadata), EngineError> {
+        // Step 1: open the replacement output while the current stream stays intact.
+        let mut new_output = open()?;
+        let new_device = new_output.config();
+        let new_meta = new_output.metadata();
+
+        let old_device = self.device;
+        let old_ring = Arc::clone(&self.ring);
+        let old_pending = std::mem::take(&mut self.pending);
+        let old_finished = self.finished;
+        let was_playing = self.playing;
+        let was_stream_playing = self.stream_playing;
+        let was_active_position =
+            self.pipeline.is_some() && (was_playing || self.status.get() == EngineState::Paused);
+        let audible_sec = self.status.position_ms.load(Ordering::Relaxed) as f64 / 1000.0;
+
+        let new_ring = Arc::new(RingBuffer::new(ring_samples(new_device, RING_TARGET_MS)));
+
+        // Step 2: adapt active & queued decode chains without dropping decoders.
+        if let Some(pipeline) = self.pipeline.as_mut() {
+            if let Err(err) = pipeline.reconfigure_device(new_device) {
+                self.pending = old_pending;
+                return Err(err);
+            }
+            if was_active_position && !old_finished {
+                // Rewind decoder to audible position so discarding `old_ring` does not
+                // skip ahead. Non-seekable streams keep their current decoder frame.
+                let _ = pipeline.seek(audible_sec);
+            }
+        }
+        if let Some(queued) = self.next.as_mut() {
+            if let Err(err) = queued.pipeline.reconfigure_device(new_device) {
+                if let Some(pipeline) = self.pipeline.as_mut() {
+                    let _ = pipeline.reconfigure_device(old_device);
+                    if was_active_position && !old_finished {
+                        let _ = pipeline.seek(audible_sec);
+                    }
+                }
+                self.pending = old_pending;
+                return Err(err);
+            }
+        }
+
+        // Step 3: if audio is actively playing, start the new stream BEFORE
+        // dropping the old one; if `new_output.play()` fails, roll everything back.
+        if was_stream_playing {
+            let producer = self.build_producer(&new_ring, new_device);
+            if let Err(err) = new_output.play(Box::new(producer)) {
+                if let Some(pipeline) = self.pipeline.as_mut() {
+                    let _ = pipeline.reconfigure_device(old_device);
+                    if was_active_position && !old_finished {
+                        let _ = pipeline.seek(audible_sec);
+                    }
+                }
+                if let Some(queued) = self.next.as_mut() {
+                    let _ = queued.pipeline.reconfigure_device(old_device);
+                }
+                self.pending = old_pending;
+                self.finished = old_finished;
+                self.ring = old_ring;
+                self.device = old_device;
+                return Err(EngineError::Output(err));
+            }
+        }
+
+        // Step 4: commit new output, ring, and metadata, then drop the old output.
+        self.device = new_device;
+        self.ring = Arc::clone(&new_ring);
+        self.finished = false;
+        self.stream_started = was_stream_playing;
+        self.stream_playing = was_stream_playing;
+        let _old_output = std::mem::replace(&mut self.output, new_output);
+        if let Ok(mut guard) = self.active_output.write() {
+            *guard = ActiveOutputState {
+                device: new_device,
+                metadata: new_meta.clone(),
+                ring: Arc::clone(&new_ring),
+            };
+        }
+        if self.playing {
+            let _ = self.produce();
+        }
+        Ok((new_device, new_meta))
+    }
+
     fn stream_resume(&mut self) -> Result<(), EngineError> {
         if !self.stream_started {
-            self.output.play(Box::new(EngineProducer {
-                ring: Arc::clone(&self.ring),
-                status: Arc::clone(&self.status),
-                volume: Arc::clone(&self.volume),
-                eq: Eq::new(self.device.sample_rate as f32, self.device.channels.max(1)),
-                eq_control: Arc::clone(&self.eq),
-                // Start from the current counter: a fresh filter has nothing to
-                // forget, so an old request should not be honoured twice.
-                eq_reset_seen: self.eq.resets.load(Ordering::Relaxed),
-            }))?;
+            let producer = self.build_producer(&self.ring, self.device);
+            self.output.play(Box::new(producer))?;
             self.stream_started = true;
             self.stream_playing = true;
         } else if !self.stream_playing {
@@ -1356,8 +1514,7 @@ fn drain(rx: &Receiver<Command>, running: &mut Running) -> Result<bool, EngineEr
 pub struct Engine {
     commands: Sender<Command>,
     status: Arc<Status>,
-    ring: Arc<RingBuffer>,
-    device: DeviceConfig,
+    active_output: Arc<RwLock<ActiveOutputState>>,
     /// The consumer's control plane. Written directly by the caller rather than
     /// sent as a command, because a gain that must move while audio is in flight
     /// cannot afford a ring-depth of latency.
@@ -1404,12 +1561,19 @@ impl Engine {
                     }
                 };
                 let device = output.config();
+                let metadata = output.metadata();
                 let ring = Arc::new(RingBuffer::new(ring_samples(device, RING_TARGET_MS)));
+                let active_output = Arc::new(RwLock::new(ActiveOutputState {
+                    device,
+                    metadata,
+                    ring: Arc::clone(&ring),
+                }));
                 let status = Arc::new(Status::new());
                 let running = Running {
                     output,
                     device,
                     ring: Arc::clone(&ring),
+                    active_output: Arc::clone(&active_output),
                     status: Arc::clone(&status),
                     volume: thread_volume,
                     eq: thread_eq,
@@ -1423,17 +1587,16 @@ impl Engine {
                     stream_started: false,
                     stream_playing: false,
                 };
-                let _ = ready_tx.send(Ok((device, Arc::clone(&ring), Arc::clone(&status))));
+                let _ = ready_tx.send(Ok((active_output, Arc::clone(&status))));
                 run(rx, running);
             })
             .map_err(|err| EngineError::Spawn(err.to_string()))?;
 
-        let (device, ring, status) = ready_rx.recv().map_err(|_| EngineError::Stopped)??;
+        let (active_output, status) = ready_rx.recv().map_err(|_| EngineError::Stopped)??;
         Ok(Self {
             commands,
             status,
-            ring,
-            device,
+            active_output,
             volume,
             eq,
             next_queued,
@@ -1644,9 +1807,39 @@ impl Engine {
         self.status.underruns.load(Ordering::Relaxed)
     }
 
-    /// The device this engine was started on.
+    /// Switch the live output stream to the device returned by `open` without
+    /// dropping the current decode pipeline. Rolls back cleanly on failure.
+    pub fn switch_output_with<F>(
+        &self,
+        open: F,
+    ) -> Result<(DeviceConfig, OutputDeviceMetadata), EngineError>
+    where
+        F: FnOnce() -> Result<Box<dyn AudioOutput>, OutputError> + Send + 'static,
+    {
+        let (reply, answer) = mpsc::channel();
+        self.send(Command::SwitchOutput {
+            open: Box::new(open),
+            reply,
+        })?;
+        answer.recv().map_err(|_| EngineError::Stopped)?
+    }
+
+    /// The device this engine is currently running on.
     pub fn device_config(&self) -> DeviceConfig {
-        self.device
+        let guard = self
+            .active_output
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.device
+    }
+
+    /// Detailed identity and capability metadata for the active output device.
+    pub fn device_metadata(&self) -> OutputDeviceMetadata {
+        let guard = self
+            .active_output
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.metadata.clone()
     }
 
     /// The buffer the device reads from — the same `Arc` the callback holds.
@@ -1654,7 +1847,11 @@ impl Engine {
     /// Exposed for diagnostics and for tests that need to act as the device; it is
     /// the ring itself, not a copy, so draining it is exactly what a callback does.
     pub fn ring(&self) -> Arc<RingBuffer> {
-        Arc::clone(&self.ring)
+        let guard = self
+            .active_output
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(&guard.ring)
     }
 
     fn send(&self, command: Command) -> Result<(), EngineError> {
@@ -3048,5 +3245,348 @@ pub(crate) mod tests {
         // starts: the last thing played is the second track, and the position is its
         // own length rather than a continuation of the first one's.
         assert_eq!(engine.position_seconds(), 2.0);
+    }
+
+    // ------------------------------------------------------------------
+    // Output device switching & Pipeline::reconfigure_device
+    // ------------------------------------------------------------------
+
+    struct SwitchableMockOutput {
+        config: DeviceConfig,
+        metadata: OutputDeviceMetadata,
+        producers: Sender<Box<dyn SampleProducer>>,
+        fail_on_play: bool,
+        dropped_flag: Option<Arc<AtomicBool>>,
+    }
+
+    impl AudioOutput for SwitchableMockOutput {
+        fn config(&self) -> DeviceConfig {
+            self.config
+        }
+
+        fn metadata(&self) -> OutputDeviceMetadata {
+            self.metadata.clone()
+        }
+
+        fn play(&mut self, producer: Box<dyn SampleProducer>) -> Result<(), OutputError> {
+            if self.fail_on_play {
+                return Err(OutputError::Backend(
+                    "simulated stream start failure".to_string(),
+                ));
+            }
+            let _ = self.producers.send(producer);
+            Ok(())
+        }
+
+        fn pause(&mut self) -> Result<(), OutputError> {
+            Ok(())
+        }
+
+        fn resume(&mut self) -> Result<(), OutputError> {
+            Ok(())
+        }
+
+        fn error_count(&self) -> u64 {
+            0
+        }
+    }
+
+    impl Drop for SwitchableMockOutput {
+        fn drop(&mut self) {
+            if let Some(flag) = &self.dropped_flag {
+                flag.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    #[test]
+    fn reconfigure_device_adapts_sample_rate_without_dropping_decoder_or_position() {
+        // Play a 2-second 44.1 kHz track on a 44.1 kHz stereo mock output,
+        // consume partway, switch to a 48 kHz device mid-playback, and verify
+        // playback resumes smoothly at the audible position without resetting
+        // track_generation or dropping the decoder.
+        let rate_in = 44_100u32;
+        let frames_total = rate_in as usize * 2;
+        let server = DownloadServer::start(DownloadBehavior {
+            body: tone_wav(440.0, frames_total, rate_in),
+            ..Default::default()
+        });
+
+        let (producers_a, handoff_a) = mpsc::channel();
+        let (producers_b, handoff_b) = mpsc::channel();
+        let dropped_a = Arc::new(AtomicBool::new(false));
+        let dropped_a_flag = Arc::clone(&dropped_a);
+
+        let initial_config = DeviceConfig {
+            sample_rate: 44_100,
+            channels: 2,
+        };
+        let initial_meta = OutputDeviceMetadata {
+            id: Some("mock:device-a".to_string()),
+            name: "Device A".to_string(),
+            host: "mock".to_string(),
+            is_default: true,
+            shared_mode: false,
+            buffer_size: Default::default(),
+        };
+
+        let engine = Engine::start_with(audio_test_runtime(), move || {
+            Ok(Box::new(SwitchableMockOutput {
+                config: initial_config,
+                metadata: initial_meta,
+                producers: producers_a,
+                fail_on_play: false,
+                dropped_flag: Some(dropped_a_flag),
+            }))
+        })
+        .unwrap();
+
+        let mut auth = test_auth();
+        auth.server_url = server.base_url();
+        engine
+            .load(auth, track("tr-switch"), ReplayGainSettings::NONE)
+            .unwrap();
+        let initial_gen = engine.track_generation();
+        engine.play();
+
+        let mut prod_a = handoff_a
+            .recv_timeout(Duration::from_secs(5))
+            .expect("initial producer");
+        wait_until(Duration::from_secs(5), || engine.ring().available() >= 16_000);
+
+        // Drain ~0.35s on device A so audible position is well past zero.
+        let mut sink = vec![0.0f32; 4_096];
+        for _ in 0..8 {
+            assert_eq!(prod_a.fill(&mut sink), sink.len());
+            thread::sleep(Duration::from_millis(5));
+        }
+        let pos_before_switch = engine.position_seconds();
+        assert!(
+            pos_before_switch > 0.15,
+            "audible position must advance before switch, got {pos_before_switch}"
+        );
+        assert!(
+            !dropped_a.load(Ordering::SeqCst),
+            "device A must remain alive until switch commits"
+        );
+
+        // Switch to 48 kHz device B while playing.
+        let new_config = DeviceConfig {
+            sample_rate: 48_000,
+            channels: 2,
+        };
+        let new_meta = OutputDeviceMetadata {
+            id: Some("mock:device-b".to_string()),
+            name: "Device B".to_string(),
+            host: "mock".to_string(),
+            is_default: false,
+            shared_mode: false,
+            buffer_size: Default::default(),
+        };
+        let (switched_cfg, switched_meta) = engine
+            .switch_output_with(move || {
+                Ok(Box::new(SwitchableMockOutput {
+                    config: new_config,
+                    metadata: new_meta,
+                    producers: producers_b,
+                    fail_on_play: false,
+                    dropped_flag: None,
+                }))
+            })
+            .unwrap();
+
+        assert_eq!(switched_cfg, new_config);
+        assert_eq!(switched_meta.id.as_deref(), Some("mock:device-b"));
+        assert_eq!(engine.device_config(), new_config);
+        assert!(
+            dropped_a.load(Ordering::SeqCst),
+            "old output A must be torn down after new output B opens and starts"
+        );
+        assert_eq!(
+            engine.track_generation(),
+            initial_gen,
+            "device switch must not reload or increment track generation"
+        );
+        assert_eq!(engine.state(), EngineState::Playing);
+
+        let mut prod_b = handoff_b
+            .recv_timeout(Duration::from_secs(5))
+            .expect("new device producer");
+        wait_until(Duration::from_secs(5), || engine.ring().available() >= 4_096);
+        let mut out_b = vec![0.0f32; 4_096];
+        let written = prod_b.fill(&mut out_b);
+        assert_eq!(written, out_b.len());
+        assert!(
+            peak(&out_b) > 0.25,
+            "resumed audio on 48 kHz device must carry real samples"
+        );
+        assert!(
+            (engine.position_seconds() - pos_before_switch).abs() < 0.3,
+            "resumed position {} drifted too far from {pos_before_switch}",
+            engine.position_seconds()
+        );
+    }
+
+    #[test]
+    fn eq_persists_across_output_device_switch() {
+        let rate = 48_000u32;
+        let server = DownloadServer::start(DownloadBehavior {
+            body: tone_wav(1_000.0, rate as usize * 2, rate),
+            ..Default::default()
+        });
+        let (producers_a, handoff_a) = mpsc::channel();
+        let (producers_b, handoff_b) = mpsc::channel();
+
+        let engine = Engine::start_with(audio_test_runtime(), move || {
+            Ok(Box::new(SwitchableMockOutput {
+                config: DeviceConfig {
+                    sample_rate: 48_000,
+                    channels: 2,
+                },
+                metadata: OutputDeviceMetadata::default(),
+                producers: producers_a,
+                fail_on_play: false,
+                dropped_flag: None,
+            }))
+        })
+        .unwrap();
+
+        // Set +12 dB at 1 kHz (band 5) before switch.
+        engine.set_eq_band(5, 12.0);
+        let mut auth = test_auth();
+        auth.server_url = server.base_url();
+        engine
+            .load(auth, track("tr-eq"), ReplayGainSettings::NONE)
+            .unwrap();
+        engine.play();
+        let mut prod_a = handoff_a.recv_timeout(Duration::from_secs(5)).unwrap();
+        wait_until(Duration::from_secs(5), || engine.ring().available() >= 8_192);
+        let mut warm = vec![0.0f32; 4_096];
+        assert_eq!(prod_a.fill(&mut warm), warm.len());
+
+        // Switch to 44.1 kHz output without touching EQ again.
+        engine
+            .switch_output_with(move || {
+                Ok(Box::new(SwitchableMockOutput {
+                    config: DeviceConfig {
+                        sample_rate: 44_100,
+                        channels: 2,
+                    },
+                    metadata: OutputDeviceMetadata::default(),
+                    producers: producers_b,
+                    fail_on_play: false,
+                    dropped_flag: None,
+                }))
+            })
+            .unwrap();
+
+        let mut prod_b = handoff_b.recv_timeout(Duration::from_secs(5)).unwrap();
+        wait_until(Duration::from_secs(5), || engine.ring().available() >= 16_384);
+        let mut out_b = vec![0.0f32; 16_384];
+        assert_eq!(prod_b.fill(&mut out_b), out_b.len());
+        // Source is 0.5-amplitude 1 kHz sine; +12 dB EQ lifts amplitude well above 0.5 (> 1.0 before device clip).
+        assert!(
+            peak(&out_b) > 0.9,
+            "EQ boost did not persist across device switch; measured peak {}",
+            peak(&out_b)
+        );
+    }
+
+    #[test]
+    fn failed_device_switch_rolls_back_without_dropping_old_output() {
+        let rate = 48_000u32;
+        let server = DownloadServer::start(DownloadBehavior {
+            body: tone_wav(440.0, rate as usize * 2, rate),
+            ..Default::default()
+        });
+        let (producers_a, handoff_a) = mpsc::channel();
+        let (producers_fail, _handoff_fail) = mpsc::channel();
+        let dropped_a = Arc::new(AtomicBool::new(false));
+        let dropped_a_flag = Arc::clone(&dropped_a);
+
+        let orig_cfg = DeviceConfig {
+            sample_rate: 48_000,
+            channels: 2,
+        };
+        let orig_meta = OutputDeviceMetadata {
+            id: Some("mock:stable-a".to_string()),
+            name: "Stable A".to_string(),
+            host: "mock".to_string(),
+            is_default: true,
+            shared_mode: false,
+            buffer_size: Default::default(),
+        };
+
+        let engine = Engine::start_with(audio_test_runtime(), move || {
+            Ok(Box::new(SwitchableMockOutput {
+                config: orig_cfg,
+                metadata: orig_meta,
+                producers: producers_a,
+                fail_on_play: false,
+                dropped_flag: Some(dropped_a_flag),
+            }))
+        })
+        .unwrap();
+
+        let mut auth = test_auth();
+        auth.server_url = server.base_url();
+        engine
+            .load(auth, track("tr-rb"), ReplayGainSettings::NONE)
+            .unwrap();
+        engine.play();
+        let mut prod_a = handoff_a.recv_timeout(Duration::from_secs(5)).unwrap();
+        wait_until(Duration::from_secs(5), || engine.ring().available() >= 4_096);
+
+        // Case 1: opening the replacement device fails -> old device stays untouched.
+        let open_err = engine
+            .switch_output_with(|| Err(OutputError::NoDevice))
+            .unwrap_err();
+        assert!(matches!(open_err, EngineError::Output(OutputError::NoDevice)));
+        assert!(!dropped_a.load(Ordering::SeqCst));
+        assert_eq!(engine.device_config(), orig_cfg);
+        assert_eq!(
+            engine.device_metadata().id.as_deref(),
+            Some("mock:stable-a")
+        );
+
+        // Case 2: new device opens at 96 kHz, but starting its stream (`play`) fails ->
+        // rolls back pipeline + config + ring to 48 kHz output A and keeps playing.
+        let play_err = engine
+            .switch_output_with(move || {
+                Ok(Box::new(SwitchableMockOutput {
+                    config: DeviceConfig {
+                        sample_rate: 96_000,
+                        channels: 2,
+                    },
+                    metadata: OutputDeviceMetadata {
+                        id: Some("mock:broken-b".to_string()),
+                        name: "Broken B".to_string(),
+                        ..Default::default()
+                    },
+                    producers: producers_fail,
+                    fail_on_play: true,
+                    dropped_flag: None,
+                }))
+            })
+            .unwrap_err();
+        assert!(matches!(play_err, EngineError::Output(OutputError::Backend(_))));
+        assert!(
+            !dropped_a.load(Ordering::SeqCst),
+            "old output A must NOT be dropped on play failure rollback"
+        );
+        assert_eq!(engine.device_config(), orig_cfg);
+        assert_eq!(
+            engine.device_metadata().id.as_deref(),
+            Some("mock:stable-a")
+        );
+        assert_eq!(engine.state(), EngineState::Playing);
+
+        wait_until(Duration::from_secs(5), || engine.ring().available() >= 4_096);
+        let mut out_a = vec![0.0f32; 4_096];
+        assert_eq!(prod_a.fill(&mut out_a), out_a.len());
+        assert!(
+            peak(&out_a) > 0.25,
+            "rolled-back device A must still produce audio"
+        );
     }
 }

@@ -1,5 +1,6 @@
 import { sanitizeErrorMessage } from '../utils/redact';
 import { NO_REPLAY_GAIN, type EngineReplayGain } from '../services/replaygain';
+import type { AudioDeviceInfo } from './acoustic.svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
@@ -75,6 +76,8 @@ export interface AudioController {
   setReplayGain?(settings: EngineReplayGain): void;
   /** The equaliser's ten bands, in dB (flat is all zeros). */
   setEqBands?(gainsDb: number[]): void;
+  /** Optional preamp gain before the EQ chain, in dB (e.g., negative headroom for clip protection). */
+  setPreampGain?(db: number): void;
   /**
    * Say what plays when this track runs out, and how the two should join.
    *
@@ -94,6 +97,10 @@ export interface AudioController {
   onTrackChange?(cb: (generation: number) => void): () => void;
   /** The gain the controller actually applied to the track it last opened, in dB. */
   onGainApplied?(cb: (gainDb: number) => void): () => void;
+  /** Active hardware output device info (native engine controller only). */
+  readonly deviceInfo?: AudioDeviceInfo | null;
+  /** Emitted when the active output device metadata updates. */
+  onDeviceChange?(cb: (device: AudioDeviceInfo | null) => void): () => void;
 }
 
 /**
@@ -136,7 +143,7 @@ export interface EngineTrackPayload {
   sampleRate: number;
   channels: number;
   durationSeconds: number | null;
-  device: { sampleRate: number; channels: number };
+  device: AudioDeviceInfo;
   /** The gain actually applied, after the preamp and after clip prevention. */
   gainDb: number;
 }
@@ -194,8 +201,10 @@ export class HtmlAudioController implements AudioController {
   private el: HTMLAudioElement;
   private audioCtx: AudioContext | null = null;
   private mediaSource: MediaElementAudioSourceNode | null = null;
+  private preampNode: GainNode | null = null;
   private eqFilters: BiquadFilterNode[] = [];
   private eqFailed = false;
+  private pendingPreampDb = 0;
 
   /** The element exposes both controls natively. */
   readonly supportsVolume = true;
@@ -216,8 +225,11 @@ export class HtmlAudioController implements AudioController {
     try {
       const ctx = new AudioCtx();
       const source = ctx.createMediaElementSource(this.el);
+      const preamp = ctx.createGain();
+      preamp.gain.value = Math.pow(10, Math.max(-18, Math.min(0, this.pendingPreampDb)) / 20);
+      source.connect(preamp);
       const filters: BiquadFilterNode[] = [];
-      let prev: AudioNode = source;
+      let prev: AudioNode = preamp;
       for (const freq of HTML_EQ_FREQUENCIES) {
         const filter = ctx.createBiquadFilter();
         filter.type = 'peaking';
@@ -231,6 +243,7 @@ export class HtmlAudioController implements AudioController {
       prev.connect(ctx.destination);
       this.audioCtx = ctx;
       this.mediaSource = source;
+      this.preampNode = preamp;
       this.eqFilters = filters;
       return true;
     } catch {
@@ -245,12 +258,21 @@ export class HtmlAudioController implements AudioController {
       const raw = gainsDb[i];
       return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(-12, Math.min(12, raw)) : 0;
     });
-    const isFlat = clamped.every((g) => Math.abs(g) < 0.01);
+    const isFlat =
+      clamped.every((g) => Math.abs(g) < 0.01) && Math.abs(this.pendingPreampDb) < 0.01;
     if (isFlat && !this.audioCtx) return;
     if (!this.ensureEqGraph()) return;
     for (let i = 0; i < this.eqFilters.length; i++) {
       this.eqFilters[i]!.gain.value = clamped[i] ?? 0;
     }
+  }
+
+  setPreampGain(db: number) {
+    const clamped = Number.isFinite(db) ? Math.max(-18, Math.min(0, db)) : 0;
+    this.pendingPreampDb = clamped;
+    if (Math.abs(clamped) < 0.01 && !this.audioCtx) return;
+    if (!this.ensureEqGraph() || !this.preampNode) return;
+    this.preampNode.gain.value = Math.pow(10, clamped / 20);
   }
 
   setSrc(url: string) {
@@ -379,6 +401,7 @@ export class HtmlAudioController implements AudioController {
       void this.audioCtx.close().catch(() => {});
       this.audioCtx = null;
       this.mediaSource = null;
+      this.preampNode = null;
       this.eqFilters = [];
     }
   }
@@ -690,6 +713,7 @@ export class RustAudioController implements AudioController {
    * single load.
    */
   private _ownLoadGeneration: number | null = null;
+  private _deviceInfo: AudioDeviceInfo | null = null;
   private _unlisten: UnlistenFn[] = [];
 
   /**
@@ -723,7 +747,11 @@ export class RustAudioController implements AudioController {
       listen(ENGINE_EVENTS.ended, () => this.emit('ended')),
     ]);
     try {
-      await invoke(ENGINE_COMMANDS.start);
+      const device = await invoke<AudioDeviceInfo | undefined>(ENGINE_COMMANDS.start);
+      if (device && typeof device === 'object') {
+        this._deviceInfo = device;
+        this.emit('device', device);
+      }
     } catch (e) {
       // Leave nothing listening behind a start that failed.
       for (const off of unlisten) off();
@@ -761,6 +789,10 @@ export class RustAudioController implements AudioController {
         url,
         replayGain: this._gain,
       });
+      if (info.device) {
+        this._deviceInfo = info.device;
+        this.emit('device', info.device);
+      }
       this.setDuration(info.durationSeconds);
       this.emit('gain', info.gainDb);
     } catch (e) {
@@ -1018,6 +1050,13 @@ export class RustAudioController implements AudioController {
   }
   onGainApplied(cb: (gainDb: number) => void) {
     return this.on('gain', cb);
+  }
+  onDeviceChange(cb: (device: AudioDeviceInfo | null) => void) {
+    return this.on('device', cb);
+  }
+
+  get deviceInfo(): AudioDeviceInfo | null {
+    return this._deviceInfo;
   }
 
   get currentTime() {

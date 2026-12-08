@@ -54,6 +54,7 @@ vi.mock('$lib/services/queries', () => ({
   getAlbumListRemote: mockGetAlbumListRemote,
   getRecentlyPlayed: mockGetRecentlyPlayed,
   getPlaylists: vi.fn().mockResolvedValue([]),
+  getTracksByAlbum: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock('$lib/services/sync', () => ({
@@ -832,27 +833,8 @@ describe('Home page', () => {
   });
 
   describe('discovery surfaces (ticket 34)', () => {
-    function makeTrack(id: string, title: string) {
-      return {
-        id,
-        title,
-        album: 'Album',
-        artist: 'Artist',
-        track: 1,
-        year: 2024,
-        genre: 'Rock',
-        cover_art: null,
-        size: null,
-        duration: 180,
-        bit_rate: null,
-        path: null,
-        album_id: 'alb-1',
-        artist_id: 'ar-1',
-        starred: null,
-      };
-    }
 
-    it('renders sanctuary Continue Listening hero and Quiet Rituals instead of noisy remote shelves', async () => {
+    it('renders honest Recently Played hero, Local Mixes, and Listening Stats instead of noisy remote shelves', async () => {
       mockGetRecentlyPlayed.mockResolvedValue([
         {
           id: 't1',
@@ -864,25 +846,32 @@ describe('Home page', () => {
           play_count: 3,
           last_played_at: '2026-10-01 10:00:00',
         },
-      ]);
-      mockGetQuietRitualTracks.mockResolvedValue([
-        makeTrack('rit-1', 'Soft Amber'),
-        makeTrack('rit-2', 'Quiet Study'),
+        {
+          id: 't2',
+          title: 'Quiet Study',
+          album: 'Still Waters',
+          artist: 'Aurora Vale',
+          cover_art: null,
+          duration: 180,
+          play_count: 1,
+          last_played_at: '2026-10-01 09:00:00',
+        },
       ]);
       const user = userEvent.setup();
 
       render(HomePage);
-      await screen.findByRole('region', { name: 'Continue Listening' });
-      expect(screen.getByRole('button', { name: 'Resume Evening Drift' })).toBeInTheDocument();
-      expect(screen.getByRole('region', { name: 'Quiet Rituals' })).toBeInTheDocument();
+      await screen.findByRole('region', { name: 'Recently Played' });
+      expect(screen.getByRole('button', { name: 'Play recent Evening Drift' })).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Local Mixes' })).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Listening Stats' })).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Quiet Rituals' })).not.toBeInTheDocument();
       expect(screen.queryByText('Top Songs')).not.toBeInTheDocument();
       expect(screen.queryByText('Listening Now')).not.toBeInTheDocument();
 
-      await user.click(screen.getByRole('button', { name: /Unwind/ }));
-      await waitFor(() => expect(mockGetQuietRitualTracks).toHaveBeenCalledWith('unwind', 25));
+      await user.click(screen.getByRole('button', { name: 'Play On Repeat' }));
       await waitFor(() => expect(mockPlayTrack).toHaveBeenCalledTimes(1));
       const [first, queue] = mockPlayTrack.mock.calls[0]!;
-      expect(first).toMatchObject({ id: 'rit-1', title: 'Soft Amber' });
+      expect(first).toMatchObject({ id: 't1', title: 'Evening Drift' });
       expect(queue).toHaveLength(2);
     });
   });

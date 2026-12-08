@@ -409,3 +409,147 @@ export function setDefaultSleepMinutes(value: SleepMinutes): void {
     : DEFAULT_SLEEP_MINUTES;
   localStorage.setItem(PREF_DEFAULT_SLEEP_MINUTES, String(clamped));
 }
+
+const PREF_AUTO_BITRATE = STORAGE_PREFIX + 'auto_bitrate';
+
+/**
+ * Network-aware streaming bitrate. When enabled, adjusts transcode ceiling on
+ * slow cellular links (`2g`/`3g` or Save-Data) and uses Original on fast links.
+ */
+export function getAutoBitrateEnabled(): boolean {
+  if (typeof localStorage === 'undefined') return false;
+  return localStorage.getItem(PREF_AUTO_BITRATE) === 'true';
+}
+
+export function setAutoBitrateEnabled(value: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(PREF_AUTO_BITRATE, String(value));
+}
+
+export function resolveEffectiveMaxBitRate(): MaxBitRate {
+  const configured = getMaxBitRate();
+  if (!getAutoBitrateEnabled()) return configured;
+  if (typeof navigator === 'undefined') return configured;
+  const conn = (
+    navigator as Navigator & {
+      connection?: { effectiveType?: string; saveData?: boolean };
+    }
+  ).connection;
+  if (!conn) return configured;
+  if (conn.saveData) return 128;
+  switch (conn.effectiveType) {
+    case 'slow-2g':
+    case '2g':
+      return 128;
+    case '3g':
+      return 192;
+    case '4g':
+      return configured;
+    default:
+      return configured;
+  }
+}
+
+const PREF_AUTOPLAY = STORAGE_PREFIX + 'autoplay_similar';
+
+/** Automatically queue similar tracks when reaching the end of the queue. */
+export function getAutoplayEnabled(): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  return localStorage.getItem(PREF_AUTOPLAY) !== 'false';
+}
+
+export function setAutoplayEnabled(value: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(PREF_AUTOPLAY, String(value));
+}
+
+export interface SavedPlaybackPosition {
+  trackId: string;
+  positionSeconds: number;
+  updatedAt: number;
+}
+
+function resumePosKey(serverKey: string | null | undefined): string {
+  return `${STORAGE_PREFIX}resume_pos.${serverKey ?? 'default'}`;
+}
+
+export function getSavedPlaybackPosition(
+  serverKey: string | null | undefined,
+): SavedPlaybackPosition | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(resumePosKey(serverKey));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedPlaybackPosition>;
+    if (
+      typeof parsed.trackId !== 'string' ||
+      !parsed.trackId ||
+      typeof parsed.positionSeconds !== 'number' ||
+      !Number.isFinite(parsed.positionSeconds) ||
+      parsed.positionSeconds <= 0
+    ) {
+      return null;
+    }
+    return {
+      trackId: parsed.trackId,
+      positionSeconds: parsed.positionSeconds,
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function setSavedPlaybackPosition(
+  serverKey: string | null | undefined,
+  trackId: string,
+  positionSeconds: number,
+): void {
+  if (typeof localStorage === 'undefined' || !trackId) return;
+  if (!Number.isFinite(positionSeconds) || positionSeconds <= 0) {
+    clearSavedPlaybackPosition(serverKey);
+    return;
+  }
+  try {
+    localStorage.setItem(
+      resumePosKey(serverKey),
+      JSON.stringify({
+        trackId,
+        positionSeconds: Math.round(positionSeconds * 10) / 10,
+        updatedAt: Date.now(),
+      }),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearSavedPlaybackPosition(serverKey: string | null | undefined): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.removeItem(resumePosKey(serverKey));
+}
+
+function lyricsOffsetKey(trackId: string): string {
+  return `${STORAGE_PREFIX}lyrics_offset.${trackId}`;
+}
+
+export function getTrackLyricsOffsetMs(trackId: string | null | undefined): number {
+  if (typeof localStorage === 'undefined' || !trackId) return 0;
+  const raw = localStorage.getItem(lyricsOffsetKey(trackId));
+  if (raw === null) return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(-5000, Math.min(5000, Math.round(n)));
+}
+
+export function setTrackLyricsOffsetMs(trackId: string | null | undefined, offsetMs: number): void {
+  if (typeof localStorage === 'undefined' || !trackId) return;
+  const clamped = Number.isFinite(offsetMs)
+    ? Math.max(-5000, Math.min(5000, Math.round(offsetMs)))
+    : 0;
+  if (clamped === 0) {
+    localStorage.removeItem(lyricsOffsetKey(trackId));
+    return;
+  }
+  localStorage.setItem(lyricsOffsetKey(trackId), String(clamped));
+}
