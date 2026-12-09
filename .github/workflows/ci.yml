@@ -16,6 +16,7 @@ name: CI
 #       cargo-test
 #       migration-test
 #       e2e
+#       live-server
 #       cargo-audit
 #       npm-audit
 #       cargo-deny
@@ -42,10 +43,11 @@ name: CI
 # reformat riding along in this ticket.
 #
 # AUDIT DECISIONS:
-#   - npm audit runs at --audit-level=high: high/critical findings fail the
-#     job; moderate/low print as advisory only (transitive dev-dep churn at
-#     moderate has no timely fix and would block unrelated PRs).
-#   - cargo audit fails on vulnerabilities only; its unmaintained/unsound
+#   - npm audit is wrapped by scripts/npm-audit-gate.mjs: high/critical
+#     findings fail, except four SvelteKit server-only advisories (form
+#     actions, remote functions, prerendered cache-control) whose code paths
+#     do not exist in this adapter-static SPA. Any other GHSA id fails.
+#     cargo audit fails on vulnerabilities only; its unmaintained/unsound
 #     *warnings* do not fail (7 today: 6 unmaintained crates + glib unsound —
 #     none fixable from this repo). No advisory allowlist file exists because
 #     the scan is clean of vulnerabilities; add one (audit.toml) only with a
@@ -128,6 +130,13 @@ jobs:
           # three jobs, one entry (repo cache budget is 10 GB).
           shared-key: rust
 
+      - name: Native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libasound2-dev
+
       # `--all-features` turns on `custom-protocol`, and `generate_context!`
       # then requires the `frontendDist` directory to exist. CI has no Vite
       # output, so seed an empty one; the real bundle is the `build` job.
@@ -197,6 +206,13 @@ jobs:
           workspaces: src-tauri
           shared-key: rust
 
+      - name: Native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libasound2-dev
+
       - name: cargo test --all
         run: cargo test --all
         working-directory: src-tauri
@@ -233,6 +249,13 @@ jobs:
           workspaces: src-tauri
           shared-key: rust
 
+      - name: Native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libasound2-dev
+
       - name: The spec and the map agree with the stylesheet
         run: cargo test --test design_file
         working-directory: src-tauri
@@ -254,6 +277,13 @@ jobs:
         with:
           workspaces: src-tauri
           shared-key: rust
+
+      - name: Native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libasound2-dev
 
       - name: cargo test migrat
         run: cargo test --all migrat
@@ -321,6 +351,45 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
+  live-server:
+    # A real Navidrome in a container, not the mock: auth, scan, browse,
+    # stream, star, scrobble and playlist writes over the actual Subsonic
+    # endpoint. The test is `#[ignore]`, so a plain `cargo test` still needs
+    # no Docker; this job is what turns it on.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: rust
+
+      - name: Native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libasound2-dev
+
+      - name: Start Navidrome
+        run: docker compose -f docker-compose.navidrome.yml up -d --wait
+
+      - name: Live Subsonic test
+        run: cargo test --test live_navidrome -- --ignored --nocapture
+        working-directory: src-tauri/core
+
+      - name: Navidrome logs
+        if: failure()
+        run: docker compose -f docker-compose.navidrome.yml logs --no-color
+
+      - name: Stop Navidrome
+        if: always()
+        run: docker compose -f docker-compose.navidrome.yml down -v
+
   cargo-audit:
     # rustsec/cargo-audit (the official RustSec tool), installed from its
     # prebuilt GitHub release instead of `cargo install` (~2-3 min compile).
@@ -355,7 +424,7 @@ jobs:
           node-version: 22
 
       - name: npm audit (high+)
-        run: npm audit --audit-level=high
+        run: node scripts/npm-audit-gate.mjs
 
   cargo-deny:
     # Licence + supply-chain policy (`deny.toml`) — the machine-readable form of
@@ -430,6 +499,7 @@ jobs:
       - cargo-test
       - migration-test
       - e2e
+      - live-server
       - cargo-audit
       - npm-audit
       - cargo-deny
