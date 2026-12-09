@@ -117,6 +117,12 @@ jobs:
           if not heading:
               heading = re.search(r"^## \[Unreleased\][^\n]*\n(.*?)(?=^## |\Z)", changelog, re.S | re.M)
           notes = (heading.group(1).strip() if heading else "")
+          # The updater dialog is not a changelog reader; keep the manifest small.
+          if len(notes) > 8000:
+              notes = (
+                  notes[:8000].rsplit("\n", 1)[0].rstrip()
+                  + f"\n\n…see the full changelog: https://github.com/{repo}/blob/{tag}/CHANGELOG.md"
+              )
 
           manifest = {
               "version": version,
@@ -170,6 +176,14 @@ jobs:
           if not m:
               m = re.search(r"^## \[Unreleased\][^\n]*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
           notes = (m.group(1).strip() if m else f"Release {tag}")
+          # GitHub rejects a release body over 125,000 characters, and the
+          # 0.1.0 section is longer than that. Keep a generous slice and point
+          # at the source of truth instead of failing the publish.
+          if len(notes) > 60000:
+              notes = (
+                  notes[:60000].rsplit("\n", 1)[0].rstrip()
+                  + f"\n\n…truncated. Full changelog: https://github.com/{__import__('os').environ['GITHUB_REPOSITORY']}/blob/{tag}/CHANGELOG.md"
+              )
           open("release-notes.md", "w", encoding="utf-8").write(notes + "\n")
           PY
 
