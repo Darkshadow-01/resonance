@@ -613,6 +613,10 @@ export function tauriShimMain(cfg: ShimConfig): void {
     load_queue_track_json: () => null,
     save_queue_state: () => null,
     prune_stale_queue_state: (args) => str(args?.trackJson),
+    // Cross-client continuity is a server feature: the browser fixture has no
+    // saved server queue, and publishing one is a no-op.
+    get_server_play_queue: () => null,
+    save_server_play_queue: () => null,
     now_playing: () => null,
     submit_scrobble: () => null,
     flush_scrobbles: () => null,
