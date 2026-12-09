@@ -7,6 +7,7 @@ pub mod folders;
 pub mod lyrics;
 pub mod offline_outbox;
 pub mod perf;
+pub mod play_queue;
 pub mod play_stats;
 pub mod playlists;
 pub mod privacy;

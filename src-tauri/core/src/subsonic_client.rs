@@ -303,6 +303,31 @@ pub trait ScrobbleApiClient: Send + Sync {
     ) -> AppResult<()>;
 }
 
+/// The server's play queue (`getPlayQueue`/`savePlayQueue`) — the Subsonic
+/// session the user can pick up from any client. Code 70 means "no queue was
+/// ever saved", not a failure: that is `Ok(None)`.
+#[allow(async_fn_in_trait)]
+pub trait PlayQueueApiClient: Send + Sync {
+    async fn get_play_queue(&self, auth: &AuthConfig) -> AppResult<Option<PlayQueue>>;
+    /// Persist the queue in play order. `current` is the id playback is at and
+    /// `position_ms` how far into it the user is.
+    async fn save_play_queue(
+        &self,
+        auth: &AuthConfig,
+        song_ids: &[String],
+        current: &str,
+        position_ms: i64,
+    ) -> AppResult<()>;
+}
+
+/// A server play queue: the entries, the cursor, and the position at save time.
+#[derive(Debug, Clone, Default)]
+pub struct PlayQueue {
+    pub entries: Vec<AlbumSong>,
+    pub current: Option<String>,
+    pub position_ms: i64,
+}
+
 #[derive(Deserialize, Serialize, Debug, Clone, Default)]
 pub struct StructuredLyrics {
     #[serde(rename = "displayArtist", default)]
@@ -1042,6 +1067,72 @@ impl ScrobbleApiClient for SubsonicClient {
     }
 }
 
+/// `savePlayQueue` URL. `id` repeats once per track, in play order; `current`
+/// is the cursor and `position` its millisecond offset. Empty queue → `None`:
+/// the spec requires at least one `id`, and there is nothing to save.
+fn save_play_queue_url(
+    auth: &AuthConfig,
+    song_ids: &[String],
+    current: &str,
+    position_ms: i64,
+) -> Option<String> {
+    if song_ids.is_empty() {
+        return None;
+    }
+    let mut url = build_url(auth, "savePlayQueue");
+    for id in song_ids {
+        url.push_str("&id=");
+        url.push_str(&urlencoding::encode(id));
+    }
+    url.push_str("&current=");
+    url.push_str(&urlencoding::encode(current));
+    url.push_str(&format!("&position={}", position_ms.max(0)));
+    Some(url)
+}
+
+impl PlayQueueApiClient for SubsonicClient {
+    async fn get_play_queue(&self, auth: &AuthConfig) -> AppResult<Option<PlayQueue>> {
+        let url = build_url(auth, "getPlayQueue");
+        let res: SubsonicResponse<PlayQueueData> = self.fetch_json(&url).await?;
+        if res.subsonic_response.status == "failed" {
+            // 70 = "the requested data was not found": no queue has ever been
+            // saved for this user. That is an empty queue, not an error.
+            if res.subsonic_response.error.as_ref().and_then(|e| e.code) == Some(70) {
+                return Ok(None);
+            }
+            check_status(
+                &res.subsonic_response.status,
+                res.subsonic_response.error.as_ref(),
+                "getPlayQueue",
+            )?;
+        }
+        Ok(res.subsonic_response.data.map(|d| PlayQueue {
+            entries: d.play_queue.entry,
+            current: d.play_queue.current,
+            position_ms: d.play_queue.position.unwrap_or(0),
+        }))
+    }
+
+    async fn save_play_queue(
+        &self,
+        auth: &AuthConfig,
+        song_ids: &[String],
+        current: &str,
+        position_ms: i64,
+    ) -> AppResult<()> {
+        let Some(url) = save_play_queue_url(auth, song_ids, current, position_ms) else {
+            return Ok(());
+        };
+        let res: SubsonicResponse<serde_json::Value> = self.fetch_json(&url).await?;
+        check_status(
+            &res.subsonic_response.status,
+            res.subsonic_response.error.as_ref(),
+            "savePlayQueue",
+        )?;
+        Ok(())
+    }
+}
+
 impl LyricsApiClient for SubsonicClient {
     async fn get_lyrics(
         &self,
@@ -1301,6 +1392,22 @@ pub struct TopSongsData {
 pub struct NowPlayingData {
     #[serde(rename = "nowPlaying", default)]
     pub now_playing: Vec<NowPlayingEntry>,
+}
+
+#[derive(Deserialize, Debug, Default)]
+pub struct PlayQueueData {
+    #[serde(rename = "playQueue", default)]
+    pub play_queue: PlayQueueResponse,
+}
+
+#[derive(Deserialize, Debug, Default)]
+pub struct PlayQueueResponse {
+    #[serde(default)]
+    pub entry: Vec<AlbumSong>,
+    #[serde(default)]
+    pub current: Option<String>,
+    #[serde(default)]
+    pub position: Option<i64>,
 }
 
 /// `getNowPlaying` entry: a Subsonic `child` plus the viewer/player fields.
@@ -3213,5 +3320,47 @@ mod tests {
             };
             assert_eq!(auth.server_id(), c.id, "url={} user={}", c.url, c.user);
         }
+    }
+
+    #[test]
+    fn save_play_queue_url_repeats_id_in_play_order() {
+        let ids = vec!["a/1".to_string(), "b 2".to_string()];
+        let url = save_play_queue_url(&auth(), &ids, "b 2", 1234).expect("url");
+        assert!(url.contains("/rest/savePlayQueue?"), "url: {url}");
+        assert!(url.contains("&id=a%2F1&id=b%202"), "url: {url}");
+        assert!(url.contains("&current=b%202"), "url: {url}");
+        assert!(url.contains("&position=1234"), "url: {url}");
+    }
+
+    #[test]
+    fn save_play_queue_url_skips_an_empty_queue() {
+        assert!(save_play_queue_url(&auth(), &[], "a", 0).is_none());
+    }
+
+    #[test]
+    fn save_play_queue_url_clamps_a_negative_position() {
+        let url = save_play_queue_url(&auth(), &["a".to_string()], "a", -5).expect("url");
+        assert!(url.contains("&position=0"), "url: {url}");
+    }
+
+    #[test]
+    fn play_queue_response_parses_current_and_position() {
+        let json = r#"{
+            "subsonic-response": {
+                "status": "ok", "version": "1.16.1",
+                "playQueue": {
+                    "current": "b", "position": 42000,
+                    "entry": [
+                        {"id": "a", "title": "A", "duration": 10},
+                        {"id": "b", "title": "B", "duration": 20}
+                    ]
+                }
+            }
+        }"#;
+        let res: SubsonicResponse<PlayQueueData> = serde_json::from_str(json).unwrap();
+        let queue = res.subsonic_response.data.unwrap().play_queue;
+        assert_eq!(queue.entry.len(), 2);
+        assert_eq!(queue.current.as_deref(), Some("b"));
+        assert_eq!(queue.position, Some(42000));
     }
 }

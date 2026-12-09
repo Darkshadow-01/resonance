@@ -1264,6 +1264,54 @@ describe('PlayerStore', () => {
       expect(s.repeat).toBe('all');
     });
 
+    it('prefers the server play queue and its position over the local copy', async () => {
+      const localState: QueueState = {
+        tracks: [
+          { id: 'l1', title: 'Local', artist: 'X', duration: 100, cover_art: null, starred: null },
+        ],
+        index: 0,
+        shuffle: true,
+        repeat_mode: 'all',
+      };
+      const serverQueue = {
+        tracks: [
+          { id: 's1', title: 'One', artist: 'X', duration: 300, cover_art: null, starred: null },
+          { id: 's2', title: 'Two', artist: 'Y', duration: 240, cover_art: null, starred: null },
+        ],
+        index: 1,
+        position_ms: 42_000,
+      };
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === 'load_queue_state') return localState;
+        if (cmd === 'get_server_play_queue') return serverQueue;
+        return null;
+      });
+      const s = new PlayerStore({
+        playbackRouter: {
+          resolveSource: async (track) => ({ url: `http://s/${track.id}`, isLocal: false }),
+          toQueuedTrack: (track) => ({
+            id: track.id,
+            url: `http://s/${track.id}`,
+            title: track.title,
+            artist: track.artist ?? '',
+            duration: track.duration,
+            cover_art: track.cover_art,
+            starred: track.starred,
+          }),
+        },
+      });
+
+      await s.restoreQueue();
+      // The other client's session wins, and this device's shuffle/repeat
+      // preferences survive because Subsonic stores neither.
+      expect(s.queue.map((t) => t.id)).toEqual(['s1', 's2']);
+      expect(s.currentTrack?.id).toBe('s2');
+      expect(s.currentTime).toBe(42);
+      expect(s.shuffle).toBe(true);
+      expect(s.repeat).toBe('all');
+    });
+
+
     it('prunes stale tracks and re-saves', async () => {
       const savedState: QueueState = {
         tracks: [
