@@ -170,7 +170,9 @@
   </div>
 
   {#if acoustic.deviceInfo}
-    <div class="pt-2 mt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+    <div
+      class="pt-2 mt-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2"
+    >
       <span class="meta text-[var(--text-secondary)] truncate">
         {acoustic.deviceInfo.name || 'Output device'}
       </span>

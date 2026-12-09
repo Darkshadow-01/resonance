@@ -156,7 +156,8 @@ describe('AcousticStore', () => {
           sharedMode: false,
           sampleRate: 48000,
           channels: 2,
-          fallbackNotice: 'Saved output device "USB DAC" is unavailable; fell back to system default.',
+          fallbackNotice:
+            'Saved output device "USB DAC" is unavailable; fell back to system default.',
         };
       }
       return null;
