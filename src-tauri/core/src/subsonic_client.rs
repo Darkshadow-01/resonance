@@ -887,7 +887,7 @@ impl PlaylistApiClient for SubsonicClient {
 
     async fn delete_playlist(&self, auth: &AuthConfig, playlist_id: &str) -> AppResult<()> {
         let url = format!(
-            "{}&playlistId={}",
+            "{}&id={}",
             build_url(auth, "deletePlaylist"),
             urlencoding::encode(playlist_id)
         );
@@ -907,7 +907,7 @@ impl PlaylistApiClient for SubsonicClient {
         track_id: &str,
     ) -> AppResult<()> {
         let url = format!(
-            "{}&playlistId={}&songId={}",
+            "{}&playlistId={}&songIdToAdd={}",
             build_url(auth, "updatePlaylist"),
             urlencoding::encode(playlist_id),
             urlencoding::encode(track_id)
@@ -959,7 +959,7 @@ impl PlaylistApiClient for SubsonicClient {
             url.push_str(&format!("&songIndexToRemove={i}"));
         }
         for id in track_ids {
-            url.push_str(&format!("&songId={}", urlencoding::encode(id)));
+            url.push_str(&format!("&songIdToAdd={}", urlencoding::encode(id)));
         }
         let res: SubsonicResponse<serde_json::Value> = self.fetch_json(&url).await?;
         check_status(
