@@ -13,6 +13,8 @@ import {
   loadQueueState,
   loadQueueTrackJson,
   pruneStaleQueueState,
+  loadServerPlayQueue,
+  saveServerPlayQueue,
   getAllAlbums,
   getTracksByAlbum,
 } from '../services/queries';
@@ -306,6 +308,8 @@ export class PlayerStore {
   private _pendingResumePosition: number | null = null;
   private _seekAfterLoad: number | null = null;
   private _lastSavedPosAt = 0;
+  /** Last publish of the queue to the server, so it is not sent per tick. */
+  private _lastServerQueueSaveAt = 0;
   private _autoplayInFlight = false;
 
   private _trackMeta = new SvelteMap<
@@ -512,6 +516,9 @@ export class PlayerStore {
         this.maybeStartCrossfade(t);
         if (this.isPlaying && t > 1 && Date.now() - this._lastSavedPosAt >= 3000) {
           this.persistPositionNow();
+          if (Date.now() - this._lastServerQueueSaveAt >= 15_000) {
+            void this.persistServerQueue();
+          }
         }
       }),
     );
@@ -538,6 +545,7 @@ export class PlayerStore {
       controller.onPause(() => {
         this.isPlaying = false;
         this.persistPositionNow();
+        void this.persistServerQueue();
         setMediaSessionPlaybackState('paused');
         this.reportMpris();
       }),
@@ -2077,14 +2085,57 @@ export class PlayerStore {
         this.qm.shuffle,
         this.qm.repeat,
       );
+      void this.persistServerQueue();
     } catch (e) {
       console.error('Failed to persist queue:', sanitizeErrorMessage(e));
     }
   }
 
+  /**
+   * Publish the queue to the server for cross-client handoff (Subsonic
+   * `savePlayQueue`). Best effort: offline is a normal state here, and the
+   * local copy already holds the queue.
+   */
+  private async persistServerQueue() {
+    const current = this.qm.currentTrack;
+    if (!current || current.id === 'local') return;
+    const songIds = this.qm.queue.filter((t) => t.id !== 'local').map((t) => t.id);
+    if (songIds.length === 0) return;
+    const saved = getSavedPlaybackPosition(this.serverKey());
+    const positionMs =
+      saved && saved.trackId === current.id ? Math.round(saved.positionSeconds * 1000) : 0;
+    this._lastServerQueueSaveAt = Date.now();
+    try {
+      await saveServerPlayQueue(songIds, current.id, positionMs);
+    } catch {
+      // The server is unreachable or too old; the local queue is unaffected.
+    }
+  }
+
   async restoreQueue() {
     try {
+      // Local first: it is the offline fallback and carries this device's
+      // shuffle/repeat preferences (Subsonic stores neither).
       const state = await loadQueueState();
+      // The server queue is the cross-client session: if another client wrote
+      // it, that is where the user left off, including how far in.
+      const server = await loadServerPlayQueue().catch(() => null);
+      if (server && server.tracks.length > 0) {
+        const adopted = await this.restoreTracks(
+          server.tracks,
+          server.index,
+          state?.shuffle ?? false,
+          (state?.repeat_mode ?? 'off') as RepeatMode,
+          server.position_ms / 1000,
+          server.tracks[server.index]?.id ?? null,
+        );
+        if (adopted) {
+          // Make the offline copy match the session we just adopted.
+          void this.persistQueue();
+          return;
+        }
+      }
+
       if (!state || state.tracks.length === 0) return;
 
       const rawJson = await loadQueueTrackJson();
@@ -2097,65 +2148,84 @@ export class PlayerStore {
         }
       }
 
-      // Re-resolve stream sources at restore time (DTO has no url field).
-      const validTracks: QueuedTrack[] = [];
-      for (const t of state.tracks) {
-        if (!t.id) continue;
-        const { url } = await this.router.resolveSource({
-          id: t.id,
-          title: t.title,
-          artist: t.artist,
-          duration: t.duration,
-          cover_art: t.cover_art,
-          starred: t.starred,
-        } as TrackRow);
-        if (!url) continue;
-        validTracks.push({
-          id: t.id,
-          title: t.title,
-          artist: t.artist,
-          duration: t.duration,
-          cover_art: t.cover_art,
-          starred: t.starred,
-        });
-        // The URL the persisted row carried is resolved again below; the
-        // queue itself never holds one.
-        this.rememberUrl(t.id, url);
-      }
-
-      if (validTracks.length === 0) return;
-
-      // The lower bound is a type conversion (the core takes an index that
-      // cannot be negative); the upper bound is the core's rule, and the core
-      // is where it lives.
-      const targetIndex = Math.max(state.index, 0);
-
-      await this.qm.restore(
-        validTracks,
-        targetIndex,
+      const savedPos = getSavedPlaybackPosition(this.serverKey());
+      const resume =
+        savedPos && savedPos.positionSeconds > 0 ? savedPos.positionSeconds : null;
+      await this.restoreTracks(
+        state.tracks,
+        state.index,
         state.shuffle,
         state.repeat_mode as RepeatMode,
+        resume,
+        savedPos?.trackId ?? null,
       );
-
-      this.shuffle = this.qm.shuffle;
-      this.repeat = this.qm.repeat;
-      this.syncState();
-      const savedPos = getSavedPlaybackPosition(this.serverKey());
-      if (
-        savedPos &&
-        this.currentTrack?.id === savedPos.trackId &&
-        savedPos.positionSeconds > 0 &&
-        (this.currentTrack.duration <= 0 || savedPos.positionSeconds < this.currentTrack.duration - 2)
-      ) {
-        this._pendingResumePosition = savedPos.positionSeconds;
-        this.currentTime = savedPos.positionSeconds;
-        this.duration = this.currentTrack.duration || this.duration;
-        this.hasResumablePosition = true;
-      }
-      this.updateMediaSession();
     } catch (e) {
       console.error('Failed to restore queue:', sanitizeErrorMessage(e));
     }
+  }
+
+  /**
+   * Resolve the tracks and adopt them as the live queue. Returns false when
+   * none of them resolve (the queue is left as it was).
+   */
+  private async restoreTracks(
+    tracks: QueuedTrackDto[],
+    index: number,
+    shuffle: boolean,
+    repeat: RepeatMode,
+    resumeSeconds: number | null,
+    resumeTrackId: string | null,
+  ): Promise<boolean> {
+    // Re-resolve stream sources at restore time (DTO has no url field).
+    const validTracks: QueuedTrack[] = [];
+    for (const t of tracks) {
+      if (!t.id || t.id === 'local') continue;
+      const { url } = await this.router.resolveSource({
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        duration: t.duration,
+        cover_art: t.cover_art,
+        starred: t.starred,
+      } as TrackRow);
+      if (!url) continue;
+      validTracks.push({
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        duration: t.duration,
+        cover_art: t.cover_art,
+        starred: t.starred,
+      });
+      // The URL the persisted row carried is resolved again below; the queue
+      // itself never holds one.
+      this.rememberUrl(t.id, url);
+    }
+
+    if (validTracks.length === 0) return false;
+
+    // The lower bound is a type conversion (the core takes an index that
+    // cannot be negative); the upper bound is the core's rule, and the core
+    // is where it lives.
+    await this.qm.restore(validTracks, Math.max(index, 0), shuffle, repeat);
+
+    this.shuffle = this.qm.shuffle;
+    this.repeat = this.qm.repeat;
+    this.syncState();
+    if (
+      resumeSeconds !== null &&
+      resumeSeconds > 0 &&
+      this.currentTrack &&
+      (resumeTrackId === null || this.currentTrack.id === resumeTrackId) &&
+      (this.currentTrack.duration <= 0 || resumeSeconds < this.currentTrack.duration - 2)
+    ) {
+      this._pendingResumePosition = resumeSeconds;
+      this.currentTime = resumeSeconds;
+      this.duration = this.currentTrack.duration || this.duration;
+      this.hasResumablePosition = true;
+    }
+    this.updateMediaSession();
+    return true;
   }
 
   private persistPositionNow() {

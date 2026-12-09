@@ -14,8 +14,8 @@
 use std::time::Duration;
 
 use resonance_core::subsonic_client::{
-    mint_stream_url, AlbumSong, AuthConfig, PlaylistApiClient, ScrobbleApiClient, StarApiClient,
-    SubsonicClient, SyncApiClient,
+    mint_stream_url, AlbumSong, AuthConfig, PlayQueueApiClient, PlaylistApiClient,
+    ScrobbleApiClient, StarApiClient, SubsonicClient, SyncApiClient,
 };
 use resonance_core::token::derive_subsonic_token;
 
@@ -123,6 +123,27 @@ async fn live_navidrome_end_to_end() {
         .delete_playlist(&auth, &playlist.id)
         .await
         .expect("delete playlist");
+
+    // Play queue: the cross-client session. Save two songs mid-second-song,
+    // then read the queue back as another client would.
+    let second = detail.song.get(1).unwrap_or(song);
+    let ids = vec![song.id.clone(), second.id.clone()];
+    client
+        .save_play_queue(&auth, &ids, &second.id, 42_000)
+        .await
+        .expect("save play queue");
+    let queue = client
+        .get_play_queue(&auth)
+        .await
+        .expect("get play queue")
+        .expect("a queue was saved");
+    assert_eq!(
+        queue.entries.iter().map(|e| &e.id).collect::<Vec<_>>(),
+        ids.iter().collect::<Vec<_>>(),
+        "queue order must round-trip"
+    );
+    assert_eq!(queue.current.as_ref(), Some(&second.id));
+    assert_eq!(queue.position_ms, 42_000);
 
     // A wrong credential must fail, so every success above means auth worked.
     let mut bad = auth.clone();

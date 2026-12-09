@@ -296,3 +296,19 @@ export async function loadQueueTrackJson(): Promise<string | null> {
 export async function pruneStaleQueueState(trackJson: string): Promise<string> {
   return await invoke<string>('prune_stale_queue_state', { trackJson });
 }
+
+/** The queue saved from any client (Subsonic `getPlayQueue`), if any. */
+export async function loadServerPlayQueue(): Promise<
+  (QueueState & { position_ms: number }) | null
+> {
+  return await invoke<(QueueState & { position_ms: number }) | null>('get_server_play_queue');
+}
+
+/** Publish this device's queue for the other clients (Subsonic `savePlayQueue`). */
+export async function saveServerPlayQueue(
+  songIds: string[],
+  current: string,
+  positionMs: number,
+): Promise<void> {
+  await invoke('save_server_play_queue', { songIds, current, positionMs });
+}
