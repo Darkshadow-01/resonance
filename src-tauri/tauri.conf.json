@@ -26,7 +26,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage", "app", "dmg", "nsis"],
+    "targets": ["deb", "appimage"],
     "publisher": "Resonance Contributors",
     "icon": [
       "icons/32x32.png",

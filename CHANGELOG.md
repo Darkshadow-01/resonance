@@ -8,7 +8,7 @@ All notable changes to Resonance are documented here.
      when tagging, so the GitHub release body and `latest.json` notes carry the
      same text. -->
 
-## [Unreleased]
+## [0.1.0] — 2026-12-09
 
 ### Added
 
