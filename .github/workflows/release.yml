@@ -77,8 +77,12 @@ jobs:
       - name: Collect artifacts
         run: |
           mkdir -p dist-artifacts
+          # Tauri's own bundler leaves its linuxdeploy helper AppImages in this
+          # tree (linuxdeploy-*.AppImage, linuxdeploy-plugin-appimage.AppImage).
+          # The product is named after the binary, so anchor on `resonance_`
+          # rather than sweeping every AppImage into the release.
           find src-tauri/target/release/bundle -type f \
-            \( -name '*.deb' -o -name '*.AppImage' -o -name '*.AppImage.sig' \) \
+            \( -name 'resonance_*.deb' -o -name 'resonance_*.AppImage' -o -name 'resonance_*.AppImage.sig' \) \
             -exec cp -t dist-artifacts/ {} +
           ls -l dist-artifacts
 
