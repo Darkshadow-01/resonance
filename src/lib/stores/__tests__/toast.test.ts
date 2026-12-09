@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 
 vi.useFakeTimers();
+afterAll(() => vi.useRealTimers());
 
 const { ToastStore } = await import('../toast.svelte');
 

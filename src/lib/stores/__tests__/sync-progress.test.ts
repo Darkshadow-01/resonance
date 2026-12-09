@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 
 vi.useFakeTimers();
+afterAll(() => vi.useRealTimers());
 
 const { SyncProgressStore } = await import('../sync-progress.svelte');
 

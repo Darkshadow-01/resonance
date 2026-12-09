@@ -20,6 +20,16 @@ import { afterEach, vi } from 'vitest';
 afterEach(() => {
   vi.resetModules();
 
+  // The Tauri-bridge detection is a live `window` property; a file that sets
+  // it (updater) would otherwise make the next file's "non-Tauri fallback"
+  // take the desktop branch.
+  if (typeof window !== 'undefined') {
+    const win = window;
+    delete win.__TAURI_INTERNALS__;
+    delete win.__RESONANCE_WEB_SHIM__;
+    delete win.__TAURI_SHIM__;
+  }
+
   // Restore `document.activeElement` if a test shadowed it with an OWN data
   // property (Object.defineProperty(document, 'activeElement', {value})).
   // jsdom's real activeElement is a prototype getter fed by focus()/blur();
