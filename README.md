@@ -75,7 +75,7 @@ says which test asserts each row and which rows stay unverified here.
 - **Windows / macOS**: `nsis`/`app`/`dmg` bundle targets exist in `tauri.conf.json`, but builds are **not regularly tested** on this machine.
 - **Android**: a **development target, not a supported platform** — see [docs/adr/0009-android-support-status.md](docs/adr/0009-android-support-status.md) for the decision and the four criteria that would change it. `mobile.yml` produces advisory debug builds; the Rust engine has been measured playing a real track on a physical device (tickets 59/60); what is missing is named in the ADR (Android logins do not survive a restart — ticket 49 — and background playback does not exist). No asserted test covers on-device execution.
 - **iOS**: advisory builds only (`continue-on-error`), no device verification, and no support claim.
-- Release artifacts are **unsigned** (signing and the Tauri updater are deferred — see [RELEASE.md](RELEASE.md)).
+- Release binaries are **not code-signed**. The Tauri updater channel is signed (minisign) and opt-out; see [RELEASE.md](RELEASE.md).
 
 ## Documentation
 

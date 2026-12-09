@@ -81,10 +81,10 @@ const FORBIDDEN: Record<string, string[]> = {
     'Spotify',
   ],
   'RELEASE.md': [
-    // ticket 45 — both the signing and the updater rows read "not enabled"
-    'Status: enabled',
-    'Auto-update is supported',
-    'artifacts are signed',
+    // The updater is enabled; what remains deferred is code signing, so no row
+    // may claim the binaries themselves are signed.
+    'releases are code-signed',
+    'binaries are code-signed',
   ],
   'DESIGN.md': [
     // fonts are self-hosted via src/fonts.css + static/fonts (ticket 41)
@@ -168,12 +168,13 @@ const REQUIRED: Record<string, string[]> = {
   'SECURITY.md': [
     'survives application restarts',
     'rate_limit_state',
-    // ticket 45 — the honest signing/updater sentence stays
-    'no code signing or updater yet',
+    // The updater is enabled; the honest limit is now that the *binaries* are
+    // not code-signed, which must stay stated.
+    'not code-signed',
   ],
   'README.md': [
     'npm run lint',
-    'Release artifacts are **unsigned**',
+    'Release binaries are **not code-signed**',
     // ADR-0009 — the Android bullet states the decision and links its source,
     // instead of the blanket "no physical-device verification" it carried while
     // nobody had run the build (true then, false once tickets 59/60 measured it)
@@ -183,8 +184,9 @@ const REQUIRED: Record<string, string[]> = {
   'CHANGELOG.md': ['Credential-free playback protocol', 'ci-success'],
   'CONTEXT.md': ['stream://localhost'],
   'RELEASE.md': [
-    '**Status: not enabled.**',
-    'NOT YET ENABLED',
+    '**Status: enabled.**',
+    'TAURI_SIGNING_PRIVATE_KEY',
+    'latest.json',
     // Slice 20 — the checkable integrity path is documented and points at a
     // real script, so it cannot be described as done while the file is absent.
     'SHA256SUMS.txt.asc',

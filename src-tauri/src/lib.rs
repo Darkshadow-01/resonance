@@ -242,6 +242,11 @@ pub fn run() {
         .plugin(tauri_plugin_secure_storage::init())
         .plugin(tauri_plugin_native_audio::init())
         .plugin(tauri_plugin_media_session::init())
+        // Update checks are opt-out (Settings → About) and the only network
+        // host besides the user's own server: the pinned GitHub Releases
+        // endpoint in tauri.conf.json.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             sync_cmds::start_sync,
             sync_cmds::refresh_starred,

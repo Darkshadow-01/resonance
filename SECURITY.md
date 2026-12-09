@@ -93,11 +93,11 @@ Settings → Storage → **Delete All Data**:
 ## Build Security
 
 - Devtools disabled in production (`devtools: false`).
-- Minimal Tauri capabilities: `core:default`, `opener:default`, `secure-storage:default`, `native-audio:default`.
+- Minimal Tauri capabilities: `core:default`, `secure-storage:default`, `native-audio:default`, `updater:default`, `process:allow-restart`.
 - Rust: `unsafe_code = "forbid"`; `clippy -- -D warnings` is a CI job (`ci.yml`), which has never executed against a remote — no origin is configured, so treat local runs as the current gate.
 - TypeScript: strict mode with `noUncheckedIndexedAccess`.
 - Dependencies pinned via `Cargo.lock` and `package-lock.json`. `ci.yml` defines `npm audit --audit-level=high` and `cargo audit` jobs; as above, they are configured rather than observed on a remote. `deny.toml` gates the licence set and the registry (`cargo-deny` job); the one dependency that holds credentials — `tauri-plugin-secure-storage` — is additionally pinned **exactly** and audited ([ADR-0010](docs/adr/0010-secure-storage-dependency.md)).
-- Release artifacts: `.github/workflows/release.yml` emits `SHA256SUMS.txt` over the build artifacts on tag push / manual dispatch (checksums only — **no code signing or updater yet**; see `RELEASE.md`).
+- Release artifacts: `.github/workflows/release.yml` emits `SHA256SUMS.txt` over the build artifacts and publishes the signed updater manifest (`latest.json`) on a `v*` tag. The update channel is signed (minisign, pinned in `tauri.conf.json`); the binaries themselves are **not code-signed**. See `RELEASE.md`.
 
 ## Supported versions
 

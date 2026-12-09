@@ -14,6 +14,7 @@
     type AudioController,
   } from '$lib/stores/audio_controller';
   import { toast } from '$lib/stores/toast.svelte';
+  import { updater } from '$lib/stores/updater.svelte';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import NowPlaying from '$lib/components/Player/NowPlaying.svelte';
   import CompanionStage from '$lib/components/Player/CompanionStage.svelte';
@@ -115,6 +116,20 @@
     void flushScrobbles();
     // Apply saved EQ bands and preamp headroom before playback begins.
     void acoustic.load();
+    // One opt-out update check per launch (desktop only). The toast is the
+    // prompt; Settings → About owns the install and the persisted toggle.
+    if (updater.checkOnStartup) {
+      void updater.check().then((found) => {
+        if (found && updater.available) {
+          toast.showToast({
+            type: 'info',
+            title: 'Update available',
+            message: `Resonance v${updater.available.version} is ready — install it from Settings → About.`,
+            timeout: 0,
+          });
+        }
+      });
+    }
   });
 
   // Replay durable outbox rows (offline star/playlist mutations) once the

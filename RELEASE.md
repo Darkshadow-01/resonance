@@ -9,7 +9,7 @@ Steps to cut a public beta release of Resonance.
 | SHA-256 checksums | **Enabled** — `.github/workflows/release.yml` builds the frontend + Rust release binary and emits `SHA256SUMS.txt` on `v*` tag push and manual dispatch (downloaded from the run's artifacts). |
 | Checksum-file signature (GPG) | **Optional / off by default** — the workflow also emits `SHA256SUMS.txt.asc` (a detached signature) *when* the `RELEASE_GPG_PRIVATE_KEY` repository secret is set. Unset today, so releases ship checksums whose origin is not cryptographically proven. |
 | Code signing (Linux / macOS / Windows) | **DEFERRED** — no signing credentials exist in this environment or in repository secrets. Builds are unsigned / ad-hoc. |
-| Tauri updater | **NOT READY / NOT ENABLED** — no signing keypair, no `createUpdaterArtifacts`, no pinned `pubkey`, no `latest.json` endpoint. Auto-update must not be advertised; see “Tauri updater” below for the exact enablement steps. |
+| Tauri updater | **Enabled** — real minisign keypair (key ID `EA438014ABA39393`), `createUpdaterArtifacts: true`, the public key pinned in `tauri.conf.json`, and one endpoint: this repo's GitHub Releases `latest.json`. `release.yml` derives `latest.json` and `SHA256SUMS.txt` from the built AppImage; see “Tauri updater” below. |
 
 Until signing credentials exist, publish only as an explicitly **unsigned** beta with checksums attached. The one integrity property that *can* be turned on today is the detached GPG signature over `SHA256SUMS.txt` — it costs one secret and no code change, and it upgrades “the digests match” to “the digests came from the release key”.
 
@@ -150,80 +150,67 @@ export WINDOWS_SIGNING_PASSWORD="..."    # cert password
 
 Or use `signtool` manually after `tauri build`.
 
-### Tauri updater — NOT YET ENABLED
+### Tauri updater — ENABLED
 
-**Status: not enabled.** No keypair, no pinned public key, no updater plugin, no `latest.json` endpoint. Do not advertise auto-update. The steps below are the exact sequence to enable it later — each step is currently a “not yet enabled” placeholder:
+**Status: enabled.** The app checks a single signed file
+(`https://github.com/Darkshadow-01/resonance/releases/latest/download/latest.json`)
+for a newer version. The check is opt-out in Settings → About (persisted in
+`localStorage`, so it survives an update relaunch), sends no identifier, and is
+the only network destination besides the user's own server.
 
-1. **Generate the signing keypair** (once, offline; never commit the private key):
+**The trust anchor is a keypair only the maintainer holds.** Key ID
+`EA438014ABA39393`; the private key lives only in `~/.tauri/resonance.key` and in
+repository secrets, never in the repo. If that key is lost, a new keypair must be
+generated and the pinned `pubkey` replaced in `tauri.conf.json` — existing
+installations will reject anything signed by the old key.
 
-   ```bash
-   npm run tauri signer generate -w ~/.tauri/resonance.key
-   # prints the PUBLIC key; the private key stays in ~/.tauri/resonance.key
-   ```
+**Cutting an update:**
 
-2. **Emit updater artifacts at build time** — `src-tauri/tauri.conf.json` → `bundle`:
-
-   ```json
-   "createUpdaterArtifacts": true
-   ```
-
-3. **Pin the public key and endpoint** — `src-tauri/tauri.conf.json`:
-
-   ```json
-   "plugins": {
-     "updater": {
-       "pubkey": "<PUBLIC_KEY_FROM_STEP_1>",
-       "endpoints": ["https://<release-host>/resonance/latest.json"]
-     }
-   }
-   ```
-
-   The `pubkey` pin is the trust anchor: without it, whoever controls the endpoint controls code execution on user machines. Never ship an updater without it.
-
-4. **Add the updater plugin to the app** — `src-tauri/Cargo.toml`: `tauri-plugin-updater = "2"`; register `.plugin(tauri_plugin_updater::Builder::new().build())` in `lib.rs`; grant its capability in `src-tauri/capabilities/`.
-
-5. **Sign during the build** — repository secrets:
+1. Bump the version in all three places so the tag gate passes:
+   `package.json`, `src-tauri/Cargo.toml` (`[package].version`), and
+   `src-tauri/tauri.conf.json`. A tag whose version differs from either fails
+   `release.yml` before anything is published.
+2. Add the release section to `CHANGELOG.md` (`## [x.y.z]`). The workflow uses it
+   for the GitHub release body and the updater's `notes`.
+3. Commit, then push a matching tag:
 
    ```bash
-   export TAURI_SIGNING_PRIVATE_KEY="..."        # contents/path of ~/.tauri/resonance.key
-   export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="..." # empty if the key has no passphrase
+   git tag vx.y.z
+   git push origin vx.y.z
    ```
 
-   `tauri build` then writes a `.sig` next to each updater artifact.
+4. `release.yml` builds with `npm run tauri -- build`, signs the AppImage (the
+   only Linux bundle the updater can apply), and generates — from those exact
+   files — `SHA256SUMS.txt` and `latest.json`. The `signature` in `latest.json`
+   is the `.sig` Tauri wrote over the uploaded AppImage; the `url` is that same
+   asset. Nothing is hand-edited.
+5. It uploads `.deb`, `.AppImage`, `.AppImage.sig`, `SHA256SUMS.txt`, and
+   `latest.json` to the GitHub release. `releases/latest` then serves the new
+   `latest.json`.
 
-6. **Publish `latest.json`** next to the artifacts (exact shape):
+**Repository secrets** (Settings → Secrets and variables → Actions):
 
-   ```json
-   {
-     "version": "0.1.0-beta.2",
-     "notes": "Fixes …",
-     "pub_date": "2026-10-03T12:00:00Z",
-     "platforms": {
-       "linux-x86_64": {
-         "signature": "<contents of the .sig file>",
-         "url": "https://<release-host>/resonance_0.1.0-beta.2_amd64.AppImage.tar.gz"
-       },
-       "darwin-aarch64": {
-         "signature": "<contents of the .sig file>",
-         "url": "https://<release-host>/Resonance_aarch64.app.tar.gz"
-       },
-       "windows-x86_64": {
-         "signature": "<contents of the .sig file>",
-         "url": "https://<release-host>/resonance_0.1.0-beta.2_x64-setup.nsis.zip"
-       }
-     }
-   }
-   ```
+```bash
+gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/resonance.key
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD   # prompt; never committed
+# optional: gh secret set RELEASE_GPG_PRIVATE_KEY  # detached-signs SHA256SUMS.txt
+```
 
-7. **Verify before announcing**: install the current build, publish a newer `latest.json`, confirm the in-app update prompt appears, the signature validates against the pinned `pubkey`, and the installed version increments.
+**What is machine-checked.** `src/lib/utils/__tests__/updater-config.test.ts`
+refuses the dangerous half-states — an endpoint with no real pinned `pubkey`, a
+placeholder `pubkey`, updater artifacts without an anchor, an endpoint that is
+not this repo's Releases URL, or a UI that offers an update while the plugin or
+capability is missing. `release.yml` additionally refuses a tag whose version
+does not match `package.json` and `tauri.conf.json`.
 
-All of the above is **not yet enabled** — releases today are plain artifacts + `SHA256SUMS.txt` only.
-
-**Why exactly it is still unset, and what is machine-checked.** Steps 2–4 are deliberately *not* pre-applied with placeholders, and the reason is a hard prerequisite, not inertia: a `.sig` artifact needs `TAURI_SIGNING_PRIVATE_KEY` (so `createUpdaterArtifacts: true` makes an unsigned `tauri build` **fail**), and the `pubkey` is the trust anchor for the whole update channel — committing a placeholder would configure the app to trust a key no one holds, which is strictly worse than no updater. The enable is therefore gated on a keypair only a maintainer can create (step 1). What *is* landed is the fail-closed guard, `src/lib/utils/__tests__/updater-config.test.ts`: it reads `src-tauri/tauri.conf.json` and refuses the dangerous half-states — an `endpoints` list with no real pinned `pubkey`, a `pubkey` that is empty or a placeholder, `createUpdaterArtifacts: true` with no `pubkey` — and it keeps this section's "not enabled" wording in sync with the config. So the flip (step 1 → steps 2–4 → step 5 secrets → step 7 verification) cannot be done partially: either the config is untouched, or it carries a real anchor and the guard passes.
+**Applying an update on Linux requires the AppImage.** The `.deb` is for a normal
+install; Tauri's in-place updater only rewrites an AppImage. Verify a release by
+running the published AppImage, then publishing the next tag and observing the
+prompt → download → restart → version increment.
 
 ### CI notes
 
 - `.github/workflows/ci.yml` runs frontend checks, Rust checks, and dependency audits on every PR/push to `master`. It publishes nothing.
-- `.github/workflows/release.yml` runs on `v*` tag push and manual dispatch: builds the frontend + Rust release binary, collects artifacts (including any `src-tauri/target/release/bundle/**` output a future `tauri build` produces), generates `SHA256SUMS.txt`, and — when `RELEASE_GPG_PRIVATE_KEY` is set — signs it into `SHA256SUMS.txt.asc`. It does **not** publish. Code-signing env vars belong in repository secrets when signing is enabled per the sections above.
-- Verify unsigned builds locally before wiring CI: `npm run tauri build` with no signing env should still succeed (ad-hoc).
+- `.github/workflows/release.yml` runs on `v*` tag push: builds and signs the bundles with `tauri build`, derives `latest.json` and `SHA256SUMS.txt` from the exact artifacts, optionally detached-signs the checksums when `RELEASE_GPG_PRIVATE_KEY` is set, and publishes the GitHub release. `workflow_dispatch` does nothing unless a `v*` tag is checked out (the job is tag-gated), so a dry run is `git tag` on a throwaway tag.
+- A local `npm run tauri build` now needs `TAURI_SIGNING_PRIVATE_KEY` (and its password) because `createUpdaterArtifacts` is on; an unsigned local bundle is not a supported release path.
 - Release artifacts must never contain credentials, keystores, or local config (see pre-release checklist above).

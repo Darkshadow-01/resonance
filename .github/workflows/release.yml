@@ -1,33 +1,41 @@
 name: Release Integrity
 
-# Checksums for release artifacts (ticket 10). Builds the frontend + Rust
-# release binary and emits SHA256SUMS.txt over everything collected.
+# Signed desktop release (ticket 10 + the updater channel).
 #
-# Signing: the *checksum file* can be signed (detached armored GPG, emitted as
-# SHA256SUMS.txt.asc) when the RELEASE_GPG_PRIVATE_KEY repository secret is set.
-# That is the only integrity upgrade available without code-signing
-# credentials, and it is skipped — not failed — when the secret is absent, so an
-# unsigned beta remains a documented state (RELEASE.md) rather than a broken
-# build. The binaries themselves stay unsigned, and the app must not claim
-# otherwise.
+# A `v*` tag builds the app with `tauri build`, which — because
+# `bundle.createUpdaterArtifacts` is true — signs the updater artifact with
+# `TAURI_SIGNING_PRIVATE_KEY`. The workflow then derives, from the built files
+# themselves:
 #
-# This deliberately does NOT publish anything. When Tauri bundling is enabled
-# later (`npm run tauri build`), its bundles land under
-# src-tauri/target/release/bundle/ and are picked up by the collect step
-# automatically — no workflow change needed to start checksumming them.
-
+#   SHA256SUMS.txt  checksums over the exact uploaded binaries
+#   latest.json     the updater manifest: version, notes, and for
+#                   `linux-x86_64` the signature *read out of the AppImage's
+#                   `.sig`* plus the URL of that same uploaded AppImage
+#
+# Neither is hand-written. The signature in `latest.json` is the one Tauri
+# produced over the AppImage being published, not a re-hash; the pinned pubkey
+# in `tauri.conf.json` is the only key that verifies it.
+#
+# Signing secrets (repository settings → Secrets → Actions):
+#   TAURI_SIGNING_PRIVATE_KEY           base64 private key (~/.tauri/resonance.key)
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password
+#   RELEASE_GPG_PRIVATE_KEY             optional; detached-signs SHA256SUMS.txt
+#
+# A tag whose version differs from `src-tauri/tauri.conf.json` fails here rather
+# than publishing an update that can never compare correctly.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  checksums:
-    name: Build + SHA256SUMS
+  release:
+    name: Build, sign, publish
     runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
     steps:
       - uses: actions/checkout@v4
 
@@ -37,9 +45,6 @@ jobs:
           cache: npm
 
       - run: npm ci
-
-      - name: Build frontend
-        run: npm run build
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -54,42 +59,90 @@ jobs:
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
             librsvg2-dev libssl-dev
 
-      - name: Build release binary
-        working-directory: src-tauri
-        run: cargo build --release
+      - name: Tag and app version must agree
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          conf="$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")"
+          pkg="$(python3 -c "import json;print(json.load(open('package.json'))['version'])")"
+          echo "tag=$tag conf=$conf package=$pkg"
+          test "$tag" = "$conf" || { echo "::error::tag $tag != tauri version $conf"; exit 1; }
+          test "$tag" = "$pkg" || { echo "::error::tag $tag != package version $pkg"; exit 1; }
+
+      - name: Build, bundle and sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri -- build
 
       - name: Collect artifacts
         run: |
           mkdir -p dist-artifacts
-          ref="${GITHUB_REF_NAME//\//-}"
-          tar -czf "dist-artifacts/resonance-frontend-${ref}.tar.gz" -C build .
-          cp src-tauri/target/release/resonance "dist-artifacts/resonance-${ref}-linux-x86_64"
-          # Real Tauri bundles (deb/AppImage/dmg/nsis) — collected when present.
-          if [ -d src-tauri/target/release/bundle ]; then
-            find src-tauri/target/release/bundle -type f \
-              \( -name '*.deb' -o -name '*.AppImage' -o -name '*.rpm' \
-                 -o -name '*.dmg' -o -name '*.msi' -o -name '*.exe' \) \
-              -exec cp -t dist-artifacts/ {} +
-          fi
+          find src-tauri/target/release/bundle -type f \
+            \( -name '*.deb' -o -name '*.AppImage' -o -name '*.AppImage.sig' \) \
+            -exec cp -t dist-artifacts/ {} +
+          ls -l dist-artifacts
+
+      - name: Derive latest.json from the signed AppImage
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, re, subprocess
+          from datetime import datetime, timezone
+
+          tag = os.environ["TAG"]
+          version = tag.lstrip("v")
+          repo = os.environ["REPO"]
+
+          appimages = glob.glob("dist-artifacts/*.AppImage")
+          if len(appimages) != 1:
+              raise SystemExit(f"expected exactly one AppImage, found {appimages}")
+          appimage = appimages[0]
+          sig_path = appimage + ".sig"
+          signature = open(sig_path, encoding="utf-8").read().strip()
+          if not signature:
+              raise SystemExit("the AppImage .sig is empty")
+
+          changelog = open("CHANGELOG.md", encoding="utf-8").read()
+          heading = re.search(
+              rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## |\Z)",
+              changelog,
+              re.S | re.M,
+          )
+          if not heading:
+              heading = re.search(r"^## \[Unreleased\][^\n]*\n(.*?)(?=^## |\Z)", changelog, re.S | re.M)
+          notes = (heading.group(1).strip() if heading else "")
+
+          manifest = {
+              "version": version,
+              "notes": notes,
+              "pub_date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": {
+                  "linux-x86_64": {
+                      "signature": signature,
+                      "url": f"https://github.com/{repo}/releases/download/{tag}/{os.path.basename(appimage)}",
+                  }
+              },
+          }
+          with open("dist-artifacts/latest.json", "w", encoding="utf-8") as fh:
+              json.dump(manifest, fh, indent=2)
+              fh.write("\n")
+          print(json.dumps(manifest, indent=2))
+          PY
 
       - name: Generate SHA256SUMS.txt
         working-directory: dist-artifacts
         run: |
-          # Remove any pre-existing checksum files before globbing, or a rerun in
-          # a dirty workspace records SHA256SUMS.txt's own (old) digest and then
-          # overwrites it — the file then fails its own check forever.
+          # Remove any pre-existing checksum file before globbing, or a rerun in
+          # a dirty workspace records SHA256SUMS.txt's own (old) digest.
           rm -f SHA256SUMS.txt SHA256SUMS.txt.asc
-          sha256sum -- * > SHA256SUMS.txt
+          find . -maxdepth 1 -type f \
+            ! -name '*.sig' ! -name 'latest.json' ! -name 'SHA256SUMS*' \
+            -printf '%f\0' | sort -z | xargs -0 sha256sum -- > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Sign the checksum file (optional; skipped when no key is configured)
-        # A detached GPG signature over SHA256SUMS.txt is the trust anchor this
-        # project can provide *today*: it proves the checksum file was produced
-        # by the release key, so a tampered download is detectable even though
-        # the binary itself is unsigned. Absent the secret this is skipped, not
-        # failed — an unsigned beta with checksums is a documented state
-        # (RELEASE.md), not a broken build. Never make this step required until
-        # the key exists in repository secrets.
         env:
           RELEASE_GPG_PRIVATE_KEY: ${{ secrets.RELEASE_GPG_PRIVATE_KEY }}
         working-directory: dist-artifacts
@@ -101,15 +154,32 @@ jobs:
           printf '%s' "$RELEASE_GPG_PRIVATE_KEY" | gpg --batch --quiet --import
           gpg --batch --yes --armor --detach-sign --output SHA256SUMS.txt.asc SHA256SUMS.txt
           gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
-          echo "::notice::Signed SHA256SUMS.txt.asc — verify with scripts/verify-release.sh"
 
-      - name: Show checksums
-        working-directory: dist-artifacts
+      - name: Extract release notes
         run: |
-          cat SHA256SUMS.txt
-          if [ -f SHA256SUMS.txt.asc ]; then
-            echo "--- SHA256SUMS.txt.asc (detached signature) ---"
-            head -c 200 SHA256SUMS.txt.asc; echo
+          python3 - <<'PY'
+          import re
+          tag = __import__("os").environ["GITHUB_REF_NAME"]
+          version = tag.lstrip("v")
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+          if not m:
+              m = re.search(r"^## \[Unreleased\][^\n]*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+          notes = (m.group(1).strip() if m else f"Release {tag}")
+          open("release-notes.md", "w", encoding="utf-8").write(notes + "\n")
+          PY
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-artifacts/* --clobber
+          else
+            gh release create "$TAG" dist-artifacts/* \
+              --title "$TAG" \
+              --notes-file release-notes.md
           fi
 
       - uses: actions/upload-artifact@v4

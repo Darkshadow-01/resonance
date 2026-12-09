@@ -31,6 +31,23 @@ export function setRestoreQueueOnStartup(value: boolean): void {
   localStorage.setItem(PREF_RESTORE_QUEUE, String(value));
 }
 
+/**
+ * Startup update check. Defaults on — the entire check is one request to the
+ * pinned GitHub Releases `latest.json`, and the opt-out is persisted here so it
+ * survives the relaunch an installed update performs.
+ */
+const PREF_UPDATE_CHECK = STORAGE_PREFIX + 'update_check_enabled';
+
+export function getUpdateCheckEnabled(): boolean {
+  if (typeof localStorage === 'undefined') return true;
+  return localStorage.getItem(PREF_UPDATE_CHECK) !== 'false';
+}
+
+export function setUpdateCheckEnabled(value: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.setItem(PREF_UPDATE_CHECK, String(value));
+}
+
 const PREF_VOLUME = STORAGE_PREFIX + 'volume';
 const DEFAULT_VOLUME = 1;
 

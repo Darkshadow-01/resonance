@@ -76,6 +76,8 @@
     flushOfflineMutations,
   } from '$lib/services/offline-outbox';
   import { capabilities } from '$lib/stores/capabilities.svelte';
+  import { updater } from '$lib/stores/updater.svelte';
+  import { APP_VERSION } from '$lib/services/metrics';
   import {
     Settings,
     Server,
@@ -270,8 +272,7 @@
       toast.showToast({
         type: 'error',
         title: 'Output switch failed',
-        message:
-          acoustic.outputError || `Could not switch output device; kept ${prevName}.`,
+        message: acoustic.outputError || `Could not switch output device; kept ${prevName}.`,
       });
     }
   }
@@ -1143,7 +1144,9 @@
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <span class="text-sm font-medium text-[var(--text-primary)]">System Default</span>
-                  <span class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
+                  <span
+                    class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]"
+                  >
                     <span class="h-2 w-2 rounded-full bg-[var(--accent)]" aria-hidden="true"></span>
                     Active
                   </span>
@@ -1173,8 +1176,11 @@
                       {device.name}
                     </span>
                     {#if isActive}
-                      <span class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
-                        <span class="h-2 w-2 rounded-full bg-[var(--accent)]" aria-hidden="true"></span>
+                      <span
+                        class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]"
+                      >
+                        <span class="h-2 w-2 rounded-full bg-[var(--accent)]" aria-hidden="true"
+                        ></span>
                         Active
                       </span>
                     {/if}
@@ -1186,7 +1192,8 @@
                     {(device.sampleRate / 1000).toFixed(1)} kHz · {device.channels}ch · {formatOptionBuffer(
                       device.minBufferFrames,
                       device.maxBufferFrames,
-                    )}{#if hostLabel} · {hostLabel}{/if}
+                    )}{#if hostLabel}
+                      · {hostLabel}{/if}
                   </p>
                 </div>
               </button>
@@ -1243,13 +1250,13 @@
 
         {#if player.controllerKind === 'engine' && (deviceAudio.sharedMode || deviceAudio.host === 'wasapi')}
           <p class="text-xs text-[var(--text-tertiary)]">
-            Windows playback uses WASAPI shared mode through the Windows audio mixer; host sample-rate
-            conversion may apply and exclusive mode is not used.
+            Windows playback uses WASAPI shared mode through the Windows audio mixer; host
+            sample-rate conversion may apply and exclusive mode is not used.
           </p>
         {:else if player.controllerKind !== 'engine'}
           <p class="text-xs text-[var(--text-tertiary)]">
-            Hardware device switching is active when running the native desktop audio engine. Current
-            playback follows your browser or OS default output.
+            Hardware device switching is active when running the native desktop audio engine.
+            Current playback follows your browser or OS default output.
           </p>
         {/if}
       {:else}
@@ -1575,11 +1582,77 @@
     <div class="rounded-xl p-5 space-y-4" style="background: var(--color-surface-2);">
       <div class="flex justify-between items-center">
         <span class="text-sm" style="color: var(--text-tertiary);">Version</span>
-        <span class="text-sm" style="color: var(--text-primary);">0.1.0</span>
+        <span class="text-sm" style="color: var(--text-primary);">{APP_VERSION}</span>
       </div>
       <div class="flex justify-between items-center">
         <span class="text-sm" style="color: var(--text-tertiary);">Build</span>
         <span class="text-sm" style="color: var(--text-primary);">Desktop (Linux)</span>
+      </div>
+
+      <div class="border-t pt-4 space-y-3" style="border-color: var(--border-subtle);">
+        <label class="flex items-center justify-between gap-3 cursor-pointer">
+          <span class="text-sm" style="color: var(--text-secondary);">
+            Check for updates on startup
+          </span>
+          <input
+            type="checkbox"
+            class="touch-44"
+            checked={updater.checkOnStartup}
+            onchange={(e) => updater.setCheckOnStartup(e.currentTarget.checked)}
+          />
+        </label>
+        <p class="text-xs" style="color: var(--text-tertiary);">
+          The check reads a single signed file from this project's GitHub Releases. It sends no
+          account, device or listening data, and it is the only request the app makes outside your
+          own server.
+        </p>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            class="btn btn-secondary px-4 py-2 text-sm touch-44"
+            disabled={updater.status === 'checking' ||
+              updater.status === 'downloading' ||
+              updater.status === 'installing'}
+            onclick={() => updater.check({ manual: true })}
+          >
+            {updater.status === 'checking' ? 'Checking…' : 'Check for updates'}
+          </button>
+          {#if updater.available}
+            <button
+              type="button"
+              class="btn btn-primary px-4 py-2 text-sm touch-44"
+              disabled={updater.status === 'downloading' || updater.status === 'installing'}
+              onclick={() => updater.install()}
+            >
+              {#if updater.status === 'downloading'}
+                Downloading{updater.progress === null ? '…' : ` ${updater.progress}%`}
+              {:else if updater.status === 'installing'}
+                Installing…
+              {:else}
+                Install v{updater.available.version} &amp; restart
+              {/if}
+            </button>
+          {/if}
+        </div>
+
+        <p class="text-sm" aria-live="polite" style="color: var(--text-secondary);">
+          {#if updater.status === 'error'}
+            <span role="alert" style="color: var(--warning);">
+              Could not check for updates: {updater.error}
+            </span>
+          {:else if updater.available}
+            Version {updater.available.version} is available.
+          {:else if updater.status === 'checking'}
+            Checking…
+          {:else if updater.status === 'downloading'}
+            Downloading the update…
+          {:else if updater.status === 'installing'}
+            Installing — the app will restart.
+          {:else if updater.status === 'idle' && updater.checked}
+            You are up to date.
+          {/if}
+        </p>
       </div>
     </div>
   </section>

@@ -123,6 +123,12 @@ const mockSetReduceTransparency = vi.fn();
 const mockApplyTransparency = vi.fn();
 
 vi.mock('$lib/services/prefs', () => ({
+  get getUpdateCheckEnabled() {
+    return () => true;
+  },
+  get setUpdateCheckEnabled() {
+    return vi.fn();
+  },
   get getRestoreQueueOnStartup() {
     return mockGet;
   },

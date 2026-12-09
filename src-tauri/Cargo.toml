@@ -45,6 +45,11 @@ serde_json = "1"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 reqwest = { version = "0.13.4", features = ["json", "stream", "query"] }
 tauri-plugin-native-audio = "1"
+# Auto-update (docs: RELEASE.md §"Tauri updater"). The updater verifies the
+# signed `latest.json` against the pinned pubkey in tauri.conf.json; `process`
+# supplies the restart that applies a downloaded update.
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 # ADR-0006's Android side: the Media3 session service's Kotlin module travels with this
 # crate (see media-session/Cargo.toml for the discovery mechanism). A plain dependency
 # rather than an Android-only one, to match the three plugins above: on desktop it is a
