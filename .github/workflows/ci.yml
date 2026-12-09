@@ -128,6 +128,12 @@ jobs:
           # three jobs, one entry (repo cache budget is 10 GB).
           shared-key: rust
 
+      # `--all-features` turns on `custom-protocol`, and `generate_context!`
+      # then requires the `frontendDist` directory to exist. CI has no Vite
+      # output, so seed an empty one; the real bundle is the `build` job.
+      - name: Placeholder frontend dist
+        run: mkdir -p build && touch build/index.html
+
       # Compiles every target/feature with warnings denied. This subsumes a
       # separate `cargo check` step: same compilation, stricter gate.
       - name: cargo clippy
