@@ -181,7 +181,11 @@ mod tests {
     ///
     /// The entry is named for the test, so a run cannot clobber a user's
     /// credentials, and it is removed afterwards whatever happens.
+    ///
+    /// Ignored by default: CI has no D-Bus secret service, so the environment
+    /// cannot answer. Run with `--ignored` on a desktop.
     #[test]
+    #[ignore = "needs a desktop keychain service (D-Bus secret service)"]
     fn a_round_trip_through_the_real_keychain() {
         let store = KeychainStore::new("resonance-test", "credentials-round-trip");
         // Start clean whatever a previous run left behind.
