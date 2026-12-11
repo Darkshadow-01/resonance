@@ -35,6 +35,7 @@ use crate::audio::dsp::{ReplayGainMode, ReplayGainSettings};
 use crate::audio::engine::TrackInfo;
 use crate::audio::engine::{Engine, EngineState};
 use crate::core::Core;
+use crate::db::QueuedTrackDto;
 use crate::error::{AppError, AppResult};
 use crate::playback_error::{
     classify_engine_error, PlaybackAction, PlaybackCause, PlaybackContext,
@@ -42,6 +43,7 @@ use crate::playback_error::{
 use crate::queue::{Queue, QueuedTrack, RepeatMode};
 use crate::subsonic_client::AuthConfig;
 use crate::track::TrackHandle;
+use serde::{Deserialize, Serialize};
 
 /// What the player is doing, right now.
 ///
@@ -74,6 +76,100 @@ pub struct PlayerSnapshot {
     /// What the listener is told about it — the **fixed** copy for the cause,
     /// never the failure's own text, which a server may control.
     pub error: Option<String>,
+}
+
+/// Which saved queue a player adopted.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum QueueSource {
+    Server,
+    Local,
+}
+
+/// This device's persisted `queue_state` row.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct PersistedQueue {
+    pub tracks: Vec<QueuedTrackDto>,
+    pub index: i64,
+    pub shuffle: bool,
+    pub repeat: RepeatMode,
+}
+
+/// The play queue saved on the server (`getPlayQueue`), flattened.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ServerQueue {
+    pub tracks: Vec<QueuedTrackDto>,
+    /// Absent on a server that does not name a current track.
+    pub index: Option<i64>,
+    pub position_ms: i64,
+}
+
+/// The queue a player restores, and where it came from.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AdoptedQueue {
+    pub source: QueueSource,
+    pub tracks: Vec<QueuedTrackDto>,
+    /// Raw: the queue clamps it when restored.
+    pub index: i64,
+    pub shuffle: bool,
+    pub repeat: RepeatMode,
+    /// The server's saved position only; the local saved-position store stays
+    /// in the shell.
+    pub resume_seconds: Option<f64>,
+    /// The server's track at that index, for the shell's near-the-end guard.
+    pub resume_track_id: Option<String>,
+}
+
+/// Decide which saved queue the player restores.
+///
+/// The server's session wins when it has tracks — that is where the listener
+/// left off on another client — but shuffle and repeat come from this
+/// device's row, because Subsonic stores neither. The index is returned raw;
+/// [`Queue::restore`] clamps it. A local row is the offline fallback and keeps
+/// its own saved position, which is the shell's store, not this rule's.
+///
+/// `None` when neither source has tracks.
+pub fn adopt_queue_state(
+    local: Option<PersistedQueue>,
+    server: Option<ServerQueue>,
+) -> Option<AdoptedQueue> {
+    let controls = |local: &Option<PersistedQueue>| match local {
+        Some(local) => (local.shuffle, local.repeat),
+        None => (false, RepeatMode::Off),
+    };
+
+    if let Some(server) = server.filter(|server| !server.tracks.is_empty()) {
+        let index = server.index.unwrap_or(0);
+        let (shuffle, repeat) = controls(&local);
+        let resume_seconds = (server.position_ms > 0).then(|| server.position_ms as f64 / 1000.0);
+        let resume_track_id = resume_seconds.and_then(|_| {
+            usize::try_from(index)
+                .ok()
+                .and_then(|index| server.tracks.get(index))
+                .map(|track| track.id.clone())
+        });
+        return Some(AdoptedQueue {
+            source: QueueSource::Server,
+            tracks: server.tracks,
+            index,
+            shuffle,
+            repeat,
+            resume_seconds,
+            resume_track_id,
+        });
+    }
+
+    local
+        .filter(|local| !local.tracks.is_empty())
+        .map(|local| AdoptedQueue {
+            source: QueueSource::Local,
+            tracks: local.tracks,
+            index: local.index,
+            shuffle: local.shuffle,
+            repeat: local.repeat,
+            resume_seconds: None,
+            resume_track_id: None,
+        })
 }
 
 /// The state behind the lock.
@@ -389,5 +485,170 @@ impl Player {
     /// a player that has crashed.
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn dto(id: &str) -> QueuedTrackDto {
+        QueuedTrackDto {
+            id: id.into(),
+            title: id.into(),
+            artist: String::new(),
+            duration: 1.0,
+            cover_art: None,
+            starred: None,
+        }
+    }
+
+    fn local(ids: &[&str], index: i64, shuffle: bool, repeat: RepeatMode) -> PersistedQueue {
+        PersistedQueue {
+            tracks: ids.iter().map(|id| dto(id)).collect(),
+            index,
+            shuffle,
+            repeat,
+        }
+    }
+
+    fn server(ids: &[&str], index: Option<i64>, position_ms: i64) -> ServerQueue {
+        ServerQueue {
+            tracks: ids.iter().map(|id| dto(id)).collect(),
+            index,
+            position_ms,
+        }
+    }
+
+    fn ids(tracks: &[QueuedTrackDto]) -> Vec<String> {
+        tracks.iter().map(|track| track.id.clone()).collect()
+    }
+
+    #[test]
+    fn server_wins_over_local_with_index_and_position() {
+        let adopted = adopt_queue_state(
+            Some(local(&["l1"], 0, true, RepeatMode::All)),
+            Some(server(&["s1", "s2"], Some(1), 42_000)),
+        )
+        .unwrap();
+
+        assert_eq!(adopted.source, QueueSource::Server);
+        assert_eq!(ids(&adopted.tracks), ["s1", "s2"]);
+        assert_eq!(adopted.index, 1);
+        assert_eq!(adopted.resume_seconds, Some(42.0));
+        assert_eq!(adopted.resume_track_id.as_deref(), Some("s2"));
+    }
+
+    #[test]
+    fn local_shuffle_and_repeat_survive_a_server_adoption() {
+        let adopted = adopt_queue_state(
+            Some(local(&["l1"], 0, true, RepeatMode::All)),
+            Some(server(&["s1", "s2"], Some(1), 42_000)),
+        )
+        .unwrap();
+
+        assert!(adopted.shuffle);
+        assert_eq!(adopted.repeat, RepeatMode::All);
+    }
+
+    #[test]
+    fn server_adoption_without_a_local_row_uses_default_controls() {
+        let adopted = adopt_queue_state(None, Some(server(&["s1"], Some(0), 0))).unwrap();
+
+        assert_eq!(adopted.source, QueueSource::Server);
+        assert!(!adopted.shuffle);
+        assert_eq!(adopted.repeat, RepeatMode::Off);
+    }
+
+    #[test]
+    fn server_index_missing_defaults_to_zero() {
+        let adopted = adopt_queue_state(None, Some(server(&["s1", "s2"], None, 7_000))).unwrap();
+
+        assert_eq!(adopted.index, 0);
+        assert_eq!(adopted.resume_track_id.as_deref(), Some("s1"));
+    }
+
+    #[test]
+    fn server_index_out_of_range_is_clamped_by_the_queue() {
+        let adopted = adopt_queue_state(None, Some(server(&["s1", "s2"], Some(9), 0))).unwrap();
+        assert_eq!(adopted.index, 9);
+
+        let mut queue = Queue::new();
+        queue.restore(
+            adopted
+                .tracks
+                .iter()
+                .map(|track| QueuedTrack::new(track.id.clone(), track.title.clone()))
+                .collect(),
+            adopted.index as usize,
+            adopted.shuffle,
+            adopted.repeat,
+        );
+        assert_eq!(queue.snapshot().current_index, Some(1));
+    }
+
+    #[test]
+    fn local_is_the_fallback_when_the_server_has_no_tracks() {
+        let adopted = adopt_queue_state(
+            Some(local(&["l1", "l2"], 1, true, RepeatMode::One)),
+            Some(server(&[], None, 0)),
+        )
+        .unwrap();
+
+        assert_eq!(adopted.source, QueueSource::Local);
+        assert_eq!(ids(&adopted.tracks), ["l1", "l2"]);
+        assert_eq!(adopted.index, 1);
+        assert!(adopted.shuffle);
+        assert_eq!(adopted.repeat, RepeatMode::One);
+        assert_eq!(adopted.resume_seconds, None);
+        assert_eq!(adopted.resume_track_id, None);
+    }
+
+    #[test]
+    fn local_index_is_preserved_for_the_queue_to_clamp() {
+        let adopted =
+            adopt_queue_state(Some(local(&["l1", "l2"], 9, false, RepeatMode::Off)), None).unwrap();
+
+        assert_eq!(adopted.index, 9);
+
+        let mut queue = Queue::new();
+        queue.restore(
+            adopted
+                .tracks
+                .iter()
+                .map(|track| QueuedTrack::new(track.id.clone(), track.title.clone()))
+                .collect(),
+            adopted.index as usize,
+            adopted.shuffle,
+            adopted.repeat,
+        );
+        assert_eq!(queue.snapshot().current_index, Some(1));
+    }
+
+    #[test]
+    fn both_empty_is_none() {
+        assert_eq!(adopt_queue_state(None, None), None);
+        assert_eq!(
+            adopt_queue_state(Some(local(&[], 0, false, RepeatMode::Off)), None),
+            None
+        );
+        assert_eq!(adopt_queue_state(None, Some(server(&[], None, 0))), None);
+    }
+
+    #[test]
+    fn zero_position_has_no_resume() {
+        let adopted = adopt_queue_state(None, Some(server(&["s1"], Some(0), 0))).unwrap();
+
+        assert_eq!(adopted.resume_seconds, None);
+        assert_eq!(adopted.resume_track_id, None);
+    }
+
+    #[test]
+    fn negative_position_has_no_resume() {
+        let adopted = adopt_queue_state(None, Some(server(&["s1"], Some(0), -5_000))).unwrap();
+
+        assert_eq!(adopted.resume_seconds, None);
+        assert_eq!(adopted.resume_track_id, None);
     }
 }

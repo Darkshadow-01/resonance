@@ -1,4 +1,4 @@
-import type { TrackRow } from '../services/types';
+import type { AdoptedQueue, PersistedQueue, ServerQueue, TrackRow } from '../services/types';
 import { QueueClient } from './queue_client';
 import type { QueuedTrack, RepeatMode } from '../services/queue';
 import { buildSubsonicUrl, buildStreamUrl, TRANSCODE_FALLBACK_BITRATE } from '../services/subsonic';
@@ -15,6 +15,7 @@ import {
   pruneStaleQueueState,
   loadServerPlayQueue,
   saveServerPlayQueue,
+  adoptQueueState,
   getAllAlbums,
   getTracksByAlbum,
 } from '../services/queries';
@@ -2120,52 +2121,82 @@ export class PlayerStore {
       // The server queue is the cross-client session: if another client wrote
       // it, that is where the user left off, including how far in.
       const server = await loadServerPlayQueue().catch(() => null);
-      if (server && Array.isArray(server.tracks) && server.tracks.length > 0) {
-        const serverIndex = typeof server.index === 'number' ? server.index : 0;
-        const positionMs = typeof server.position_ms === 'number' ? server.position_ms : 0;
-        const adopted = await this.restoreTracks(
-          server.tracks,
-          serverIndex,
-          state?.shuffle ?? false,
-          (state?.repeat_mode ?? 'off') as RepeatMode,
-          positionMs / 1000,
-          server.tracks[serverIndex]?.id ?? null,
-        );
-        if (adopted) {
-          // Make the offline copy match the session we just adopted.
-          void this.persistQueue();
-          return;
+
+      // Prune before adoption: the core is handed the local row the player
+      // would actually restore, never a stale one.
+      if (state && Array.isArray(state.tracks) && state.tracks.length > 0) {
+        const rawJson = await loadQueueTrackJson();
+        if (rawJson) {
+          const prunedJson = await pruneStaleQueueState(rawJson);
+          if (prunedJson !== rawJson) {
+            const parsed: unknown = JSON.parse(prunedJson);
+            const prunedTracks: QueuedTrackDto[] = Array.isArray(parsed) ? parsed : [];
+            await saveQueueState(prunedTracks, state.index, state.shuffle, state.repeat_mode);
+            state.tracks = prunedTracks;
+          }
         }
       }
 
-      if (!state || !Array.isArray(state.tracks) || state.tracks.length === 0) return;
+      const local: PersistedQueue | null =
+        state && Array.isArray(state.tracks) && state.tracks.length > 0
+          ? {
+              tracks: state.tracks,
+              index: state.index,
+              shuffle: state.shuffle,
+              repeat: state.repeat_mode as RepeatMode,
+            }
+          : null;
+      const serverQueue: ServerQueue | null =
+        server && Array.isArray(server.tracks) && server.tracks.length > 0
+          ? {
+              tracks: server.tracks,
+              index: typeof server.index === 'number' ? server.index : null,
+              position_ms: typeof server.position_ms === 'number' ? server.position_ms : 0,
+            }
+          : null;
 
-      const rawJson = await loadQueueTrackJson();
-      if (rawJson) {
-        const prunedJson = await pruneStaleQueueState(rawJson);
-        if (prunedJson !== rawJson) {
-          const parsed: unknown = JSON.parse(prunedJson);
-          const prunedTracks: QueuedTrackDto[] = Array.isArray(parsed) ? parsed : [];
-          await saveQueueState(prunedTracks, state.index, state.shuffle, state.repeat_mode);
-          state.tracks = prunedTracks;
-        }
+      const adopted = await adoptQueueState(local, serverQueue);
+      if (!adopted) return;
+
+      if (await this.applyAdopted(adopted)) {
+        // Make the offline copy match the session we just adopted.
+        if (adopted.source === 'server') void this.persistQueue();
+        return;
       }
-      if (state.tracks.length === 0) return;
 
-      const savedPos = getSavedPlaybackPosition(this.serverKey());
-      const resume =
-        savedPos && savedPos.positionSeconds > 0 ? savedPos.positionSeconds : null;
-      await this.restoreTracks(
-        state.tracks,
-        state.index,
-        state.shuffle,
-        state.repeat_mode as RepeatMode,
-        resume,
-        savedPos?.trackId ?? null,
-      );
+      // A server session whose tracks no longer resolve must not cost the
+      // user the local fallback: ask the core for the local row alone.
+      if (adopted.source === 'server') {
+        const localOnly = await adoptQueueState(local, null);
+        if (localOnly) await this.applyAdopted(localOnly);
+      }
     } catch (e) {
       console.error('Failed to restore queue:', sanitizeErrorMessage(e));
     }
+  }
+
+  /**
+   * Resolve an adopted queue and make it live. The local saved-position
+   * store still supplies the resume point for a local row; a server position
+   * arrived with the adoption.
+   */
+  private async applyAdopted(adopted: AdoptedQueue): Promise<boolean> {
+    const savedPos =
+      adopted.source === 'local' ? getSavedPlaybackPosition(this.serverKey()) : null;
+    const resumeSeconds =
+      adopted.resume_seconds ??
+      (savedPos && savedPos.positionSeconds > 0 ? savedPos.positionSeconds : null);
+    const resumeTrackId =
+      adopted.resume_seconds !== null ? adopted.resume_track_id : (savedPos?.trackId ?? null);
+
+    return this.restoreTracks(
+      adopted.tracks,
+      adopted.index,
+      adopted.shuffle,
+      adopted.repeat,
+      resumeSeconds,
+      resumeTrackId,
+    );
   }
 
   /**

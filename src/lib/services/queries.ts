@@ -6,6 +6,9 @@ import type {
   PlaylistRow,
   SearchResults,
   QueueState,
+  PersistedQueue,
+  ServerQueue,
+  AdoptedQueue,
   PlayedTrackRow,
   LocalDiscoveryData,
   SmartFilterQuery,
@@ -314,6 +317,18 @@ export async function saveServerPlayQueue(
   positionMs: number,
 ): Promise<void> {
   await invoke('save_server_play_queue', { songIds, current, positionMs });
+}
+
+/**
+ * Decide which saved queue to restore: the server's session when it has
+ * tracks, otherwise this device's row. The rule is the core's; this only
+ * carries both states over.
+ */
+export async function adoptQueueState(
+  local: PersistedQueue | null,
+  server: ServerQueue | null,
+): Promise<AdoptedQueue | null> {
+  return await invoke<AdoptedQueue | null>('queue_adopt', { local, server });
 }
 
 /** Full-library SQL-backed discovery (mixes, forgotten albums, decades, top genres). */

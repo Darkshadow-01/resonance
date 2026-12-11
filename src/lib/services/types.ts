@@ -1,3 +1,5 @@
+import type { RepeatMode } from './queue';
+
 export interface ArtistRow {
   id: string;
   name: string;
@@ -103,6 +105,37 @@ export interface QueueState {
   index: number;
   shuffle: boolean;
   repeat_mode: string;
+}
+
+/** This device's persisted `queue_state` row, before adoption. */
+export interface PersistedQueue {
+  tracks: QueuedTrackDto[];
+  index: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+}
+
+/** The server's saved play queue, before adoption. */
+export interface ServerQueue {
+  tracks: QueuedTrackDto[];
+  index: number | null;
+  position_ms: number;
+}
+
+/** Where the adopted queue came from. */
+export type QueueSource = 'server' | 'local';
+
+/** The queue to restore, as the core decided it. */
+export interface AdoptedQueue {
+  source: QueueSource;
+  tracks: QueuedTrackDto[];
+  /** Raw: the queue clamps it on restore. */
+  index: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  /** The server's saved position only; local restores use the saved-position store. */
+  resume_seconds: number | null;
+  resume_track_id: string | null;
 }
 
 /**

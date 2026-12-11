@@ -309,6 +309,7 @@ pub fn run() {
             queue_cmds::queue_move,
             queue_cmds::queue_clear,
             queue_cmds::queue_restore,
+            queue_cmds::queue_adopt,
             queue_cmds::replay_gain_decision,
             queue_cmds::classify_playback_failure,
             queue_cmds::load_queue_track_json,
