@@ -1,6 +1,6 @@
 # 06 — Split the stream bridge from the image proxy
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: none
 
@@ -91,3 +91,35 @@ pub fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str>;
   a compile error, not a silent break. Fine.
 - The core function is `pub`; do not duplicate the strict variant back into the shell "for
   convenience".
+
+## Implementation amendments (found during implementation)
+
+- **`error_response` is shared, not duplicated.** `remote_image_response` called the stream-side
+  private helper, so it became `pub(crate) fn error_response` and `remote_image.rs` imports it.
+  Body unchanged; this is the only non-deletion edit on the stream side.
+- **The test stub was shared too.** `StubServer` / `stub` / `auth_to` served both test modules, so
+  they moved verbatim to a `#[cfg(test)] mod test_support;` (fields/methods `pub(crate)`) rather
+  than being duplicated. Not a behavioural change; no test body was edited by the move.
+- **Image-test boundary drift.** The ticket's "validation at 1245–1298" is wrong; image tests
+  start at `public_ip_matrix` (1193). Counted by name: **11 image tests, 14 stream tests** — 25 in
+  / 25 out. `sniff_image_strict` is gone and no third sniff variant existed (one-table audit
+  result).
+- **Signature adaptation, not an assertion change.** `sniff_mime_detects_png_jpeg_webp` now compares
+  `Some(...)` because the core function changed to `Option`; the unknown-bytes assertion moved into
+  the new `sniff_mime_rejects_unknown_bytes` (the ticket's added core case). Behaviour is
+  unchanged.
+- **Boundary test limitation.** The added caller-boundary test asserts the exact call-site
+  expression `sniff_image_mime(b"unknown").unwrap_or("image/jpeg") == "image/jpeg"`. A true
+  end-to-end cover fetch would require extracting the inline custom-protocol handler; out of scope
+  for a behaviour-preserving move.
+- **Module docs moved partially.** The "Remote artist images" paragraph left the `stream_protocol`
+  header for `remote_image.rs`; the stream header title dropped "+ SSRF-hardened remote images".
+  Documentation truth, not behaviour.
+- **E2E skip rationale.** Pure Rust-side move: no TS, e2e shim, or spec changed. There is no e2e
+  surface for the Rust custom-protocol handler, so e2e was deliberately not run (same
+  ticket-specific grace as 04).
+- **Gates.** `cargo fmt --check` clean; `cargo clippy --workspace --all-targets` clean; core lib
+  **618 passed / 3 ignored** (621 total, +1 added); shell `cargo test -p resonance` six binaries —
+  lib 172 (+1 added), main 0, `design_file` 6, `live_queue` 10, `log_redaction` 3, `site_claims` 3;
+  `npx prettier --check .` clean; shell-free script reports the core is Tauri-free and names no
+  Tauri type.
