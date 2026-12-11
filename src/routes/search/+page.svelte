@@ -12,7 +12,6 @@
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import { player } from '$lib/stores/player.svelte';
-  import { downloads } from '$lib/stores/downloads.svelte';
   import TrackRowComponent from '$lib/components/Library/TrackRow.svelte';
   import VirtualList from '$lib/components/Library/VirtualList.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
@@ -25,7 +24,6 @@
   import { paletteShortcutLabel } from '$lib/components/CommandPalette/platform';
   import { commandPalette } from '$lib/stores/commandPalette.svelte';
   import { onMount } from 'svelte';
-  import { parseTrackAudioFormat } from '$lib/services/audioQuality';
 
   let query = $state('');
   let results: SearchResults = $state({ artists: [], albums: [], tracks: [] });
@@ -274,16 +272,6 @@
     { id: 'tracks', label: 'Tracks', count: results.tracks.length },
   ]);
 
-  const downloadedIds = $derived(
-    new Set((downloads.downloadedTracks ?? []).map((t) => t.track_id)),
-  );
-  const downloadedAlbumNames = $derived(
-    new Set((downloads.downloadedTracks ?? []).map((t) => t.album).filter(Boolean)),
-  );
-  const downloadedArtistNames = $derived(
-    new Set((downloads.downloadedTracks ?? []).map((t) => t.artist).filter(Boolean)),
-  );
-
   const availableDecades = $derived.by(() => {
     const years: number[] = [];
     const addDecade = (y: number) => {
@@ -310,13 +298,6 @@
     for (const t of results.tracks) if (t.genre && !list.includes(t.genre)) list.push(t.genre);
     return list.sort((a, b) => a.localeCompare(b));
   });
-
-  function matchesDecade(year: number | null | undefined, decadeStr: string): boolean {
-    if (!decadeStr) return true;
-    if (!year) return false;
-    const dec = Number(decadeStr);
-    return Math.floor(year / 10) * 10 === dec;
-  }
 
   function editDistance(a: string, b: string): number {
     if (a === b) return 0;
@@ -381,46 +362,9 @@
     return allGenres.filter((g) => g.genre.toLowerCase().includes(q)).slice(0, 8);
   });
 
-  // The SQL facet query ships with this tree; the flag keeps the client-scope fallback explicit.
-  const hasBackendFacets = typeof queries.browseLibraryFacets === 'function';
-
-  // When searchSource === 'server' (or mocked tests without backend facet query), keep client scoping safe;
-  // when browseLibraryFacets handles SQL facets, rows already satisfy all facets (including inherited album genre/year).
-  const scopedTracks = $derived.by(() =>
-    results.tracks.filter((t) => {
-      if (downloadedOnly && !hasBackendFacets && !downloadedIds.has(t.id)) {
-        return false;
-      }
-      if (losslessOnly && !parseTrackAudioFormat(t).isLossless) return false;
-      if (!hasBackendFacets) {
-        if (selectedGenre && (t.genre ?? '').toLowerCase() !== selectedGenre.toLowerCase())
-          return false;
-        if (!matchesDecade(t.year, selectedDecade)) return false;
-      }
-      return true;
-    }),
-  );
-  const scopedAlbums = $derived.by(() =>
-    hasBackendFacets && anyFacetActive
-      ? results.albums
-      : results.albums.filter((a) => {
-          if (downloadedOnly && !downloadedAlbumNames.has(a.name)) return false;
-          if (selectedGenre && (a.genre ?? '').toLowerCase() !== selectedGenre.toLowerCase())
-            return false;
-          if (!matchesDecade(a.year, selectedDecade)) return false;
-          return true;
-        }),
-  );
-  const scopedArtists = $derived.by(() =>
-    hasBackendFacets && anyFacetActive
-      ? results.artists
-      : downloadedOnly
-        ? results.artists.filter((ar) => downloadedArtistNames.has(ar.name))
-        : results.artists,
-  );
-  const visibleArtists = $derived(filter === 'all' || filter === 'artists' ? scopedArtists : []);
-  const visibleAlbums = $derived(filter === 'all' || filter === 'albums' ? scopedAlbums : []);
-  const visibleTracks = $derived(filter === 'all' || filter === 'tracks' ? scopedTracks : []);
+  const visibleArtists = $derived(filter === 'all' || filter === 'artists' ? results.artists : []);
+  const visibleAlbums = $derived(filter === 'all' || filter === 'albums' ? results.albums : []);
+  const visibleTracks = $derived(filter === 'all' || filter === 'tracks' ? results.tracks : []);
   const visibleGenres = $derived(filter === 'all' ? matchingGenres : []);
   const nothingVisible = $derived(
     visibleArtists.length === 0 &&

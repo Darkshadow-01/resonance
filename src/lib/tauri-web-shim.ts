@@ -1,6 +1,7 @@
 import type {
   AlbumRow,
   ArtistRow,
+  BrowseFacetsParams,
   PlayedTrackRow,
   PlaylistRow,
   SmartFilterQuery,
@@ -9,6 +10,7 @@ import type {
 import type { DownloadedTrack } from './services/download';
 import { parseTrackAudioFormat } from './services/audioQuality';
 import { computeLocalMixes } from './services/localMixes';
+import { browseFacets } from './services/libraryFacets';
 import { createDemoQueue, type QueueTrack, type RepeatMode } from './services/demoQueue';
 
 type Args = Record<string, unknown> | undefined;
@@ -1002,123 +1004,16 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
         num(args?.offset, 0),
       ),
     browse_library_facets: (args) => {
-      const p = (args?.params ?? args ?? {}) as Record<string, unknown>;
-      const q = str(p.query).trim().toLowerCase();
-      const section = str(p.section, 'all');
-      const limit = Math.max(1, Math.min(100, num(p.limit, SEARCH_PAGE)));
-      const offset = Math.max(0, num(p.offset, 0));
-      const genre = str(p.genre).trim().toLowerCase();
-      const decade =
-        typeof p.decade === 'number' && Number.isFinite(p.decade)
-          ? Math.floor(p.decade / 10) * 10
-          : null;
-      const losslessOnly = Boolean(p.losslessOnly);
-      const downloadedOnly = Boolean(p.downloadedOnly);
-      if (!q && !genre && decade === null && !losslessOnly && !downloadedOnly) {
-        return {
-          artists: [],
-          albums: [],
-          tracks: [],
-          has_more: { artists: false, albums: false, tracks: false },
-        };
-      }
-      const downloadedIds = new Set(lib.downloads.map((d) => d.track_id));
-      const albumYear = new Map(lib.albums.map((a) => [a.id, a.year]));
-      const albumGenre = new Map(lib.albums.map((a) => [a.id, a.genre]));
-      const hit = (h: string | null | undefined) => !q || (!!h && h.toLowerCase().includes(q));
-      const trackMatches = (t: TrackRow): boolean => {
-        if (!hit(t.title) && !hit(t.artist) && !hit(t.album)) return false;
-        const g = (t.genre ?? (t.album_id ? albumGenre.get(t.album_id) : null) ?? '').toLowerCase();
-        if (genre && g !== genre) return false;
-        const y = t.year ?? (t.album_id ? albumYear.get(t.album_id) : null);
-        if (decade !== null && (typeof y !== 'number' || Math.floor(y / 10) * 10 !== decade)) {
-          return false;
-        }
-        if (downloadedOnly && !downloadedIds.has(t.id)) return false;
-        if (losslessOnly && !parseTrackAudioFormat(t).isLossless) return false;
-        return true;
-      };
-      const matchingTracks = lib.tracks.filter(trackMatches);
-      const matchingAlbumIdsFromTracks = new Set(
-        lib.tracks
-          .filter((t) => {
-            const g = (
-              t.genre ??
-              (t.album_id ? albumGenre.get(t.album_id) : null) ??
-              ''
-            ).toLowerCase();
-            const y = t.year ?? (t.album_id ? albumYear.get(t.album_id) : null);
-            if (genre && g !== genre) return false;
-            if (decade !== null && (typeof y !== 'number' || Math.floor(y / 10) * 10 !== decade)) {
-              return false;
-            }
-            if (downloadedOnly && !downloadedIds.has(t.id)) return false;
-            if (losslessOnly && !parseTrackAudioFormat(t).isLossless) return false;
-            return true;
-          })
-          .map((t) => t.album_id)
-          .filter((id): id is string => !!id),
+      const params = (args?.params ?? args ?? {}) as BrowseFacetsParams;
+      return browseFacets(
+        {
+          artists: lib.artists,
+          albums: lib.albums,
+          tracks: lib.tracks,
+          downloadedTrackIds: lib.downloads.map((download) => download.track_id),
+        },
+        params,
       );
-      const matchingArtistIdsFromTracks = new Set(
-        lib.tracks
-          .filter((t) => {
-            const g = (
-              t.genre ??
-              (t.album_id ? albumGenre.get(t.album_id) : null) ??
-              ''
-            ).toLowerCase();
-            const y = t.year ?? (t.album_id ? albumYear.get(t.album_id) : null);
-            if (genre && g !== genre) return false;
-            if (decade !== null && (typeof y !== 'number' || Math.floor(y / 10) * 10 !== decade)) {
-              return false;
-            }
-            if (downloadedOnly && !downloadedIds.has(t.id)) return false;
-            if (losslessOnly && !parseTrackAudioFormat(t).isLossless) return false;
-            return true;
-          })
-          .map((t) => t.artist_id)
-          .filter((id): id is string => !!id),
-      );
-      const hasFacets = Boolean(genre || decade !== null || losslessOnly || downloadedOnly);
-      const matchingAlbums = lib.albums.filter((a) => {
-        if (!hit(a.name) && !hit(a.artist)) return false;
-        if (genre && (a.genre ?? '').toLowerCase() !== genre) return false;
-        if (
-          decade !== null &&
-          (typeof a.year !== 'number' || Math.floor(a.year / 10) * 10 !== decade)
-        ) {
-          return false;
-        }
-        if ((losslessOnly || downloadedOnly) && !matchingAlbumIdsFromTracks.has(a.id)) return false;
-        return true;
-      });
-      const matchingArtists = lib.artists.filter((ar) => {
-        if (!hit(ar.name)) return false;
-        if (hasFacets && !matchingArtistIdsFromTracks.has(ar.id)) return false;
-        return true;
-      });
-      const slice = <T>(rows: T[]) => ({
-        rows: rows.slice(offset, offset + limit),
-        has_more: offset + limit < rows.length,
-      });
-      const ar =
-        section === 'all' || section === 'artists'
-          ? slice(matchingArtists)
-          : { rows: [], has_more: false };
-      const al =
-        section === 'all' || section === 'albums'
-          ? slice(matchingAlbums)
-          : { rows: [], has_more: false };
-      const tr =
-        section === 'all' || section === 'tracks'
-          ? slice(matchingTracks)
-          : { rows: [], has_more: false };
-      return {
-        artists: ar.rows,
-        albums: al.rows,
-        tracks: tr.rows,
-        has_more: { artists: ar.has_more, albums: al.has_more, tracks: tr.has_more },
-      };
     },
     get_library_decades: () => {
       const decs = new Set<number>();
