@@ -55,6 +55,12 @@ vi.mock('$lib/services/queries', () => ({
   getRecentlyPlayed: mockGetRecentlyPlayed,
   getPlaylists: vi.fn().mockResolvedValue([]),
   getTracksByAlbum: vi.fn().mockResolvedValue([]),
+  getLocalDiscovery: vi.fn().mockResolvedValue({
+    mixes: [],
+    forgotten_albums: [],
+    decades: [],
+    top_genres: [],
+  }),
 }));
 
 vi.mock('$lib/services/sync', () => ({

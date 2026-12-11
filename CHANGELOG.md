@@ -8,6 +8,14 @@ All notable changes to Resonance are documented here.
      when tagging, so the GitHub release body and `latest.json` notes carry the
      same text. -->
 
+## [Unreleased]
+
+### Added
+
+- **Batch reorder for the queue and playlist detail**: drag-and-drop, multi-select block moves and keyboard moves on `/queue` and playlist pages share one pure move engine (`listReorderBatch`), with a live-region announcement for every move, removal reconciliation, and a Playwright spec at both viewports. Settings → About derives the `Build` platform label at runtime instead of hardcoding "Desktop (Linux)". The demo web shim now restores the cross-client queue correctly too: `load_queue_state` returned the wrong shape and `get_server_play_queue` was missing. ADR-0012 (automatic sample-rate switching) and ADR-0013 (Opus decoding strategy) record the next audio decisions and remain Proposed.
+
+- **Full-library discovery and faceted browse, evaluated in SQLite (Rank 2)**: `get_local_discovery` aggregates mixes, forgotten albums, decades and top genres across the entire synced catalog instead of sampling ten albums client-side; `browse_library_facets` serves empty-query browse and combined genre/decade/lossless/downloaded facets with exact pagination; smart filters gain a `losslessOnly` predicate. Audio-controller selection now follows OS identity rather than viewport width, so a narrow desktop window stays on the Rust engine. The query helpers are covered by unit tests on both sides of the IPC boundary.
+
 ## [0.1.0] — 2026-12-09
 
 ### Added

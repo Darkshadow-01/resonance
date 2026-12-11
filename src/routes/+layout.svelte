@@ -34,6 +34,7 @@
   import { markInteractive, recordEngineStartFailure } from '$lib/services/metrics';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { viewport } from '$lib/navigation/viewport.svelte';
+  import { isMobileOs } from '$lib/navigation/platform';
   import { openNowPlaying } from '$lib/navigation/full_player';
   import { installWebTauriShim } from '$lib/tauri-web-shim';
 
@@ -54,8 +55,8 @@
 
   let { children } = $props();
   let audioRef: HTMLAudioElement;
-  // One media query (≤767px) drives both the shell and the controller; the
-  // store reacts to resize in either direction.
+  // Viewport tiers (≤767px mobile, 768–1099px tablet, ≥1100px desktop) drive
+  // UI shell chrome only. Audio controller selection follows OS identity below.
   let isMobile = $derived(viewport.isMobile);
   // The design's three shells: a bottom tab bar, a top nav bar, and a left
   // rail. The tablet tier keeps the content full width, so its nav sits in
@@ -145,28 +146,23 @@
     void flushOfflineMutations();
   });
 
-  // Controller follows the viewport: native plugin on mobile, the native Rust
-  // **engine** on desktop — falling back to the `<audio>` element when the engine
-  // cannot open a device — init once auth has pushed the active server id to the
-  // backend (restoreQueue would otherwise read the previous server's queue during
-  // the auth.init() race) AND the media query is known, then swap on every
-  // crossing of 768px in either direction (continuity lives in
-  // player.setController). `controllerViewport` is the plain — non-reactive —
-  // re-entrancy guard: the effect only acts when the viewport kind actually
-  // changes, which also matters because the engine path below is asynchronous.
-  let controllerViewport: 'mobile' | 'desktop' | null = null;
+  // Controller follows host platform identity, NEVER viewport width:
+  // - Android / iOS → `NativeAudioController` (`tauri-plugin-native-audio`, per ADR-0006)
+  // - Desktop (Linux / macOS / Windows, including narrow <768px windows) →
+  //   `RustAudioController`, falling back to `HtmlAudioController` only if
+  //   `start()` fails to open an audio device.
+  // Wait for `auth.isInitialized` so `restoreQueue` reads the active server's queue.
+  let controllerTarget: 'native' | 'engine' | null = null;
   let controllerSeq = 0;
   let playerBound = false;
   $effect(() => {
-    if (!auth.isInitialized || !viewport.isReady) return;
-    const kind = isMobile ? 'mobile' : 'desktop';
-    if (kind === controllerViewport) return;
-    controllerViewport = kind;
+    if (!auth.isInitialized) return;
+    const target: 'native' | 'engine' = isMobileOs() ? 'native' : 'engine';
+    if (target === controllerTarget) return;
+    controllerTarget = target;
     const seq = ++controllerSeq;
 
     const bind = (controller: AudioController) => {
-      // A crossing that superseded this one owns the player now: the controller
-      // prepared here never went live, so it must not keep a device either.
       if (seq !== controllerSeq) {
         controller.dispose?.();
         return;
@@ -178,16 +174,12 @@
       }
     };
 
-    if (kind === 'mobile') {
+    if (target === 'native') {
       bind(new NativeAudioController());
       return;
     }
 
-    // Desktop: the native engine first, the element only if it will not start.
-    // `start()` is the one thing that can tell us the device is unusable, and a
-    // rejection here is exactly what this fallback is made of — an engine that
-    // played silence would be worse than the browser player it replaced, which
-    // is the failure mode the engine was built to return rather than hide.
+    // Desktop (all viewport sizes): native Rust engine first, <audio> fallback on failure.
     const engine = new RustAudioController();
     void engine.start().then(
       () => bind(engine),
@@ -199,16 +191,8 @@
         const isWebShim = typeof window !== 'undefined' && '__RESONANCE_WEB_SHIM__' in window;
         if (!isWebShim) {
           console.warn('Native audio engine could not start:', sanitizeErrorMessage(error));
-          // The engine refused to open a device; count it. This is the one number
-          // that tells us whether the buffered browser fallback is a rare safety
-          // net or a daily reality (it decides if a streaming loopback server is
-          // worth building — see docs/operations).
           recordEngineStartFailure();
         }
-        // A failed `start()` already released its own subscriptions (the
-        // controller does that before throwing); disposing here is the same rule
-        // the superseded path follows — a controller that never went live must
-        // not be holding anything.
         engine.dispose();
         if (!isWebShim) {
           toast.showToast({

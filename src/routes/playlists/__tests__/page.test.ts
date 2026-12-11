@@ -3,18 +3,27 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
-const { mockGetPlaylists, mockRunSync, mockCreatePlaylist, mockGetCoverArtUrl } = vi.hoisted(
-  () => ({
-    mockGetPlaylists: vi.fn(),
-    mockRunSync: vi.fn().mockResolvedValue(undefined),
-    mockCreatePlaylist: vi.fn().mockResolvedValue(true),
-    mockGetCoverArtUrl: vi.fn(),
-  }),
-);
+const {
+  mockGetPlaylists,
+  mockRunSync,
+  mockCreatePlaylist,
+  mockGetCoverArtUrl,
+  mockQuerySmartFilterTracks,
+  mockGetGenres,
+} = vi.hoisted(() => ({
+  mockGetPlaylists: vi.fn(),
+  mockRunSync: vi.fn().mockResolvedValue(undefined),
+  mockCreatePlaylist: vi.fn().mockResolvedValue(true),
+  mockGetCoverArtUrl: vi.fn(),
+  mockQuerySmartFilterTracks: vi.fn().mockResolvedValue([]),
+  mockGetGenres: vi.fn().mockResolvedValue([{ genre: 'Ambient', album_count: 1 }]),
+}));
 
 vi.mock('$lib/services/queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/services/queries')>()),
   getPlaylists: mockGetPlaylists,
+  querySmartFilterTracks: mockQuerySmartFilterTracks,
+  getGenres: mockGetGenres,
 }));
 vi.mock('$lib/services/sync', () => ({ runSync: mockRunSync }));
 vi.mock('$lib/services/playlists', () => ({ createPlaylist: mockCreatePlaylist }));
@@ -191,5 +200,23 @@ describe('Smart playlist badge (ticket 36)', () => {
     render(PlaylistsPage);
     const row = (await screen.findAllByText('Road Trip'))[0]!.closest('a') as HTMLElement;
     expect(within(row).queryByText('Smart')).toBeNull();
+  });
+
+  it('evaluates Smart Filter drafts in SQL including Lossless only', async () => {
+    const user = userEvent.setup();
+    mockGetPlaylists.mockResolvedValue([]);
+    mockQuerySmartFilterTracks.mockResolvedValue([{ id: 't1' }, { id: 't2' }]);
+
+    render(PlaylistsPage);
+    await screen.findByText('No playlists found');
+
+    await user.click(screen.getByRole('button', { name: 'Smart Filter' }));
+    const losslessCheckbox = await screen.findByLabelText('Lossless only');
+    await user.click(losslessCheckbox);
+
+    await screen.findByText('2 matches');
+    expect(mockQuerySmartFilterTracks).toHaveBeenCalledWith(
+      expect.objectContaining({ losslessOnly: true }),
+    );
   });
 });

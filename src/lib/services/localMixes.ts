@@ -1,4 +1,4 @@
-import type { AlbumRow, PlayedTrackRow, TrackRow } from './types';
+import type { PlayedTrackRow, TrackRow } from './types';
 
 export interface LocalMix {
   id: 'on_repeat' | 'forgotten_favorites' | 'library_shuffle';
@@ -137,8 +137,4 @@ export function computeLocalMixes(input: {
   }
 
   return mixes;
-}
-
-export function selectAlbumsForLocalMixes(albums: AlbumRow[], limit = 10): AlbumRow[] {
-  return albums.slice(0, limit);
 }

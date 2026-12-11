@@ -36,7 +36,7 @@
   function isActive(href: string, url: URL) {
     const pathname = url.pathname;
     const currentTab = url.searchParams.get('tab');
-    if (href === '/') return pathname === '/' && !currentTab;
+    if (href === '/') return pathname === '/' && (!currentTab || currentTab === 'discover');
     const qIdx = href.indexOf('?tab=');
     if (qIdx >= 0) {
       const targetTab = href.slice(qIdx + 5);
