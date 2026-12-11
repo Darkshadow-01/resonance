@@ -1,6 +1,6 @@
 # 05 — Move the queue adoption rule next to Player
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: 03 (queue shims)
 
@@ -128,3 +128,37 @@ resolution and the 2-second end-of-track guard (that guard is player behaviour, 
 - `QueuedTrackDto` has no `url`; do not add one to move the rule. Resolution stays in the shell.
 - The local path's `pruneStaleQueueState` must still run before adoption; moving it would change
   behaviour.
+
+## Implementation amendments (found during implementation)
+
+- **The rule landed in `core/src/player.rs`**, not `queue.rs`. It decides what the player restores,
+  and it needs the persisted/server DTOs; the queue only clamps the index it is handed. Public
+  types: `QueueSource`, `PersistedQueue`, `ServerQueue`, `AdoptedQueue`, `adopt_queue_state`.
+- **`repeat_mode` is mapped to `repeat` at the call site.** `queue_adopt(local, server)` takes the
+  ticket's shapes; the webview turns `QueueState.repeat_mode` into `PersistedQueue.repeat` in one
+  line. No `savePlayQueue`/`getPlayQueue` payload changed.
+- **Prune ordering deviation.** `pruneStaleQueueState` now runs whenever a local row exists, before
+  the `queue_adopt` call, so the core is handed the pruned row. This means a server-wins restore
+  also prunes (then `persistQueue` overwrites the local row anyway). New edge: a prune failure now
+  aborts a server restore, where previously it only affected the local path. Existing fatal error
+  handling was kept (ruling 1); final state is unchanged when prune succeeds.
+- **Resolution fallback preserved (ruling 2).** If a server adoption's tracks all fail
+  `resolveSource`, the shell calls `adopt_queue_state(local, None)` once and tries the local row,
+  as the old inline branch did. No existing TS `restoreQueue` case covers this path (the server
+  cases all resolve), so it is noted here and in the PR body rather than given a new TS test.
+- **TS test wiring only (ruling 3).** Three `restoreQueue` cases gained a `queue_adopt` answer in
+  their `invoke` mocks (`restores valid queue`, `prefers the server play queue`, `prunes stale
+  tracks`). No assertion or test name changed.
+- **The browser shim needs its own port** because it has no Rust and keeps a live
+  `serverPlayQueue`: `src/lib/services/queueAdoption.ts`, documented as the authoritative rule's
+  clone and kept runtime-portable. The e2e shim answers `queue_adopt: () => null`; that is accurate
+  only because its `load_queue_state` and `get_server_play_queue` are always null (comment says so).
+- **Conformance fixture (ruling 4).** `test-vectors/queue-adoption.json` has 11 exact cases; run by
+  `src-tauri/core/tests/queue_adoption_conformance.rs` and
+  `src/lib/services/__tests__/queueAdoption.conformance.test.ts`. The ten Rust unit tests remain.
+- **E2E:** `player-interaction` and `reorder-batch` pass (14/14). `authenticated-screens` still has
+  exactly the four pre-existing failures (missing `get_library_decades` / `get_local_discovery`
+  handlers and the pageerror); `queue_adopt` is not among the unmatched commands. See
+  `.scratch/e2e-fixture-gaps/issues/01-authenticated-screens-missing-handlers.md`.
+- Gates: `npm run test` 132 files / 1786 tests; core 10 binaries; shell tests; clippy; prettier;
+  shell-free script all clean.
