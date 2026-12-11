@@ -874,4 +874,33 @@ describe('Home page', () => {
       expect(queue).toHaveLength(2);
     });
   });
+
+  describe('unified Home and Library navigation', () => {
+    it('exposes the full Library hub and collection routes beside the Home section tabs', async () => {
+      render(HomePage);
+      await screen.findByRole('tablist', { name: 'Home sections' });
+
+      const libraryLink = screen.getByRole('link', { name: 'Library' });
+      expect(libraryLink).toHaveAttribute('href', '/library');
+      expect(libraryLink.className).not.toContain('md:hidden');
+
+      const collectionsNav = screen.getByRole('navigation', { name: 'Library collections' });
+      expect(within(collectionsNav).getByRole('link', { name: 'Playlists' })).toHaveAttribute(
+        'href',
+        '/playlists',
+      );
+      expect(within(collectionsNav).getByRole('link', { name: 'Browse' })).toHaveAttribute(
+        'href',
+        '/genres',
+      );
+      expect(within(collectionsNav).getByRole('link', { name: 'Folders' })).toHaveAttribute(
+        'href',
+        '/folders',
+      );
+      expect(within(collectionsNav).getByRole('link', { name: 'Downloads' })).toHaveAttribute(
+        'href',
+        '/downloads',
+      );
+    });
+  });
 });

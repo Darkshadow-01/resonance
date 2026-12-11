@@ -542,7 +542,8 @@
           <div class="flex items-center gap-2 shrink-0">
             <a
               href="/library"
-              class="md:hidden btn btn-secondary px-3 py-1.5 text-xs no-underline touch-44 inline-flex items-center"
+              class="btn btn-secondary px-3 py-1.5 text-xs no-underline touch-44 inline-flex items-center"
+              title="All collections: Playlists, Browse, Folders, Downloads, Queue"
             >
               Library
             </a>
@@ -559,63 +560,95 @@
           </div>
         </div>
 
-        <div
-          class="flex items-center gap-1 border-b border-[var(--border)] overflow-x-auto"
-          role="tablist"
-          aria-label="Home sections"
-        >
-          <button
-            id="tab-discover"
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'discover'}
-            onclick={() => switchTab('discover')}
-            class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
-            'discover'
-              ? 'border-[var(--accent)] text-[var(--text-primary)]'
-              : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]">
+          <div
+            class="flex items-center gap-1 overflow-x-auto"
+            role="tablist"
+            aria-label="Home sections"
           >
-            Discover
-          </button>
-          <button
-            id="tab-albums"
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'albums'}
-            onclick={() => switchTab('albums')}
-            class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
-            'albums'
-              ? 'border-[var(--accent)] text-[var(--text-primary)]'
-              : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
+            <button
+              id="tab-discover"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'discover'}
+              onclick={() => switchTab('discover')}
+              class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
+              'discover'
+                ? 'border-[var(--accent)] text-[var(--text-primary)]'
+                : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
+            >
+              Discover
+            </button>
+            <button
+              id="tab-albums"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'albums'}
+              onclick={() => switchTab('albums')}
+              class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
+              'albums'
+                ? 'border-[var(--accent)] text-[var(--text-primary)]'
+                : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
+            >
+              Albums
+            </button>
+            <button
+              id="tab-artists"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'artists'}
+              onclick={() => switchTab('artists')}
+              class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
+              'artists'
+                ? 'border-[var(--accent)] text-[var(--text-primary)]'
+                : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
+            >
+              Artists
+            </button>
+            <button
+              id="tab-starred"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'starred'}
+              onclick={() => switchTab('starred')}
+              class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
+              'starred'
+                ? 'border-[var(--accent)] text-[var(--text-primary)]'
+                : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
+            >
+              Favorites
+            </button>
+          </div>
+
+          <nav
+            aria-label="Library collections"
+            class="flex items-center gap-3 overflow-x-auto pb-1 text-xs"
           >
-            Albums
-          </button>
-          <button
-            id="tab-artists"
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'artists'}
-            onclick={() => switchTab('artists')}
-            class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
-            'artists'
-              ? 'border-[var(--accent)] text-[var(--text-primary)]'
-              : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
-          >
-            Artists
-          </button>
-          <button
-            id="tab-starred"
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'starred'}
-            onclick={() => switchTab('starred')}
-            class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
-            'starred'
-              ? 'border-[var(--accent)] text-[var(--text-primary)]'
-              : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
-          >
-            Favorites
-          </button>
+            <a
+              href="/playlists"
+              class="no-underline whitespace-nowrap text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              Playlists
+            </a>
+            <a
+              href="/genres"
+              class="no-underline whitespace-nowrap text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              Browse
+            </a>
+            <a
+              href="/folders"
+              class="no-underline whitespace-nowrap text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              Folders
+            </a>
+            <a
+              href="/downloads"
+              class="no-underline whitespace-nowrap text-[var(--text-tertiary)] hover:text-[var(--text-primary)] transition-colors"
+            >
+              Downloads
+            </a>
+          </nav>
         </div>
 
         <nav

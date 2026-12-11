@@ -919,3 +919,21 @@ describe('Settings page — Delete All Data states its own limits', () => {
     expect(dialog).toHaveAttribute('aria-describedby', 'wipe-desc wipe-limits');
   });
 });
+
+describe('Settings page — dynamic build platform label', () => {
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).__TAURI_OS_PLUGIN_INTERNALS__;
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    cleanup();
+  });
+
+  it('derives the About Build label from Tauri OS internals rather than hardcoding Linux', () => {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    (window as unknown as Record<string, unknown>).__TAURI_OS_PLUGIN_INTERNALS__ = {
+      platform: 'darwin',
+    };
+    render(SettingsPage);
+
+    expect(screen.getByText('Desktop (macOS)')).toBeInTheDocument();
+  });
+});

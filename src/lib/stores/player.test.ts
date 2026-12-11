@@ -1385,6 +1385,23 @@ describe('PlayerStore', () => {
       expect(consoleSpy).toHaveBeenCalled();
       consoleSpy.mockRestore();
     });
+
+    it('tolerates malformed server queue or missing tracks array without throwing', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === 'get_server_play_queue') return [];
+        if (cmd === 'load_queue_state') {
+          return { queue_index: 0, shuffle: false, repeat_mode: 'off' };
+        }
+        return null;
+      });
+      const s = new PlayerStore();
+
+      await s.restoreQueue();
+      expect(s.queue).toHaveLength(0);
+      expect(consoleSpy).not.toHaveBeenCalled();
+      consoleSpy.mockRestore();
+    });
   });
 
   describe('capability flags', () => {

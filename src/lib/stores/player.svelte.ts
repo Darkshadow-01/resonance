@@ -2120,14 +2120,16 @@ export class PlayerStore {
       // The server queue is the cross-client session: if another client wrote
       // it, that is where the user left off, including how far in.
       const server = await loadServerPlayQueue().catch(() => null);
-      if (server && server.tracks.length > 0) {
+      if (server && Array.isArray(server.tracks) && server.tracks.length > 0) {
+        const serverIndex = typeof server.index === 'number' ? server.index : 0;
+        const positionMs = typeof server.position_ms === 'number' ? server.position_ms : 0;
         const adopted = await this.restoreTracks(
           server.tracks,
-          server.index,
+          serverIndex,
           state?.shuffle ?? false,
           (state?.repeat_mode ?? 'off') as RepeatMode,
-          server.position_ms / 1000,
-          server.tracks[server.index]?.id ?? null,
+          positionMs / 1000,
+          server.tracks[serverIndex]?.id ?? null,
         );
         if (adopted) {
           // Make the offline copy match the session we just adopted.
@@ -2136,17 +2138,19 @@ export class PlayerStore {
         }
       }
 
-      if (!state || state.tracks.length === 0) return;
+      if (!state || !Array.isArray(state.tracks) || state.tracks.length === 0) return;
 
       const rawJson = await loadQueueTrackJson();
       if (rawJson) {
         const prunedJson = await pruneStaleQueueState(rawJson);
         if (prunedJson !== rawJson) {
-          const prunedTracks: QueuedTrackDto[] = JSON.parse(prunedJson);
+          const parsed: unknown = JSON.parse(prunedJson);
+          const prunedTracks: QueuedTrackDto[] = Array.isArray(parsed) ? parsed : [];
           await saveQueueState(prunedTracks, state.index, state.shuffle, state.repeat_mode);
           state.tracks = prunedTracks;
         }
       }
+      if (state.tracks.length === 0) return;
 
       const savedPos = getSavedPlaybackPosition(this.serverKey());
       const resume =

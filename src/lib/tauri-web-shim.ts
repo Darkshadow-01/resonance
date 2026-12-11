@@ -493,10 +493,10 @@ async function fetchSubsonic(
 // ---------------------------------------------------------------------------
 // Installer
 // ---------------------------------------------------------------------------
-export function installWebTauriShim(): void {
+export function installWebTauriShim(options?: { force?: boolean }): void {
   if (typeof window === 'undefined') return;
   if ('__TAURI_INTERNALS__' in window) return;
-  if (import.meta.env?.VITEST) return;
+  if (!options?.force && import.meta.env?.VITEST) return;
 
   const win = window as unknown as Record<string, unknown>;
   const lib = createDemoData();
@@ -553,6 +553,7 @@ export function installWebTauriShim(): void {
   const playHistory = new Map<string, PlayedTrackRow>();
   let savedQueueJson: string | null = null;
   let savedQueueMeta: { queue_index: number; shuffle: boolean; repeat_mode: string } | null = null;
+  let serverPlayQueue: { tracks: QueueTrack[]; index: number; position_ms: number } | null = null;
   type DemoPinned = {
     kind: 'album' | 'playlist' | 'artist';
     entity_id: string;
@@ -1384,6 +1385,9 @@ export function installWebTauriShim(): void {
       lib.downloads = [];
       playHistory.clear();
       pinnedComforts = [];
+      savedQueueJson = null;
+      savedQueueMeta = null;
+      serverPlayQueue = null;
       eqProfile = { presetId: 'flat', bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
       return null;
     },
@@ -1577,7 +1581,24 @@ export function installWebTauriShim(): void {
       return queueStayed();
     },
 
-    load_queue_state: () => savedQueueMeta,
+    load_queue_state: () => {
+      if (!savedQueueMeta) return null;
+      let tracks: QueueTrack[] = [];
+      if (savedQueueJson) {
+        try {
+          const parsed = JSON.parse(savedQueueJson);
+          if (Array.isArray(parsed)) tracks = parsed as QueueTrack[];
+        } catch {
+          tracks = [];
+        }
+      }
+      return {
+        tracks,
+        index: savedQueueMeta.queue_index,
+        shuffle: savedQueueMeta.shuffle,
+        repeat_mode: savedQueueMeta.repeat_mode,
+      };
+    },
     load_queue_track_json: () => savedQueueJson,
     save_queue_state: (args) => {
       savedQueueJson = str(args?.trackJson, '[]');
@@ -1589,6 +1610,31 @@ export function installWebTauriShim(): void {
       return null;
     },
     prune_stale_queue_state: (args) => str(args?.trackJson, '[]'),
+    get_server_play_queue: () => serverPlayQueue,
+    save_server_play_queue: (args) => {
+      const songIds = Array.isArray(args?.songIds) ? args.songIds.map(String) : [];
+      if (songIds.length === 0) return null;
+      const tracks: QueueTrack[] = songIds
+        .map((id) => lib.tracks.find((t) => t.id === id))
+        .filter((t): t is TrackRow => !!t)
+        .map((t) => ({
+          id: t.id,
+          title: t.title,
+          artist: t.artist ?? '',
+          duration: t.duration,
+          cover_art: t.cover_art,
+          starred: t.starred,
+        }));
+      if (tracks.length === 0) return null;
+      const currentId = str(args?.current);
+      const foundIdx = tracks.findIndex((t) => t.id === currentId);
+      serverPlayQueue = {
+        tracks,
+        index: foundIdx >= 0 ? foundIdx : 0,
+        position_ms: Math.max(0, num(args?.positionMs, 0)),
+      };
+      return null;
+    },
 
     classify_playback_failure: () => ({
       cause: 'unknown',
