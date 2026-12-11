@@ -1,6 +1,6 @@
 # 07 — No-snapshot playlist conflict: adoption options
 
-Status: needs-triage
+Status: decided
 Type: decision memo (no implementation)
 Date: 2026-12-11
 Scope: options 1, 5 and 4 from `07-no-snapshot-conflict.md`
