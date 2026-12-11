@@ -1,8 +1,18 @@
 # 07 — No-snapshot playlist conflict gap (follow-up)
 
-Status: needs-triage
+Status: decided
 Type: task
 Blocked by: 01
+
+## Decision
+
+Layers 1 and 2 adopted, layer 3 deferred. The full analysis and the
+maintainer-confirmed decision are in
+[`07-adoption-options-memo.md`](07-adoption-options-memo.md). The rename blind
+spot found during that analysis is tracked separately in
+[`08-rename-conflict-blind-spot.md`](08-rename-conflict-blind-spot.md).
+
+Implementation of layers 1 and 2 is a separate ticket, to be planned later.
 
 ## The gap
 
@@ -30,7 +40,7 @@ capture problem.
   applied (current behaviour). The test exists so a future fix cannot change the behaviour
   silently.
 
-## Options (not decided)
+## Options considered
 
 1. **Persist a last-known server snapshot per playlist on every successful load and sync**, not
    only when the page is open. The map is then rarely empty; conflict checks keep working
@@ -44,7 +54,7 @@ capture problem.
 5. **Fetch at flush and re-apply idempotently** (add-if-absent, rename only if the server name
    still matches the pre-image). Needs a baseline for rename/remove; does not solve them alone.
 
-No option is chosen. Decide before implementing; do not bundle it with ticket 01.
+The decision is recorded in the memo linked above; do not bundle it with ticket 01.
 
 ## Definition of done (for this ticket)
 
