@@ -1,11 +1,57 @@
 import { invoke } from '@tauri-apps/api/core';
 import { secureStorage } from 'tauri-plugin-secure-storage-api';
+import { isAndroidRuntime } from '../navigation/platform';
 
 const SALT_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 const SALT_LENGTH = 16;
 
 const KEY_SERVERS = 'servers';
 const KEY_ACTIVE = 'active_server_id';
+
+/**
+ * Low-level key/value credential backend abstraction.
+ *
+ * Desktop uses `tauri-plugin-secure-storage` (`=1.5.0`, ADR-0010).
+ * Android routes to Android Keystore (`plugin:android-keystore|*`) so tokens
+ * survive process restarts instead of failing in an unsupported desktop
+ * credential store.
+ */
+export interface StorageDriver {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
+}
+
+export const desktopSecureStorageDriver: StorageDriver = {
+  getItem: (key) => secureStorage.getItem(key),
+  setItem: (key, value) => secureStorage.setItem(key, value),
+  removeItem: (key) => secureStorage.removeItem(key),
+};
+
+export const androidKeystoreDriver: StorageDriver = {
+  getItem: (key) => invoke<string | null>('plugin:android-keystore|get_item', { key }),
+  setItem: (key, value) => invoke<void>('plugin:android-keystore|set_item', { key, value }),
+  removeItem: (key) => invoke<void>('plugin:android-keystore|remove_item', { key }),
+};
+
+let storageDriverOverride: StorageDriver | null = null;
+
+/** Test seam for injecting a mock `StorageDriver`; pass `null` to reset. */
+export function setStorageDriverForTesting(driver: StorageDriver | null): void {
+  storageDriverOverride = driver;
+}
+
+function isWebShimRuntime(): boolean {
+  return typeof window !== 'undefined' && '__RESONANCE_WEB_SHIM__' in window;
+}
+
+export function resolveStorageDriver(): StorageDriver {
+  if (storageDriverOverride) return storageDriverOverride;
+  if (isAndroidRuntime() && !isWebShimRuntime()) {
+    return androidKeystoreDriver;
+  }
+  return desktopSecureStorageDriver;
+}
 
 /**
  * Result of `derive_subsonic_token` — `md5(password + salt)` computed in the
@@ -131,7 +177,7 @@ function isStoredServer(s: unknown): s is StoredServer {
 async function readServers(): Promise<ServersRead> {
   let raw: string | null;
   try {
-    raw = await secureStorage.getItem(KEY_SERVERS);
+    raw = await resolveStorageDriver().getItem(KEY_SERVERS);
   } catch {
     // Underlying error text is deliberately dropped: it must not leak into
     // messages, logs, or the UI. The failure kind is what callers need.
@@ -171,7 +217,7 @@ async function requireServers(): Promise<StoredServer[]> {
 
 async function readKey(key: string): Promise<string | null> {
   try {
-    return await secureStorage.getItem(key);
+    return await resolveStorageDriver().getItem(key);
   } catch {
     throw new KeychainError('read', MSG_READ_FAILED);
   }
@@ -179,7 +225,7 @@ async function readKey(key: string): Promise<string | null> {
 
 async function writeKey(key: string, value: string): Promise<void> {
   try {
-    await secureStorage.setItem(key, value);
+    await resolveStorageDriver().setItem(key, value);
   } catch {
     throw new KeychainError('write', MSG_WRITE_FAILED);
   }
@@ -187,7 +233,7 @@ async function writeKey(key: string, value: string): Promise<void> {
 
 async function removeKey(key: string): Promise<void> {
   try {
-    await secureStorage.removeItem(key);
+    await resolveStorageDriver().removeItem(key);
   } catch {
     throw new KeychainError('write', MSG_WRITE_FAILED);
   }

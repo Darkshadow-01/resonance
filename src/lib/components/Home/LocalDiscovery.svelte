@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { Play, BarChart3, Disc3 } from '@lucide/svelte';
+  import { Play, BarChart3, Disc3, Calendar, Tag } from '@lucide/svelte';
   import { player } from '$lib/stores/player.svelte';
   import * as queries from '$lib/services/queries';
-  import type { AlbumRow, PlayedTrackRow, TrackRow } from '$lib/services/types';
-  import {
-    computeListeningStats,
-    computeLocalMixes,
-    selectAlbumsForLocalMixes,
-  } from '$lib/services/localMixes';
+  import type {
+    AlbumRow,
+    LocalDiscoveryData,
+    PlayedTrackRow,
+    TrackRow,
+  } from '$lib/services/types';
+  import { computeListeningStats, computeLocalMixes } from '$lib/services/localMixes';
+  import AlbumCard from '$lib/components/Library/AlbumCard.svelte';
 
   let {
     albums = [],
@@ -19,37 +21,53 @@
     playHistory?: PlayedTrackRow[];
   } = $props();
 
-  let sampledTracks = $state<TrackRow[]>([]);
-  let loadedAlbumIds = '';
+  let discovery = $state<LocalDiscoveryData | null>(null);
 
   $effect(() => {
-    const picked = selectAlbumsForLocalMixes(albums, 10);
-    const key = picked.map((a) => a.id).join(',');
-    if (key === loadedAlbumIds) return;
-    loadedAlbumIds = key;
-    if (picked.length === 0) {
-      sampledTracks = [];
+    const refreshKey = `${albums.length}:${playHistory.length}:${playHistory.reduce((s, r) => s + r.play_count, 0)}:${starredTracks.length}`;
+    void refreshKey;
+    let fetchDiscovery: (() => Promise<LocalDiscoveryData>) | undefined;
+    try {
+      const candidate = (queries as Record<string, unknown>).getLocalDiscovery;
+      if (typeof candidate === 'function') {
+        fetchDiscovery = candidate as () => Promise<LocalDiscoveryData>;
+      }
+    } catch {
+      fetchDiscovery = undefined;
+    }
+    if (!fetchDiscovery) {
+      discovery = null;
       return;
     }
     let active = true;
-    void Promise.all(
-      picked.map((a) => queries.getTracksByAlbum?.(a.id).catch(() => []) ?? Promise.resolve([])),
-    ).then((batches) => {
-      if (!active) return;
-      sampledTracks = batches.flat();
-    });
+    void fetchDiscovery()
+      .then((res) => {
+        if (!active) return;
+        discovery = res;
+      })
+      .catch(() => {
+        if (!active) return;
+        discovery = null;
+      });
     return () => {
       active = false;
     };
   });
 
-  const mixes = $derived(
-    computeLocalMixes({
-      libraryTracks: sampledTracks,
+  const mixes = $derived.by(() => {
+    if (discovery && discovery.mixes.length > 0) {
+      return discovery.mixes;
+    }
+    return computeLocalMixes({
+      libraryTracks: [],
       playHistory,
       starredTracks,
-    }),
-  );
+    });
+  });
+
+  const forgottenAlbums = $derived(discovery?.forgotten_albums ?? []);
+  const decades = $derived(discovery?.decades ?? []);
+  const topGenres = $derived(discovery?.top_genres ?? []);
 
   const stats = $derived(computeListeningStats(playHistory));
 
@@ -98,6 +116,78 @@
           </button>
         </div>
       {/each}
+    </div>
+  </section>
+{/if}
+
+{#if forgottenAlbums.length > 0}
+  <section class="mb-10" aria-label="Forgotten Albums">
+    <div class="flex items-baseline justify-between mb-4">
+      <div>
+        <p class="eyebrow text-[var(--text-muted)]">Dust off a sleeve</p>
+        <h2 class="heading heading-2 heading-serif">Forgotten Albums</h2>
+      </div>
+      <a
+        href="/?tab=albums"
+        class="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors no-underline"
+      >
+        Browse all
+      </a>
+    </div>
+    <div class="grid grid-cols-2 md:grid-cols-3 desktop:grid-cols-5 gap-6">
+      {#each forgottenAlbums.slice(0, 5) as album (album.id)}
+        <AlbumCard {album} />
+      {/each}
+    </div>
+  </section>
+{/if}
+
+{#if decades.length > 0 || topGenres.length > 0}
+  <section class="mb-10" aria-label="Browse by Era and Genre">
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {#if decades.length > 0}
+        <div
+          class="rounded-2xl p-4 bg-[var(--color-surface-2)] border border-[var(--border)]"
+        >
+          <div class="flex items-center gap-2 mb-3">
+            <Calendar size={15} class="text-[var(--accent)]" aria-hidden="true" />
+            <h2 class="eyebrow text-[var(--text-secondary)]">By Decade</h2>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            {#each decades as d (d.decade)}
+              <a
+                href="/search?decade={d.decade}"
+                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium no-underline transition-colors bg-[var(--bg-elevated)] border border-[var(--border)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+              >
+                <span>{d.decade}s</span>
+                <span class="meta tabular-nums text-[var(--text-tertiary)]">{d.album_count}</span>
+              </a>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      {#if topGenres.length > 0}
+        <div
+          class="rounded-2xl p-4 bg-[var(--color-surface-2)] border border-[var(--border)]"
+        >
+          <div class="flex items-center gap-2 mb-3">
+            <Tag size={15} class="text-[var(--accent)]" aria-hidden="true" />
+            <h2 class="eyebrow text-[var(--text-secondary)]">Top Genres</h2>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            {#each topGenres as g (g.genre)}
+              <a
+                href="/search?genre={encodeURIComponent(g.genre)}"
+                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium no-underline transition-colors bg-[var(--bg-elevated)] border border-[var(--border)] text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+              >
+                <span>{g.genre}</span>
+                <span class="meta tabular-nums text-[var(--text-tertiary)]">{g.album_count}</span>
+              </a>
+            {/each}
+          </div>
+        </div>
+      {/if}
     </div>
   </section>
 {/if}

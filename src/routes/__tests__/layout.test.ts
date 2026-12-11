@@ -178,6 +178,7 @@ vi.mock('$lib/services/sync', () => ({
 vi.mock('$lib/services/coverart', () => ({ getCoverArtUrl: vi.fn(() => null) }));
 
 import { installGlobalErrorHandlers } from '$lib/services/errorLog';
+import { setPlatformOverrideForTesting } from '$lib/navigation/platform';
 import Layout from '../+layout.svelte';
 
 const children = createRawSnippet(() => ({
@@ -213,6 +214,7 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setPlatformOverrideForTesting(null);
   mq.listeners.clear();
   mq.state.matches = false; // desktop by default
   mockEngine.startFails = false;
@@ -224,6 +226,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setPlatformOverrideForTesting(null);
   mq.state.matches = false;
 });
 
@@ -272,46 +275,54 @@ describe('layout shell (ticket 29.1)', () => {
   });
 });
 
-describe('audio controller follows the viewport (ticket 29.1)', () => {
-  it('inits once with the native engine on desktop, then swaps native ↔ engine across 768px', async () => {
+describe('audio controller follows platform identity, not viewport width (Rank 1)', () => {
+  it('inits once with the native Rust engine on desktop and NEVER swaps to native plugin across 768px resizes', async () => {
+    setPlatformOverrideForTesting('desktop');
     await mount();
     await flush();
 
     expect(mockPlayer.init).toHaveBeenCalledTimes(1);
     expect(lastControllerKind('init')).toBe('engine');
-    // Started before it is bound: that rejection is what the fallback is made of.
     expect(mockEngine.starts).toBe(1);
     expect(mockPlayer.setController).not.toHaveBeenCalled();
 
-    mq.set(true); // → mobile: native plugin
-    await tick();
-    expect(lastControllerKind('setController')).toBe('native');
-
-    mq.set(false); // → desktop: back to the engine
+    mq.set(true); // narrow desktop window (≤767px) → chrome switches to BottomNav, engine stays
     await tick();
     await flush();
-    expect(lastControllerKind('setController')).toBe('engine');
+    expect(bottomNav()).not.toBeNull();
+    expect(mockPlayer.setController).not.toHaveBeenCalled();
 
-    // Re-entrant same-kind runs must not re-init or re-swap.
+    mq.set(false); // wide desktop window again → still the same engine instance
+    await tick();
+    await flush();
+    expect(sidebar()).not.toBeNull();
     expect(mockPlayer.init).toHaveBeenCalledTimes(1);
-    expect(mockPlayer.setController).toHaveBeenCalledTimes(2);
+    expect(mockPlayer.setController).not.toHaveBeenCalled();
+    expect(mockEngine.starts).toBe(1);
   });
 
-  it('inits with the NATIVE controller first when the viewport starts mobile', async () => {
-    mq.state.matches = true; // boot on a phone: ≤767px before first paint
+  it('boots straight onto the native Rust engine when a desktop window starts narrow (≤767px)', async () => {
+    setPlatformOverrideForTesting('desktop');
+    mq.state.matches = true; // narrow desktop window at startup
+    await mount();
+    await flush();
+
+    expect(mockPlayer.init).toHaveBeenCalledTimes(1);
+    expect(lastControllerKind('init')).toBe('engine');
+    expect(mockEngine.starts).toBe(1);
+    expect(mockPlayer.setController).not.toHaveBeenCalled();
+  });
+
+  it('selects NativeAudioController on mobile OSes (Android / iOS) without starting the desktop engine', async () => {
+    setPlatformOverrideForTesting('android');
+    mq.state.matches = true;
     await mount();
     await flush();
 
     expect(mockPlayer.init).toHaveBeenCalledTimes(1);
     expect(lastControllerKind('init')).toBe('native');
-    expect(mockPlayer.setController).not.toHaveBeenCalled();
-    // The engine is the desktop target: a phone never opens the device for it.
     expect(mockEngine.starts).toBe(0);
-
-    mq.set(false); // grow past 768px → the engine
-    await tick();
-    await flush();
-    expect(lastControllerKind('setController')).toBe('engine');
+    expect(mockPlayer.setController).not.toHaveBeenCalled();
   });
 
   /**
@@ -321,6 +332,7 @@ describe('audio controller follows the viewport (ticket 29.1)', () => {
    * the player is holding.
    */
   it('falls back to the <audio> element when the engine cannot open a device', async () => {
+    setPlatformOverrideForTesting('desktop');
     mockEngine.startFails = true;
     await mount();
     await flush();
@@ -334,37 +346,26 @@ describe('audio controller follows the viewport (ticket 29.1)', () => {
     );
   });
 
-  it('never binds a superseded controller it prepared for a crossing', async () => {
-    // Hold the device open so a crossing can land while it is still in flight.
+  it('does not bind an engine controller if superseded/unmounted before start() resolves', async () => {
+    setPlatformOverrideForTesting('desktop');
     mockEngine.manualStart = true;
-    await mount();
+    const view = await mount();
     await tick();
 
-    // Nothing is bound while the engine is opening the device: the player waits
-    // for a controller that can actually make a sound, rather than holding an
-    // engine that may be about to report it cannot.
     expect(mockPlayer.init).not.toHaveBeenCalled();
     expect(mockEngine.starts).toBe(1);
 
-    mq.set(true); // → mobile, superseding the desktop engine
+    // Resize across 768px while engine start is in flight: desktop stays on engine (no extra start).
+    mq.set(true);
     await tick();
-    expect(lastControllerKind('init')).toBe('native');
+    expect(mockEngine.starts).toBe(1);
 
-    mq.set(false); // → desktop again: a second engine, also held open
-    await tick();
-    mq.set(true); // → mobile again, before either start resolves
-    await tick();
-    expect(mockEngine.starts).toBe(2);
-
-    // Let both starts succeed — too late: neither controller may take the player,
-    // and both must be released instead of keeping the device they opened.
     for (const resolve of mockEngine.pending) resolve();
     await flush();
 
-    expect(lastControllerKind('init')).toBe('native');
-    expect(lastControllerKind('setController')).toBe('native');
-    expect(mockPlayer.setController).toHaveBeenCalledTimes(1);
-    expect(mockEngine.disposes).toBe(2);
+    expect(mockPlayer.init).toHaveBeenCalledTimes(1);
+    expect(lastControllerKind('init')).toBe('engine');
+    view.unmount();
   });
 });
 

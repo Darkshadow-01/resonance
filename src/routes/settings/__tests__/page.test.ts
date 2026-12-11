@@ -242,6 +242,7 @@ import { clearAllServers, setInsecureAck } from '$lib/services/auth';
 import { runSync, runFullSync } from '$lib/services/sync';
 import { setAccentPreference } from '$lib/services/accent';
 import { toast } from '$lib/stores/toast.svelte';
+import { setPlatformOverrideForTesting } from '$lib/navigation/platform';
 
 describe('Settings page — sync actions', () => {
   beforeEach(() => {
@@ -917,5 +918,28 @@ describe('Settings page — Delete All Data states its own limits', () => {
     expect(dialog).toHaveTextContent(/backed up or synced elsewhere/i);
     // Both paragraphs are described to assistive tech, not just the first.
     expect(dialog).toHaveAttribute('aria-describedby', 'wipe-desc wipe-limits');
+  });
+});
+
+describe('Settings page — dynamic Build platform label', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    auth.serverUrl = 'https://navidrome.example.com';
+    auth.username = 'testuser';
+    mockGetMusicFolders.mockResolvedValue({ folders: [], selectedId: null });
+    setPlatformOverrideForTesting(null);
+  });
+
+  afterEach(() => {
+    setPlatformOverrideForTesting(null);
+    cleanup();
+  });
+
+  it('derives the Build label from runtime platform instead of hardcoding Linux', () => {
+    setPlatformOverrideForTesting('android');
+    render(SettingsPage);
+
+    expect(screen.getByText('Build').parentElement).toHaveTextContent('Mobile (Android)');
+    expect(screen.queryByText('Desktop (Linux)')).not.toBeInTheDocument();
   });
 });

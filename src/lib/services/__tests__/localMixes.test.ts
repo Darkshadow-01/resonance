@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import * as localMixesModule from '../localMixes';
 import { computeListeningStats, computeLocalMixes } from '../localMixes';
 import type { PlayedTrackRow, TrackRow } from '../types';
 
@@ -77,5 +78,9 @@ describe('localMixes service', () => {
     expect(mixes.map((m) => m.id)).toEqual(['on_repeat', 'forgotten_favorites', 'library_shuffle']);
     expect(mixes[0]?.tracks[0]?.id).toBe('t1');
     expect(mixes[1]?.tracks.map((t) => t.id)).toEqual(['t2', 't3']);
+  });
+
+  it('no longer exports client-side selectAlbumsForLocalMixes album-capping helper', () => {
+    expect('selectAlbumsForLocalMixes' in localMixesModule).toBe(false);
   });
 });

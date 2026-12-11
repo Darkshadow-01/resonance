@@ -42,6 +42,7 @@
   // Section currently paging (per-section "Load more"), null when idle.
   let loadingSection: Section | null = $state(null);
   let allGenres = $state<GenreCount[]>([]);
+  let libraryDecades = $state<number[]>([]);
   let libraryAlbums = $state<AlbumRow[]>([]);
   let libraryArtists = $state<ArtistRow[]>([]);
   let downloadedOnly = $state(false);
@@ -52,14 +53,51 @@
 
   let searchField: HTMLInputElement | undefined = $state();
 
-  onMount(async () => {
+  const anyFacetActive = $derived(
+    Boolean(selectedGenre || selectedDecade || losslessOnly || downloadedOnly),
+  );
+
+  function clearAllFacets(): void {
+    selectedGenre = '';
+    selectedDecade = '';
+    losslessOnly = false;
+    downloadedOnly = false;
+  }
+
+  function optionalQueryFn<T extends (...args: never[]) => unknown>(name: string): T | undefined {
     try {
-      const [g, albs, arts] = await Promise.all([
-        queries.getGenres?.().catch(() => []) ?? Promise.resolve([]),
-        queries.getAllAlbums?.(200, 0).catch(() => []) ?? Promise.resolve([]),
-        queries.getAllArtists?.(200, 0).catch(() => []) ?? Promise.resolve([]),
+      const candidate = (queries as Record<string, unknown>)[name];
+      return typeof candidate === 'function' ? (candidate as T) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  onMount(async () => {
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const qParam = sp.get('q');
+      const genreParam = sp.get('genre');
+      const decadeParam = sp.get('decade');
+      if (qParam) query = qParam;
+      if (genreParam) selectedGenre = genreParam;
+      if (decadeParam && /^\d{4}$/.test(decadeParam)) selectedDecade = decadeParam;
+      if (sp.get('lossless') === '1') losslessOnly = true;
+      if (sp.get('downloaded') === '1') downloadedOnly = true;
+    }
+    try {
+      const getGenresFn = optionalQueryFn<typeof queries.getGenres>('getGenres');
+      const getDecadesFn = optionalQueryFn<typeof queries.getLibraryDecades>('getLibraryDecades');
+      const getAlbumsFn = optionalQueryFn<typeof queries.getAllAlbums>('getAllAlbums');
+      const getArtistsFn = optionalQueryFn<typeof queries.getAllArtists>('getAllArtists');
+      const [g, decs, albs, arts] = await Promise.all([
+        getGenresFn?.().catch(() => []) ?? Promise.resolve([]),
+        getDecadesFn?.().catch(() => []) ?? Promise.resolve([]),
+        getAlbumsFn?.(200, 0).catch(() => []) ?? Promise.resolve([]),
+        getArtistsFn?.(200, 0).catch(() => []) ?? Promise.resolve([]),
       ]);
       if (Array.isArray(g)) allGenres = g;
+      if (Array.isArray(decs)) libraryDecades = decs;
       if (Array.isArray(albs)) libraryAlbums = albs;
       if (Array.isArray(arts)) libraryArtists = arts;
     } catch {
@@ -71,7 +109,8 @@
     if (playingAlbumId === album.id) return;
     playingAlbumId = album.id;
     try {
-      const tracks = await queries.getTracksByAlbum?.(album.id);
+      const getTracksFn = optionalQueryFn<typeof queries.getTracksByAlbum>('getTracksByAlbum');
+      const tracks = await getTracksFn?.(album.id);
       const first = tracks?.[0];
       if (first && tracks) {
         await player.playTrack(first, tracks);
@@ -83,24 +122,11 @@
     }
   }
 
-  /** Replaces the suppressed native `::-webkit-search-cancel-button`
-   *  (app.css hides it and nothing filled its place — the keyboard's Del
-   *  was the only clear). Focus returns to the field so typing continues. */
   function clearQuery(): void {
     query = '';
     searchField?.focus();
   }
 
-  // The search screen is a destination, so the caret lands in the box on
-  // arrival. Written as code rather than the `autofocus` attribute because a
-  // formatting pass stripped the attribute once and no test caught it.
-  //
-  // Deferred by one macrotask on purpose: SvelteKit finishes every navigation
-  // by refocusing `<body>` (`reset_focus` in the client router), which runs
-  // after mount effects and — on the initial load — after `afterNavigate`
-  // too. A synchronous focus from an effect is therefore always undone; a
-  // timer callback runs once that reset has already happened. The body guard
-  // keeps it from stealing the caret from whatever the user focused first.
   $effect(() => {
     const field = searchField;
     if (!field) return;
@@ -110,15 +136,9 @@
     return () => clearTimeout(timer);
   });
 
-  /**
-   * Matches the backend's `SEARCH_PAGE_DEFAULT`, so every page of one query
-   * is the same size — the offset a "Load more" sends is the row count the
-   * user can already see.
-   */
   const SEARCH_PAGE_SIZE = 30;
 
   $effect(() => {
-    // Refresh recents whenever query clears (effect re-runs on query change)
     if (!query.trim()) {
       recents = getRecentSearches();
     }
@@ -126,34 +146,64 @@
 
   $effect(() => {
     const q = query;
-    // Depend on retryTick so Retry re-triggers a failed search.
+    const genre = selectedGenre;
+    const decade = selectedDecade;
+    const lossless = losslessOnly;
+    const downloaded = downloadedOnly;
+    const facetsActive = Boolean(genre || decade || lossless || downloaded);
     void retryTick;
     const gen = ++searchGen;
     if (debounceTimer) clearTimeout(debounceTimer);
 
-    if (!q.trim()) {
+    if (!q.trim() && !facetsActive) {
       results = { artists: [], albums: [], tracks: [] };
       errorMessage = '';
       searchSource = null;
       remoteFailed = false;
+      isSearching = false;
       return;
     }
 
+    const delay = q.trim() ? 150 : 0;
     debounceTimer = setTimeout(async () => {
       isSearching = true;
       errorMessage = '';
       try {
-        const next = await searchLibrary(q);
-        if (gen !== searchGen) return; // stale response — newer search owns results
-        results = next.results;
-        searchSource = next.source;
-        remoteFailed = next.remoteFailed;
-        if (
-          next.results.artists.length > 0 ||
-          next.results.albums.length > 0 ||
-          next.results.tracks.length > 0
-        ) {
-          recents = addRecentSearch(q);
+        const browseFn = optionalQueryFn<typeof queries.browseLibraryFacets>('browseLibraryFacets');
+        if (facetsActive && browseFn) {
+          const next = await browseFn({
+            query: q.trim() || null,
+            section: 'all',
+            genre: genre || null,
+            decade: decade ? Number(decade) : null,
+            losslessOnly: lossless,
+            downloadedOnly: downloaded,
+            limit: SEARCH_PAGE_SIZE,
+            offset: 0,
+          });
+          if (gen !== searchGen) return;
+          results = next;
+          searchSource = 'local';
+          remoteFailed = false;
+          if (
+            q.trim() &&
+            (next.artists.length > 0 || next.albums.length > 0 || next.tracks.length > 0)
+          ) {
+            recents = addRecentSearch(q);
+          }
+        } else if (q.trim()) {
+          const next = await searchLibrary(q);
+          if (gen !== searchGen) return;
+          results = next.results;
+          searchSource = next.source;
+          remoteFailed = next.remoteFailed;
+          if (
+            next.results.artists.length > 0 ||
+            next.results.albums.length > 0 ||
+            next.results.tracks.length > 0
+          ) {
+            recents = addRecentSearch(q);
+          }
         }
       } catch (e: unknown) {
         if (gen !== searchGen) return;
@@ -162,7 +212,7 @@
       } finally {
         if (gen === searchGen) isSearching = false;
       }
-    }, 150);
+    }, delay);
 
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
@@ -173,13 +223,6 @@
     results.artists.length > 0 || results.albums.length > 0 || results.tracks.length > 0,
   );
 
-  /**
-   * Merge one section-scoped page into the current results. A scoped
-   * `search_local` call returns the other sections empty (with
-   * `has_more: false`) — replacing the whole object would wipe rows the user
-   * is already looking at, and adopting its `false` flags would hide their
-   * load-more buttons, so only the requested section is written.
-   */
   function appendSection(
     current: SearchResults,
     section: Section,
@@ -199,20 +242,31 @@
     };
   }
 
-  /** Fetch the next page of one section and append it; the button disappears
-   *  when the backend says there is nothing further. */
   async function loadMore(section: Section) {
     if (loadingSection || isSearching) return;
     const gen = searchGen;
     const q = query;
     loadingSection = section;
     try {
-      const page = await searchLocal(q, {
-        section,
-        limit: SEARCH_PAGE_SIZE,
-        offset: results[section].length,
-      });
-      if (gen !== searchGen) return; // a newer query owns the results
+      const browseFn = optionalQueryFn<typeof queries.browseLibraryFacets>('browseLibraryFacets');
+      const page =
+        anyFacetActive && browseFn
+          ? await browseFn({
+              query: q.trim() || null,
+              section,
+              genre: selectedGenre || null,
+              decade: selectedDecade ? Number(selectedDecade) : null,
+              losslessOnly,
+              downloadedOnly,
+              limit: SEARCH_PAGE_SIZE,
+              offset: results[section].length,
+            })
+          : await searchLocal(q, {
+              section,
+              limit: SEARCH_PAGE_SIZE,
+              offset: results[section].length,
+            });
+      if (gen !== searchGen) return;
       results = appendSection(results, section, page);
     } catch (e: unknown) {
       if (gen !== searchGen) return;
@@ -222,12 +276,7 @@
     }
   }
 
-  // Result-scope filter — decision 6: pill row with counts above any list,
-  // shown only once there is something to filter.
-  // The options array is annotated so `id` stays a literal union — without it
-  // the array widens to `string` and FilterPills' generic T infers `string`.
   type Filter = 'all' | 'artists' | 'albums' | 'tracks';
-  /** One paged section — the shape "Load more" operates on. */
   type Section = Exclude<Filter, 'all'>;
   let filter = $state<Filter>('all');
 
@@ -254,17 +303,18 @@
 
   const availableDecades = $derived.by(() => {
     const years: number[] = [];
+    const addDecade = (y: number) => {
+      if (!years.includes(y)) years.push(y);
+    };
+    for (const d of libraryDecades) addDecade(d);
+    for (const a of libraryAlbums) {
+      if (a.year && a.year >= 1900) addDecade(Math.floor(a.year / 10) * 10);
+    }
     for (const a of results.albums) {
-      if (a.year) {
-        const d = Math.floor(a.year / 10) * 10;
-        if (!years.includes(d)) years.push(d);
-      }
+      if (a.year && a.year >= 1900) addDecade(Math.floor(a.year / 10) * 10);
     }
     for (const t of results.tracks) {
-      if (t.year) {
-        const d = Math.floor(t.year / 10) * 10;
-        if (!years.includes(d)) years.push(d);
-      }
+      if (t.year && t.year >= 1900) addDecade(Math.floor(t.year / 10) * 10);
     }
     return years.sort((a, b) => b - a);
   });
@@ -272,6 +322,7 @@
   const resultGenres = $derived.by(() => {
     const list: string[] = [];
     for (const g of allGenres) if (g.genre && !list.includes(g.genre)) list.push(g.genre);
+    for (const a of libraryAlbums) if (a.genre && !list.includes(a.genre)) list.push(a.genre);
     for (const a of results.albums) if (a.genre && !list.includes(a.genre)) list.push(a.genre);
     for (const t of results.tracks) if (t.genre && !list.includes(t.genre)) list.push(t.genre);
     return list.sort((a, b) => a.localeCompare(b));
@@ -320,7 +371,7 @@
 
   const fuzzySuggestions = $derived.by(() => {
     const q = query.trim();
-    if (q.length < 3 || hasResults || isSearching) {
+    if (q.length < 3 || hasResults || isSearching || anyFacetActive) {
       return { artists: [] as ArtistRow[], albums: [] as AlbumRow[] };
     }
     const artists = libraryArtists
@@ -343,33 +394,47 @@
 
   const matchingGenres = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    if (!q || downloadedOnly) return [];
+    if (!q || downloadedOnly || anyFacetActive) return [];
     return allGenres.filter((g) => g.genre.toLowerCase().includes(q)).slice(0, 8);
   });
 
+  const hasBackendFacets = $derived(
+    Boolean(optionalQueryFn<typeof queries.browseLibraryFacets>('browseLibraryFacets')),
+  );
+
+  // When searchSource === 'server' (or mocked tests without backend facet query), keep client scoping safe;
+  // when browseLibraryFacets handles SQL facets, rows already satisfy all facets (including inherited album genre/year).
   const scopedTracks = $derived.by(() =>
     results.tracks.filter((t) => {
-      if (downloadedOnly && !downloadedIds.has(t.id)) return false;
-      if (selectedGenre && (t.genre ?? '').toLowerCase() !== selectedGenre.toLowerCase())
+      if (downloadedOnly && !hasBackendFacets && !downloadedIds.has(t.id)) {
         return false;
-      if (!matchesDecade(t.year, selectedDecade)) return false;
+      }
       if (losslessOnly && !parseTrackAudioFormat(t).isLossless) return false;
+      if (!hasBackendFacets) {
+        if (selectedGenre && (t.genre ?? '').toLowerCase() !== selectedGenre.toLowerCase())
+          return false;
+        if (!matchesDecade(t.year, selectedDecade)) return false;
+      }
       return true;
     }),
   );
   const scopedAlbums = $derived.by(() =>
-    results.albums.filter((a) => {
-      if (downloadedOnly && !downloadedAlbumNames.has(a.name)) return false;
-      if (selectedGenre && (a.genre ?? '').toLowerCase() !== selectedGenre.toLowerCase())
-        return false;
-      if (!matchesDecade(a.year, selectedDecade)) return false;
-      return true;
-    }),
+    hasBackendFacets && anyFacetActive
+      ? results.albums
+      : results.albums.filter((a) => {
+          if (downloadedOnly && !downloadedAlbumNames.has(a.name)) return false;
+          if (selectedGenre && (a.genre ?? '').toLowerCase() !== selectedGenre.toLowerCase())
+            return false;
+          if (!matchesDecade(a.year, selectedDecade)) return false;
+          return true;
+        }),
   );
   const scopedArtists = $derived.by(() =>
-    downloadedOnly
-      ? results.artists.filter((ar) => downloadedArtistNames.has(ar.name))
-      : results.artists,
+    hasBackendFacets && anyFacetActive
+      ? results.artists
+      : downloadedOnly
+        ? results.artists.filter((ar) => downloadedArtistNames.has(ar.name))
+        : results.artists,
   );
   const visibleArtists = $derived(filter === 'all' || filter === 'artists' ? scopedArtists : []);
   const visibleAlbums = $derived(filter === 'all' || filter === 'albums' ? scopedAlbums : []);
@@ -389,7 +454,7 @@
   <p class="eyebrow mb-2" style="color: var(--text-muted);">Search</p>
   <h1 class="heading heading-1 heading-serif mb-6">What are you in the mood for?</h1>
 
-  <div class="relative mb-8 max-w-lg">
+  <div class="relative mb-4 max-w-lg">
     <Search
       size={16}
       class="absolute left-4 top-1/2 -translate-y-1/2"
@@ -404,12 +469,6 @@
       style="background: var(--color-surface-2); border: var(--border-w) solid var(--border); color: var(--input-text);"
       aria-label="Search library"
     />
-    <!-- DESIGN §4 accessory: the keyboard chip advertised in "Search & Inputs"
-         — real button, opens the command palette it advertises. While a query
-         is typed it yields the slot to the clear button: the native
-         ::webkit-search-cancel-button is suppressed in app.css and had no
-         replacement, so on touch there was no way to clear but select-all
-         and delete. The palette shortcut keeps working globally either way. -->
     {#if query}
       <button type="button" class="search-clear" aria-label="Clear query" onclick={clearQuery}>
         <X size={16} aria-hidden="true" />
@@ -433,7 +492,61 @@
     {/if}
   </div>
 
-  {#if !query.trim()}
+  <!-- Library-wide facet controls: always visible and queryable even with an empty search box -->
+  <div class="flex flex-wrap items-center gap-2 mb-8" aria-label="Library filters">
+    <select
+      bind:value={selectedGenre}
+      aria-label="Filter by genre"
+      class="rounded-full px-3 py-1.5 text-xs bg-[var(--color-surface-2)] text-[var(--text-secondary)] border border-[var(--border)]"
+    >
+      <option value="">All genres</option>
+      {#each resultGenres as g (g)}
+        <option value={g}>{g}</option>
+      {/each}
+    </select>
+    <select
+      bind:value={selectedDecade}
+      aria-label="Filter by decade"
+      class="rounded-full px-3 py-1.5 text-xs bg-[var(--color-surface-2)] text-[var(--text-secondary)] border border-[var(--border)]"
+    >
+      <option value="">All years</option>
+      {#each availableDecades as dec (dec)}
+        <option value={String(dec)}>{dec}s</option>
+      {/each}
+    </select>
+    <button
+      type="button"
+      onclick={() => (losslessOnly = !losslessOnly)}
+      aria-pressed={losslessOnly}
+      class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors duration-fast cursor-pointer {losslessOnly
+        ? 'bg-[var(--accent-tint)] text-[var(--accent)] border-[var(--accent-tint-border)]'
+        : 'bg-[var(--color-surface-2)] text-[var(--text-secondary)] border-[var(--border)]'}"
+    >
+      Lossless
+    </button>
+    <button
+      type="button"
+      onclick={() => (downloadedOnly = !downloadedOnly)}
+      aria-pressed={downloadedOnly}
+      class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors duration-fast cursor-pointer {downloadedOnly
+        ? 'bg-[var(--accent-tint)] text-[var(--accent)] border-[var(--accent-tint-border)]'
+        : 'bg-[var(--color-surface-2)] text-[var(--text-secondary)] border-[var(--border)]'}"
+    >
+      <CloudCheck size={14} aria-hidden="true" />
+      Downloaded only
+    </button>
+    {#if anyFacetActive}
+      <button
+        type="button"
+        onclick={clearAllFacets}
+        class="text-xs font-medium px-2.5 py-1.5 text-[var(--text-tertiary)] hover:text-[var(--accent)] transition-colors cursor-pointer"
+      >
+        Clear filters
+      </button>
+    {/if}
+  </div>
+
+  {#if !query.trim() && !anyFacetActive}
     {#if recents.length > 0}
       <section class="mb-8" aria-label="Recent searches">
         <div class="flex items-center justify-between mb-3">
@@ -562,6 +675,18 @@
             {/each}
           </div>
         </section>
+      {:else if anyFacetActive}
+        <EmptyState
+          icon={SearchX}
+          title={query.trim()
+            ? `No results for "${query}" with these filters`
+            : 'No matches for these filters'}
+          description="Adjust or clear your active library filters to see more results."
+          action={{ label: 'Clear filters', onclick: clearAllFacets }}
+          secondaryAction={query.trim()
+            ? { label: 'Clear search', onclick: () => (query = '') }
+            : undefined}
+        />
       {:else}
         <EmptyState
           icon={SearchX}
@@ -602,8 +727,6 @@
       </p>
     {/if}
 
-    <!-- Pill filter row (decision 6) — active pill is a surface step + hairline,
-         counts are mono; amber stays reserved for the single primary action -->
     {#if hasResults}
       <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
         <FilterPills
@@ -612,53 +735,6 @@
           onchange={(id) => (filter = id)}
           label="Filter results"
         />
-        <div class="flex flex-wrap items-center gap-2">
-          {#if resultGenres.length > 0}
-            <select
-              bind:value={selectedGenre}
-              aria-label="Filter by genre"
-              class="rounded-full px-3 py-1.5 text-xs bg-[var(--color-surface-2)] text-[var(--text-secondary)] border border-[var(--border)]"
-            >
-              <option value="">All genres</option>
-              {#each resultGenres as g (g)}
-                <option value={g}>{g}</option>
-              {/each}
-            </select>
-          {/if}
-          {#if availableDecades.length > 0}
-            <select
-              bind:value={selectedDecade}
-              aria-label="Filter by decade"
-              class="rounded-full px-3 py-1.5 text-xs bg-[var(--color-surface-2)] text-[var(--text-secondary)] border border-[var(--border)]"
-            >
-              <option value="">All years</option>
-              {#each availableDecades as dec (dec)}
-                <option value={String(dec)}>{dec}s</option>
-              {/each}
-            </select>
-          {/if}
-          <button
-            type="button"
-            onclick={() => (losslessOnly = !losslessOnly)}
-            aria-pressed={losslessOnly}
-            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors duration-fast cursor-pointer {losslessOnly
-              ? 'bg-[var(--accent-tint)] text-[var(--accent)] border-[var(--accent-tint-border)]'
-              : 'bg-[var(--color-surface-2)] text-[var(--text-secondary)] border-[var(--border)]'}"
-          >
-            Lossless
-          </button>
-          <button
-            type="button"
-            onclick={() => (downloadedOnly = !downloadedOnly)}
-            aria-pressed={downloadedOnly}
-            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors duration-fast cursor-pointer {downloadedOnly
-              ? 'bg-[var(--accent-tint)] text-[var(--accent)] border-[var(--accent-tint-border)]'
-              : 'bg-[var(--color-surface-2)] text-[var(--text-secondary)] border-[var(--border)]'}"
-          >
-            <CloudCheck size={14} aria-hidden="true" />
-            Downloaded only
-          </button>
-        </div>
       </div>
     {/if}
 
@@ -679,6 +755,7 @@
         </div>
       </section>
     {/if}
+
     <!-- Artists -->
     {#if visibleArtists.length > 0}
       <section class="mb-8">
@@ -802,7 +879,6 @@
       </section>
     {/if}
 
-    <!-- Filtered to a type with no matches in this result set -->
     {#if hasResults && nothingVisible}
       <div class="pt-2">
         <EmptyState
@@ -817,9 +893,6 @@
 </div>
 
 <style>
-  /* Keyboard chip (DESIGN §4 "Search & Inputs"): absolutely parked inside the
-     pill, `top/bottom: 1px` makes it a real 44px box (46px pill − 1px borders)
-     rather than a halo that would steal taps from the input's right edge. */
   .search-kbd {
     position: absolute;
     top: 1px;
@@ -846,9 +919,6 @@
     border-color: var(--border-strong);
   }
 
-  /* Clear button — the chip's slot while a query is typed. Same top/bottom
-     insets and right offset as .search-kbd, so the swap never shifts the
-     input's interior; a real 44px box (46px pill − 1px each border). */
   .search-clear {
     position: absolute;
     top: 1px;

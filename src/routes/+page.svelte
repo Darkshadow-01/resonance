@@ -529,6 +529,18 @@
       <header class="mb-7">
         <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div class="min-w-0">
+            <p class="eyebrow mb-1 text-[var(--text-muted)]">
+              {#if activeTab === 'discover'}
+                Home
+              {:else}
+                <a
+                  href="/library"
+                  class="no-underline text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                >
+                  Library
+                </a>
+              {/if}
+            </p>
             <h1 class="heading heading-1 heading-serif text-[var(--text-primary)]">
               {activeTab === 'albums'
                 ? 'Albums'
@@ -542,7 +554,7 @@
           <div class="flex items-center gap-2 shrink-0">
             <a
               href="/library"
-              class="md:hidden btn btn-secondary px-3 py-1.5 text-xs no-underline touch-44 inline-flex items-center"
+              class="btn btn-secondary px-3 py-1.5 text-xs no-underline touch-44 inline-flex items-center"
             >
               Library
             </a>

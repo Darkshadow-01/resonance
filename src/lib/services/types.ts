@@ -150,3 +150,50 @@ export interface EqProfileDto {
   presetId: string;
   bands: number[];
 }
+
+export interface LocalMixData {
+  id: 'on_repeat' | 'forgotten_favorites' | 'library_shuffle' | string;
+  title: string;
+  rule: string;
+  tracks: TrackRow[];
+}
+
+export interface DecadeCount {
+  decade: number;
+  album_count: number;
+  cover_art: string | null;
+}
+
+export interface DiscoveryGenre {
+  genre: string;
+  album_count: number;
+  cover_art: string | null;
+}
+
+export interface LocalDiscoveryData {
+  mixes: LocalMixData[];
+  forgotten_albums: AlbumRow[];
+  decades: DecadeCount[];
+  top_genres: DiscoveryGenre[];
+}
+
+export interface SmartFilterQuery {
+  genre: string | null;
+  minYear: number | null;
+  maxYear: number | null;
+  favoritesOnly: boolean;
+  downloadedOnly: boolean;
+  losslessOnly: boolean;
+  limit: number | null;
+}
+
+export interface BrowseFacetsParams {
+  query?: string | null;
+  section?: 'all' | 'artists' | 'albums' | 'tracks';
+  genre?: string | null;
+  decade?: number | null;
+  losslessOnly?: boolean;
+  downloadedOnly?: boolean;
+  limit?: number;
+  offset?: number;
+}

@@ -1,5 +1,14 @@
-import type { AlbumRow, ArtistRow, PlayedTrackRow, PlaylistRow, TrackRow } from './services/types';
+import type {
+  AlbumRow,
+  ArtistRow,
+  PlayedTrackRow,
+  PlaylistRow,
+  SmartFilterQuery,
+  TrackRow,
+} from './services/types';
 import type { DownloadedTrack } from './services/download';
+import { parseTrackAudioFormat } from './services/audioQuality';
+import { computeLocalMixes } from './services/localMixes';
 
 type Args = Record<string, unknown> | undefined;
 type Handler = (args: Args) => unknown | Promise<unknown>;
@@ -493,10 +502,10 @@ async function fetchSubsonic(
 // ---------------------------------------------------------------------------
 // Installer
 // ---------------------------------------------------------------------------
-export function installWebTauriShim(): void {
+export function installWebTauriShim(options?: { force?: boolean }): void {
   if (typeof window === 'undefined') return;
   if ('__TAURI_INTERNALS__' in window) return;
-  if (import.meta.env?.VITEST) return;
+  if (import.meta.env?.VITEST && !options?.force) return;
 
   const win = window as unknown as Record<string, unknown>;
   const lib = createDemoData();
@@ -1024,6 +1033,208 @@ export function installWebTauriShim(): void {
         num(args?.limit, SEARCH_PAGE),
         num(args?.offset, 0),
       ),
+    browse_library_facets: (args) => {
+      const p = ((args?.params ?? args) ?? {}) as Record<string, unknown>;
+      const q = str(p.query).trim().toLowerCase();
+      const section = str(p.section, 'all');
+      const limit = Math.max(1, Math.min(100, num(p.limit, SEARCH_PAGE)));
+      const offset = Math.max(0, num(p.offset, 0));
+      const genre = str(p.genre).trim().toLowerCase();
+      const decade = typeof p.decade === 'number' && Number.isFinite(p.decade)
+        ? Math.floor(p.decade / 10) * 10
+        : null;
+      const losslessOnly = Boolean(p.losslessOnly);
+      const downloadedOnly = Boolean(p.downloadedOnly);
+      if (!q && !genre && decade === null && !losslessOnly && !downloadedOnly) {
+        return {
+          artists: [],
+          albums: [],
+          tracks: [],
+          has_more: { artists: false, albums: false, tracks: false },
+        };
+      }
+      const downloadedIds = new Set(lib.downloads.map((d) => d.track_id));
+      const albumYear = new Map(lib.albums.map((a) => [a.id, a.year]));
+      const albumGenre = new Map(lib.albums.map((a) => [a.id, a.genre]));
+      const hit = (h: string | null | undefined) => !q || (!!h && h.toLowerCase().includes(q));
+      const trackMatches = (t: TrackRow): boolean => {
+        if (!hit(t.title) && !hit(t.artist) && !hit(t.album)) return false;
+        const g = (t.genre ?? (t.album_id ? albumGenre.get(t.album_id) : null) ?? '').toLowerCase();
+        if (genre && g !== genre) return false;
+        const y = t.year ?? (t.album_id ? albumYear.get(t.album_id) : null);
+        if (decade !== null && (typeof y !== 'number' || Math.floor(y / 10) * 10 !== decade)) {
+          return false;
+        }
+        if (downloadedOnly && !downloadedIds.has(t.id)) return false;
+        if (losslessOnly && !parseTrackAudioFormat(t).isLossless) return false;
+        return true;
+      };
+      const matchingTracks = lib.tracks.filter(trackMatches);
+      const matchingAlbumIdsFromTracks = new Set(
+        lib.tracks
+          .filter((t) => {
+            const g = (t.genre ?? (t.album_id ? albumGenre.get(t.album_id) : null) ?? '').toLowerCase();
+            const y = t.year ?? (t.album_id ? albumYear.get(t.album_id) : null);
+            if (genre && g !== genre) return false;
+            if (decade !== null && (typeof y !== 'number' || Math.floor(y / 10) * 10 !== decade)) {
+              return false;
+            }
+            if (downloadedOnly && !downloadedIds.has(t.id)) return false;
+            if (losslessOnly && !parseTrackAudioFormat(t).isLossless) return false;
+            return true;
+          })
+          .map((t) => t.album_id)
+          .filter((id): id is string => !!id),
+      );
+      const matchingArtistIdsFromTracks = new Set(
+        lib.tracks
+          .filter((t) => {
+            const g = (t.genre ?? (t.album_id ? albumGenre.get(t.album_id) : null) ?? '').toLowerCase();
+            const y = t.year ?? (t.album_id ? albumYear.get(t.album_id) : null);
+            if (genre && g !== genre) return false;
+            if (decade !== null && (typeof y !== 'number' || Math.floor(y / 10) * 10 !== decade)) {
+              return false;
+            }
+            if (downloadedOnly && !downloadedIds.has(t.id)) return false;
+            if (losslessOnly && !parseTrackAudioFormat(t).isLossless) return false;
+            return true;
+          })
+          .map((t) => t.artist_id)
+          .filter((id): id is string => !!id),
+      );
+      const hasFacets = Boolean(genre || decade !== null || losslessOnly || downloadedOnly);
+      const matchingAlbums = lib.albums.filter((a) => {
+        if (!hit(a.name) && !hit(a.artist)) return false;
+        if (genre && (a.genre ?? '').toLowerCase() !== genre) return false;
+        if (decade !== null && (typeof a.year !== 'number' || Math.floor(a.year / 10) * 10 !== decade)) {
+          return false;
+        }
+        if ((losslessOnly || downloadedOnly) && !matchingAlbumIdsFromTracks.has(a.id)) return false;
+        return true;
+      });
+      const matchingArtists = lib.artists.filter((ar) => {
+        if (!hit(ar.name)) return false;
+        if (hasFacets && !matchingArtistIdsFromTracks.has(ar.id)) return false;
+        return true;
+      });
+      const slice = <T>(rows: T[]) => ({
+        rows: rows.slice(offset, offset + limit),
+        has_more: offset + limit < rows.length,
+      });
+      const ar =
+        section === 'all' || section === 'artists'
+          ? slice(matchingArtists)
+          : { rows: [], has_more: false };
+      const al =
+        section === 'all' || section === 'albums'
+          ? slice(matchingAlbums)
+          : { rows: [], has_more: false };
+      const tr =
+        section === 'all' || section === 'tracks'
+          ? slice(matchingTracks)
+          : { rows: [], has_more: false };
+      return {
+        artists: ar.rows,
+        albums: al.rows,
+        tracks: tr.rows,
+        has_more: { artists: ar.has_more, albums: al.has_more, tracks: tr.has_more },
+      };
+    },
+    get_library_decades: () => {
+      const decs = new Set<number>();
+      for (const a of lib.albums) {
+        if (typeof a.year === 'number' && a.year >= 1900) decs.add(Math.floor(a.year / 10) * 10);
+      }
+      for (const t of lib.tracks) {
+        const y = t.year ?? (t.album_id ? albumById(t.album_id)?.year : null);
+        if (typeof y === 'number' && y >= 1900) decs.add(Math.floor(y / 10) * 10);
+      }
+      return [...decs].sort((a, b) => b - a);
+    },
+    get_local_discovery: () => {
+      const historyRows = [...playHistory.values()];
+      const mixes = computeLocalMixes({
+        libraryTracks: lib.tracks,
+        playHistory: historyRows,
+        starredTracks: lib.tracks.filter((t) => !!t.starred),
+      });
+      const albumLastPlayed = new Map<string, string>();
+      for (const h of historyRows) {
+        const t = lib.tracks.find((tr) => tr.id === h.id);
+        if (t?.album_id && h.last_played_at) {
+          const prev = albumLastPlayed.get(t.album_id);
+          if (!prev || h.last_played_at > prev) albumLastPlayed.set(t.album_id, h.last_played_at);
+        }
+      }
+      const forgotten_albums = [...lib.albums]
+        .sort((a, b) => {
+          const al = albumLastPlayed.get(a.id) ?? '';
+          const bl = albumLastPlayed.get(b.id) ?? '';
+          if (!al && bl) return -1;
+          if (al && !bl) return 1;
+          return al.localeCompare(bl) || (a.created ?? '').localeCompare(b.created ?? '');
+        })
+        .slice(0, 12);
+
+      const decadeMap = new Map<number, { count: number; cover: string | null }>();
+      for (const al of lib.albums) {
+        if (typeof al.year === 'number' && al.year >= 1900) {
+          const d = Math.floor(al.year / 10) * 10;
+          const prev = decadeMap.get(d);
+          decadeMap.set(d, {
+            count: (prev?.count ?? 0) + 1,
+            cover: prev?.cover ?? al.cover_art,
+          });
+        }
+      }
+      const decades = [...decadeMap.entries()]
+        .map(([decade, info]) => ({ decade, album_count: info.count, cover_art: info.cover }))
+        .sort((a, b) => b.decade - a.decade);
+
+      const genreMap = new Map<string, { count: number; cover: string | null }>();
+      for (const al of lib.albums) {
+        const g = al.genre?.trim();
+        if (g) {
+          const prev = genreMap.get(g);
+          genreMap.set(g, {
+            count: (prev?.count ?? 0) + 1,
+            cover: prev?.cover ?? al.cover_art,
+          });
+        }
+      }
+      const top_genres = [...genreMap.entries()]
+        .map(([genre, info]) => ({ genre, album_count: info.count, cover_art: info.cover }))
+        .sort((a, b) => b.album_count - a.album_count || a.genre.localeCompare(b.genre))
+        .slice(0, 12);
+
+      return { mixes, forgotten_albums, decades, top_genres };
+    },
+    query_smart_filter_tracks: (args) => {
+      const f = ((args?.filter ?? args) ?? {}) as Partial<SmartFilterQuery>;
+      const genreNeedle = (f.genre ?? '').trim().toLowerCase();
+      const minYear = typeof f.minYear === 'number' ? f.minYear : null;
+      const maxYear = typeof f.maxYear === 'number' ? f.maxYear : null;
+      const favoritesOnly = Boolean(f.favoritesOnly);
+      const downloadedOnly = Boolean(f.downloadedOnly);
+      const losslessOnly = Boolean(f.losslessOnly);
+      const limit = Math.max(1, Math.min(200, typeof f.limit === 'number' ? f.limit : 50));
+      const downloadedIds = new Set(lib.downloads.map((d) => d.track_id));
+      const albumMap = new Map(lib.albums.map((a) => [a.id, a]));
+      return lib.tracks
+        .filter((t) => {
+          const al = t.album_id ? albumMap.get(t.album_id) : undefined;
+          const effGenre = (t.genre ?? al?.genre ?? '').toLowerCase();
+          const effYear = t.year ?? al?.year ?? null;
+          if (genreNeedle && !effGenre.includes(genreNeedle)) return false;
+          if (minYear !== null && (typeof effYear !== 'number' || effYear < minYear)) return false;
+          if (maxYear !== null && (typeof effYear !== 'number' || effYear > maxYear)) return false;
+          if (favoritesOnly && !t.starred) return false;
+          if (downloadedOnly && !downloadedIds.has(t.id)) return false;
+          if (losslessOnly && !parseTrackAudioFormat(t).isLossless) return false;
+          return true;
+        })
+        .slice(0, limit);
+    },
     search_remote: (args) => searchResults(str(args?.query)),
     get_lyrics: (args) => {
       const track = lib.tracks.find((t) => t.id === str(args?.songId));

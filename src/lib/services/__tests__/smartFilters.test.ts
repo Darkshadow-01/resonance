@@ -25,6 +25,7 @@ import {
   deleteSmartFilter,
   evaluateSmartFilter,
   describeSmartFilter,
+  toSmartFilterQuery,
 } from '../smartFilters';
 
 function makeTrack(overrides: Partial<TrackRow>): TrackRow {
@@ -61,33 +62,55 @@ describe('smartFilters', () => {
       maxYear: null,
       favoritesOnly: true,
       downloadedOnly: false,
+      losslessOnly: true,
       limit: 25,
     });
     expect(saved).toHaveLength(1);
     expect(loadSmartFilters()[0]?.name).toBe('2020s Ambient');
+    expect(loadSmartFilters()[0]?.losslessOnly).toBe(true);
 
     const afterDelete = deleteSmartFilter(saved[0]!.id);
     expect(afterDelete).toHaveLength(0);
     expect(loadSmartFilters()).toEqual([]);
   });
 
-  it('evaluates genre, year bounds, favorites-only, and downloaded-only rules accurately', () => {
+  it('evaluates genre, year bounds, favorites-only, downloaded-only, and lossless-only rules accurately', () => {
     const tracks: TrackRow[] = [
-      makeTrack({ id: 't1', genre: 'Electronic', year: 2021, starred: '2024-01-01' }),
-      makeTrack({ id: 't2', genre: 'Jazz', year: 1998, starred: null }),
-      makeTrack({ id: 't3', genre: 'Electronic', year: 2015, starred: null }),
-      makeTrack({ id: 't4', genre: 'Electronic', year: 2024, starred: '2024-02-01' }),
+      makeTrack({
+        id: 't1',
+        genre: 'Electronic',
+        year: 2021,
+        starred: '2024-01-01',
+        path: '/music/t1.flac',
+      }),
+      makeTrack({ id: 't2', genre: 'Jazz', year: 1998, starred: null, path: '/music/t2.flac' }),
+      makeTrack({
+        id: 't3',
+        genre: 'Electronic',
+        year: 2022,
+        starred: '2024-01-05',
+        path: '/music/t3.mp3',
+        bit_rate: 320,
+      }),
+      makeTrack({
+        id: 't4',
+        genre: 'Electronic',
+        year: 2024,
+        starred: '2024-02-01',
+        path: '/music/t4.flac',
+      }),
     ];
 
     const matched = evaluateSmartFilter(
       {
         id: 'sf1',
-        name: 'Recent Electronic Favorites',
+        name: 'Recent Electronic Lossless Favorites',
         genre: 'electronic',
         minYear: 2020,
         maxYear: 2025,
         favoritesOnly: true,
         downloadedOnly: true,
+        losslessOnly: true,
         limit: 50,
       },
       {
@@ -99,7 +122,7 @@ describe('smartFilters', () => {
     expect(matched.map((t) => t.id)).toEqual(['t1']);
   });
 
-  it('describes rules concisely for UI display', () => {
+  it('describes rules concisely for UI display including Lossless', () => {
     expect(
       describeSmartFilter({
         id: 'sf1',
@@ -109,8 +132,33 @@ describe('smartFilters', () => {
         maxYear: 2020,
         favoritesOnly: true,
         downloadedOnly: true,
+        losslessOnly: true,
         limit: 50,
       }),
-    ).toBe('Ambient · 2010–2020 · Favorites · Downloaded');
+    ).toBe('Ambient · 2010–2020 · Favorites · Downloaded · Lossless');
+  });
+
+  it('serializes a SmartFilterRule into a SQL query payload', () => {
+    expect(
+      toSmartFilterQuery({
+        id: 'sf1',
+        name: 'Hi-Res',
+        genre: '  Jazz ',
+        minYear: 1990,
+        maxYear: null,
+        favoritesOnly: false,
+        downloadedOnly: true,
+        losslessOnly: true,
+        limit: 40,
+      }),
+    ).toEqual({
+      genre: 'Jazz',
+      minYear: 1990,
+      maxYear: null,
+      favoritesOnly: false,
+      downloadedOnly: true,
+      losslessOnly: true,
+      limit: 40,
+    });
   });
 });

@@ -1853,6 +1853,29 @@ export class PlayerStore {
     this.syncState();
   }
 
+  async removeQueueIndices(indices: number[]) {
+    const uniqueDesc = [...new Set(indices)]
+      .filter((i) => Number.isInteger(i) && i >= 0 && i < this.qm.queue.length)
+      .sort((a, b) => b - a);
+    if (uniqueDesc.length === 0) return;
+
+    const currentIdx = this.qm.currentIndex;
+    const removingCurrent = currentIdx !== null && uniqueDesc.includes(currentIdx);
+    for (const idx of uniqueDesc) {
+      await this.qm.remove(idx);
+    }
+    if (removingCurrent && this.qm.currentTrack) {
+      void this.playAtCurrent(this.qm.currentTrack);
+    } else if (removingCurrent) {
+      this.cancelCrossfade();
+      this.audio?.pause();
+      this.currentTrack = null;
+      this.isPlaying = false;
+      this.updateMediaSession();
+    }
+    this.syncState();
+  }
+
   async moveTrack(fromIndex: number, toIndex: number) {
     await this.qm.move(fromIndex, toIndex);
     this.syncState();
@@ -2120,7 +2143,7 @@ export class PlayerStore {
       // The server queue is the cross-client session: if another client wrote
       // it, that is where the user left off, including how far in.
       const server = await loadServerPlayQueue().catch(() => null);
-      if (server && server.tracks.length > 0) {
+      if (server && Array.isArray(server.tracks) && server.tracks.length > 0) {
         const adopted = await this.restoreTracks(
           server.tracks,
           server.index,
@@ -2136,7 +2159,7 @@ export class PlayerStore {
         }
       }
 
-      if (!state || state.tracks.length === 0) return;
+      if (!state || !Array.isArray(state.tracks) || state.tracks.length === 0) return;
 
       const rawJson = await loadQueueTrackJson();
       if (rawJson) {

@@ -9,6 +9,7 @@
     { href: '/library', label: 'Library' },
     { href: '/?tab=albums', label: 'Albums' },
     { href: '/?tab=artists', label: 'Artists' },
+    { href: '/?tab=starred', label: 'Favorites' },
     { href: '/genres', label: 'Browse' },
     { href: '/playlists', label: 'Playlists' },
     { href: '/downloads', label: 'Downloads' },
@@ -20,7 +21,7 @@
   function isActive(href: string, url: URL) {
     const pathname = url.pathname;
     const currentTab = url.searchParams.get('tab');
-    if (href === '/') return pathname === '/' && !currentTab;
+    if (href === '/') return pathname === '/' && (!currentTab || currentTab === 'discover');
     const qIdx = href.indexOf('?tab=');
     if (qIdx >= 0) {
       const targetTab = href.slice(qIdx + 5);

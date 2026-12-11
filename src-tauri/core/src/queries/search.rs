@@ -84,7 +84,7 @@ pub(crate) enum SearchSection {
 }
 
 impl SearchSection {
-    fn parse(value: &str) -> AppResult<Self> {
+    pub(crate) fn parse(value: &str) -> AppResult<Self> {
         match value {
             "all" => Ok(Self::All),
             "artists" => Ok(Self::Artists),
@@ -96,7 +96,7 @@ impl SearchSection {
         }
     }
 
-    fn wants(self, target: Self) -> bool {
+    pub(crate) fn wants(self, target: Self) -> bool {
         self == Self::All || self == target
     }
 }
@@ -121,7 +121,7 @@ pub struct SearchResultsPage {
 }
 
 impl SearchResultsPage {
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             artists: Vec::new(),
             albums: Vec::new(),
@@ -135,7 +135,7 @@ impl SearchResultsPage {
 /// `limit` is clamped to `[1, SEARCH_PAGE_MAX]`; `offset` defaults to 0 and
 /// is clamped to `i64::MAX` so the bind never wraps negative (SQLite would
 /// read a negative `OFFSET` as `OFFSET 0` and silently re-serve page one).
-fn clamp_search_page(limit: Option<u64>, offset: Option<u64>) -> (u64, u64) {
+pub(crate) fn clamp_search_page(limit: Option<u64>, offset: Option<u64>) -> (u64, u64) {
     let limit = limit
         .unwrap_or(SEARCH_PAGE_DEFAULT)
         .clamp(1, SEARCH_PAGE_MAX);

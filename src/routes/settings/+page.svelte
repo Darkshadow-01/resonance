@@ -25,6 +25,7 @@
   import { toast } from '$lib/stores/toast.svelte';
   import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
   import InlineError from '$lib/components/Common/InlineError.svelte';
+  import { getPlatformDisplayLabel } from '$lib/navigation/platform';
   import {
     getRestoreQueueOnStartup,
     setRestoreQueueOnStartup,
@@ -1586,7 +1587,7 @@
       </div>
       <div class="flex justify-between items-center">
         <span class="text-sm" style="color: var(--text-tertiary);">Build</span>
-        <span class="text-sm" style="color: var(--text-primary);">Desktop (Linux)</span>
+        <span class="text-sm" style="color: var(--text-primary);">{getPlatformDisplayLabel()}</span>
       </div>
 
       <div class="border-t pt-4 space-y-3" style="border-color: var(--border-subtle);">

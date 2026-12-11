@@ -10,9 +10,21 @@
     { href: '/queue', label: 'Queue' },
   ];
 
+  const LIBRARY_TABS = new Set(['albums', 'artists', 'starred']);
+  const LIBRARY_ROUTES = ['/library', '/playlists', '/playlist/', '/folders', '/genres', '/album/', '/artist/'];
+
   function isActive(href: string, url: URL) {
     const pathname = url.pathname;
-    if (href === '/') return pathname === '/';
+    const tab = url.searchParams.get('tab');
+    if (href === '/') {
+      return pathname === '/' && (!tab || !LIBRARY_TABS.has(tab));
+    }
+    if (href === '/library') {
+      return (
+        LIBRARY_ROUTES.some((prefix) => pathname.startsWith(prefix)) ||
+        (pathname === '/' && Boolean(tab && LIBRARY_TABS.has(tab)))
+      );
+    }
     return pathname.startsWith(href);
   }
 </script>

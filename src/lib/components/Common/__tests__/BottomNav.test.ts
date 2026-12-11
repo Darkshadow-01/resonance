@@ -86,6 +86,17 @@ describe('BottomNav (mobile tab bar)', () => {
     );
   });
 
+  it('marks Library active instead of Home on /?tab=albums, artists, and starred', () => {
+    for (const tab of ['albums', 'artists', 'starred']) {
+      route.pathname = `/?tab=${tab}`;
+      const { container } = render(BottomNav);
+      const links = container.querySelectorAll('nav a');
+      expect(links[0]).not.toHaveAttribute('aria-current');
+      expect(links[2]).toHaveAttribute('aria-current', 'page');
+      cleanup();
+    }
+  });
+
   it('renders no HTTP indicator when the connection is secure', () => {
     authMock.isInsecureConnection = false;
     const { container } = render(BottomNav);

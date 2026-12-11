@@ -24,6 +24,10 @@ import {
   getAlbumsByGenre,
   getYears,
   getAlbumsByYear,
+  getLocalDiscovery,
+  querySmartFilterTracks,
+  getLibraryDecades,
+  browseLibraryFacets,
 } from '../queries';
 
 const mockInvoke = vi.fn();
@@ -548,6 +552,64 @@ describe('getAlbumsByYear', () => {
       year: 1997,
       limit: 60,
       offset: 120,
+    });
+  });
+});
+
+describe('Rank 2 SQL-backed discovery & facet queries', () => {
+  it('getLocalDiscovery invokes get_local_discovery', async () => {
+    const payload = { mixes: [], forgotten_albums: [], decades: [], top_genres: [] };
+    mockInvoke.mockResolvedValue(payload);
+    const result = await getLocalDiscovery();
+    expect(mockInvoke).toHaveBeenCalledWith('get_local_discovery');
+    expect(result).toEqual(payload);
+  });
+
+  it('querySmartFilterTracks forwards filter criteria to query_smart_filter_tracks', async () => {
+    mockInvoke.mockResolvedValue([]);
+    const filter = {
+      genre: 'Jazz',
+      minYear: 1990,
+      maxYear: 1999,
+      favoritesOnly: true,
+      downloadedOnly: false,
+      losslessOnly: true,
+      limit: 50,
+    };
+    await querySmartFilterTracks(filter);
+    expect(mockInvoke).toHaveBeenCalledWith('query_smart_filter_tracks', { filter });
+  });
+
+  it('getLibraryDecades invokes get_library_decades', async () => {
+    mockInvoke.mockResolvedValue([2020, 2010, 1990]);
+    const decades = await getLibraryDecades();
+    expect(mockInvoke).toHaveBeenCalledWith('get_library_decades');
+    expect(decades).toEqual([2020, 2010, 1990]);
+  });
+
+  it('browseLibraryFacets normalizes optional params and supports empty query', async () => {
+    const empty = {
+      artists: [],
+      albums: [],
+      tracks: [],
+      has_more: { artists: false, albums: false, tracks: false },
+    };
+    mockInvoke.mockResolvedValue(empty);
+    await browseLibraryFacets({
+      decade: 1990,
+      losslessOnly: true,
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('browse_library_facets', {
+      params: {
+        query: null,
+        section: null,
+        genre: null,
+        decade: 1990,
+        losslessOnly: true,
+        downloadedOnly: false,
+        limit: null,
+        offset: null,
+      },
     });
   });
 });

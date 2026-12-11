@@ -36,8 +36,8 @@
     loadSmartFilters,
     saveSmartFilter,
     deleteSmartFilter,
-    evaluateSmartFilter,
     describeSmartFilter,
+    toSmartFilterQuery,
     type SmartFilterRule,
   } from '$lib/services/smartFilters';
 
@@ -48,7 +48,7 @@
   let newName = $state('');
   let isCreating = $state(false);
 
-  // Saved Smart Filters (client-side rule builder persisted locally; materializable to server playlists)
+  // Saved Smart Filters (evaluated against 100% of synced tracks via SQLite)
   let smartFilters = $state<SmartFilterRule[]>(loadSmartFilters());
   let showSmartBuilder = $state(false);
   let filterName = $state('');
@@ -57,12 +57,13 @@
   let filterMaxYear = $state('');
   let filterFavoritesOnly = $state(false);
   let filterDownloadedOnly = $state(false);
-  let libraryTracks = $state<TrackRow[]>([]);
+  let filterLosslessOnly = $state(false);
   let availableGenres = $state<string[]>([]);
-  let libraryTracksLoaded = $state(false);
+  let genresLoaded = $state(false);
+  let draftMatchCount = $state<number | null>(null);
+  let savedFilterCounts = $state<Record<string, number>>({});
   let materializingId = $state<string | null>(null);
-
-  const downloadedIds = $derived(new Set(downloads.downloadedTracks.map((d) => d.track_id)));
+  let draftEvalGen = 0;
 
   const draftRule = $derived<SmartFilterRule>({
     id: 'draft',
@@ -72,14 +73,9 @@
     maxYear: filterMaxYear.trim() ? Number(filterMaxYear) || null : null,
     favoritesOnly: filterFavoritesOnly,
     downloadedOnly: filterDownloadedOnly,
+    losslessOnly: filterLosslessOnly,
     limit: 50,
   });
-
-  const draftMatches = $derived(
-    libraryTracksLoaded
-      ? evaluateSmartFilter(draftRule, { tracks: libraryTracks, downloadedIds })
-      : [],
-  );
 
   // --- Sort (ticket 31): SQL-backed via get_playlists sort args, persisted
   // per surface; a change re-fetches instead of re-sorting loaded rows.
@@ -97,27 +93,76 @@
     void loadPlaylists();
   }
 
-  async function loadLibraryCatalogForFilters() {
-    if (libraryTracksLoaded) return;
+  async function ensureGenresLoaded() {
+    if (genresLoaded) return;
     try {
-      const [albums, genres] = await Promise.all([
-        queries.getAllAlbums?.(80, 0).catch(() => []) ?? Promise.resolve([]),
-        queries.getGenres?.().catch(() => []) ?? Promise.resolve([]),
-      ]);
+      const candidate = (queries as Record<string, unknown>).getGenres;
+      const genres =
+        typeof candidate === 'function'
+          ? await (candidate as typeof queries.getGenres)().catch(() => [])
+          : [];
       if (Array.isArray(genres)) {
         availableGenres = genres.map((g) => g.genre).filter(Boolean);
       }
-      if (Array.isArray(albums) && albums.length > 0 && queries.getTracksByAlbum) {
-        const trackLists = await Promise.all(
-          albums.slice(0, 60).map((a) => queries.getTracksByAlbum(a.id).catch(() => [])),
-        );
-        libraryTracks = trackLists.flat();
-      }
-      libraryTracksLoaded = true;
     } catch {
-      libraryTracksLoaded = true;
+      // Optional in isolated test mocks
+    } finally {
+      genresLoaded = true;
     }
   }
+
+  async function evaluateRuleInSql(rule: SmartFilterRule): Promise<TrackRow[]> {
+    try {
+      const candidate = (queries as Record<string, unknown>).querySmartFilterTracks;
+      if (typeof candidate !== 'function') return [];
+      return await (candidate as typeof queries.querySmartFilterTracks)(toSmartFilterQuery(rule));
+    } catch {
+      return [];
+    }
+  }
+
+  async function refreshSavedFilterCounts() {
+    if (smartFilters.length === 0) {
+      savedFilterCounts = {};
+      return;
+    }
+    const entries = await Promise.all(
+      smartFilters.map(async (rule) => {
+        try {
+          const rows = await evaluateRuleInSql(rule);
+          return [rule.id, rows.length] as const;
+        } catch {
+          return [rule.id, 0] as const;
+        }
+      }),
+    );
+    savedFilterCounts = Object.fromEntries(entries);
+  }
+
+  $effect(() => {
+    if (!showSmartBuilder) return;
+    const rule = draftRule;
+    const dlCount = downloads.downloadedTracks.length;
+    void dlCount;
+    const gen = ++draftEvalGen;
+    draftMatchCount = null;
+    void evaluateRuleInSql(rule)
+      .then((rows) => {
+        if (gen !== draftEvalGen) return;
+        draftMatchCount = rows.length;
+      })
+      .catch(() => {
+        if (gen !== draftEvalGen) return;
+        draftMatchCount = 0;
+      });
+  });
+
+  $effect(() => {
+    void downloads.downloadedTracks.length;
+    if (smartFilters.length > 0) {
+      void refreshSavedFilterCounts();
+    }
+  });
 
   async function loadPlaylists() {
     try {
@@ -132,7 +177,12 @@
   async function sync() {
     isSyncing = true;
     try {
-      await runSync({ onSuccess: loadPlaylists });
+      await runSync({
+        onSuccess: async () => {
+          await loadPlaylists();
+          await refreshSavedFilterCounts();
+        },
+      });
     } finally {
       isSyncing = false;
     }
@@ -165,7 +215,7 @@
   async function toggleSmartBuilder() {
     showSmartBuilder = !showSmartBuilder;
     if (showSmartBuilder) {
-      await loadLibraryCatalogForFilters();
+      await ensureGenresLoaded();
     }
   }
 
@@ -179,6 +229,7 @@
       maxYear: filterMaxYear.trim() ? Number(filterMaxYear) || null : null,
       favoritesOnly: filterFavoritesOnly,
       downloadedOnly: filterDownloadedOnly,
+      losslessOnly: filterLosslessOnly,
       limit: 50,
     });
     filterName = '';
@@ -187,6 +238,7 @@
     filterMaxYear = '';
     filterFavoritesOnly = false;
     filterDownloadedOnly = false;
+    filterLosslessOnly = false;
     showSmartBuilder = false;
     toast.showToast({ type: 'success', title: 'Smart filter saved', message: name });
   }
@@ -196,8 +248,7 @@
   }
 
   async function playSmartFilter(rule: SmartFilterRule) {
-    await loadLibraryCatalogForFilters();
-    const matched = evaluateSmartFilter(rule, { tracks: libraryTracks, downloadedIds });
+    const matched = await evaluateRuleInSql(rule);
     if (matched.length === 0) {
       toast.showToast({
         type: 'info',
@@ -213,8 +264,7 @@
     if (materializingId) return;
     materializingId = rule.id;
     try {
-      await loadLibraryCatalogForFilters();
-      const matched = evaluateSmartFilter(rule, { tracks: libraryTracks, downloadedIds });
+      const matched = await evaluateRuleInSql(rule);
       if (matched.length === 0) {
         toast.showToast({
           type: 'info',
@@ -263,13 +313,14 @@
   onMount(() => {
     void loadPlaylists();
     if (smartFilters.length > 0) {
-      void loadLibraryCatalogForFilters();
+      void ensureGenresLoaded();
+      void refreshSavedFilterCounts();
     }
   });
 </script>
 
 <div class="p-6 max-w-5xl mx-auto">
-  <div class="flex items-start justify-between mb-8">
+  <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-8">
     <div>
       <!-- Doc library header: mono eyebrow over the serif heading, with a
            real count line beneath -->
@@ -282,7 +333,7 @@
         </p>
       {/if}
     </div>
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
       <button onclick={() => void toggleSmartBuilder()} class="btn btn-secondary btn-sm">
         <SlidersHorizontal size={14} />
         Smart Filter
@@ -334,12 +385,12 @@
         <div>
           <p class="text-sm font-medium text-[var(--text-primary)]">New Smart Filter</p>
           <p class="meta text-[var(--text-tertiary)]">
-            Matches synced tracks locally; play anytime or save as a playlist.
+            Evaluates across all synced tracks in your library; play anytime or save as a playlist.
           </p>
         </div>
-        <span class="meta text-[var(--accent)]">
-          {libraryTracksLoaded
-            ? `${draftMatches.length} ${draftMatches.length === 1 ? 'match' : 'matches'}`
+        <span class="meta text-[var(--accent)] tabular-nums">
+          {draftMatchCount !== null
+            ? `${draftMatchCount} ${draftMatchCount === 1 ? 'match' : 'matches'}`
             : 'Scanning…'}
         </span>
       </div>
@@ -409,6 +460,16 @@
               class="accent-[var(--accent)]"
             />
             <span>Downloaded only</span>
+          </label>
+          <label
+            class="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              bind:checked={filterLosslessOnly}
+              class="accent-[var(--accent)]"
+            />
+            <span>Lossless only</span>
           </label>
         </div>
         <div class="flex items-center gap-2">
@@ -567,22 +628,20 @@
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         {#each smartFilters as rule (rule.id)}
-          {@const count = libraryTracksLoaded
-            ? evaluateSmartFilter(rule, { tracks: libraryTracks, downloadedIds }).length
-            : null}
+          {@const count = savedFilterCounts[rule.id] ?? null}
           <div
-            class="flex items-center justify-between gap-3 p-3.5 rounded-xl"
+            class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3.5 rounded-xl"
             style="background: var(--bg-elevated); border: var(--border-w) solid var(--border);"
           >
             <div class="min-w-0">
               <p class="text-sm font-medium truncate text-[var(--text-primary)]">{rule.name}</p>
-              <p class="meta truncate text-[var(--text-tertiary)]">
+              <p class="meta text-[var(--text-tertiary)]">
                 {describeSmartFilter(rule)}{count !== null
                   ? ` · ${count} ${count === 1 ? 'track' : 'tracks'}`
                   : ''}
               </p>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
+            <div class="flex flex-wrap items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onclick={() => void playSmartFilter(rule)}

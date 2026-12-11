@@ -4,6 +4,28 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const store = new Map<string, string>();
+const { androidKeystoreBacking, mockInvoke } = vi.hoisted(() => {
+  const androidKeystoreBacking = new Map<string, string>();
+  const mockInvoke = vi.fn(async (cmd: string, args?: { key?: string; value?: string }) => {
+    if (cmd === 'plugin:android-keystore|get_item') {
+      return androidKeystoreBacking.get(args?.key ?? '') ?? null;
+    }
+    if (cmd === 'plugin:android-keystore|set_item') {
+      androidKeystoreBacking.set(args?.key ?? '', args?.value ?? '');
+      return null;
+    }
+    if (cmd === 'plugin:android-keystore|remove_item') {
+      androidKeystoreBacking.delete(args?.key ?? '');
+      return null;
+    }
+    return null;
+  });
+  return { androidKeystoreBacking, mockInvoke };
+});
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: mockInvoke,
+}));
 
 vi.mock('tauri-plugin-secure-storage-api', () => ({
   secureStorage: {
@@ -30,13 +52,21 @@ import {
   hasInsecureAck,
   setInsecureAck,
   KeychainError,
+  androidKeystoreDriver,
+  desktopSecureStorageDriver,
+  resolveStorageDriver,
+  setStorageDriverForTesting,
 } from '../auth';
 import * as authModule from '../auth';
+import { setPlatformOverrideForTesting } from '../../navigation/platform';
 import { secureStorage } from 'tauri-plugin-secure-storage-api';
 import serverIdCases from '../../../../src-tauri/core/tests/fixtures/server_id.json';
 
 beforeEach(() => {
   store.clear();
+  androidKeystoreBacking.clear();
+  setStorageDriverForTesting(null);
+  setPlatformOverrideForTesting(null);
   vi.clearAllMocks();
 });
 
@@ -583,5 +613,75 @@ describe('keychain read/write failure safety', () => {
 describe('makeServerId cross-language parity', () => {
   it.each(serverIdCases)('$url + $user → $id', ({ url, user, id }) => {
     expect(makeServerId(url, user)).toBe(id);
+  });
+});
+
+describe('Android Keystore StorageDriver dispatch (Rank 1A)', () => {
+  it('routes desktop runtimes to tauri-plugin-secure-storage and Android runtimes to plugin:android-keystore', () => {
+    setPlatformOverrideForTesting('desktop');
+    expect(resolveStorageDriver()).toBe(desktopSecureStorageDriver);
+
+    setPlatformOverrideForTesting('android');
+    expect(resolveStorageDriver()).toBe(androidKeystoreDriver);
+  });
+
+  it('persists and reloads credentials across cold restart via Android Keystore without calling desktop secure-storage', async () => {
+    setPlatformOverrideForTesting('android');
+
+    await saveCredentials('https://navidrome.example', 'alex', 'tok-android', 'salt-android', false);
+    expect(vi.mocked(secureStorage.setItem)).not.toHaveBeenCalled();
+    expect(mockInvoke).toHaveBeenCalledWith('plugin:android-keystore|set_item', {
+      key: 'servers',
+      value: expect.any(String),
+    });
+
+    const loaded = await loadCredentials();
+    expect(loaded).toEqual({
+      serverUrl: 'https://navidrome.example',
+      username: 'alex',
+      token: 'tok-android',
+      salt: 'salt-android',
+      allowInsecure: false,
+    });
+    expect(vi.mocked(secureStorage.getItem)).not.toHaveBeenCalled();
+  });
+
+  it('fails closed with static KeychainError when Android Keystore read/write fails and never leaks credentials', async () => {
+    setPlatformOverrideForTesting('android');
+    await saveCredentials('https://navidrome.example', 'alex', 'secret-tok', 'secret-salt');
+    const before = androidKeystoreBacking.get('servers');
+
+    mockInvoke.mockRejectedValueOnce(new Error('KeyPermanentlyInvalidatedException: secret-tok'));
+    let readErr: unknown;
+    try {
+      await saveCredentials('https://other.example', 'bob', 'tok2', 'salt2');
+    } catch (e) {
+      readErr = e;
+    }
+    expect(readErr).toBeInstanceOf(KeychainError);
+    expect((readErr as KeychainError).failure).toBe('read');
+    expect((readErr as KeychainError).message).not.toContain('secret-tok');
+    expect((readErr as KeychainError).message).not.toContain('KeyPermanentlyInvalidatedException');
+    expect(androidKeystoreBacking.get('servers')).toBe(before);
+
+    mockInvoke.mockImplementation(async (cmd: string, args?: { key?: string; value?: string }) => {
+      if (cmd === 'plugin:android-keystore|get_item') {
+        return androidKeystoreBacking.get(args?.key ?? '') ?? null;
+      }
+      if (cmd === 'plugin:android-keystore|set_item') {
+        throw new Error('AndroidKeyStore AEADBadTagException secret-salt');
+      }
+      return null;
+    });
+
+    let writeErr: unknown;
+    try {
+      await saveCredentials('https://other.example', 'bob', 'tok2', 'salt2');
+    } catch (e) {
+      writeErr = e;
+    }
+    expect(writeErr).toBeInstanceOf(KeychainError);
+    expect((writeErr as KeychainError).failure).toBe('write');
+    expect((writeErr as KeychainError).message).not.toContain('secret-salt');
   });
 });

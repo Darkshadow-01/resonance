@@ -3,19 +3,31 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, within, waitFor, fireEvent } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
-const { mockSearchLibrary, mockSearchLocal, mockGetPlaylists, mockGetRecentSearches } = vi.hoisted(
-  () => ({
-    mockSearchLibrary: vi.fn(),
-    mockSearchLocal: vi.fn(),
-    mockGetPlaylists: vi.fn().mockResolvedValue([]),
-    mockGetRecentSearches: vi.fn(() => []),
-  }),
-);
+const {
+  mockSearchLibrary,
+  mockSearchLocal,
+  mockGetPlaylists,
+  mockGetRecentSearches,
+  mockGetGenres,
+  mockGetLibraryDecades,
+  mockBrowseLibraryFacets,
+} = vi.hoisted(() => ({
+  mockSearchLibrary: vi.fn(),
+  mockSearchLocal: vi.fn(),
+  mockGetPlaylists: vi.fn().mockResolvedValue([]),
+  mockGetRecentSearches: vi.fn(() => []),
+  mockGetGenres: vi.fn().mockResolvedValue([{ genre: 'Jazz', album_count: 2 }]),
+  mockGetLibraryDecades: vi.fn().mockResolvedValue([2020, 1990]),
+  mockBrowseLibraryFacets: vi.fn(),
+}));
 
 vi.mock('$lib/services/queries', () => ({
   searchLibrary: mockSearchLibrary,
   searchLocal: mockSearchLocal,
   getPlaylists: mockGetPlaylists,
+  getGenres: mockGetGenres,
+  getLibraryDecades: mockGetLibraryDecades,
+  browseLibraryFacets: mockBrowseLibraryFacets,
 }));
 vi.mock('$lib/services/recent-searches', () => ({
   getRecentSearches: mockGetRecentSearches,
@@ -334,5 +346,65 @@ describe('Search field clear button (replaces the suppressed native cancel)', ()
     expect(input).toHaveFocus();
     expect(screen.getByRole('button', { name: /Open command palette/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clear query' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Library-wide facet browsing without a search query (Rank 2)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetRecentSearches.mockReturnValue([]);
+    mockGetPlaylists.mockResolvedValue([]);
+    mockGetGenres.mockResolvedValue([{ genre: 'Jazz', album_count: 2 }]);
+    mockGetLibraryDecades.mockResolvedValue([2020, 1990]);
+    mockBrowseLibraryFacets.mockResolvedValue({
+      artists: [artist()],
+      albums: [album()],
+      tracks: [track({ path: '/music/naima.flac' })],
+      has_more: { artists: false, albums: false, tracks: false },
+    });
+  });
+
+  afterEach(() => cleanup());
+
+  it('queries browseLibraryFacets when Lossless is toggled with an empty search input', async () => {
+    const user = userEvent.setup();
+    render(SearchPage);
+
+    const losslessBtn = screen.getByRole('button', { name: 'Lossless' });
+    await user.click(losslessBtn);
+
+    await waitFor(() =>
+      expect(mockBrowseLibraryFacets).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: null,
+          losslessOnly: true,
+          downloadedOnly: false,
+        }),
+      ),
+    );
+    expect(await screen.findByText('Blue Train')).toBeInTheDocument();
+    expect(mockSearchLibrary).not.toHaveBeenCalled();
+
+    // Clear filters returns to idle empty state
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByText('Search your library')).toBeInTheDocument();
+  });
+
+  it('queries browseLibraryFacets when selecting a decade', async () => {
+    const user = userEvent.setup();
+    render(SearchPage);
+
+    const decadeSelect = await screen.findByLabelText('Filter by decade');
+    await waitFor(() => expect(within(decadeSelect).getByText('1990s')).toBeInTheDocument());
+    await user.selectOptions(decadeSelect, '1990');
+
+    await waitFor(() =>
+      expect(mockBrowseLibraryFacets).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: null,
+          decade: 1990,
+        }),
+      ),
+    );
   });
 });
