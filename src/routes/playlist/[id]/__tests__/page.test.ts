@@ -384,7 +384,8 @@ describe('Playlist drag-and-drop and multi-select batch actions (Rank 6)', () =>
     Object.defineProperty(ev, 'dataTransfer', { value: dataTransfer });
     target.dispatchEvent(ev);
     await tick();
-    await Promise.resolve();
+    // Announcements land after the async reorder write resolves.
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   beforeEach(() => {

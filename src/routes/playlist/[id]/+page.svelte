@@ -41,24 +41,7 @@
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import { shuffle } from '$lib/utils/shuffle';
   import { pinned } from '$lib/stores/pinned.svelte';
-  import {
-    clearBatchSelection,
-    computeBlockMoveOrder,
-    computeDropTargetIndex,
-    createBatchSelection,
-    formatBatchAnnouncementLabel,
-    formatBlockMoveAnnouncement,
-    formatRemovalAnnouncement,
-    formatReorderAnnouncement,
-    normalizeIndices,
-    reconcileBatchAfterRemoval,
-    reconcileBatchAfterSingleMove,
-    selectAllBatch,
-    selectBatchWithEvent,
-    type BatchSelectionState,
-    type BlockMoveDirection,
-    type DropPlacement,
-  } from '$lib/utils/listReorderBatch';
+  import { createReorderController } from '$lib/utils/createReorderController.svelte';
 
   let playlistId = $page.params.id;
   let playlist: PlaylistRow | null = $state(null);
@@ -68,14 +51,7 @@
   let isRenaming = $state(false);
   let renameValue = $state('');
   let showDelete = $state(false);
-  let isReordering = $state(false);
   let isBatchBusy = $state(false);
-
-  let selection = $state<BatchSelectionState>(createBatchSelection());
-  let draggedIndex = $state<number | null>(null);
-  let draggedIndices = $state<number[]>([]);
-  let dropTarget = $state<{ index: number; placement: DropPlacement } | null>(null);
-  let announcement = $state('');
   let listContainerEl: HTMLDivElement | undefined = $state(undefined);
 
   /** Owner-only mutations; unknown owner (None) treated as editable until server rejects. */
@@ -90,83 +66,47 @@
     return playlist.owner === auth.username;
   });
 
-  const selectedSet = $derived(new Set(selection.selected));
-  const selectedCount = $derived(selection.selected.length);
-  const allSelected = $derived(tracks.length > 0 && selection.selected.length === tracks.length);
-  const canMoveSelectedUp = $derived.by(() => {
-    if (!canEdit || selectedCount === 0 || tracks.length <= 1) return false;
-    return computeBlockMoveOrder(tracks.length, selection.selected, 'up').moved;
-  });
-  const canMoveSelectedDown = $derived.by(() => {
-    if (!canEdit || selectedCount === 0 || tracks.length <= 1) return false;
-    return computeBlockMoveOrder(tracks.length, selection.selected, 'down').moved;
+  const reorder = createReorderController({
+    items: () => tracks,
+    enabled: () => canEdit,
+    busy: () => isBatchBusy,
+    // One atomic write: the whole permutation goes over in a single reorder.
+    apply: async (order) => {
+      if (!playlistId) return false;
+      const next = order.map((i) => tracks[i]!);
+      try {
+        const applied = await reorderPlaylist(
+          playlistId,
+          next.map((t) => t.id),
+        );
+        tracks = next;
+        if (applied) {
+          toast.showToast({ type: 'success', title: 'Playlist reordered', message: '' });
+        }
+        return true;
+      } catch (e: unknown) {
+        toast.showToast({
+          type: 'error',
+          title: 'Reorder failed',
+          message: sanitizeErrorMessage(e, 'Could not reorder playlist'),
+        });
+        return false;
+      }
+    },
   });
 
+  // Clamp selection if the playlist shrinks, clears or stops being editable.
   $effect(() => {
-    const len = tracks.length;
-    if (!canEdit || len === 0) {
-      if (selection.selected.length > 0 || selection.anchor !== null) {
-        selection = clearBatchSelection();
-      }
-      draggedIndex = null;
-      draggedIndices = [];
-      dropTarget = null;
-      return;
-    }
-    const normalized = normalizeIndices(selection.selected, len);
-    const nextAnchor =
-      selection.anchor !== null && selection.anchor >= 0 && selection.anchor < len
-        ? selection.anchor
-        : null;
-    if (
-      normalized.length !== selection.selected.length ||
-      normalized.some((v, idx) => v !== selection.selected[idx]) ||
-      nextAnchor !== selection.anchor
-    ) {
-      selection = { selected: normalized, anchor: nextAnchor };
-    }
+    reorder.sync();
   });
 
   $effect(() => {
     const el = listContainerEl;
     if (!el) return;
-    const onKeydown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (draggedIndex !== null) {
-        clearDragState();
-      } else if (selectedCount > 0) {
-        selection = clearBatchSelection();
-      }
-    };
+    const onKeydown = (e: KeyboardEvent) => reorder.handleKeydown(e);
     el.addEventListener('keydown', onKeydown);
     return () => el.removeEventListener('keydown', onKeydown);
   });
-
-  function clearDragState() {
-    draggedIndex = null;
-    draggedIndices = [];
-    dropTarget = null;
-  }
-
-  function resolvePlacement(
-    event: DragEvent,
-    targetIndex: number,
-    fromIndex: number,
-  ): DropPlacement {
-    const el = event.currentTarget as HTMLElement | null;
-    if (el) {
-      const rect = el.getBoundingClientRect();
-      if (rect.height > 0) {
-        return event.clientY >= rect.top + rect.height / 2 ? 'after' : 'before';
-      }
-    }
-    return targetIndex > fromIndex ? 'after' : 'before';
-  }
-
-  function handleSelectRow(index: number, shiftKey: boolean) {
-    if (!canEdit) return;
-    selection = selectBatchWithEvent(selection, index, tracks.length, shiftKey);
-  }
 
   /** Start the playlist from the top, in order. */
   function playPlaylist() {
@@ -188,8 +128,8 @@
       const allPlaylists = await getPlaylists();
       playlist = allPlaylists.find((p) => p.id === playlistId) || null;
       tracks = await getPlaylistTracks(playlistId);
-      selection = clearBatchSelection();
-      clearDragState();
+      reorder.clearSelection();
+      reorder.clearDragState();
       registerPlaylistSnapshot(
         playlistId,
         tracks.map((t) => t.id),
@@ -265,8 +205,8 @@
       const applied = await removeTrackFromPlaylist(playlistId, index);
       const nextTracks = tracks.filter((_, i) => i !== index);
       tracks = nextTracks;
-      selection = reconcileBatchAfterRemoval(selection, [index], nextTracks.length);
-      announcement = formatRemovalAnnouncement(1, nextTracks.length);
+      reorder.reconcileRemoval([index], nextTracks.length);
+      reorder.announceRemoval(1, nextTracks.length);
       if (playlist) {
         playlist = {
           ...playlist,
@@ -285,86 +225,17 @@
     }
   }
 
-  async function moveTrack(from: number, to: number) {
-    if (!playlistId || !canEdit || isReordering || isBatchBusy) return;
-    const total = tracks.length;
-    if (to < 0 || to >= total || from === to) return;
-    const next = [...tracks];
-    const [item] = next.splice(from, 1);
-    if (!item) return;
-    next.splice(to, 0, item);
-    isReordering = true;
-    try {
-      const applied = await reorderPlaylist(
-        playlistId,
-        next.map((t) => t.id),
-      );
-      tracks = next;
-      selection = reconcileBatchAfterSingleMove(selection, from, to, total);
-      announcement = formatReorderAnnouncement(item.title, from, to, total);
-      if (applied) {
-        toast.showToast({ type: 'success', title: 'Playlist reordered', message: '' });
-      }
-    } catch (e: unknown) {
-      toast.showToast({
-        type: 'error',
-        title: 'Reorder failed',
-        message: sanitizeErrorMessage(e, 'Could not reorder playlist'),
-      });
-    } finally {
-      isReordering = false;
-    }
-  }
-
-  async function applyBlockMove(
-    direction: BlockMoveDirection,
-    destinationLabel?: string,
-    explicitIndices?: readonly number[],
-  ) {
-    if (!playlistId || !canEdit || isReordering || isBatchBusy) return;
-    const movingIndices = explicitIndices ?? selection.selected;
-    const { order, newSelected, moved } = computeBlockMoveOrder(
-      tracks.length,
-      movingIndices,
-      direction,
-    );
-    if (!moved) return;
-
-    const next = order.map((oldIdx) => tracks[oldIdx]!);
-    isReordering = true;
-    try {
-      const applied = await reorderPlaylist(
-        playlistId,
-        next.map((t) => t.id),
-      );
-      tracks = next;
-      selection = {
-        selected: newSelected,
-        anchor: newSelected[0] ?? null,
-      };
-      announcement = formatBlockMoveAnnouncement(
-        movingIndices.length,
-        destinationLabel ?? formatBatchAnnouncementLabel(direction),
-      );
-      if (applied) {
-        toast.showToast({ type: 'success', title: 'Playlist reordered', message: '' });
-      }
-    } catch (e: unknown) {
-      toast.showToast({
-        type: 'error',
-        title: 'Reorder failed',
-        message: sanitizeErrorMessage(e, 'Could not reorder playlist'),
-      });
-    } finally {
-      isReordering = false;
-    }
-  }
-
   async function removeSelectedTracks() {
-    if (!playlistId || !canEdit || isBatchBusy || isReordering || selection.selected.length === 0) {
+    if (
+      !playlistId ||
+      !canEdit ||
+      isBatchBusy ||
+      reorder.isApplying ||
+      reorder.selectedCount === 0
+    ) {
       return;
     }
-    const descending = [...selection.selected].sort((a, b) => b - a);
+    const descending = [...reorder.selection.selected].sort((a, b) => b - a);
     const removedSet = new Set(descending);
     const prevLength = tracks.length;
     isBatchBusy = true;
@@ -376,8 +247,8 @@
       }
       const nextTracks = tracks.filter((_, i) => !removedSet.has(i));
       tracks = nextTracks;
-      selection = clearBatchSelection();
-      announcement = formatRemovalAnnouncement(removedCount, nextTracks.length);
+      reorder.clearSelection();
+      reorder.announceRemoval(removedCount, nextTracks.length);
       if (playlist) {
         playlist = {
           ...playlist,
@@ -395,7 +266,7 @@
         const partialSet = new Set(actuallyRemoved);
         const nextTracks = tracks.filter((_, i) => !partialSet.has(i));
         tracks = nextTracks;
-        selection = reconcileBatchAfterRemoval(selection, actuallyRemoved, nextTracks.length);
+        reorder.reconcileRemoval(actuallyRemoved, nextTracks.length);
         if (playlist) {
           playlist = {
             ...playlist,
@@ -412,99 +283,6 @@
       isBatchBusy = false;
     }
   }
-
-  function handleDragStart(event: DragEvent, index: number) {
-    if (!canEdit || tracks.length <= 1 || isReordering || isBatchBusy) return;
-    draggedIndex = index;
-    draggedIndices =
-      selectedSet.has(index) && selection.selected.length > 1 ? [...selection.selected] : [index];
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', String(index));
-    }
-  }
-
-  function handleDragOver(event: DragEvent, index: number) {
-    if (!canEdit || draggedIndex === null) return;
-    event.preventDefault();
-    if (event.dataTransfer) {
-      event.dataTransfer.dropEffect = 'move';
-    }
-    const placement = resolvePlacement(event, index, draggedIndex);
-    if (!dropTarget || dropTarget.index !== index || dropTarget.placement !== placement) {
-      dropTarget = { index, placement };
-    }
-  }
-
-  function handleDragLeave(event: DragEvent, index: number) {
-    if (dropTarget?.index !== index) return;
-    const next = event.relatedTarget as Node | null;
-    if (next && (event.currentTarget as HTMLElement | null)?.contains(next)) return;
-    dropTarget = null;
-  }
-
-  async function handleDrop(event: DragEvent, targetIndex: number) {
-    event.preventDefault();
-    if (!canEdit) {
-      clearDragState();
-      return;
-    }
-    const fallbackRaw = event.dataTransfer?.getData('text/plain');
-    const parsed =
-      fallbackRaw !== undefined && fallbackRaw !== '' ? Number.parseInt(fallbackRaw, 10) : NaN;
-    const fromIndex = draggedIndex ?? (Number.isInteger(parsed) ? parsed : null);
-    if (fromIndex === null) {
-      clearDragState();
-      return;
-    }
-
-    const placement =
-      dropTarget?.index === targetIndex
-        ? dropTarget.placement
-        : resolvePlacement(event, targetIndex, fromIndex);
-    const activeBlock = [...draggedIndices];
-    clearDragState();
-
-    if (activeBlock.length > 1) {
-      await applyBlockMove(
-        { targetIndex, placement },
-        `${placement} position ${targetIndex + 1}`,
-        activeBlock,
-      );
-      return;
-    }
-
-    const toIndex = computeDropTargetIndex(tracks.length, fromIndex, targetIndex, placement);
-    if (toIndex !== null) {
-      await moveTrack(fromIndex, toIndex);
-    }
-  }
-
-  function dndRow(node: HTMLElement, index: number) {
-    let currentIndex = index;
-    const onDragStart = (e: DragEvent) => handleDragStart(e, currentIndex);
-    const onDragOver = (e: DragEvent) => handleDragOver(e, currentIndex);
-    const onDragLeave = (e: DragEvent) => handleDragLeave(e, currentIndex);
-    const onDrop = (e: DragEvent) => void handleDrop(e, currentIndex);
-    const onDragEnd = () => clearDragState();
-    node.addEventListener('dragstart', onDragStart);
-    node.addEventListener('dragover', onDragOver);
-    node.addEventListener('dragleave', onDragLeave);
-    node.addEventListener('drop', onDrop);
-    node.addEventListener('dragend', onDragEnd);
-    return {
-      update(nextIndex: number) {
-        currentIndex = nextIndex;
-      },
-      destroy() {
-        node.removeEventListener('dragstart', onDragStart);
-        node.removeEventListener('dragover', onDragOver);
-        node.removeEventListener('dragleave', onDragLeave);
-        node.removeEventListener('drop', onDrop);
-        node.removeEventListener('dragend', onDragEnd);
-      },
-    };
-  }
 </script>
 
 {#snippet playlistRow(track: TrackRow, i: number)}
@@ -520,10 +298,10 @@
       type="button"
       role="menuitem"
       class="track-row-menu-item"
-      disabled={i === 0 || isReordering}
+      disabled={i === 0 || reorder.isApplying}
       onclick={() => {
         close();
-        void moveTrack(i, i - 1);
+        void reorder.moveSingle(i, i - 1);
       }}
     >
       Move up
@@ -532,10 +310,10 @@
       type="button"
       role="menuitem"
       class="track-row-menu-item"
-      disabled={i === tracks.length - 1 || isReordering}
+      disabled={i === tracks.length - 1 || reorder.isApplying}
       onclick={() => {
         close();
-        void moveTrack(i, i + 1);
+        void reorder.moveSingle(i, i + 1);
       }}
     >
       Move down
@@ -552,15 +330,17 @@
       Remove from playlist
     </button>
   {/snippet}
-  {@const isSelected = canEdit && selectedSet.has(i)}
-  {@const isDragged = canEdit && draggedIndices.includes(i)}
-  {@const isDropBefore = canEdit && dropTarget?.index === i && dropTarget.placement === 'before'}
-  {@const isDropAfter = canEdit && dropTarget?.index === i && dropTarget.placement === 'after'}
+  {@const isSelected = canEdit && reorder.selectedSet.has(i)}
+  {@const isDragged = canEdit && reorder.draggedIndices.includes(i)}
+  {@const isDropBefore =
+    canEdit && reorder.dropTarget?.index === i && reorder.dropTarget.placement === 'before'}
+  {@const isDropAfter =
+    canEdit && reorder.dropTarget?.index === i && reorder.dropTarget.placement === 'after'}
   <div
-    use:dndRow={i}
+    use:reorder.dndRow={i}
     data-testid="playlist-row"
     data-track-id={track.id}
-    draggable={canEdit && tracks.length > 1 && !isReordering && !isBatchBusy}
+    draggable={canEdit && tracks.length > 1 && !reorder.isApplying && !isBatchBusy}
     class="group flex items-stretch gap-2 rounded-lg transition-colors {isDragged
       ? 'opacity-50'
       : ''} {isDropBefore ? 'border-t-2 border-[var(--accent)]' : ''} {isDropAfter
@@ -580,7 +360,7 @@
           role="checkbox"
           aria-checked={isSelected}
           aria-label="Select {track.title}"
-          onclick={(e) => handleSelectRow(i, e.shiftKey)}
+          onclick={(e) => reorder.toggle(i, e.shiftKey)}
           class="w-5 h-5 rounded border flex items-center justify-center shrink-0 transition-colors {isSelected
             ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--button-primary-text)]'
             : 'border-[var(--border-strong)] bg-transparent text-transparent hover:border-[var(--text-secondary)]'}"
@@ -609,8 +389,8 @@
            row menu above owns reorder/remove at phone widths. -->
       <div class="hidden md:flex items-center gap-3 self-center shrink-0">
         <button
-          onclick={() => moveTrack(i, i - 1)}
-          disabled={i === 0 || isReordering || isBatchBusy}
+          onclick={() => reorder.moveSingle(i, i - 1)}
+          disabled={i === 0 || reorder.isApplying || isBatchBusy}
           class="p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
           style="color: var(--text-tertiary);"
           aria-label="Move {track.title} up"
@@ -618,8 +398,8 @@
           <ChevronUp size={16} />
         </button>
         <button
-          onclick={() => moveTrack(i, i + 1)}
-          disabled={i === tracks.length - 1 || isReordering || isBatchBusy}
+          onclick={() => reorder.moveSingle(i, i + 1)}
+          disabled={i === tracks.length - 1 || reorder.isApplying || isBatchBusy}
           class="p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
           style="color: var(--text-tertiary);"
           aria-label="Move {track.title} down"
@@ -628,7 +408,7 @@
         </button>
         <button
           onclick={() => removeAt(i)}
-          disabled={isReordering || isBatchBusy}
+          disabled={reorder.isApplying || isBatchBusy}
           class="p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
           style="color: var(--text-tertiary);"
           aria-label="Remove {track.title} from playlist"
@@ -814,10 +594,10 @@
         data-testid="playlist-reorder-status"
         class="sr-only"
       >
-        {announcement}
+        {reorder.announcement}
       </div>
 
-      {#if canEdit && selectedCount > 0}
+      {#if canEdit && reorder.selectedCount > 0}
         <div
           role="region"
           aria-label="Playlist selection actions"
@@ -828,24 +608,23 @@
               data-testid="playlist-selection-count"
               class="text-xs font-medium text-[var(--text-primary)]"
             >
-              {selectedCount} selected
+              {reorder.selectedCount} selected
             </span>
             <button
               type="button"
               data-testid="playlist-select-all"
-              onclick={() =>
-                (selection = allSelected ? clearBatchSelection() : selectAllBatch(tracks.length))}
+              onclick={() => reorder.toggleAll()}
               class="text-xs font-medium text-[var(--accent-light)] hover:underline touch-44"
             >
-              {allSelected ? 'Deselect all' : 'Select all'}
+              {reorder.allSelected ? 'Deselect all' : 'Select all'}
             </button>
           </div>
 
           <div class="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              disabled={!canMoveSelectedUp || isReordering || isBatchBusy}
-              onclick={() => void applyBlockMove('up', 'up')}
+              disabled={!reorder.canMoveUp || reorder.isApplying || isBatchBusy}
+              onclick={() => void reorder.moveBlock('up', 'up')}
               class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
               aria-label="Move selected tracks up"
             >
@@ -854,8 +633,8 @@
             </button>
             <button
               type="button"
-              disabled={!canMoveSelectedDown || isReordering || isBatchBusy}
-              onclick={() => void applyBlockMove('down', 'down')}
+              disabled={!reorder.canMoveDown || reorder.isApplying || isBatchBusy}
+              onclick={() => void reorder.moveBlock('down', 'down')}
               class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
               aria-label="Move selected tracks down"
             >
@@ -864,8 +643,8 @@
             </button>
             <button
               type="button"
-              disabled={!canMoveSelectedUp || isReordering || isBatchBusy}
-              onclick={() => void applyBlockMove('top', 'to top of playlist')}
+              disabled={!reorder.canMoveUp || reorder.isApplying || isBatchBusy}
+              onclick={() => void reorder.moveBlock('top', 'to top of playlist')}
               class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
               aria-label="Move selected tracks to top"
             >
@@ -874,8 +653,8 @@
             </button>
             <button
               type="button"
-              disabled={!canMoveSelectedDown || isReordering || isBatchBusy}
-              onclick={() => void applyBlockMove('bottom', 'to bottom of playlist')}
+              disabled={!reorder.canMoveDown || reorder.isApplying || isBatchBusy}
+              onclick={() => void reorder.moveBlock('bottom', 'to bottom of playlist')}
               class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
               aria-label="Move selected tracks to bottom"
             >
@@ -884,7 +663,7 @@
             </button>
             <button
               type="button"
-              disabled={isReordering || isBatchBusy}
+              disabled={reorder.isApplying || isBatchBusy}
               onclick={() => void removeSelectedTracks()}
               class="btn btn-danger btn-sm text-xs disabled:opacity-40"
               aria-label="Remove selected tracks from playlist"
@@ -894,7 +673,7 @@
             </button>
             <button
               type="button"
-              onclick={() => (selection = clearBatchSelection())}
+              onclick={() => reorder.clearSelection()}
               class="btn btn-ghost btn-sm text-xs"
               aria-label="Clear selection"
             >

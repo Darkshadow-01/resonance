@@ -25,245 +25,63 @@
   } from '@lucide/svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
-  import {
-    clearBatchSelection,
-    computeBlockMoveOrder,
-    computeDropTargetIndex,
-    createBatchSelection,
-    formatBatchAnnouncementLabel,
-    formatBlockMoveAnnouncement,
-    formatRemovalAnnouncement,
-    formatReorderAnnouncement,
-    normalizeIndices,
-    planSingleMovesForOrder,
-    reconcileBatchAfterRemoval,
-    reconcileBatchAfterSingleMove,
-    selectAllBatch,
-    selectBatchWithEvent,
-    type BatchSelectionState,
-    type BlockMoveDirection,
-    type DropPlacement,
-  } from '$lib/utils/listReorderBatch';
+  import { planSingleMovesForOrder } from '$lib/utils/listReorderBatch';
+  import { createReorderController } from '$lib/utils/createReorderController.svelte';
 
-  let selection = $state<BatchSelectionState>(createBatchSelection());
-  let draggedIndex = $state<number | null>(null);
-  let draggedIndices = $state<number[]>([]);
-  let dropTarget = $state<{ index: number; placement: DropPlacement } | null>(null);
-  let announcement = $state('');
-  let isApplyingBatch = $state(false);
+  let isBatchBusy = $state(false);
   let listEl: HTMLDivElement | undefined = $state(undefined);
 
-  const selectedSet = $derived(new Set(selection.selected));
-  const selectedCount = $derived(selection.selected.length);
-  const allSelected = $derived(
-    player.queue.length > 0 && selection.selected.length === player.queue.length,
-  );
-  const canMoveSelectedUp = $derived.by(() => {
-    if (selectedCount === 0 || player.queue.length <= 1) return false;
-    return computeBlockMoveOrder(player.queue.length, selection.selected, 'up').moved;
-  });
-  const canMoveSelectedDown = $derived.by(() => {
-    if (selectedCount === 0 || player.queue.length <= 1) return false;
-    return computeBlockMoveOrder(player.queue.length, selection.selected, 'down').moved;
+  const reorder = createReorderController({
+    items: () => player.queue,
+    busy: () => isBatchBusy,
+    // Byte-for-byte the old block loop: N sequential moves, stopping on the
+    // first rejection. A single move plans to exactly one step.
+    apply: async (order, single) => {
+      if (single) {
+        await player.moveTrack(single.from, single.to);
+        return true;
+      }
+      for (const step of planSingleMovesForOrder(player.queue.length, order)) {
+        await player.moveTrack(step.from, step.to);
+      }
+      return true;
+    },
   });
 
   // Clamp selection if the queue shrinks or clears externally.
   $effect(() => {
-    const len = player.queue.length;
-    if (len === 0) {
-      if (selection.selected.length > 0 || selection.anchor !== null) {
-        selection = clearBatchSelection();
-      }
-      draggedIndex = null;
-      draggedIndices = [];
-      dropTarget = null;
-      return;
-    }
-    const normalized = normalizeIndices(selection.selected, len);
-    const nextAnchor =
-      selection.anchor !== null && selection.anchor >= 0 && selection.anchor < len
-        ? selection.anchor
-        : null;
-    if (
-      normalized.length !== selection.selected.length ||
-      normalized.some((v, idx) => v !== selection.selected[idx]) ||
-      nextAnchor !== selection.anchor
-    ) {
-      selection = { selected: normalized, anchor: nextAnchor };
-    }
+    reorder.sync();
   });
 
   $effect(() => {
     const el = listEl;
     if (!el) return;
-    const onKeydown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (draggedIndex !== null) {
-        clearDragState();
-      } else if (selectedCount > 0) {
-        selection = clearBatchSelection();
-      }
-    };
+    const onKeydown = (e: KeyboardEvent) => reorder.handleKeydown(e);
     el.addEventListener('keydown', onKeydown);
     return () => el.removeEventListener('keydown', onKeydown);
   });
 
-  function resolvePlacement(
-    event: DragEvent,
-    targetIndex: number,
-    fromIndex: number,
-  ): DropPlacement {
-    const el = event.currentTarget as HTMLElement | null;
-    if (el) {
-      const rect = el.getBoundingClientRect();
-      if (rect.height > 0) {
-        return event.clientY >= rect.top + rect.height / 2 ? 'after' : 'before';
-      }
-    }
-    return targetIndex > fromIndex ? 'after' : 'before';
-  }
-
-  function clearDragState() {
-    draggedIndex = null;
-    draggedIndices = [];
-    dropTarget = null;
-  }
-
-  function handleSelectRow(index: number, shiftKey: boolean) {
-    selection = selectBatchWithEvent(selection, index, player.queue.length, shiftKey);
-  }
-
-  async function moveSingleTrack(fromIndex: number, toIndex: number) {
-    const len = player.queue.length;
-    if (
-      fromIndex === toIndex ||
-      fromIndex < 0 ||
-      fromIndex >= len ||
-      toIndex < 0 ||
-      toIndex >= len
-    ) {
-      return;
-    }
-    const title = player.queue[fromIndex]?.title ?? 'Track';
-    selection = reconcileBatchAfterSingleMove(selection, fromIndex, toIndex, len);
-    announcement = formatReorderAnnouncement(title, fromIndex, toIndex, len);
-    await player.moveTrack(fromIndex, toIndex);
-  }
-
   async function removeSingleTrack(index: number) {
     const len = player.queue.length;
     if (index < 0 || index >= len) return;
-    selection = reconcileBatchAfterRemoval(selection, [index], Math.max(0, len - 1));
-    announcement = formatRemovalAnnouncement(1, Math.max(0, len - 1));
     await player.removeFromQueue(index);
-  }
-
-  async function applyBlockMove(direction: BlockMoveDirection, destinationLabel?: string) {
-    if (isApplyingBatch) return;
-    const len = player.queue.length;
-    const movingIndices =
-      draggedIndices.length > 1 && typeof direction === 'object'
-        ? draggedIndices
-        : selection.selected;
-    const { order, newSelected, moved } = computeBlockMoveOrder(len, movingIndices, direction);
-    if (!moved) return;
-
-    const moves = planSingleMovesForOrder(len, order);
-    if (moves.length === 0) return;
-
-    isApplyingBatch = true;
-    try {
-      for (const step of moves) {
-        await player.moveTrack(step.from, step.to);
-      }
-      selection = {
-        selected: newSelected,
-        anchor: newSelected[0] ?? null,
-      };
-      announcement = formatBlockMoveAnnouncement(
-        movingIndices.length,
-        destinationLabel ?? formatBatchAnnouncementLabel(direction),
-      );
-    } finally {
-      isApplyingBatch = false;
-    }
+    reorder.reconcileRemoval([index], Math.max(0, len - 1));
+    reorder.announceRemoval(1, Math.max(0, len - 1));
   }
 
   async function removeSelectedTracks() {
-    if (isApplyingBatch || selection.selected.length === 0) return;
+    if (isBatchBusy || reorder.selectedCount === 0) return;
     const len = player.queue.length;
-    const descending = [...selection.selected].sort((a, b) => b - a);
-    isApplyingBatch = true;
+    const descending = [...reorder.selection.selected].sort((a, b) => b - a);
+    isBatchBusy = true;
     try {
       for (const idx of descending) {
         await player.removeFromQueue(idx);
       }
-      selection = clearBatchSelection();
-      announcement = formatRemovalAnnouncement(
-        descending.length,
-        Math.max(0, len - descending.length),
-      );
+      reorder.clearSelection();
+      reorder.announceRemoval(descending.length, Math.max(0, len - descending.length));
     } finally {
-      isApplyingBatch = false;
-    }
-  }
-
-  function handleDragStart(event: DragEvent, index: number) {
-    if (player.queue.length <= 1 || isApplyingBatch) return;
-    draggedIndex = index;
-    draggedIndices =
-      selectedSet.has(index) && selection.selected.length > 1 ? [...selection.selected] : [index];
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', String(index));
-    }
-  }
-
-  function handleDragOver(event: DragEvent, index: number) {
-    if (draggedIndex === null) return;
-    event.preventDefault();
-    if (event.dataTransfer) {
-      event.dataTransfer.dropEffect = 'move';
-    }
-    const placement = resolvePlacement(event, index, draggedIndex);
-    if (!dropTarget || dropTarget.index !== index || dropTarget.placement !== placement) {
-      dropTarget = { index, placement };
-    }
-  }
-
-  function handleDragLeave(event: DragEvent, index: number) {
-    if (dropTarget?.index !== index) return;
-    const next = event.relatedTarget as Node | null;
-    if (next && (event.currentTarget as HTMLElement | null)?.contains(next)) return;
-    dropTarget = null;
-  }
-
-  async function handleDrop(event: DragEvent, targetIndex: number) {
-    event.preventDefault();
-    const fallbackRaw = event.dataTransfer?.getData('text/plain');
-    const parsed =
-      fallbackRaw !== undefined && fallbackRaw !== '' ? Number.parseInt(fallbackRaw, 10) : NaN;
-    const fromIndex = draggedIndex ?? (Number.isInteger(parsed) ? parsed : null);
-    if (fromIndex === null) {
-      clearDragState();
-      return;
-    }
-
-    const placement =
-      dropTarget?.index === targetIndex
-        ? dropTarget.placement
-        : resolvePlacement(event, targetIndex, fromIndex);
-    const activeBlock = [...draggedIndices];
-    clearDragState();
-
-    if (activeBlock.length > 1) {
-      await applyBlockMove({ targetIndex, placement }, `${placement} position ${targetIndex + 1}`);
-      return;
-    }
-
-    const toIndex = computeDropTargetIndex(player.queue.length, fromIndex, targetIndex, placement);
-    if (toIndex !== null) {
-      await moveSingleTrack(fromIndex, toIndex);
+      isBatchBusy = false;
     }
   }
 </script>
@@ -291,10 +109,10 @@
     data-testid="queue-reorder-status"
     class="sr-only"
   >
-    {announcement}
+    {reorder.announcement}
   </div>
 
-  {#if selectedCount > 0}
+  {#if reorder.selectedCount > 0}
     <div
       role="region"
       aria-label="Queue selection actions"
@@ -305,24 +123,23 @@
           data-testid="queue-selection-count"
           class="text-xs font-medium text-[var(--text-primary)]"
         >
-          {selectedCount} selected
+          {reorder.selectedCount} selected
         </span>
         <button
           type="button"
           data-testid="queue-select-all"
-          onclick={() =>
-            (selection = allSelected ? clearBatchSelection() : selectAllBatch(player.queue.length))}
+          onclick={() => reorder.toggleAll()}
           class="text-xs font-medium text-[var(--accent-light)] hover:underline touch-44"
         >
-          {allSelected ? 'Deselect all' : 'Select all'}
+          {reorder.allSelected ? 'Deselect all' : 'Select all'}
         </button>
       </div>
 
       <div class="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          disabled={!canMoveSelectedUp || isApplyingBatch}
-          onclick={() => void applyBlockMove('up', 'up')}
+          disabled={!reorder.canMoveUp || reorder.isApplying || isBatchBusy}
+          onclick={() => void reorder.moveBlock('up', 'up')}
           class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
           aria-label="Move selected tracks up"
         >
@@ -331,8 +148,8 @@
         </button>
         <button
           type="button"
-          disabled={!canMoveSelectedDown || isApplyingBatch}
-          onclick={() => void applyBlockMove('down', 'down')}
+          disabled={!reorder.canMoveDown || reorder.isApplying || isBatchBusy}
+          onclick={() => void reorder.moveBlock('down', 'down')}
           class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
           aria-label="Move selected tracks down"
         >
@@ -341,8 +158,8 @@
         </button>
         <button
           type="button"
-          disabled={!canMoveSelectedUp || isApplyingBatch}
-          onclick={() => void applyBlockMove('top', 'to top of queue')}
+          disabled={!reorder.canMoveUp || reorder.isApplying || isBatchBusy}
+          onclick={() => void reorder.moveBlock('top', 'to top of queue')}
           class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
           aria-label="Move selected tracks to top"
         >
@@ -351,8 +168,8 @@
         </button>
         <button
           type="button"
-          disabled={!canMoveSelectedDown || isApplyingBatch}
-          onclick={() => void applyBlockMove('bottom', 'to bottom of queue')}
+          disabled={!reorder.canMoveDown || reorder.isApplying || isBatchBusy}
+          onclick={() => void reorder.moveBlock('bottom', 'to bottom of queue')}
           class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
           aria-label="Move selected tracks to bottom"
         >
@@ -361,7 +178,7 @@
         </button>
         <button
           type="button"
-          disabled={isApplyingBatch}
+          disabled={reorder.isApplying || isBatchBusy}
           onclick={() => void removeSelectedTracks()}
           class="btn btn-danger btn-sm text-xs disabled:opacity-40"
           aria-label="Remove selected tracks from queue"
@@ -371,7 +188,7 @@
         </button>
         <button
           type="button"
-          onclick={() => (selection = clearBatchSelection())}
+          onclick={() => reorder.clearSelection()}
           class="btn btn-ghost btn-sm text-xs"
           aria-label="Clear selection"
         >
@@ -390,19 +207,21 @@
     {#each player.queue as track, i (track.id + '-' + i)}
       {@const isCurrent = player.currentTrack?.id === track.id}
       {@const trackCover = getCoverArtUrl(auth, track.cover_art, '60')}
-      {@const isSelected = selectedSet.has(i)}
-      {@const isDragged = draggedIndices.includes(i)}
-      {@const isDropBefore = dropTarget?.index === i && dropTarget.placement === 'before'}
-      {@const isDropAfter = dropTarget?.index === i && dropTarget.placement === 'after'}
+      {@const isSelected = reorder.selectedSet.has(i)}
+      {@const isDragged = reorder.draggedIndices.includes(i)}
+      {@const isDropBefore =
+        reorder.dropTarget?.index === i && reorder.dropTarget.placement === 'before'}
+      {@const isDropAfter =
+        reorder.dropTarget?.index === i && reorder.dropTarget.placement === 'after'}
       <div
         data-testid="queue-row"
         data-track-id={track.id}
         draggable={player.queue.length > 1}
-        ondragstart={(e) => handleDragStart(e, i)}
-        ondragover={(e) => handleDragOver(e, i)}
-        ondragleave={(e) => handleDragLeave(e, i)}
-        ondrop={(e) => void handleDrop(e, i)}
-        ondragend={clearDragState}
+        ondragstart={(e) => reorder.startDrag(e, i)}
+        ondragover={(e) => reorder.dragOver(e, i)}
+        ondragleave={(e) => reorder.dragLeave(e, i)}
+        ondrop={(e) => void reorder.drop(e, i)}
+        ondragend={() => reorder.clearDragState()}
         class="flex items-center gap-2.5 p-2 rounded-lg transition-colors group hover:bg-[var(--track-row-bg-hover)] {isDragged
           ? 'opacity-50'
           : ''} {isDropBefore ? 'border-t-2 border-[var(--accent)]' : ''} {isDropAfter
@@ -428,7 +247,7 @@
           role="checkbox"
           aria-checked={isSelected}
           aria-label="Select {track.title}"
-          onclick={(e) => handleSelectRow(i, e.shiftKey)}
+          onclick={(e) => reorder.toggle(i, e.shiftKey)}
           class="w-5 h-5 rounded border flex items-center justify-center shrink-0 transition-colors {isSelected
             ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--button-primary-text)]'
             : 'border-[var(--border-strong)] bg-transparent text-transparent hover:border-[var(--text-secondary)]'}"
@@ -516,7 +335,7 @@
           <button
             onclick={() => {
               if (i === 0) return;
-              void moveSingleTrack(i, i - 1);
+              void reorder.moveSingle(i, i - 1);
             }}
             aria-disabled={i === 0 ? 'true' : undefined}
             class="p-0.5 aria-disabled:opacity-30 aria-disabled:cursor-not-allowed"
@@ -528,7 +347,7 @@
           <button
             onclick={() => {
               if (i === player.queue.length - 1) return;
-              void moveSingleTrack(i, i + 1);
+              void reorder.moveSingle(i, i + 1);
             }}
             aria-disabled={i === player.queue.length - 1 ? 'true' : undefined}
             class="p-0.5 aria-disabled:opacity-30 aria-disabled:cursor-not-allowed"

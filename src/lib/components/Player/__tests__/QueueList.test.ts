@@ -64,6 +64,9 @@ function makeDataTransfer() {
   };
 }
 
+/** Let the async write and its announcement settle. */
+const flushAsync = () => new Promise((resolve) => setTimeout(resolve, 20));
+
 async function dispatchDrag(
   target: Element,
   type: 'dragstart' | 'dragover' | 'drop' | 'dragend',
@@ -74,7 +77,7 @@ async function dispatchDrag(
   Object.defineProperty(ev, 'dataTransfer', { value: dataTransfer });
   target.dispatchEvent(ev);
   await tick();
-  await Promise.resolve();
+  await flushAsync();
 }
 
 /**
@@ -154,6 +157,7 @@ describe('QueueList', () => {
     );
 
     await userEvent.click(screen.getByRole('button', { name: 'Move First down' }));
+    await flushAsync();
     expect(mockMoveTrack).toHaveBeenCalledWith(0, 1);
     expect(screen.getByRole('status')).toHaveTextContent('Moved First from position 1 to 2 of 2.');
   });
@@ -220,6 +224,7 @@ describe('QueueList', () => {
     await user.click(
       within(batchBar).getByRole('button', { name: 'Move selected tracks to bottom' }),
     );
+    await flushAsync();
     expect(mockMoveTrack).toHaveBeenCalled();
     expect(screen.getByRole('status')).toHaveTextContent('Moved 3 tracks to bottom of queue.');
 
@@ -230,6 +235,7 @@ describe('QueueList', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Select Second' }));
     await user.click(screen.getByRole('checkbox', { name: 'Select Fourth' }));
     await user.click(screen.getByRole('button', { name: 'Remove selected tracks from queue' }));
+    await flushAsync();
 
     expect(mockRemoveFromQueue.mock.calls).toEqual([[3], [1]]);
     expect(screen.getByRole('status')).toHaveTextContent('Removed 2 tracks. 2 tracks remaining.');
