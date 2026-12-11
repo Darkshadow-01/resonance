@@ -60,6 +60,7 @@ _Avoid_: SyncService, SyncWorker
 
 **QueueClient**:
 The webview's adapter over the shell's queue snapshot (`src/lib/stores/queue_client.ts`). It asks the shell for every operation and keeps the returned snapshot for rendering; it holds no rules. Its `QueueApi` is the seam tests replace.
+Restoring a queue is a core decision: the client passes the local and server states to `queue_adopt` and renders the result.
 _Avoid_: QueueManager (removed), PlayerQueue
 
 **QueuedTrack**:

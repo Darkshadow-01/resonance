@@ -2,8 +2,10 @@ import type {
   AlbumRow,
   ArtistRow,
   BrowseFacetsParams,
+  PersistedQueue,
   PlayedTrackRow,
   PlaylistRow,
+  ServerQueue,
   SmartFilterQuery,
   TrackRow,
 } from './services/types';
@@ -11,6 +13,7 @@ import type { DownloadedTrack } from './services/download';
 import { parseTrackAudioFormat } from './services/audioQuality';
 import { computeLocalMixes } from './services/localMixes';
 import { browseFacets } from './services/libraryFacets';
+import { adoptQueueState } from './services/queueAdoption';
 import { createDemoQueue, type QueueTrack, type RepeatMode } from './services/demoQueue';
 
 type Args = Record<string, unknown> | undefined;
@@ -1567,6 +1570,11 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
         str(args?.repeat, 'off') as RepeatMode,
       );
     },
+    queue_adopt: (args) =>
+      adoptQueueState(
+        (args?.local as PersistedQueue | null | undefined) ?? null,
+        (args?.server as ServerQueue | null | undefined) ?? null,
+      ),
 
     load_queue_state: () => {
       if (!savedQueueMeta) return null;
