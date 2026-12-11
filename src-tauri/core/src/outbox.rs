@@ -1547,6 +1547,43 @@ mod tests {
     }
 
     #[test]
+    fn flush_without_snapshot_replays_best_effort() {
+        // Ticket 07: with no `baseTrackIds` the conflict probe is skipped and the
+        // queued change is replayed even though another client changed the
+        // playlist. This pins the documented ceiling; a fix must update it.
+        let db = in_memory_db();
+        {
+            let mut conn = db.lock().unwrap();
+            seed_playlist(&conn, "pl-1", "New"); // local rename applied at enqueue
+            enqueue(
+                &mut conn,
+                "playlist_update",
+                "pl-1",
+                "rename",
+                r#"{"name":"New"}"#,
+            );
+        }
+        let api = TestOutboxApi::new();
+        // The server changed while we were offline; no snapshot means no probe.
+        api.server_playlist_ids
+            .lock()
+            .unwrap()
+            .insert("pl-1".into(), vec!["t9".into()]);
+        let auth = test_auth();
+        let report = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(flush_inner(&db, &api, &auth))
+            .unwrap();
+        assert_eq!(report.flushed, 1);
+        assert_eq!(report.conflicts, Vec::<String>::new());
+        assert_eq!(
+            api.playlists.renamed.lock().unwrap().as_slice(),
+            &[("pl-1".into(), "New".into())]
+        );
+        assert_eq!(row_count(&db.lock().unwrap()), 0);
+    }
+
+    #[test]
     fn flush_reorder_uses_local_track_count() {
         let db = in_memory_db();
         {
