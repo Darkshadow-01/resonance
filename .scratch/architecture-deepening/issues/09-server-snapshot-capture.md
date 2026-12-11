@@ -1,6 +1,6 @@
 # 09 — Persist the server-observed playlist snapshot (ticket 07 layer 1)
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: none
 
@@ -317,14 +317,33 @@ PR body.
 
 ## Definition of done
 
-- [ ] `playlist_snapshots` exists for fresh and upgraded databases via `SCHEMA`.
-- [ ] All four write points persist; the `playlist_tracks` leak test passes.
-- [ ] Read precedence (persisted > session > none) is implemented and tested.
-- [ ] Flush advances the baseline on success and clears it on discard.
-- [ ] `flush_without_snapshot_replays_best_effort` is untouched.
-- [ ] Wipe, set-diff and delete clear the table.
-- [ ] Gates green; test count accounted for in the PR body.
-- [ ] Docs updated; no layer-2 or 08 code.
+- [x] `playlist_snapshots` exists for fresh and upgraded databases via `SCHEMA`.
+- [x] All four write points persist; the `playlist_tracks` leak test passes.
+- [x] Read precedence (persisted > session > none) is implemented and tested.
+- [x] Flush advances the baseline on success and clears it on discard.
+- [x] `flush_without_snapshot_replays_best_effort` is untouched.
+- [x] Wipe, set-diff and delete clear the table.
+- [x] Gates green; test count accounted for in the PR body.
+- [x] Docs updated; no layer-2 or 08 code.
+
+## Implementation record
+
+Landed in `518e984`.
+
+- Inventory: `resonance-core` 618 → **629 passed** (11 new, 3 ignored); shell
+  `resonance` unchanged at **194 passed**; the two touched TS files 21 → **30 passed**;
+  full `vitest` **1795 passed** across 132 files.
+- Upgrade-path check (condition 1): there is no `user_version` mechanism anywhere in the
+  core. `offline_mutations` and the rest of the post-launch tables enter only through
+  `db.rs::SCHEMA`, which `init_db_at` re-runs unconditionally. Added
+  `pre_snapshot_file_db_gains_playlist_snapshots_through_init_db_at` (file DB with the
+  table dropped, reopened via `init_db_at`, data preserved, table functional), alongside
+  the existing `legacy_file_db_gains_play_stats_through_init_db_at` precedent.
+- `replace_server_snapshot` wraps delete+insert in `unchecked_transaction` when the caller
+  is not already in one, so the command path cannot leave a half snapshot.
+- Drift: one test-only hook (`TestOutboxApi::fail_add_at` + call counter) for the
+  partial-failure case; no production deviation from the approved plan. The pin name is
+  unchanged and its body was not edited.
 
 ## Risks
 
