@@ -10,6 +10,10 @@
 //! The rules were ported from `src/lib/stores/queue_manager.ts` and its
 //! tests; the behaviour is unchanged, case for case.
 //!
+//! The cross-language contract is `test-vectors/queue-conformance.json`,
+//! run by `tests/queue_conformance.rs` and by the TypeScript demo queue.
+//! When a rule changes, update the fixture first; the unit tests follow.
+//!
 //! # What a queue does not hold
 //!
 //! **A stream URL.** A track is an id and some text; the URL is minted at

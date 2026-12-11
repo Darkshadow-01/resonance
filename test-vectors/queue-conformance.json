@@ -118,19 +118,11 @@
         {
           "op": "play_track",
           "track": "t2",
-          "queue": [
-            "t1",
-            "t2",
-            "t3"
-          ]
+          "queue": ["t1", "t2", "t3"]
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 1,
         "current_id": "t2",
         "peek_id": "t3",
@@ -150,17 +142,11 @@
         {
           "op": "play_track",
           "track": "t99",
-          "queue": [
-            "t1",
-            "t2"
-          ]
+          "queue": ["t1", "t2"]
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t2",
@@ -204,21 +190,11 @@
         {
           "op": "play_track",
           "track": "t2",
-          "queue": [
-            "t1",
-            "t2",
-            "t3",
-            "t4"
-          ]
+          "queue": ["t1", "t2", "t3", "t4"]
         }
       ],
       "expected_invariants": {
-        "ids_sorted": [
-          "t1",
-          "t2",
-          "t3",
-          "t4"
-        ],
+        "ids_sorted": ["t1", "t2", "t3", "t4"],
         "current_id": "t2",
         "shuffle": true,
         "repeat": "off"
@@ -227,11 +203,7 @@
     {
       "description": "next returns the next track",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -242,11 +214,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 1,
         "current_id": "t2",
         "peek_id": "t3",
@@ -257,10 +225,7 @@
     {
       "description": "next returns nothing at the end of the queue with repeat off",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2"
-        ],
+        "tracks": ["t1", "t2"],
         "index": 1,
         "shuffle": false,
         "repeat": "off"
@@ -271,10 +236,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": 1,
         "current_id": "t2",
         "peek_id": null,
@@ -307,10 +269,7 @@
     {
       "description": "next wraps around with repeat all",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2"
-        ],
+        "tracks": ["t1", "t2"],
         "index": 1,
         "shuffle": false,
         "repeat": "all"
@@ -321,10 +280,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t2",
@@ -335,10 +291,7 @@
     {
       "description": "next returns the same track with repeat one",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2"
-        ],
+        "tracks": ["t1", "t2"],
         "index": 0,
         "shuffle": false,
         "repeat": "one"
@@ -349,10 +302,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t1",
@@ -363,11 +313,7 @@
     {
       "description": "previous returns the previous track",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 1,
         "shuffle": false,
         "repeat": "off"
@@ -378,11 +324,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t2",
@@ -393,10 +335,7 @@
     {
       "description": "previous returns the current track at the start",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2"
-        ],
+        "tracks": ["t1", "t2"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -407,10 +346,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t2",
@@ -443,12 +379,7 @@
     {
       "description": "toggle_shuffle on keeps the playing track current and holds every track",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3",
-          "t4"
-        ],
+        "tracks": ["t1", "t2", "t3", "t4"],
         "index": 1,
         "shuffle": false,
         "repeat": "off"
@@ -459,12 +390,7 @@
         }
       ],
       "expected_invariants": {
-        "ids_sorted": [
-          "t1",
-          "t2",
-          "t3",
-          "t4"
-        ],
+        "ids_sorted": ["t1", "t2", "t3", "t4"],
         "current_id": "t2",
         "shuffle": true,
         "repeat": "off"
@@ -473,11 +399,7 @@
     {
       "description": "toggle_shuffle off restores the original order",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -491,11 +413,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t2",
@@ -506,11 +424,7 @@
     {
       "description": "the playing track survives a shuffle toggle cycle",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 1,
         "shuffle": false,
         "repeat": "off"
@@ -524,11 +438,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 1,
         "current_id": "t2",
         "peek_id": "t3",
@@ -539,10 +449,7 @@
     {
       "description": "repeat cycles off to all",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2"
-        ],
+        "tracks": ["t1", "t2"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -553,10 +460,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t2",
@@ -567,10 +471,7 @@
     {
       "description": "repeat cycles all to one",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2"
-        ],
+        "tracks": ["t1", "t2"],
         "index": 0,
         "shuffle": false,
         "repeat": "all"
@@ -581,10 +482,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t1",
@@ -595,10 +493,7 @@
     {
       "description": "repeat cycles one to off",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2"
-        ],
+        "tracks": ["t1", "t2"],
         "index": 0,
         "shuffle": false,
         "repeat": "one"
@@ -609,10 +504,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t2",
@@ -623,11 +515,7 @@
     {
       "description": "remove takes a non-current track out by index",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -639,10 +527,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t3"
-        ],
+        "ids": ["t1", "t3"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t3",
@@ -653,11 +538,7 @@
     {
       "description": "remove before the playing track moves the cursor back",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 2,
         "shuffle": false,
         "repeat": "off"
@@ -669,10 +550,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t2",
-          "t3"
-        ],
+        "ids": ["t2", "t3"],
         "current_index": 1,
         "current_id": "t3",
         "peek_id": null,
@@ -683,9 +561,7 @@
     {
       "description": "remove out of bounds does nothing",
       "initial": {
-        "tracks": [
-          "t1"
-        ],
+        "tracks": ["t1"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -697,9 +573,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1"
-        ],
+        "ids": ["t1"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": null,
@@ -710,11 +584,7 @@
     {
       "description": "remove of the current middle track leaves the following track playing",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 1,
         "shuffle": false,
         "repeat": "off"
@@ -726,10 +596,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t3"
-        ],
+        "ids": ["t1", "t3"],
         "current_index": 1,
         "current_id": "t3",
         "peek_id": null,
@@ -740,11 +607,7 @@
     {
       "description": "remove of the current last track clamps to the new last track",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 2,
         "shuffle": false,
         "repeat": "off"
@@ -756,10 +619,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": 1,
         "current_id": "t2",
         "peek_id": null,
@@ -770,9 +630,7 @@
     {
       "description": "remove of the last remaining track leaves nothing playing",
       "initial": {
-        "tracks": [
-          "t1"
-        ],
+        "tracks": ["t1"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -795,9 +653,7 @@
     {
       "description": "remove of the last remaining track keeps raw cursor 0, so a later add is current",
       "initial": {
-        "tracks": [
-          "t1"
-        ],
+        "tracks": ["t1"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -813,9 +669,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t2"
-        ],
+        "ids": ["t2"],
         "current_index": 0,
         "current_id": "t2",
         "peek_id": null,
@@ -826,11 +680,7 @@
     {
       "description": "move takes a track forward",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -843,11 +693,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t2",
-          "t3",
-          "t1"
-        ],
+        "ids": ["t2", "t3", "t1"],
         "current_index": 2,
         "current_id": "t1",
         "peek_id": null,
@@ -858,11 +704,7 @@
     {
       "description": "move takes a track backward",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -875,11 +717,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t3",
-          "t1",
-          "t2"
-        ],
+        "ids": ["t3", "t1", "t2"],
         "current_index": 1,
         "current_id": "t1",
         "peek_id": "t2",
@@ -890,11 +728,7 @@
     {
       "description": "moving a track onto itself does nothing",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -907,11 +741,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t2",
@@ -922,10 +752,7 @@
     {
       "description": "moving out of bounds does nothing",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2"
-        ],
+        "tracks": ["t1", "t2"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -943,10 +770,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t2",
@@ -957,11 +781,7 @@
     {
       "description": "moving the playing track moves the cursor with it",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 1,
         "shuffle": false,
         "repeat": "off"
@@ -974,11 +794,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t2",
-          "t1",
-          "t3"
-        ],
+        "ids": ["t2", "t1", "t3"],
         "current_index": 0,
         "current_id": "t2",
         "peek_id": "t1",
@@ -989,12 +805,7 @@
     {
       "description": "moving a track from before the cursor to after it moves the cursor back",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3",
-          "t4"
-        ],
+        "tracks": ["t1", "t2", "t3", "t4"],
         "index": 2,
         "shuffle": false,
         "repeat": "off"
@@ -1007,12 +818,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t2",
-          "t3",
-          "t1",
-          "t4"
-        ],
+        "ids": ["t2", "t3", "t1", "t4"],
         "current_index": 1,
         "current_id": "t3",
         "peek_id": "t1",
@@ -1023,12 +829,7 @@
     {
       "description": "moving a track from after the cursor to before it moves the cursor forward",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3",
-          "t4"
-        ],
+        "tracks": ["t1", "t2", "t3", "t4"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -1041,12 +842,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t4",
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t4", "t1", "t2", "t3"],
         "current_index": 1,
         "current_id": "t1",
         "peek_id": "t2",
@@ -1091,10 +887,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": null,
         "current_id": null,
         "peek_id": null,
@@ -1105,10 +898,7 @@
     {
       "description": "clear empties the queue",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2"
-        ],
+        "tracks": ["t1", "t2"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -1138,22 +928,14 @@
       "ops": [
         {
           "op": "restore",
-          "tracks": [
-            "t1",
-            "t2",
-            "t3"
-          ],
+          "tracks": ["t1", "t2", "t3"],
           "index": 99,
           "shuffle": false,
           "repeat": "all"
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 2,
         "current_id": "t3",
         "peek_id": "t1",
@@ -1190,22 +972,14 @@
     {
       "description": "the peek answers what would play next without moving the cursor",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
       },
       "ops": [],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t2",
@@ -1216,22 +990,14 @@
     {
       "description": "the peek returns nothing at the end with repeat off",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 2,
         "shuffle": false,
         "repeat": "off"
       },
       "ops": [],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 2,
         "current_id": "t3",
         "peek_id": null,
@@ -1242,22 +1008,14 @@
     {
       "description": "the peek wraps around at the end with repeat all",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 2,
         "shuffle": false,
         "repeat": "all"
       },
       "ops": [],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 2,
         "current_id": "t3",
         "peek_id": "t1",
@@ -1268,20 +1026,14 @@
     {
       "description": "the peek repeats the current track when repeat is one",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2"
-        ],
+        "tracks": ["t1", "t2"],
         "index": 0,
         "shuffle": false,
         "repeat": "one"
       },
       "ops": [],
       "expected": {
-        "ids": [
-          "t1",
-          "t2"
-        ],
+        "ids": ["t1", "t2"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t1",
@@ -1292,11 +1044,7 @@
     {
       "description": "jump_to moves the cursor",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -1308,11 +1056,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 2,
         "current_id": "t3",
         "peek_id": null,
@@ -1323,11 +1067,7 @@
     {
       "description": "jump_to out of bounds does nothing",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "tracks": ["t1", "t2", "t3"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -1339,11 +1079,7 @@
         }
       ],
       "expected": {
-        "ids": [
-          "t1",
-          "t2",
-          "t3"
-        ],
+        "ids": ["t1", "t2", "t3"],
         "current_index": 0,
         "current_id": "t1",
         "peek_id": "t2",
@@ -1354,20 +1090,7 @@
     {
       "description": "a shuffled queue still holds every track",
       "initial": {
-        "tracks": [
-          "t1",
-          "t2",
-          "t3",
-          "t4",
-          "t5",
-          "t6",
-          "t7",
-          "t8",
-          "t9",
-          "t10",
-          "t11",
-          "t12"
-        ],
+        "tracks": ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10", "t11", "t12"],
         "index": 0,
         "shuffle": false,
         "repeat": "off"
@@ -1378,20 +1101,7 @@
         }
       ],
       "expected_invariants": {
-        "ids_sorted": [
-          "t1",
-          "t10",
-          "t11",
-          "t12",
-          "t2",
-          "t3",
-          "t4",
-          "t5",
-          "t6",
-          "t7",
-          "t8",
-          "t9"
-        ],
+        "ids_sorted": ["t1", "t10", "t11", "t12", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"],
         "current_id": "t1",
         "shuffle": true,
         "repeat": "off"

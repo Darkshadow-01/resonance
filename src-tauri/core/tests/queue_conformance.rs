@@ -3,6 +3,8 @@
 //! The same fixture runs against the TypeScript shim queue. Rule edits update
 //! the fixture first; this test and `queue.rs`'s unit tests follow.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -86,16 +88,15 @@ struct Invariants {
 fn fixture() -> Fixture {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/queue-conformance.json");
-    let raw = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-    serde_json::from_str(&raw).unwrap_or_else(|error| panic!("parse {}: {error}", path.display()))
+    let raw = std::fs::read_to_string(&path).expect("read test-vectors/queue-conformance.json");
+    serde_json::from_str(&raw).expect("parse test-vectors/queue-conformance.json")
 }
 
 fn track(fixture: &Fixture, id: &str) -> QueuedTrack {
     fixture
         .tracks
         .get(id)
-        .unwrap_or_else(|| panic!("unknown fixture track {id}"))
+        .expect("unknown fixture track")
         .clone()
 }
 
@@ -208,7 +209,7 @@ fn queue_conformance_fixture() {
                 case.description
             );
         } else {
-            panic!("{}: no expectation", case.description);
+            unreachable!("{}: no expectation", case.description);
         }
     }
 }

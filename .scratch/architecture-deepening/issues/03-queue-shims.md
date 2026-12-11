@@ -1,6 +1,6 @@
 # 03 — One queue implementation for the shims
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: none
 
@@ -135,3 +135,22 @@ The invariant form is what catches the drift (the old shim returns an unshuffled
   handlers.
 - A port that copies only the happy path will miss `toggleShuffle`/`remove` ordering. Port the
   existing Rust unit cases into the fixture first, then make both runners pass.
+
+## Implementation amendments (found during implementation)
+
+- **The e2e shim consumes the factory through a global.** `buildShimInitScript` emits
+  `window.__resonanceDemoQueue = (<createDemoQueue.toString()>)(...)` ahead of
+  `tauriShimMain.toString()`, because a classic script cannot import. The browser shim imports the
+  same module directly as `createDemoQueue`. One implementation, two consumption paths.
+- **`next_random` is not ported.** Rust seeds its shuffle (`Queue::with_seed(7)`); TypeScript uses
+  `Math.random()` Fisher–Yates. Shuffle fixture cases therefore assert invariants only —
+  permutation, current track, `shuffle` flag — never exact order.
+- **`remove` on the last remaining track keeps a raw cursor of 0.** It mirrors Rust's
+  `len().saturating_sub(1)` instead of setting `null`, so a later `add` becomes current. Pinned by
+  exact-expected fixture cases (`remove` of the last track, and remove-then-add).
+- **Fixture scope.** 44 cases ported from the Rust unit cases plus the ticket gaps, run by
+  `src-tauri/core/tests/queue_conformance.rs` (`Queue::with_seed(7)`) and
+  `src/lib/services/__tests__/demoQueue.conformance.test.ts`. The 38 Rust unit tests stay.
+- **Pre-existing e2e gaps, unchanged by this ticket.** `authenticated-screens.spec.ts` fails on
+  `get_library_decades` / `get_local_discovery` missing from the e2e shim on `master` too; verified
+  by stashing the shim diff. Queue specs (`player-interaction`, `reorder-batch`) pass unchanged.

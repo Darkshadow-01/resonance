@@ -21,7 +21,7 @@ A user-curated ordered list of Tracks, stored on the Subsonic server. Distinct f
 _Avoid_: List, collection
 
 **Queue**:
-The ordered list of Tracks prepared for playback. Held in memory by the player and **persisted locally** to the SQLite `queue_state` table (debounced, per server) so it survives an app restart; it is never sent to the Navidrome server. Managed by the player.
+The ordered list of Tracks prepared for playback. The rules (playing order, cursor, shuffle, repeat) are a value in `resonance-core` (`core/src/queue.rs`); a shell holds the instance and the webview renders its snapshot. Persisted locally to the SQLite `queue_state` table (debounced, per server) so it survives an app restart; never sent to the Subsonic server.
 _Avoid_: Playlist (use Queue for playback, Playlist for persisted lists)
 
 **Library**:
@@ -58,12 +58,12 @@ _Avoid_: SubsonicService, ApiClient
 A Rust module that orchestrates library sync. Takes a database trait (testable with in-memory SQLite) and a progress callback. Public entry point is `sync_all()` with four private helpers. Does not depend on Tauri.
 _Avoid_: SyncService, SyncWorker
 
-**QueueManager**:
-A TypeScript class managing the playback queue (persisted to `queue_state`, restored on launch). Owns queue state, shuffle/repeat mode, and navigation logic (next/prev). Pure state machine — no audio, no auth, no URL construction. Testable without DOM or IPC mocking.
-_Avoid_: PlayerQueue, PlaybackManager
+**QueueClient**:
+The webview's adapter over the shell's queue snapshot (`src/lib/stores/queue_client.ts`). It asks the shell for every operation and keeps the returned snapshot for rendering; it holds no rules. Its `QueueApi` is the seam tests replace.
+_Avoid_: QueueManager (removed), PlayerQueue
 
 **QueuedTrack**:
-A minimal track representation for the queue: `id`, `url` (a credential-free `stream://` URL), `title`, `artist`, `duration`, `cover_art`, `starred`, plus optional ReplayGain fields (`track_gain`/`album_gain`/`track_peak`). PlayerStore maps `TrackRow` → `QueuedTrack` before handing off to QueueManager. QueueManager never sees the full `TrackRow`.
+A minimal track representation for the queue: `id`, `url` (a credential-free `stream://` URL), `title`, `artist`, `duration`, `cover_art`, `starred`, plus optional ReplayGain fields (`track_gain`/`album_gain`/`track_peak`). PlayerStore maps `TrackRow` → `QueuedTrack` before handing off to QueueClient, which never sees the full `TrackRow`.
 _Avoid_: QueueItem, PlaybackTrack
 
 **AudioController**:
