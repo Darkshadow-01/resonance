@@ -32,6 +32,7 @@ pub mod credentials;
 pub mod db;
 pub mod download_manager;
 pub mod error;
+pub mod outbox;
 pub mod playback_error;
 pub mod player;
 pub mod queries;
