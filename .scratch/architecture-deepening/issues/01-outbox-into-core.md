@@ -1,6 +1,6 @@
 # 01 — Move the durable outbox into the core
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: none
 
@@ -99,3 +99,17 @@ The shell wrappers resolve the active server and lock exactly as today. No behav
   rule. Do not work around that with `#[allow]`.
 - `flush_inner` takes `&Mutex<Connection>` today. Keep it, so the lock ordering and the
   "never hold across await" comment move unchanged.
+
+## Inventory amendments (found during implementation)
+
+The Move list above was incomplete; the implementation followed the code. The PR body records
+the detail.
+
+- `upsert_playlist_row` also moved: `execute_mutation` calls it for `playlist_create`, so the
+  core cannot compile without it. It is `pub` in `core::outbox`.
+- `compact_positions` (private) moved with `local_remove_track` and stays private in
+  `core::outbox`.
+- `clear_for_server` is a verbatim extraction of the inline DELETE that used to live in the
+  `clear_mutations_for_server` command. There was no `clear_mutations_for_server_inner`.
+- `enqueue_mutation_inner` and `flush_inner` keep their names. The Interface sketch's
+  `enqueue`/`flush` were not used because the 32 moved tests call the inner names.
