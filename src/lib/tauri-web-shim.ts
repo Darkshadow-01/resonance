@@ -9,6 +9,7 @@ import type {
 import type { DownloadedTrack } from './services/download';
 import { parseTrackAudioFormat } from './services/audioQuality';
 import { computeLocalMixes } from './services/localMixes';
+import { createDemoQueue, type QueueTrack, type RepeatMode } from './services/demoQueue';
 
 type Args = Record<string, unknown> | undefined;
 type Handler = (args: Args) => unknown | Promise<unknown>;
@@ -606,43 +607,9 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
     bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   };
 
-  // Queue state
-  type QueueTrack = {
-    id: string;
-    title: string;
-    artist: string;
-    duration: number;
-    cover_art: string | null;
-    starred: string | null;
-  };
-  type QueueRepeat = 'off' | 'all' | 'one';
-  const queue = {
-    tracks: [] as QueueTrack[],
-    original: [] as QueueTrack[],
-    index: null as number | null,
-    shuffle: false,
-    repeat: 'off' as QueueRepeat,
-  };
-  const queueCurrent = (): QueueTrack | null =>
-    queue.index === null ? null : (queue.tracks[queue.index] ?? null);
-  const queuePeek = (): QueueTrack | null => {
-    if (queue.tracks.length === 0) return null;
-    if (queue.repeat === 'one') return queueCurrent();
-    if (queue.index !== null && queue.index < queue.tracks.length - 1) {
-      return queue.tracks[queue.index + 1] ?? null;
-    }
-    if (queue.repeat === 'all') return queue.tracks[0] ?? null;
-    return null;
-  };
-  const queueSnapshot = () => ({
-    queue: [...queue.tracks],
-    current_index: queue.index,
-    current_track: queueCurrent(),
-    peek_next: queuePeek(),
-    shuffle: queue.shuffle,
-    repeat: queue.repeat,
-  });
-  const queueStayed = () => ({ snapshot: queueSnapshot(), moved_to: null });
+  // The queue's rules live in the shared demo module; this shim only holds
+  // the value and answers the IPC commands with its snapshots.
+  const demoQueue = createDemoQueue({ tracks: [], index: null, shuffle: false, repeat: 'off' });
 
   // Callbacks & events
   const callbacks = new Map<number, (data: unknown) => void>();
@@ -1676,132 +1643,34 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
       return { id, name: id, entries: [] };
     },
 
-    // Queue
-    queue_state: () => queueSnapshot(),
+    // Queue — every rule lives in the shared demo queue module.
+    queue_state: () => demoQueue.snapshot(),
     queue_play_track: (args) => {
       const track = args?.track as QueueTrack | undefined;
       const tracks = (args?.tracks as QueueTrack[] | undefined) ?? [];
-      queue.tracks = [...tracks];
-      queue.original = [...tracks];
-      const at = queue.tracks.findIndex((t) => t.id === track?.id);
-      queue.index = at === -1 ? (queue.tracks.length > 0 ? 0 : null) : at;
-      return queueStayed();
+      return demoQueue.playTrack(track, tracks);
     },
-    queue_next: () => {
-      let moved: QueueTrack | null = null;
-      if (queue.tracks.length > 0) {
-        if (queue.repeat === 'one') moved = queueCurrent();
-        else if (queue.index !== null && queue.index < queue.tracks.length - 1) {
-          queue.index += 1;
-          moved = queueCurrent();
-        } else if (queue.repeat === 'all') {
-          queue.index = 0;
-          moved = queueCurrent();
-        }
-      }
-      return { snapshot: queueSnapshot(), moved_to: moved };
-    },
-    queue_previous: () => {
-      let moved: QueueTrack | null = null;
-      if (queue.tracks.length > 0) {
-        if (queue.index !== null && queue.index > 0) queue.index -= 1;
-        moved = queueCurrent();
-      }
-      return { snapshot: queueSnapshot(), moved_to: moved };
-    },
-    queue_toggle_shuffle: () => {
-      queue.shuffle = !queue.shuffle;
-      const current = queueCurrent();
-      if (queue.shuffle) {
-        const rest = queue.original.filter((t) => t.id !== current?.id);
-        for (let i = rest.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          const tmp = rest[i]!;
-          rest[i] = rest[j]!;
-          rest[j] = tmp;
-        }
-        queue.tracks = current ? [current, ...rest] : rest;
-        queue.index = current ? 0 : null;
-      } else {
-        queue.tracks = [...queue.original];
-        queue.index = current ? queue.tracks.findIndex((t) => t.id === current.id) : null;
-        if (queue.index === -1) queue.index = null;
-      }
-      return queueStayed();
-    },
-    queue_toggle_repeat: () => {
-      queue.repeat = queue.repeat === 'off' ? 'all' : queue.repeat === 'all' ? 'one' : 'off';
-      return queueStayed();
-    },
-    queue_remove: (args) => {
-      const index = num(args?.index, -1);
-      if (index >= 0 && index < queue.tracks.length) {
-        const current = queue.index;
-        const [removed] = queue.tracks.splice(index, 1);
-        queue.original = queue.original.filter((t) => t.id !== removed?.id);
-        if (current !== null) {
-          if (index < current) queue.index = current - 1;
-          else if (index === current && current >= queue.tracks.length) {
-            queue.index = queue.tracks.length > 0 ? queue.tracks.length - 1 : null;
-          }
-        }
-      }
-      return queueStayed();
-    },
+    queue_next: () => demoQueue.next(),
+    queue_previous: () => demoQueue.previous(),
+    queue_toggle_shuffle: () => demoQueue.toggleShuffle(),
+    queue_toggle_repeat: () => demoQueue.toggleRepeat(),
+    queue_remove: (args) => demoQueue.remove(num(args?.index, -1)),
     queue_add: (args) => {
       const track = args?.track as QueueTrack | undefined;
-      if (track) {
-        queue.tracks.push(track);
-        queue.original.push(track);
-      }
-      return queueStayed();
+      if (!track) return { snapshot: demoQueue.snapshot(), moved_to: null };
+      return demoQueue.add(track);
     },
-    queue_jump_to: (args) => {
-      const index = num(args?.index, -1);
-      let moved: QueueTrack | null = null;
-      if (index >= 0 && index < queue.tracks.length) {
-        queue.index = index;
-        moved = queue.tracks[index] ?? null;
-      }
-      return { snapshot: queueSnapshot(), moved_to: moved };
-    },
-    queue_move: (args) => {
-      const from = num(args?.from, -1);
-      const to = num(args?.to, -1);
-      if (
-        from !== to &&
-        from >= 0 &&
-        from < queue.tracks.length &&
-        to >= 0 &&
-        to < queue.tracks.length
-      ) {
-        const current = queue.index;
-        const [track] = queue.tracks.splice(from, 1);
-        if (track) queue.tracks.splice(to, 0, track);
-        if (current !== null) {
-          if (current === from) queue.index = to;
-          else if (from < current && to >= current) queue.index = current - 1;
-          else if (from > current && to <= current) queue.index = current + 1;
-        }
-        queue.original = [...queue.tracks];
-      }
-      return queueStayed();
-    },
-    queue_clear: () => {
-      queue.tracks = [];
-      queue.original = [];
-      queue.index = null;
-      return queueStayed();
-    },
+    queue_jump_to: (args) => demoQueue.jumpTo(num(args?.index, -1)),
+    queue_move: (args) => demoQueue.move(num(args?.from, -1), num(args?.to, -1)),
+    queue_clear: () => demoQueue.clear(),
     queue_restore: (args) => {
       const tracks = (args?.tracks as QueueTrack[] | undefined) ?? [];
-      queue.tracks = [...tracks];
-      queue.original = [...tracks];
-      queue.index =
-        tracks.length === 0 ? null : Math.min(Math.max(num(args?.index, 0), 0), tracks.length - 1);
-      queue.shuffle = args?.shuffle === true;
-      queue.repeat = str(args?.repeat, 'off') as QueueRepeat;
-      return queueStayed();
+      return demoQueue.restore(
+        tracks,
+        num(args?.index, 0),
+        args?.shuffle === true,
+        str(args?.repeat, 'off') as RepeatMode,
+      );
     },
 
     load_queue_state: () => {
