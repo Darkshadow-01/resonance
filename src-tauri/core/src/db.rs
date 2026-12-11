@@ -136,6 +136,20 @@ pub const SCHEMA: &str = "
         UNIQUE (server_id, playlist_id, position)
     );
 
+    -- Ticket 09: last server-observed track order per playlist. This is the
+    -- baseline queued mutations carry as `baseTrackIds`; it is NEVER sourced
+    -- from `playlist_tracks`, which is optimistically mutated at enqueue.
+    -- No FK, mirroring `playlist_tracks` (the set-diff and delete paths
+    -- order their deletes explicitly). An empty playlist has no rows and
+    -- reads as absent.
+    CREATE TABLE IF NOT EXISTS playlist_snapshots (
+        server_id TEXT NOT NULL DEFAULT '',
+        playlist_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        track_id TEXT NOT NULL,
+        PRIMARY KEY (server_id, playlist_id, position)
+    );
+
     CREATE TABLE IF NOT EXISTS track_downloads (
         server_id TEXT NOT NULL DEFAULT '',
         track_id TEXT NOT NULL,
@@ -1961,6 +1975,49 @@ mod tests {
             .unwrap()
         };
         assert_eq!(idx, 1, "recency index must exist on the migrated legacy DB");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ticket 09 upgrade path: a file DB created before `playlist_snapshots`
+    /// existed gains the table (and keeps its data) through the `init_db_at`
+    /// SCHEMA re-run. The repo has no `user_version` gate — every post-launch
+    /// table (e.g. `offline_mutations`) enters through this same `SCHEMA`
+    /// re-run, so this is the precedent, not a special case.
+    #[test]
+    fn pre_snapshot_file_db_gains_playlist_snapshots_through_init_db_at() {
+        let dir = std::env::temp_dir().join(format!("resonance_snap09_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pre09.sqlite");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(SCHEMA).unwrap();
+            // Exactly the pre-09 schema: everything else, minus the new table.
+            conn.execute_batch("DROP TABLE playlist_snapshots;")
+                .unwrap();
+            conn.execute(
+                "INSERT INTO playlists (id, name) VALUES ('p1', 'Saved')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let db = init_db_at(path).unwrap();
+
+        let conn = db.conn.lock().unwrap();
+        let name: String = conn
+            .query_row("SELECT name FROM playlists WHERE id = 'p1'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(name, "Saved");
+        crate::queries::replace_server_snapshot(&conn, "", "p1", &["a".to_string()]).unwrap();
+        assert_eq!(
+            crate::queries::get_server_snapshot(&conn, "", "p1").unwrap(),
+            Some(vec!["a".to_string()])
+        );
+        drop(conn);
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }

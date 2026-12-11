@@ -1384,6 +1384,8 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
     set_rating: (args) => ({ source: 'server', rating: num(args?.rating, 0) }),
     enqueue_mutation: () => null,
     clear_mutations_for_server: () => null,
+    get_playlist_snapshot: () => null,
+    save_playlist_snapshot: () => null,
     flush_pending_mutations: () => ({
       flushed: 0,
       failed: 0,

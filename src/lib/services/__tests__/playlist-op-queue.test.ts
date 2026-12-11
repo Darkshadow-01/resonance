@@ -41,6 +41,15 @@ function goOfflineForFirstCall() {
   mockedInvoke.mockRejectedValueOnce(new Error('network down'));
 }
 
+/** Online, except the persisted snapshot read returns `ids`. */
+function useBackendWithPersisted(ids: string[]) {
+  mockedInvoke.mockImplementation(async (cmd: string) => {
+    if (cmd === 'flush_pending_mutations') return emptyReport;
+    if (cmd === 'get_playlist_snapshot') return ids;
+    return undefined;
+  });
+}
+
 function enqueueCalls(): [string, Record<string, unknown>][] {
   return mockedInvoke.mock.calls.filter((c) => c[0] === 'enqueue_mutation') as [
     string,
@@ -178,6 +187,72 @@ describe('playlist-op-queue (durable outbox)', () => {
     expect(mockedToast).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'Offline', message: expect.stringContaining('not saved') }),
     );
+    expect(errSpy).toHaveBeenCalled();
+    errSpy.mockRestore();
+  });
+
+  it('attaches the persisted baseline when the session map is empty', async () => {
+    useBackendWithPersisted(['a', 'b']);
+    goOfflineForFirstCall();
+    await runPlaylistMutation({ kind: 'remove-track', playlistId: 'p1', index: 0 });
+    const [call] = enqueueCalls();
+    expect(JSON.parse(call[1].payload as string)).toEqual({
+      indexes: [0],
+      baseTrackIds: ['a', 'b'],
+    });
+  });
+
+  it('persisted baseline wins over a conflicting session snapshot', async () => {
+    registerPlaylistSnapshot('p1', ['s1', 's2']);
+    useBackendWithPersisted(['a', 'b']);
+    goOfflineForFirstCall();
+    await runPlaylistMutation({ kind: 'remove-track', playlistId: 'p1', index: 0 });
+    const [call] = enqueueCalls();
+    expect(JSON.parse(call[1].payload as string)).toEqual({
+      indexes: [0],
+      baseTrackIds: ['a', 'b'],
+    });
+  });
+
+  it('persists the post-op order after a confirmed add / remove / reorder', async () => {
+    const cases: [PlaylistOp, string[]][] = [
+      [{ kind: 'add-track', playlistId: 'p1', trackId: 't4' }, ['t1', 't2', 't3', 't4']],
+      [{ kind: 'remove-track', playlistId: 'p1', index: 1 }, ['t1', 't3']],
+      [{ kind: 'reorder', playlistId: 'p1', trackIds: ['t3', 't1', 't2'] }, ['t3', 't1', 't2']],
+    ];
+    for (const [op, expected] of cases) {
+      mockedInvoke.mockClear();
+      useBackendWithPersisted(['t1', 't2', 't3']);
+      await expect(runPlaylistMutation(op)).resolves.toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith('save_playlist_snapshot', {
+        playlistId: 'p1',
+        trackIds: expected,
+      });
+    }
+  });
+
+  it('a snapshot-save rejection does not re-enqueue a confirmed mutation', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    registerPlaylistSnapshot('p1', ['t1']);
+    mockedInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'flush_pending_mutations') return emptyReport;
+      if (cmd === 'get_playlist_snapshot') return ['t1'];
+      if (cmd === 'save_playlist_snapshot') throw new Error('disk full');
+      return undefined;
+    });
+
+    await expect(
+      runPlaylistMutation({ kind: 'add-track', playlistId: 'p1', trackId: 't2' }),
+    ).resolves.toBe(true);
+
+    // The server call proceeded and nothing was queued: no base was invented
+    // for a retry the server already applied.
+    expect(mockedInvoke).toHaveBeenCalledWith('add_track_to_playlist', {
+      playlistId: 'p1',
+      trackId: 't2',
+    });
+    expect(enqueueCalls()).toEqual([]);
+    expect(mockedInvoke).toHaveBeenCalledWith('flush_pending_mutations');
     expect(errSpy).toHaveBeenCalled();
     errSpy.mockRestore();
   });

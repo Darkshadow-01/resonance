@@ -60,8 +60,34 @@ pub async fn delete_playlist(
     let sid = db_state.active_server_id()?;
     let tx = conn.transaction()?;
     local_delete_playlist(&tx, &sid, &playlist_id)?;
+    // Ticket 09: a deleted playlist has no server baseline to defend.
+    resonance_core::queries::clear_server_snapshot(&tx, &sid, &playlist_id)?;
     tx.commit()?;
     Ok(())
+}
+
+/// Ticket 09: persisted server-observed track order for the active server.
+#[tauri::command]
+pub fn get_playlist_snapshot(
+    playlist_id: String,
+    db_state: State<'_, DbState>,
+) -> AppResult<Option<Vec<String>>> {
+    let conn = lock_conn(&db_state)?;
+    let sid = db_state.active_server_id()?;
+    resonance_core::queries::get_server_snapshot(&conn, &sid, &playlist_id)
+}
+
+/// Ticket 09: persist a confirmed server order (online mutation or snapshot
+/// read). The server id always comes from the active server, never the caller.
+#[tauri::command]
+pub fn save_playlist_snapshot(
+    playlist_id: String,
+    track_ids: Vec<String>,
+    db_state: State<'_, DbState>,
+) -> AppResult<()> {
+    let conn = lock_conn(&db_state)?;
+    let sid = db_state.active_server_id()?;
+    resonance_core::queries::replace_server_snapshot(&conn, &sid, &playlist_id, &track_ids)
 }
 
 /// Add track on server, then insert local row at end and bump song_count.
@@ -235,6 +261,11 @@ mod tests {
                 [],
             )
             .unwrap();
+            c.execute(
+                "INSERT INTO playlist_snapshots (server_id, playlist_id, position, track_id) VALUES ('', 'pl-1', 0, 'tr-1')",
+                [],
+            )
+            .unwrap();
         }
         mock.delete_playlist(&auth, "pl-1").await.unwrap();
         {
@@ -250,6 +281,8 @@ mod tests {
                 rusqlite::params!["pl-1"],
             )
             .unwrap();
+            // Ticket 09: the command clears the baseline in the same transaction.
+            resonance_core::queries::clear_server_snapshot(&tx, "", "pl-1").unwrap();
             tx.commit().unwrap();
         }
         let c = conn.lock().unwrap();
@@ -259,7 +292,11 @@ mod tests {
         let track_count: i64 = c
             .query_row("SELECT COUNT(*) FROM playlist_tracks", [], |r| r.get(0))
             .unwrap();
+        let snapshot_count: i64 = c
+            .query_row("SELECT COUNT(*) FROM playlist_snapshots", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(count, 0);
+        assert_eq!(snapshot_count, 0);
         assert_eq!(track_count, 0);
         assert_eq!(
             mock.deleted.lock().unwrap().as_slice(),

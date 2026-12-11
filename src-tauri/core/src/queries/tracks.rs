@@ -165,6 +165,11 @@ pub(crate) async fn refresh_if_smart<C: crate::subsonic_client::SyncApiClient>(
     {
         tracing::warn!(target: "playlist", playlist_id, error = %e, "smart playlist snapshot write failed; serving local snapshot");
     }
+    // Ticket 09: keep the conflict baseline in step with the rows above.
+    let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+    if let Err(e) = crate::queries::replace_server_snapshot(&c, server_id, playlist_id, &ids) {
+        tracing::warn!(target: "playlist", playlist_id, error = %e, "smart playlist baseline write failed");
+    }
 }
 
 pub(crate) fn get_playlist_tracks_inner(
@@ -503,6 +508,7 @@ mod tests {
             [sid],
         )
         .unwrap();
+        crate::queries::replace_server_snapshot(&c, sid, "p1", &["old".to_string()]).unwrap();
     }
 
     fn snapshot_ids(conn: &std::sync::Mutex<rusqlite::Connection>, sid: &str) -> Vec<String> {
@@ -535,6 +541,11 @@ mod tests {
         super::refresh_if_smart(&mock, Some(&auth), &conn, &sid, "p1").await;
 
         assert_eq!(snapshot_ids(&conn, &sid), ["t-a", "t-b"]);
+        // Ticket 09: the same server response is the conflict baseline.
+        assert_eq!(
+            crate::queries::get_server_snapshot(&conn.lock().unwrap(), &sid, "p1").unwrap(),
+            Some(vec!["t-a".to_string(), "t-b".to_string()])
+        );
         let count: i64 = {
             let c = conn.lock().unwrap();
             c.query_row(
@@ -564,6 +575,11 @@ mod tests {
 
         // A fetch would have replaced the snapshot with t-a.
         assert_eq!(snapshot_ids(&conn, &sid), ["old"]);
+        // Ticket 09: the persisted baseline is equally untouched.
+        assert_eq!(
+            crate::queries::get_server_snapshot(&conn.lock().unwrap(), &sid, "p1").unwrap(),
+            Some(vec!["old".to_string()])
+        );
     }
 
     #[tokio::test]

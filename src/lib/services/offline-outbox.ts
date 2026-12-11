@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from '$lib/stores/toast.svelte';
+import { sanitizeErrorMessage } from '$lib/utils/redact';
 
 export type FlushReport = {
   flushed: number;
@@ -19,12 +20,16 @@ export type FlushReport = {
  * survive restart. This module owns the flush triggers and the playlist
  * snapshots used for conflict detection:
  *
- * - Snapshot = track ids of the last known-good SERVER state (registered by
- *   the playlist page after a load). Enqueue attaches it to the queued row;
- *   flush re-fetches the server playlist and discards every queued mutation
- *   for it if another client changed it (never clobber).
- * - Ceiling: no snapshot (playlist page not opened this session) ⇒ ops replay
- *   best-effort without a conflict check.
+ * - Snapshot = track ids of the last SERVER-observed state. The backend
+ *   persists it from sync/smart-refresh responses and confirmed mutations
+ *   (`playlist_snapshots`); the in-memory map is a fallback for a DB that has
+ *   none yet. Enqueue attaches it to the queued row; flush re-fetches the
+ *   server playlist and discards every queued mutation for it if another
+ *   client changed it (never clobber).
+ * - `playlist_tracks` is optimistically mutated at enqueue, so it is never a
+ *   snapshot source: only the persisted copy or a confirmed post-op state is.
+ * - Ceiling: no snapshot at all (never observed on this server) ⇒ ops replay
+ *   best-effort; layer 2 checks adds at flush.
  * - Cleared for a server on switch/logout/remove/wipe so a queued op can
  *   never replay against the wrong server.
  */
@@ -51,6 +56,33 @@ export function deletePlaylistSnapshot(playlistId: string): void {
 /** Drop all snapshots (server switch / logout / wipe). */
 export function clearPlaylistSnapshots(): void {
   snapshots.clear();
+}
+
+/** Persisted server-observed order for the active server, if any. */
+export async function loadPersistedPlaylistSnapshot(
+  playlistId: string,
+): Promise<string[] | undefined> {
+  try {
+    const ids = await invoke<string[] | null>('get_playlist_snapshot', { playlistId });
+    return ids ?? undefined;
+  } catch (e) {
+    console.error('[outbox] failed to read persisted playlist snapshot', sanitizeErrorMessage(e));
+    return undefined;
+  }
+}
+
+/**
+ * The baseline a queued mutation carries. Persisted wins: it is only ever
+ * built from server responses or confirmed post-op state, while the session
+ * map can be seeded from optimistically mutated `playlist_tracks`.
+ */
+export async function resolvePlaylistSnapshot(playlistId: string): Promise<string[] | undefined> {
+  return (await loadPersistedPlaylistSnapshot(playlistId)) ?? getPlaylistSnapshot(playlistId);
+}
+
+/** Persist a confirmed server order. Callers must not turn a failure into a re-enqueue. */
+export async function savePlaylistSnapshot(playlistId: string, trackIds: string[]): Promise<void> {
+  await invoke('save_playlist_snapshot', { playlistId, trackIds });
 }
 
 /** Persist a mutation the backend just rejected (offline). */

@@ -636,10 +636,56 @@ fn discard_playlist(
          WHERE server_id = ?1 AND entity_type LIKE 'playlist_%' AND entity_id = ?2",
         params![server_id, playlist_id],
     )?;
+    // The baseline no longer describes the server, so the next mutation for
+    // this playlist must not claim it does.
+    crate::queries::clear_server_snapshot(conn, server_id, playlist_id)?;
     if !report.conflicts.contains(&playlist_id.to_string()) {
         report.conflicts.push(playlist_id.to_string());
     }
     Ok(())
+}
+
+/// Ticket 09: advance the persisted baseline after a confirmed server call.
+/// Best-effort — a baseline write failure must never re-run a mutation the
+/// server already applied. A missing baseline stays missing: replay cannot
+/// reconstruct tracks the server never reported.
+fn advance_snapshot(
+    conn: &Connection,
+    server_id: &str,
+    playlist_id: &str,
+    change: SnapshotChange<'_>,
+) -> AppResult<()> {
+    let Some(mut ids) = crate::queries::get_server_snapshot(conn, server_id, playlist_id)? else {
+        return Ok(());
+    };
+    match change {
+        SnapshotChange::Append(track_id) => ids.push(track_id.to_string()),
+        SnapshotChange::Remove(index) => {
+            let index = index as usize;
+            if index < ids.len() {
+                ids.remove(index);
+            }
+        }
+        SnapshotChange::Replace(track_ids) => ids = track_ids.to_vec(),
+        SnapshotChange::Clear => ids.clear(),
+    }
+    crate::queries::replace_server_snapshot(conn, server_id, playlist_id, &ids)
+}
+
+enum SnapshotChange<'a> {
+    Append(&'a str),
+    Remove(u32),
+    Replace(&'a [String]),
+    Clear,
+}
+
+fn log_snapshot_error(playlist_id: &str, e: crate::error::AppError) {
+    tracing::warn!(
+        target: "offline_outbox",
+        playlist_id,
+        error = %e,
+        "server snapshot advance failed; queued baseline may be stale"
+    );
 }
 
 /// Replay one row against the server. Local state was already applied at
@@ -682,13 +728,31 @@ async fn execute_mutation(
             let p: RenamePayload = parse_payload(&row.payload, &row.entity_type)?;
             api.rename_playlist(auth, &row.entity_id, &p.name).await
         }
-        "playlist_delete" => api.delete_playlist(auth, &row.entity_id).await,
+        "playlist_delete" => {
+            api.delete_playlist(auth, &row.entity_id).await?;
+            let conn = db.lock().map_err(|e| AppError::System(e.to_string()))?;
+            if let Err(e) =
+                advance_snapshot(&conn, server_id, &row.entity_id, SnapshotChange::Clear)
+            {
+                log_snapshot_error(&row.entity_id, e);
+            }
+            Ok(())
+        }
         "playlist_add_tracks" => {
             let p: AddTracksPayload = parse_payload(&row.payload, &row.entity_type)?;
             // ponytail: current UI enqueues one track per op, so arrays are
             // single-element; multi-element partial-failure replay not tracked.
             for tid in &p.track_ids {
                 api.add_track_to_playlist(auth, &row.entity_id, tid).await?;
+                let conn = db.lock().map_err(|e| AppError::System(e.to_string()))?;
+                if let Err(e) = advance_snapshot(
+                    &conn,
+                    server_id,
+                    &row.entity_id,
+                    SnapshotChange::Append(tid),
+                ) {
+                    log_snapshot_error(&row.entity_id, e);
+                }
             }
             Ok(())
         }
@@ -697,6 +761,15 @@ async fn execute_mutation(
             for idx in p.indexes {
                 api.remove_track_from_playlist(auth, &row.entity_id, idx)
                     .await?;
+                let conn = db.lock().map_err(|e| AppError::System(e.to_string()))?;
+                if let Err(e) = advance_snapshot(
+                    &conn,
+                    server_id,
+                    &row.entity_id,
+                    SnapshotChange::Remove(idx),
+                ) {
+                    log_snapshot_error(&row.entity_id, e);
+                }
             }
             Ok(())
         }
@@ -709,7 +782,17 @@ async fn execute_mutation(
                 local_track_count(&conn, server_id, &row.entity_id)?
             };
             api.reorder_playlist(auth, &row.entity_id, count as u32, &p.track_ids)
-                .await
+                .await?;
+            let conn = db.lock().map_err(|e| AppError::System(e.to_string()))?;
+            if let Err(e) = advance_snapshot(
+                &conn,
+                server_id,
+                &row.entity_id,
+                SnapshotChange::Replace(&p.track_ids),
+            ) {
+                log_snapshot_error(&row.entity_id, e);
+            }
+            Ok(())
         }
         other => Err(AppError::System(format!("unknown entity_type: {other}"))),
     }
@@ -844,6 +927,9 @@ mod tests {
         star_calls: std::sync::atomic::AtomicU32,
         rating_calls: std::sync::atomic::AtomicU32,
         rating_unsupported: std::sync::atomic::AtomicBool,
+        /// Fail the Nth add call (1-based); 0 = never.
+        fail_add_at: std::sync::atomic::AtomicU32,
+        add_calls: std::sync::atomic::AtomicU32,
     }
 
     impl TestOutboxApi {
@@ -855,6 +941,8 @@ mod tests {
                 star_calls: std::sync::atomic::AtomicU32::new(0),
                 rating_calls: std::sync::atomic::AtomicU32::new(0),
                 rating_unsupported: std::sync::atomic::AtomicBool::new(false),
+                fail_add_at: std::sync::atomic::AtomicU32::new(0),
+                add_calls: std::sync::atomic::AtomicU32::new(0),
             }
         }
     }
@@ -882,6 +970,14 @@ mod tests {
             playlist_id: &str,
             track_id: &str,
         ) -> AppResult<()> {
+            let call = self
+                .add_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            let fail_at = self.fail_add_at.load(std::sync::atomic::Ordering::SeqCst);
+            if fail_at != 0 && call == fail_at {
+                return Err(AppError::Network("add failed".into()));
+            }
             self.playlists
                 .add_track_to_playlist(auth, playlist_id, track_id)
                 .await
@@ -970,6 +1066,10 @@ mod tests {
     fn row_count(conn: &Connection) -> i64 {
         conn.query_row("SELECT COUNT(*) FROM offline_mutations", [], |r| r.get(0))
             .unwrap()
+    }
+
+    fn snapshot(conn: &Connection, playlist_id: &str) -> Option<Vec<String>> {
+        crate::queries::get_server_snapshot(conn, &sid(), playlist_id).unwrap()
     }
 
     fn seed_track(conn: &Connection, id: &str) {
@@ -1581,6 +1681,310 @@ mod tests {
             &[("pl-1".into(), "New".into())]
         );
         assert_eq!(row_count(&db.lock().unwrap()), 0);
+    }
+
+    #[test]
+    fn enqueue_does_not_touch_server_snapshot() {
+        // Ticket 09 central invariant: `playlist_tracks` is optimistically
+        // mutated at enqueue, but it must NEVER feed the conflict baseline.
+        let mut conn = crate::db::in_memory_db();
+        seed_playlist(&conn, "pl-1", "Mix");
+        crate::queries::replace_server_snapshot(
+            &conn,
+            &sid(),
+            "pl-1",
+            &["a".to_string(), "b".to_string()],
+        )
+        .unwrap();
+        seed_track(&conn, "c");
+        conn.execute(
+            "INSERT INTO playlist_tracks (server_id, playlist_id, track_id, position)
+             VALUES (?1, 'pl-1', 'a', 0), (?1, 'pl-1', 'b', 1)",
+            params![sid()],
+        )
+        .unwrap();
+
+        enqueue(
+            &mut conn,
+            "playlist_add_tracks",
+            "pl-1",
+            "add",
+            r#"{"trackIds":["c"]}"#,
+        );
+        let local: Vec<String> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT track_id FROM playlist_tracks
+                     WHERE server_id = ?1 AND playlist_id = 'pl-1' ORDER BY position",
+                )
+                .unwrap();
+            stmt.query_map(params![sid()], |r| r.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        assert_eq!(local, vec!["a", "b", "c"]);
+        assert_eq!(
+            snapshot(&conn, "pl-1"),
+            Some(vec!["a".to_string(), "b".to_string()])
+        );
+
+        enqueue(
+            &mut conn,
+            "playlist_remove_tracks",
+            "pl-1",
+            "remove",
+            r#"{"indexes":[2]}"#,
+        );
+        assert_eq!(
+            snapshot(&conn, "pl-1"),
+            Some(vec!["a".to_string(), "b".to_string()])
+        );
+
+        enqueue(
+            &mut conn,
+            "playlist_reorder_tracks",
+            "pl-1",
+            "reorder",
+            r#"{"trackIds":["b","a"]}"#,
+        );
+        let local: Vec<String> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT track_id FROM playlist_tracks
+                     WHERE server_id = ?1 AND playlist_id = 'pl-1' ORDER BY position",
+                )
+                .unwrap();
+            stmt.query_map(params![sid()], |r| r.get(0))
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect()
+        };
+        assert_eq!(local, vec!["b", "a"]);
+        assert_eq!(
+            snapshot(&conn, "pl-1"),
+            Some(vec!["a".to_string(), "b".to_string()])
+        );
+    }
+
+    #[test]
+    fn flush_add_advances_server_snapshot() {
+        let db = in_memory_db();
+        {
+            let mut conn = db.lock().unwrap();
+            seed_playlist(&conn, "pl-1", "Mix");
+            crate::queries::replace_server_snapshot(
+                &conn,
+                &sid(),
+                "pl-1",
+                &["a".to_string(), "b".to_string()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO playlist_tracks (server_id, playlist_id, track_id, position)
+                 VALUES (?1, 'pl-1', 'a', 0), (?1, 'pl-1', 'b', 1)",
+                params![sid()],
+            )
+            .unwrap();
+            enqueue(
+                &mut conn,
+                "playlist_add_tracks",
+                "pl-1",
+                "add",
+                r#"{"trackIds":["c"]}"#,
+            );
+        }
+        let api = TestOutboxApi::new();
+        api.server_playlist_ids
+            .lock()
+            .unwrap()
+            .insert("pl-1".into(), vec!["a".into(), "b".into()]);
+        let auth = test_auth();
+        let report = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(flush_inner(&db, &api, &auth))
+            .unwrap();
+        assert_eq!(report.flushed, 1);
+        assert_eq!(
+            snapshot(&db.lock().unwrap(), "pl-1"),
+            Some(vec!["a".to_string(), "b".to_string(), "c".to_string()])
+        );
+    }
+
+    #[test]
+    fn flush_remove_advances_server_snapshot() {
+        let db = in_memory_db();
+        {
+            let mut conn = db.lock().unwrap();
+            seed_playlist(&conn, "pl-1", "Mix");
+            crate::queries::replace_server_snapshot(
+                &conn,
+                &sid(),
+                "pl-1",
+                &["a".to_string(), "b".to_string(), "c".to_string()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO playlist_tracks (server_id, playlist_id, track_id, position)
+                 VALUES (?1, 'pl-1', 'a', 0), (?1, 'pl-1', 'b', 1), (?1, 'pl-1', 'c', 2)",
+                params![sid()],
+            )
+            .unwrap();
+            enqueue(
+                &mut conn,
+                "playlist_remove_tracks",
+                "pl-1",
+                "remove",
+                r#"{"indexes":[1]}"#,
+            );
+        }
+        let api = TestOutboxApi::new();
+        api.server_playlist_ids
+            .lock()
+            .unwrap()
+            .insert("pl-1".into(), vec!["a".into(), "b".into(), "c".into()]);
+        let auth = test_auth();
+        let report = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(flush_inner(&db, &api, &auth))
+            .unwrap();
+        assert_eq!(report.flushed, 1);
+        assert_eq!(
+            snapshot(&db.lock().unwrap(), "pl-1"),
+            Some(vec!["a".to_string(), "c".to_string()])
+        );
+    }
+
+    #[test]
+    fn flush_reorder_advances_server_snapshot() {
+        let db = in_memory_db();
+        {
+            let mut conn = db.lock().unwrap();
+            seed_playlist(&conn, "pl-1", "Mix");
+            crate::queries::replace_server_snapshot(
+                &conn,
+                &sid(),
+                "pl-1",
+                &["a".to_string(), "b".to_string()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO playlist_tracks (server_id, playlist_id, track_id, position)
+                 VALUES (?1, 'pl-1', 'a', 0), (?1, 'pl-1', 'b', 1)",
+                params![sid()],
+            )
+            .unwrap();
+            enqueue(
+                &mut conn,
+                "playlist_reorder_tracks",
+                "pl-1",
+                "reorder",
+                r#"{"trackIds":["b","a"]}"#,
+            );
+        }
+        let api = TestOutboxApi::new();
+        api.server_playlist_ids
+            .lock()
+            .unwrap()
+            .insert("pl-1".into(), vec!["a".into(), "b".into()]);
+        let auth = test_auth();
+        let report = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(flush_inner(&db, &api, &auth))
+            .unwrap();
+        assert_eq!(report.flushed, 1);
+        assert_eq!(
+            snapshot(&db.lock().unwrap(), "pl-1"),
+            Some(vec!["b".to_string(), "a".to_string()])
+        );
+    }
+
+    #[test]
+    fn flush_conflict_clears_server_snapshot() {
+        // Behaviour distinct from the advance cases: a discarded baseline must
+        // not survive, or the next queued op would claim a stale pre-image.
+        let db = in_memory_db();
+        {
+            let mut conn = db.lock().unwrap();
+            seed_playlist(&conn, "pl-1", "New");
+            crate::queries::replace_server_snapshot(
+                &conn,
+                &sid(),
+                "pl-1",
+                &["a".to_string(), "b".to_string()],
+            )
+            .unwrap();
+            enqueue(
+                &mut conn,
+                "playlist_update",
+                "pl-1",
+                "rename",
+                r#"{"name":"New","baseTrackIds":["a","b"]}"#,
+            );
+        }
+        let api = TestOutboxApi::new();
+        api.server_playlist_ids
+            .lock()
+            .unwrap()
+            .insert("pl-1".into(), vec!["t9".into()]);
+        let auth = test_auth();
+        let report = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(flush_inner(&db, &api, &auth))
+            .unwrap();
+        assert_eq!(report.conflicts, vec!["pl-1".to_string()]);
+        assert_eq!(snapshot(&db.lock().unwrap(), "pl-1"), None);
+    }
+
+    #[test]
+    fn flush_partial_failure_keeps_last_confirmed_baseline() {
+        let db = in_memory_db();
+        {
+            let mut conn = db.lock().unwrap();
+            seed_playlist(&conn, "pl-1", "Mix");
+            crate::queries::replace_server_snapshot(&conn, &sid(), "pl-1", &["a".to_string()])
+                .unwrap();
+            conn.execute(
+                "INSERT INTO playlist_tracks (server_id, playlist_id, track_id, position)
+                 VALUES (?1, 'pl-1', 'a', 0)",
+                params![sid()],
+            )
+            .unwrap();
+            enqueue(
+                &mut conn,
+                "playlist_add_tracks",
+                "pl-1",
+                "add",
+                r#"{"trackIds":["b"],"baseTrackIds":["a"]}"#,
+            );
+            enqueue(
+                &mut conn,
+                "playlist_add_tracks",
+                "pl-1",
+                "add",
+                r#"{"trackIds":["c"],"baseTrackIds":["a"]}"#,
+            );
+        }
+        let api = TestOutboxApi::new();
+        api.fail_add_at
+            .store(2, std::sync::atomic::Ordering::SeqCst);
+        api.server_playlist_ids
+            .lock()
+            .unwrap()
+            .insert("pl-1".into(), vec!["a".into()]);
+        let auth = test_auth();
+        let report = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(flush_inner(&db, &api, &auth))
+            .unwrap();
+        assert_eq!(report.flushed, 1);
+        assert_eq!(report.failed, 1);
+        assert_eq!(row_count(&db.lock().unwrap()), 1);
+        // First row confirmed; second never reached the server.
+        assert_eq!(
+            snapshot(&db.lock().unwrap(), "pl-1"),
+            Some(vec!["a".to_string(), "b".to_string()])
+        );
     }
 
     #[test]

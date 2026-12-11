@@ -20,6 +20,10 @@ _Avoid_: Band, musician
 A user-curated ordered list of Tracks, stored on the Subsonic server. Distinct from Queue — Playlists are persistent, Queues are stored locally (SQLite) only and never on the server.
 _Avoid_: List, collection
 
+**Server snapshot**:
+The ordered Track ids a Playlist had the last time the **server** reported it (sync, smart refresh, or a confirmed mutation), persisted in `playlist_snapshots`. This is the conflict baseline a queued mutation carries. It is never derived from `playlist_tracks`, which the optimistic local change mutates at enqueue.
+_Avoid_: Local snapshot, cached order (those read as the local cache)
+
 **Queue**:
 The ordered list of Tracks prepared for playback. The rules (playing order, cursor, shuffle, repeat) are a value in `resonance-core` (`core/src/queue.rs`); a shell holds the instance and the webview renders its snapshot. Persisted locally to the SQLite `queue_state` table (debounced, per server) so it survives an app restart; never sent to the Subsonic server.
 _Avoid_: Playlist (use Queue for playback, Playlist for persisted lists)

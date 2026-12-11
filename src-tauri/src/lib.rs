@@ -344,6 +344,8 @@ pub fn run() {
             crate::commands::playlists::create_playlist,
             crate::commands::playlists::rename_playlist,
             crate::commands::playlists::delete_playlist,
+            crate::commands::playlists::get_playlist_snapshot,
+            crate::commands::playlists::save_playlist_snapshot,
             crate::commands::playlists::add_track_to_playlist,
             crate::commands::playlists::remove_track_from_playlist,
             crate::commands::playlists::reorder_playlist,
