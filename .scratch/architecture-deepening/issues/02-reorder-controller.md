@@ -1,6 +1,6 @@
 # 02 — One reorder controller, two adapters
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: none
 
@@ -95,3 +95,35 @@ export function createReorderController<T extends { id: string }>(
   singleton.
 - Drag handlers are bound in markup. Keep the existing handler names on the controller so the
   markup diff stays small.
+
+## Implementation amendments (found during implementation)
+
+- No `remove` / `removeSelected` on the controller. Removal stays per surface: the queue's
+  removals cannot be undone once one fails, while the playlist reconciles the partial set and
+  adjusts `song_count`. The controller exposes `reconcileRemoval` / `announceRemoval` so each
+  page keeps ownership of its own failure path.
+- `apply` resolves a boolean instead of `void`, and a thrown rejection takes the same branch as
+  `false`: selection and announcement stay untouched. Both are unit-tested.
+- The controller owns `announcement`; the `aria-live` region stays in each page.
+- The two reactive effects are registered in the pages and delegate to `sync()` /
+  `handleKeydown()`, so nothing is duplicated and the factory stays testable outside an effect
+  root.
+- Announcement timing is unified to after the write. The queue used to announce before its
+  `moveTrack` await; the only observable difference is a rejected queue move, which the planner's
+  bounds guarantee does not reach. `tests/e2e/reorder-batch.spec.ts` passes with zero edits.
+- `apply` takes an optional `single` move so the queue forwards the exact `from`/`to` arguments it
+  used before. The planner may express the same permutation with the mirrored pair.
+- Removal helpers accept an explicit post-removal length, preserving the old pre-await
+  announcement arithmetic on surfaces whose list mock does not shrink.
+
+## Tests
+
+- New `createReorderController.test.ts`: 12 cases (single-step plans both directions, block
+  sequence order, stop-on-first-rejection, thrown vs false parity, one atomic playlist
+  permutation, selection/range/select-all/sync clamp, Escape ordering, enabled/busy guards, three
+  `reconcileRemoval` cases).
+- `QueueList.test.ts` stays at 8 cases; assertions unchanged, only a flush helper waits for the
+  after-apply announcement.
+- Playlist page reorder cases unchanged; its drag helper gained the same flush, no assertion
+  edits.
+- `tests/e2e/reorder-batch.spec.ts` passes unchanged (2 tests).
