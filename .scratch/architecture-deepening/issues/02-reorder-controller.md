@@ -127,3 +127,12 @@ export function createReorderController<T extends { id: string }>(
 - Playlist page reorder cases unchanged; its drag helper gained the same flush, no assertion
   edits.
 - `tests/e2e/reorder-batch.spec.ts` passes unchanged (2 tests).
+
+### Follow-up: removal-length parameters
+
+Production call sites pass the optional removal length explicitly (queue `removeSingleTrack` /
+`removeSelectedTracks`, playlist `removeAt` / `removeSelectedTracks`), so they are not test-only in
+the literal sense. The override is redundant against a real list that shrinks; it exists only
+because the `QueueList` test mock does not mutate its queue array. **Cleanup candidate:** drop the
+optional `length` parameters and the four explicit arguments once that mock removes from its own
+array, letting `host.items().length` drive reconciliation and the announcement.
