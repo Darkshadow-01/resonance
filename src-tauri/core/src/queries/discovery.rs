@@ -422,7 +422,10 @@ pub fn browse_library_facets(
     browse_library_facets_inner(&conn, &sid, &params)
 }
 
-pub(crate) fn browse_library_facets_inner(
+/// The SQL facet rules, exposed for the cross-language conformance test in
+/// `tests/facet_conformance.rs`. Shell callers go through
+/// `browse_library_facets`, which adds the reader lock and server id.
+pub fn browse_library_facets_inner(
     conn: &Connection,
     server_id: &str,
     params: &BrowseFacetsQueryDto,

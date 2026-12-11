@@ -1,6 +1,6 @@
 # 04 — One facet predicate, not three
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: none (adjacent to 03; land it immediately after)
 
@@ -116,3 +116,27 @@ No shared runtime predicate: the fixture is the contract.
   facet-active search never calls `searchLibrary`.
 - The fixture's lossless rows must carry a real path; without one both sides return nothing and
   the case proves nothing.
+
+## Implementation amendments (found during implementation)
+
+- **Demo ordering is this PR's one intentional behavioural delta.** `browseFacets` now reproduces
+  the SQL `ORDER BY`s (artists by name; albums by `created DESC`; tracks by album, track, title), so
+  the browser demo's result order matches the desktop SQL order. The UI-dependency check found no
+  positional indexing, newest-first assumptions, or order-tied test expectations; the e2e search
+  assertions are role/text based.
+- **FTS ranking is not reimplemented.** Query-present ordering uses the same deterministic column
+  sorts. The Rust path ranks by `bm25` when a query is present, so the query+facet fixture case is
+  marked `unordered` and compares membership only; ordered comparison stays on no-query cases.
+  Recorded in the fixture via `unordered: true`.
+- **`browse_library_facets_inner` is now `pub`.** The named integration runner
+  (`src-tauri/core/tests/facet_conformance.rs`) cannot call a `pub(crate)` function; the command
+  wrapper still owns the lock and server id. Doc comment records the reason.
+- **Removals beyond the ticket's list:** in `smartFilters.ts`, the now-unused
+  `parseTrackAudioFormat` import and `TrackRow` type import; in `smartFilters.test.ts`, the
+  `TrackRow` import and `makeTrack` helper (only the `evaluateSmartFilter` case used them).
+- **Fixture is 13 cases**, including album-only genre/year inheritance, path-based lossless with a
+  320 kbps mp3, a pending download, a track genre that overrides its album's for the track/artist
+  sections while the album section still matches on its own genre, section filtering, pagination
+  `has_more` on both the first and last page, an empty window, and a no-match facet.
+- **No route test added:** the existing Lossless test already asserts `searchLibrary` is not called
+  for a facet-active search.

@@ -1,5 +1,4 @@
-import { parseTrackAudioFormat } from './audioQuality';
-import type { SmartFilterQuery, TrackRow } from './types';
+import type { SmartFilterQuery } from './types';
 
 export interface SmartFilterRule {
   id: string;
@@ -108,44 +107,6 @@ export function deleteSmartFilter(id: string): SmartFilterRule[] {
   const next = loadSmartFilters().filter((r) => r.id !== id);
   persistSmartFilters(next);
   return next;
-}
-
-export function evaluateSmartFilter(
-  rule: SmartFilterRule,
-  context: {
-    tracks: TrackRow[];
-    downloadedIds?: ReadonlySet<string>;
-    starredIds?: ReadonlySet<string>;
-  },
-): TrackRow[] {
-  const genreNeedle = rule.genre.trim().toLowerCase();
-  const downloaded = context.downloadedIds ?? new Set<string>();
-  const starred = context.starredIds ?? new Set<string>();
-
-  const matched = context.tracks.filter((track) => {
-    if (genreNeedle) {
-      const trackGenre = (track.genre ?? '').toLowerCase();
-      if (!trackGenre.includes(genreNeedle)) return false;
-    }
-    if (rule.minYear !== null) {
-      if (typeof track.year !== 'number' || track.year < rule.minYear) return false;
-    }
-    if (rule.maxYear !== null) {
-      if (typeof track.year !== 'number' || track.year > rule.maxYear) return false;
-    }
-    if (rule.favoritesOnly) {
-      if (!track.starred && !starred.has(track.id)) return false;
-    }
-    if (rule.downloadedOnly) {
-      if (!downloaded.has(track.id)) return false;
-    }
-    if (rule.losslessOnly) {
-      if (!parseTrackAudioFormat(track).isLossless) return false;
-    }
-    return true;
-  });
-
-  return matched.slice(0, rule.limit);
 }
 
 export function describeSmartFilter(rule: SmartFilterRule): string {
