@@ -248,20 +248,27 @@ Core — `queries/tracks.rs`:
 
 Core — `outbox.rs`:
 
-- the central invariant: seed snapshot `[a,b]`; enqueue an add of `c`; assert
-  `playlist_tracks` has three ids while `get_server_snapshot` is still `[a,b]`.
-- flush an add → snapshot becomes `[a,b,c]`; flush a remove → the index is gone; flush a
-  reorder → the new order.
-- a conflict discard clears the snapshot.
-- a transient failure on the second of two rows leaves the snapshot at the first row's
-  confirmed state.
+- `enqueue_does_not_touch_server_snapshot`: seed snapshot `[a,b]`, then drive an add, a
+  remove and a reorder through `enqueue_mutation_inner`; after each, `playlist_tracks`
+  reflects the optimistic change while `get_server_snapshot` is still `[a,b]`. This is the
+  central invariant.
+- `flush_add_advances_server_snapshot`: flush an add, assert `[a,b,c]`.
+- `flush_remove_advances_server_snapshot`: flush a remove, assert the index is gone.
+- `flush_reorder_advances_server_snapshot`: flush a reorder, assert the new order.
+- `flush_conflict_clears_server_snapshot`: a mismatch discards the rows and leaves no
+  snapshot. Separate test from the advance cases: different behaviour, different assertion.
+- `flush_partial_failure_keeps_last_confirmed_baseline`: a transient failure on the second
+  of two rows leaves the snapshot at the first row's confirmed state.
 - `flush_without_snapshot_replays_best_effort` is **not modified**: a raw row with no
   `baseTrackIds` still replays best-effort.
 
 Shell — `commands/playlists.rs` / `privacy.rs`:
 
-- `save_playlist_snapshot` then `get_playlist_snapshot` round-trips on the active server;
-  delete clears; `wipe_library_rows` clears the table (seed it, assert via `WIPE_TABLES`).
+- the core `replace_server_snapshot` / `get_server_snapshot` round-trip is covered in
+  `queries/playlists.rs`; the shell-only assertions are delete-clears and
+  `wipe_library_rows` clears the table (seed it, assert via `WIPE_TABLES`). The command
+  wrappers have no logic a `State` harness would exercise; registration is covered by the
+  invoke-contract test.
 
 TypeScript — `playlist-op-queue.test.ts`:
 
