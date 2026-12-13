@@ -256,6 +256,31 @@ export function tauriShimMain(cfg: ShimConfig): void {
     },
     get_genres: () => lib.genres,
     get_years: () => [...lib.years].sort((a, b) => b.year - a.year),
+    get_library_decades: () =>
+      [...new Set(lib.albums.map((a) => (a.year == null ? null : Math.floor(a.year / 10) * 10)))]
+        .filter((decade): decade is number => decade !== null)
+        .sort((a, b) => b - a),
+    // Discover tab. Mixes/forgotten albums are omitted (they need the SQL
+    // discovery pass); decades and genres are derived so the tab is not blank.
+    get_local_discovery: () => {
+      const decades = [
+        ...new Set(lib.albums.map((a) => (a.year == null ? null : Math.floor(a.year / 10) * 10))),
+      ].filter((decade): decade is number => decade !== null);
+      return {
+        mixes: [],
+        forgotten_albums: [],
+        decades: decades
+          .sort((a, b) => b - a)
+          .map((decade) => ({
+            decade,
+            album_count: lib.albums.filter(
+              (a) => a.year != null && Math.floor(a.year / 10) * 10 === decade,
+            ).length,
+            cover_art: null,
+          })),
+        top_genres: lib.genres.map((g) => ({ ...g, cover_art: null })),
+      };
+    },
     get_starred: () => ({
       artists: lib.artists.filter((a) => a.starred),
       albums: lib.albums.filter((a) => a.starred),

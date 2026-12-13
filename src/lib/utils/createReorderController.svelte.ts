@@ -27,6 +27,7 @@ import {
   type BlockMoveDirection,
   type DropPlacement,
 } from './listReorderBatch';
+import { SvelteSet } from 'svelte/reactivity';
 
 export interface ReorderHost<T> {
   items: () => readonly T[];
@@ -42,7 +43,7 @@ export interface ReorderHost<T> {
   busy?: () => boolean;
 }
 
-export interface ReorderController<T> {
+export interface ReorderController {
   readonly selection: BatchSelectionState;
   readonly selectedSet: Set<number>;
   readonly selectedCount: number;
@@ -77,7 +78,7 @@ export interface ReorderController<T> {
 
 export function createReorderController<T extends { id: string; title?: string | null }>(
   host: ReorderHost<T>,
-): ReorderController<T> {
+): ReorderController {
   let selection = $state<BatchSelectionState>(createBatchSelection());
   let draggedIndex = $state<number | null>(null);
   let draggedIndices = $state<number[]>([]);
@@ -85,7 +86,7 @@ export function createReorderController<T extends { id: string; title?: string |
   let announcement = $state('');
   let isApplying = $state(false);
 
-  const selectedSet = $derived(new Set(selection.selected));
+  const selectedSet = $derived(new SvelteSet(selection.selected));
   const selectedCount = $derived(selection.selected.length);
   const allSelected = $derived(
     host.items().length > 0 && selection.selected.length === host.items().length,

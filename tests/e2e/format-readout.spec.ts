@@ -6,16 +6,16 @@ import { expect, test } from './fixtures/test';
  * The audio-truth slice shipped a unit-tested string that nobody had looked at
  * in a real layout — `FLAC 24/96 → 44.1 kHz (resampled)` is ~34 characters in a
  * chip that lives in a centred column, and the dock renders it beside the
- * artist. This spec drives the real app, at a narrow desktop (where the engine
- * controller is live, so the source half comes from the decoder) and at the
- * phone breakpoint (where the native controller is live, so the readout falls
- * back to metadata and says "mobile output"), asserts the exact lines and that
- * nothing overflows, and captures the states as evidence.
+ * artist. This spec drives the real app at a narrow desktop and at the phone
+ * breakpoint with the engine controller live (the audio backend follows the OS,
+ * not the viewport), asserts the exact line and that nothing overflows, and
+ * captures the states as evidence.
  *
- * Not captured: the `HTML fallback (not gapless)` branch. It is a real code
- * path (`controllerKind === 'html'`, the signed-out/web build) but this harness
- * always has the Tauri engine, and a screenshot of a state the app cannot reach
- * here would be decoration. It is covered by `audioQuality.test.ts`.
+ * Not captured: the `native` ("mobile output") and `HTML fallback (not gapless)`
+ * branches. Both are real code paths (`NativeAudioController` and
+ * `controllerKind === 'html'`, the signed-out/web build) but this harness always
+ * has the Tauri engine, so a screenshot of a state the app cannot reach here
+ * would be decoration. They are covered by `audioQuality.test.ts`.
  */
 
 const NARROW_DESKTOP = { width: 900, height: 720 };
@@ -93,9 +93,7 @@ test.describe('signal-path readout, in a real layout', () => {
     await page.screenshot({ path: 'evidence/screenshots/format-readout-desktop-queue.png' });
   });
 
-  test('phone: the line falls back to metadata and says where the audio is going', async ({
-    page,
-  }) => {
+  test('phone: the decoder line still fits the narrow layout', async ({ page }) => {
     await page.setViewportSize(PHONE);
     await startPlayback(page);
 
@@ -103,10 +101,11 @@ test.describe('signal-path readout, in a real layout', () => {
     const dialog = page.getByRole('dialog', { name: 'Full player' });
     await expect(dialog).toBeVisible();
 
-    // The native controller reports no decoder facts, so the source is the
-    // library's metadata — and the honest destination is "mobile output", not a
-    // device rate this path never learns.
-    await expect(dialog.locator('text=Ogg Vorbis 320 kbps → mobile output')).toBeVisible();
+    // Audio backend follows the OS, not the viewport (navigation/platform.ts),
+    // so the phone breakpoint still runs the desktop engine here. The native
+    // "mobile output" branch is unreachable in this harness and covered by
+    // audioQuality.test.ts; this spec is about the chip fitting 390px.
+    await expect(dialog.locator('text=FLAC 24/96 → 44.1 kHz (resampled)')).toBeVisible();
     await expectReadoutFits(page);
     await expectNoHorizontalOverflow(page);
     await page.screenshot({ path: 'evidence/screenshots/format-readout-phone-player.png' });
