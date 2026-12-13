@@ -7,6 +7,8 @@ import {
   flushOfflineMutations,
   getPlaylistSnapshot,
   registerPlaylistSnapshot,
+  resolvePlaylistSnapshot,
+  savePlaylistSnapshot,
   setPlaylistSnapshot,
   type FlushReport,
 } from '../offline-outbox';
@@ -128,6 +130,41 @@ describe('offline-outbox', () => {
       entityId: 'p1',
       opType: 'rename',
       payload: '{"name":"New"}',
+    });
+  });
+
+  it('resolvePlaylistSnapshot prefers the persisted copy', async () => {
+    registerPlaylistSnapshot('p1', ['s1', 's2']);
+    mockedInvoke.mockResolvedValueOnce(['a', 'b']);
+    await expect(resolvePlaylistSnapshot('p1')).resolves.toEqual(['a', 'b']);
+    expect(mockedInvoke).toHaveBeenCalledWith('get_playlist_snapshot', { playlistId: 'p1' });
+  });
+
+  it('resolvePlaylistSnapshot falls back to the session map when persisted is absent', async () => {
+    registerPlaylistSnapshot('p1', ['s1', 's2']);
+    mockedInvoke.mockResolvedValueOnce(null);
+    await expect(resolvePlaylistSnapshot('p1')).resolves.toEqual(['s1', 's2']);
+  });
+
+  it('resolvePlaylistSnapshot falls back when the persisted read rejects', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    registerPlaylistSnapshot('p1', ['s1']);
+    mockedInvoke.mockRejectedValueOnce(new Error('backend down'));
+    await expect(resolvePlaylistSnapshot('p1')).resolves.toEqual(['s1']);
+    errSpy.mockRestore();
+  });
+
+  it('resolvePlaylistSnapshot is undefined when neither source exists', async () => {
+    mockedInvoke.mockResolvedValueOnce(null);
+    await expect(resolvePlaylistSnapshot('p9')).resolves.toBeUndefined();
+  });
+
+  it('savePlaylistSnapshot forwards the confirmed order', async () => {
+    mockedInvoke.mockResolvedValueOnce(undefined);
+    await savePlaylistSnapshot('p1', ['a', 'b']);
+    expect(mockedInvoke).toHaveBeenCalledWith('save_playlist_snapshot', {
+      playlistId: 'p1',
+      trackIds: ['a', 'b'],
     });
   });
 

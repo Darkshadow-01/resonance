@@ -281,6 +281,36 @@ mod tests {
             "sorted playlists temp-sorts: {plan}"
         );
     }
+
+    // --- Ticket 09: server-observed snapshot -----------------------------
+
+    #[test]
+    fn server_snapshot_round_trips_in_order() {
+        let conn = db::in_memory_db();
+        let ids = vec!["a".to_string(), "b".to_string()];
+        replace_server_snapshot(&conn, "s1", "p1", &ids).unwrap();
+        assert_eq!(get_server_snapshot(&conn, "s1", "p1").unwrap(), Some(ids));
+    }
+
+    #[test]
+    fn replace_server_snapshot_drops_old_rows_and_empty_ids() {
+        let conn = db::in_memory_db();
+        replace_server_snapshot(&conn, "s1", "p1", &["a".into(), "b".into()]).unwrap();
+        replace_server_snapshot(&conn, "s1", "p1", &["c".into(), "".into(), "d".into()]).unwrap();
+        assert_eq!(
+            get_server_snapshot(&conn, "s1", "p1").unwrap(),
+            Some(vec!["c".into(), "d".into()])
+        );
+    }
+
+    #[test]
+    fn get_server_snapshot_is_none_for_unknown_and_cleared() {
+        let conn = db::in_memory_db();
+        assert_eq!(get_server_snapshot(&conn, "s1", "p1").unwrap(), None);
+        replace_server_snapshot(&conn, "s1", "p1", &["a".into()]).unwrap();
+        clear_server_snapshot(&conn, "s1", "p1").unwrap();
+        assert_eq!(get_server_snapshot(&conn, "s1", "p1").unwrap(), None);
+    }
 }
 
 /// Replace a playlist's local track snapshot with server entries: upsert any
@@ -357,6 +387,91 @@ pub fn replace_playlist_snapshot(
         }
     }
     refresh_song_count(conn, server_id, playlist_id)?;
+    Ok(())
+}
+
+/// Replace the persisted server-observed snapshot for one playlist.
+///
+/// This is the only source of `baseTrackIds` for queued mutations. It is
+/// populated from server `getPlaylist` responses and confirmed online
+/// mutations — never from `playlist_tracks`, which `apply_local_change`
+/// mutates optimistically at enqueue.
+///
+/// The delete+insert runs in one transaction unless the caller already holds
+/// one (`sync_playlists` passes its transaction), so a mid-write failure
+/// cannot leave a half snapshot.
+pub fn replace_server_snapshot(
+    conn: &rusqlite::Connection,
+    server_id: &str,
+    playlist_id: &str,
+    track_ids: &[String],
+) -> AppResult<()> {
+    if conn.is_autocommit() {
+        let tx = conn.unchecked_transaction()?;
+        write_server_snapshot(&tx, server_id, playlist_id, track_ids)?;
+        tx.commit()?;
+        Ok(())
+    } else {
+        write_server_snapshot(conn, server_id, playlist_id, track_ids)
+    }
+}
+
+fn write_server_snapshot(
+    conn: &rusqlite::Connection,
+    server_id: &str,
+    playlist_id: &str,
+    track_ids: &[String],
+) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM playlist_snapshots WHERE server_id = ?1 AND playlist_id = ?2",
+        rusqlite::params![server_id, playlist_id],
+    )?;
+    let mut stmt = conn.prepare(
+        "INSERT INTO playlist_snapshots (server_id, playlist_id, position, track_id)
+         VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for (position, id) in track_ids.iter().filter(|id| !id.is_empty()).enumerate() {
+        stmt.execute(rusqlite::params![
+            server_id,
+            playlist_id,
+            position as i64,
+            id
+        ])?;
+    }
+    Ok(())
+}
+
+/// Ordered ids of the last server-observed snapshot, or `None` when this
+/// playlist has never been observed on this server. An empty playlist also
+/// reads as `None` (no rows); ticket 10 covers its first add.
+pub fn get_server_snapshot(
+    conn: &rusqlite::Connection,
+    server_id: &str,
+    playlist_id: &str,
+) -> AppResult<Option<Vec<String>>> {
+    let mut stmt = conn.prepare(
+        "SELECT track_id FROM playlist_snapshots
+         WHERE server_id = ?1 AND playlist_id = ?2 ORDER BY position",
+    )?;
+    let ids: Vec<String> = stmt
+        .query_map(rusqlite::params![server_id, playlist_id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    if ids.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(ids))
+    }
+}
+
+pub fn clear_server_snapshot(
+    conn: &rusqlite::Connection,
+    server_id: &str,
+    playlist_id: &str,
+) -> AppResult<()> {
+    conn.execute(
+        "DELETE FROM playlist_snapshots WHERE server_id = ?1 AND playlist_id = ?2",
+        rusqlite::params![server_id, playlist_id],
+    )?;
     Ok(())
 }
 

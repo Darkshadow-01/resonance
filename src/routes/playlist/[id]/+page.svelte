@@ -21,9 +21,12 @@
   import VirtualList from '$lib/components/Library/VirtualList.svelte';
   import {
     ArrowLeft,
+    ArrowUpToLine,
+    ArrowDownToLine,
     ListMusic,
     CloudDownload,
     Check,
+    GripVertical,
     Pencil,
     Trash2,
     X,
@@ -38,6 +41,7 @@
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import { shuffle } from '$lib/utils/shuffle';
   import { pinned } from '$lib/stores/pinned.svelte';
+  import { createReorderController } from '$lib/utils/createReorderController.svelte';
 
   let playlistId = $page.params.id;
   let playlist: PlaylistRow | null = $state(null);
@@ -47,7 +51,8 @@
   let isRenaming = $state(false);
   let renameValue = $state('');
   let showDelete = $state(false);
-  let isReordering = $state(false);
+  let isBatchBusy = $state(false);
+  let listContainerEl: HTMLDivElement | undefined = $state(undefined);
 
   /** Owner-only mutations; unknown owner (None) treated as editable until server rejects. */
   const canEdit = $derived.by(() => {
@@ -59,6 +64,48 @@
     if (playlist.smart) return false;
     if (!playlist.owner || !auth.username) return true;
     return playlist.owner === auth.username;
+  });
+
+  const reorder = createReorderController({
+    items: () => tracks,
+    enabled: () => canEdit,
+    busy: () => isBatchBusy,
+    // One atomic write: the whole permutation goes over in a single reorder.
+    apply: async (order) => {
+      if (!playlistId) return false;
+      const next = order.map((i) => tracks[i]!);
+      try {
+        const applied = await reorderPlaylist(
+          playlistId,
+          next.map((t) => t.id),
+        );
+        tracks = next;
+        if (applied) {
+          toast.showToast({ type: 'success', title: 'Playlist reordered', message: '' });
+        }
+        return true;
+      } catch (e: unknown) {
+        toast.showToast({
+          type: 'error',
+          title: 'Reorder failed',
+          message: sanitizeErrorMessage(e, 'Could not reorder playlist'),
+        });
+        return false;
+      }
+    },
+  });
+
+  // Clamp selection if the playlist shrinks, clears or stops being editable.
+  $effect(() => {
+    reorder.sync();
+  });
+
+  $effect(() => {
+    const el = listContainerEl;
+    if (!el) return;
+    const onKeydown = (e: KeyboardEvent) => reorder.handleKeydown(e);
+    el.addEventListener('keydown', onKeydown);
+    return () => el.removeEventListener('keydown', onKeydown);
   });
 
   /** Start the playlist from the top, in order. */
@@ -81,6 +128,8 @@
       const allPlaylists = await getPlaylists();
       playlist = allPlaylists.find((p) => p.id === playlistId) || null;
       tracks = await getPlaylistTracks(playlistId);
+      reorder.clearSelection();
+      reorder.clearDragState();
       registerPlaylistSnapshot(
         playlistId,
         tracks.map((t) => t.id),
@@ -150,14 +199,18 @@
   }
 
   async function removeAt(index: number) {
-    if (!playlistId || !canEdit) return;
+    if (!playlistId || !canEdit || isBatchBusy) return;
+    const prevLength = tracks.length;
     try {
       const applied = await removeTrackFromPlaylist(playlistId, index);
-      tracks = tracks.filter((_, i) => i !== index);
+      const nextTracks = tracks.filter((_, i) => i !== index);
+      tracks = nextTracks;
+      reorder.reconcileRemoval([index], nextTracks.length);
+      reorder.announceRemoval(1, nextTracks.length);
       if (playlist) {
         playlist = {
           ...playlist,
-          song_count: Math.max(0, (playlist.song_count ?? tracks.length + 1) - 1),
+          song_count: Math.max(0, (playlist.song_count ?? prevLength) - 1),
         };
       }
       if (applied) {
@@ -172,31 +225,62 @@
     }
   }
 
-  async function moveTrack(from: number, to: number) {
-    if (!playlistId || !canEdit || isReordering) return;
-    if (to < 0 || to >= tracks.length || from === to) return;
-    const next = [...tracks];
-    const [item] = next.splice(from, 1);
-    if (!item) return;
-    next.splice(to, 0, item);
-    isReordering = true;
+  async function removeSelectedTracks() {
+    if (
+      !playlistId ||
+      !canEdit ||
+      isBatchBusy ||
+      reorder.isApplying ||
+      reorder.selectedCount === 0
+    ) {
+      return;
+    }
+    const descending = [...reorder.selection.selected].sort((a, b) => b - a);
+    const removedSet = new Set(descending);
+    const prevLength = tracks.length;
+    isBatchBusy = true;
+    let removedCount = 0;
     try {
-      const applied = await reorderPlaylist(
-        playlistId,
-        next.map((t) => t.id),
-      );
-      tracks = next;
-      if (applied) {
-        toast.showToast({ type: 'success', title: 'Playlist reordered', message: '' });
+      for (const idx of descending) {
+        await removeTrackFromPlaylist(playlistId, idx);
+        removedCount += 1;
       }
+      const nextTracks = tracks.filter((_, i) => !removedSet.has(i));
+      tracks = nextTracks;
+      reorder.clearSelection();
+      reorder.announceRemoval(removedCount, nextTracks.length);
+      if (playlist) {
+        playlist = {
+          ...playlist,
+          song_count: Math.max(0, (playlist.song_count ?? prevLength) - removedCount),
+        };
+      }
+      toast.showToast({
+        type: 'success',
+        title: `Removed ${removedCount} ${removedCount === 1 ? 'track' : 'tracks'}`,
+        message: '',
+      });
     } catch (e: unknown) {
+      if (removedCount > 0) {
+        const actuallyRemoved = descending.slice(0, removedCount);
+        const partialSet = new Set(actuallyRemoved);
+        const nextTracks = tracks.filter((_, i) => !partialSet.has(i));
+        tracks = nextTracks;
+        reorder.reconcileRemoval(actuallyRemoved, nextTracks.length);
+        if (playlist) {
+          playlist = {
+            ...playlist,
+            song_count: Math.max(0, (playlist.song_count ?? prevLength) - removedCount),
+          };
+        }
+      }
       toast.showToast({
         type: 'error',
-        title: 'Reorder failed',
-        message: sanitizeErrorMessage(e, 'Could not reorder playlist'),
+        title: 'Remove failed',
+        message: sanitizeErrorMessage(e, 'Could not remove selected tracks'),
       });
     } finally {
-      isReordering = false;
+      isBatchBusy = false;
     }
   }
 </script>
@@ -214,10 +298,10 @@
       type="button"
       role="menuitem"
       class="track-row-menu-item"
-      disabled={i === 0 || isReordering}
+      disabled={i === 0 || reorder.isApplying}
       onclick={() => {
         close();
-        void moveTrack(i, i - 1);
+        void reorder.moveSingle(i, i - 1);
       }}
     >
       Move up
@@ -226,10 +310,10 @@
       type="button"
       role="menuitem"
       class="track-row-menu-item"
-      disabled={i === tracks.length - 1 || isReordering}
+      disabled={i === tracks.length - 1 || reorder.isApplying}
       onclick={() => {
         close();
-        void moveTrack(i, i + 1);
+        void reorder.moveSingle(i, i + 1);
       }}
     >
       Move down
@@ -246,7 +330,45 @@
       Remove from playlist
     </button>
   {/snippet}
-  <div class="flex items-stretch gap-2">
+  {@const isSelected = canEdit && reorder.selectedSet.has(i)}
+  {@const isDragged = canEdit && reorder.draggedIndices.includes(i)}
+  {@const isDropBefore =
+    canEdit && reorder.dropTarget?.index === i && reorder.dropTarget.placement === 'before'}
+  {@const isDropAfter =
+    canEdit && reorder.dropTarget?.index === i && reorder.dropTarget.placement === 'after'}
+  <div
+    use:reorder.dndRow={i}
+    data-testid="playlist-row"
+    data-track-id={track.id}
+    draggable={canEdit && tracks.length > 1 && !reorder.isApplying && !isBatchBusy}
+    class="group flex items-stretch gap-2 rounded-lg transition-colors {isDragged
+      ? 'opacity-50'
+      : ''} {isDropBefore ? 'border-t-2 border-[var(--accent)]' : ''} {isDropAfter
+      ? 'border-b-2 border-[var(--accent)]'
+      : ''} {isSelected ? 'bg-[var(--accent-tint-quiet)]' : ''}"
+  >
+    {#if canEdit}
+      <div class="flex items-center gap-1.5 pl-1 shrink-0 self-center">
+        <span
+          class="hidden sm:inline-flex items-center justify-center text-[var(--text-muted)] cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
+          aria-hidden="true"
+        >
+          <GripVertical size={14} />
+        </span>
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={isSelected}
+          aria-label="Select {track.title}"
+          onclick={(e) => reorder.toggle(i, e.shiftKey)}
+          class="w-5 h-5 rounded border flex items-center justify-center shrink-0 transition-colors {isSelected
+            ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--button-primary-text)]'
+            : 'border-[var(--border-strong)] bg-transparent text-transparent hover:border-[var(--text-secondary)]'}"
+        >
+          <Check size={12} />
+        </button>
+      </div>
+    {/if}
     <!-- Grid/column behavior is app.css's mobile row grid note; the side
          cluster hides below md and the row menu above owns reorder there. -->
     <div class="flex-1 min-w-0">
@@ -267,8 +389,8 @@
            row menu above owns reorder/remove at phone widths. -->
       <div class="hidden md:flex items-center gap-3 self-center shrink-0">
         <button
-          onclick={() => moveTrack(i, i - 1)}
-          disabled={i === 0 || isReordering}
+          onclick={() => reorder.moveSingle(i, i - 1)}
+          disabled={i === 0 || reorder.isApplying || isBatchBusy}
           class="p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
           style="color: var(--text-tertiary);"
           aria-label="Move {track.title} up"
@@ -276,8 +398,8 @@
           <ChevronUp size={16} />
         </button>
         <button
-          onclick={() => moveTrack(i, i + 1)}
-          disabled={i === tracks.length - 1 || isReordering}
+          onclick={() => reorder.moveSingle(i, i + 1)}
+          disabled={i === tracks.length - 1 || reorder.isApplying || isBatchBusy}
           class="p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
           style="color: var(--text-tertiary);"
           aria-label="Move {track.title} down"
@@ -286,7 +408,8 @@
         </button>
         <button
           onclick={() => removeAt(i)}
-          class="p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 touch-44"
+          disabled={reorder.isApplying || isBatchBusy}
+          class="p-2 rounded-lg transition-colors hover:bg-white/10 shrink-0 disabled:opacity-30 touch-44"
           style="color: var(--text-tertiary);"
           aria-label="Remove {track.title} from playlist"
         >
@@ -464,7 +587,105 @@
     </div>
 
     {#if tracks.length > 0}
-      <VirtualList items={tracks} ariaLabel="Playlist tracks" row={playlistRow} />
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="playlist-reorder-status"
+        class="sr-only"
+      >
+        {reorder.announcement}
+      </div>
+
+      {#if canEdit && reorder.selectedCount > 0}
+        <div
+          role="region"
+          aria-label="Playlist selection actions"
+          class="mb-3 p-2.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 bg-[var(--color-surface-2)] border-[var(--border)]"
+        >
+          <div class="flex items-center gap-3">
+            <span
+              data-testid="playlist-selection-count"
+              class="text-xs font-medium text-[var(--text-primary)]"
+            >
+              {reorder.selectedCount} selected
+            </span>
+            <button
+              type="button"
+              data-testid="playlist-select-all"
+              onclick={() => reorder.toggleAll()}
+              class="text-xs font-medium text-[var(--accent-light)] hover:underline touch-44"
+            >
+              {reorder.allSelected ? 'Deselect all' : 'Select all'}
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={!reorder.canMoveUp || reorder.isApplying || isBatchBusy}
+              onclick={() => void reorder.moveBlock('up', 'up')}
+              class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
+              aria-label="Move selected tracks up"
+            >
+              <ChevronUp size={14} />
+              <span>Up</span>
+            </button>
+            <button
+              type="button"
+              disabled={!reorder.canMoveDown || reorder.isApplying || isBatchBusy}
+              onclick={() => void reorder.moveBlock('down', 'down')}
+              class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
+              aria-label="Move selected tracks down"
+            >
+              <ChevronDown size={14} />
+              <span>Down</span>
+            </button>
+            <button
+              type="button"
+              disabled={!reorder.canMoveUp || reorder.isApplying || isBatchBusy}
+              onclick={() => void reorder.moveBlock('top', 'to top of playlist')}
+              class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
+              aria-label="Move selected tracks to top"
+            >
+              <ArrowUpToLine size={14} />
+              <span>Top</span>
+            </button>
+            <button
+              type="button"
+              disabled={!reorder.canMoveDown || reorder.isApplying || isBatchBusy}
+              onclick={() => void reorder.moveBlock('bottom', 'to bottom of playlist')}
+              class="btn btn-secondary btn-sm text-xs disabled:opacity-40"
+              aria-label="Move selected tracks to bottom"
+            >
+              <ArrowDownToLine size={14} />
+              <span>Bottom</span>
+            </button>
+            <button
+              type="button"
+              disabled={reorder.isApplying || isBatchBusy}
+              onclick={() => void removeSelectedTracks()}
+              class="btn btn-danger btn-sm text-xs disabled:opacity-40"
+              aria-label="Remove selected tracks from playlist"
+            >
+              <Trash2 size={14} />
+              <span>Remove</span>
+            </button>
+            <button
+              type="button"
+              onclick={() => reorder.clearSelection()}
+              class="btn btn-ghost btn-sm text-xs"
+              aria-label="Clear selection"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      {/if}
+
+      <div bind:this={listContainerEl}>
+        <VirtualList items={tracks} ariaLabel="Playlist tracks" row={playlistRow} />
+      </div>
     {:else}
       <EmptyState
         icon={ListMusic}

@@ -5,7 +5,8 @@ import {
   deletePlaylistSnapshot,
   enqueueMutation,
   flushOfflineMutations,
-  getPlaylistSnapshot,
+  resolvePlaylistSnapshot,
+  savePlaylistSnapshot,
   setPlaylistSnapshot,
 } from './offline-outbox';
 
@@ -26,9 +27,10 @@ export type PlaylistOp = {
  * module maps UI ops to that envelope.
  *
  * - FIFO replay order is preserved by `created_at` in the outbox.
- * - When the playlist page registered a snapshot, the op carries it so flush
- *   can detect a server-side change while offline (never clobber).
- * - Ceiling: no snapshot ⇒ best-effort replay without a conflict check.
+ * - The op carries the persisted server-observed baseline (session map as
+ *   fallback) so flush can detect a server-side change while offline.
+ * - Ceiling: no snapshot at all ⇒ remove/rename/reorder replay best-effort;
+ *   adds are checked at flush (layer 2).
  */
 
 async function runOp(op: PlaylistOp): Promise<void> {
@@ -64,40 +66,43 @@ async function runOp(op: PlaylistOp): Promise<void> {
 }
 
 /** Record the expected post-op server state so later conflict checks pass. */
-function applySnapshot(op: PlaylistOp): void {
+async function applySnapshot(op: PlaylistOp): Promise<void> {
   if (op.kind === 'delete') {
     deletePlaylistSnapshot(op.playlistId);
-    return;
+    return; // the command already cleared the persisted copy
   }
-  const snap = getPlaylistSnapshot(op.playlistId);
+  const snap = await resolvePlaylistSnapshot(op.playlistId);
   if (!snap) return;
+  let next: string[];
   switch (op.kind) {
     case 'add-track':
-      if (op.trackId && !snap.includes(op.trackId)) snap.push(op.trackId);
-      setPlaylistSnapshot(op.playlistId, snap);
+      next = [...snap];
+      if (op.trackId && !next.includes(op.trackId)) next.push(op.trackId);
       break;
     case 'remove-track':
-      if (op.index !== undefined && op.index >= 0 && op.index < snap.length) {
-        snap.splice(op.index, 1);
-        setPlaylistSnapshot(op.playlistId, snap);
-      }
+      if (op.index === undefined || op.index < 0 || op.index >= snap.length) return;
+      next = [...snap];
+      next.splice(op.index, 1);
       break;
     case 'reorder':
-      if (op.trackIds) setPlaylistSnapshot(op.playlistId, op.trackIds);
+      if (!op.trackIds) return;
+      next = op.trackIds;
       break;
     default:
-      break;
+      return;
   }
+  setPlaylistSnapshot(op.playlistId, next);
+  await savePlaylistSnapshot(op.playlistId, next);
 }
 
 /** Map a UI mutation to the durable outbox envelope. */
-function toEnvelope(op: PlaylistOp): {
+async function toEnvelope(op: PlaylistOp): Promise<{
   entityType: string;
   entityId: string;
   opType: string;
   payload: string;
-} {
-  const base = op.kind === 'create' ? undefined : getPlaylistSnapshot(op.playlistId);
+}> {
+  const base = op.kind === 'create' ? undefined : await resolvePlaylistSnapshot(op.playlistId);
   const withSnapshot = (args: object): string =>
     JSON.stringify(base ? { ...args, baseTrackIds: base } : args);
   switch (op.kind) {
@@ -154,13 +159,9 @@ function toEnvelope(op: PlaylistOp): {
 export async function runPlaylistMutation(op: PlaylistOp): Promise<boolean> {
   try {
     await runOp(op);
-    applySnapshot(op);
-    // Connection is back — drain anything queued behind this op.
-    void flushOfflineMutations();
-    return true;
   } catch {
     try {
-      await enqueueMutation(toEnvelope(op));
+      await enqueueMutation(await toEnvelope(op));
       toast.showToast({
         type: 'info',
         title: 'Offline',
@@ -176,4 +177,14 @@ export async function runPlaylistMutation(op: PlaylistOp): Promise<boolean> {
     }
     return false;
   }
+  // Outside the enqueue-on-failure catch on purpose: a snapshot-write failure
+  // must never re-queue a mutation the server already applied.
+  try {
+    await applySnapshot(op);
+  } catch (e) {
+    console.error('[outbox] failed to persist playlist snapshot', sanitizeErrorMessage(e));
+  }
+  // Connection is back — drain anything queued behind this op.
+  void flushOfflineMutations();
+  return true;
 }

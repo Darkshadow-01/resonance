@@ -1040,6 +1040,19 @@ pub fn queue_restore(
     queue.restore(tracks, index, shuffle, repeat)
 }
 
+/// Decide which saved queue the player restores.
+///
+/// Pure: the webview still loads the local row and the server queue itself,
+/// so this is one IPC after those two loads and adds no I/O or failure mode
+/// of its own.
+#[tauri::command]
+pub fn queue_adopt(
+    local: Option<resonance_core::player::PersistedQueue>,
+    server: Option<resonance_core::player::ServerQueue>,
+) -> Option<resonance_core::player::AdoptedQueue> {
+    resonance_core::player::adopt_queue_state(local, server)
+}
+
 // ---------------------------------------------------------------------------
 // The ReplayGain decision
 // ---------------------------------------------------------------------------

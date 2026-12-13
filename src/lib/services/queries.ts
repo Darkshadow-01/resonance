@@ -6,7 +6,13 @@ import type {
   PlaylistRow,
   SearchResults,
   QueueState,
+  PersistedQueue,
+  ServerQueue,
+  AdoptedQueue,
   PlayedTrackRow,
+  LocalDiscoveryData,
+  SmartFilterQuery,
+  BrowseFacetsParams,
 } from './types';
 import type { SortChoice } from './sort';
 import { sanitizeErrorMessage } from '$lib/utils/redact';
@@ -311,4 +317,47 @@ export async function saveServerPlayQueue(
   positionMs: number,
 ): Promise<void> {
   await invoke('save_server_play_queue', { songIds, current, positionMs });
+}
+
+/**
+ * Decide which saved queue to restore: the server's session when it has
+ * tracks, otherwise this device's row. The rule is the core's; this only
+ * carries both states over.
+ */
+export async function adoptQueueState(
+  local: PersistedQueue | null,
+  server: ServerQueue | null,
+): Promise<AdoptedQueue | null> {
+  return await invoke<AdoptedQueue | null>('queue_adopt', { local, server });
+}
+
+/** Full-library SQL-backed discovery (mixes, forgotten albums, decades, top genres). */
+export async function getLocalDiscovery(): Promise<LocalDiscoveryData> {
+  return await invoke<LocalDiscoveryData>('get_local_discovery');
+}
+
+/** Evaluates a smart filter rule in SQLite across 100% of synced tracks. */
+export async function querySmartFilterTracks(filter: SmartFilterQuery): Promise<TrackRow[]> {
+  return await invoke<TrackRow[]>('query_smart_filter_tracks', { filter });
+}
+
+/** Distinct album/track decades present in the local library, newest first. */
+export async function getLibraryDecades(): Promise<number[]> {
+  return await invoke<number[]>('get_library_decades');
+}
+
+/** Library-wide faceted search & empty-query browse with exact pagination. */
+export async function browseLibraryFacets(params: BrowseFacetsParams): Promise<SearchResults> {
+  return await invoke<SearchResults>('browse_library_facets', {
+    params: {
+      query: params.query ?? null,
+      section: params.section ?? null,
+      genre: params.genre ?? null,
+      decade: params.decade ?? null,
+      losslessOnly: Boolean(params.losslessOnly),
+      downloadedOnly: Boolean(params.downloadedOnly),
+      limit: params.limit ?? null,
+      offset: params.offset ?? null,
+    },
+  });
 }

@@ -87,3 +87,18 @@ Deviations from the original proposal, deliberate:
   documented `ponytail:` ceiling).
 - (-) Removal of a _non-active_ server leaves its already-queued rows until wipe
   (consistent with existing library-row retention for removed servers).
+
+## Addendum (2026-12-11, ticket 09)
+
+Capture is now persisted, not session-only. `playlist_snapshots` holds the last
+server-observed order per playlist; it is written by `sync_playlists`, the smart-playlist
+refresh, confirmed online mutations, and each successful flush row, and cleared by
+delete, conflict discard, set-diff, and wipe. The snapshot is never sourced from
+`playlist_tracks`: that table is optimistically mutated at enqueue, so it cannot be a
+conflict baseline. Readers prefer the persisted copy and fall back to the in-memory map
+only for databases that have not captured one yet.
+
+An empty server playlist has no snapshot rows and reads as absent (`None`), not as an
+empty baseline. Layer 2 (flush-time fetch, add-only) covers the residual no-snapshot add
+window; layers 1+2 do not restore conflict detection for remove/reorder, and the rename
+blind spot remains ticket 08.

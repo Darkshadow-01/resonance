@@ -501,18 +501,22 @@ impl CoverCache {
     }
 }
 
-/// Guess MIME from magic bytes; default jpeg.
-pub fn sniff_image_mime(bytes: &[u8]) -> &'static str {
+/// Guess MIME from magic bytes; `None` when the bytes are not a known image.
+///
+/// Callers that must accept arbitrary cached bytes (the cover protocol) supply
+/// their own default; callers that must reject non-images treat `None` as
+/// "not an image".
+pub fn sniff_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        "image/png"
+        Some("image/png")
     } else if bytes.starts_with(b"RIFF") && bytes.len() >= 12 && &bytes[8..12] == b"WEBP" {
-        "image/webp"
+        Some("image/webp")
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        "image/jpeg"
+        Some("image/jpeg")
     } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "image/gif"
+        Some("image/gif")
     } else {
-        "image/jpeg"
+        None
     }
 }
 
@@ -565,15 +569,25 @@ mod tests {
 
     #[test]
     fn sniff_mime_detects_png_jpeg_webp() {
-        assert_eq!(sniff_image_mime(&[0x89, b'P', b'N', b'G', 0]), "image/png");
-        assert_eq!(sniff_image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), "image/jpeg");
+        assert_eq!(
+            sniff_image_mime(&[0x89, b'P', b'N', b'G', 0]),
+            Some("image/png")
+        );
+        assert_eq!(
+            sniff_image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some("image/jpeg")
+        );
         // RIFF....WEBP
         let webp = b"RIFF\x00\x00\x00\x00WEBP".to_vec();
         assert_eq!(webp.len(), 12);
         assert_eq!(&webp[8..12], b"WEBP");
-        assert_eq!(sniff_image_mime(&webp), "image/webp");
-        assert_eq!(sniff_image_mime(b"GIF89a...."), "image/gif");
-        assert_eq!(sniff_image_mime(b"unknown"), "image/jpeg");
+        assert_eq!(sniff_image_mime(&webp), Some("image/webp"));
+        assert_eq!(sniff_image_mime(b"GIF89a...."), Some("image/gif"));
+    }
+
+    #[test]
+    fn sniff_mime_rejects_unknown_bytes() {
+        assert_eq!(sniff_image_mime(b"unknown"), None);
     }
 
     #[tokio::test]

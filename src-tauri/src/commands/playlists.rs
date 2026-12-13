@@ -4,183 +4,16 @@ use crate::error::AppResult;
 
 // A playlist write helper the core's own snapshot replacement calls.
 use crate::subsonic_client::{PlaylistApiClient, SubsonicClient};
-use resonance_core::queries::refresh_song_count;
+use resonance_core::outbox::{
+    local_add_track, local_delete_playlist, local_remove_track, local_rename_playlist,
+    local_reorder_playlist, local_track_count, upsert_playlist_row,
+};
 use tauri::State;
 
 fn lock_conn(db: &DbState) -> AppResult<std::sync::MutexGuard<'_, rusqlite::Connection>> {
     db.conn
         .lock()
         .map_err(|e| crate::error::AppError::System(e.to_string()))
-}
-
-pub(crate) fn upsert_playlist_row(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    playlist: &crate::subsonic_client::Playlist,
-) -> AppResult<()> {
-    if playlist.id.is_empty() {
-        return Ok(());
-    }
-    conn.execute(
-        "INSERT INTO playlists (server_id, id, name, comment, owner, song_count, duration, created, cover_art, smart)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT(server_id, id) DO UPDATE SET
-           name = excluded.name,
-           comment = excluded.comment,
-           owner = excluded.owner,
-           song_count = excluded.song_count,
-           duration = excluded.duration,
-           created = excluded.created,
-           cover_art = excluded.cover_art,
-           smart = excluded.smart",
-        rusqlite::params![
-            server_id,
-            playlist.id,
-            playlist.name,
-            playlist.comment,
-            playlist.owner,
-            playlist.song_count,
-            playlist.duration,
-            playlist.created,
-            playlist.cover_art,
-            playlist.is_smart()
-        ],
-    )?;
-    Ok(())
-}
-
-/// Rebuild local track positions after a server-side remove (compact positions).
-fn compact_positions(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    playlist_id: &str,
-) -> AppResult<()> {
-    conn.execute(
-        "UPDATE playlist_tracks SET position = (
-             SELECT COUNT(*) FROM playlist_tracks p2
-             WHERE p2.server_id = playlist_tracks.server_id
-               AND p2.playlist_id = playlist_tracks.playlist_id
-               AND p2.position < playlist_tracks.position
-         )
-         WHERE server_id = ?1 AND playlist_id = ?2",
-        rusqlite::params![server_id, playlist_id],
-    )?;
-    Ok(())
-}
-
-// --- Local-only helpers -------------------------------------------------
-// Shared by the online command path (server call first, then local) and the
-// offline outbox enqueue (local change committed with the queued row, server
-// call deferred to flush).
-
-pub(crate) fn local_rename_playlist(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    playlist_id: &str,
-    name: &str,
-) -> AppResult<()> {
-    conn.execute(
-        "UPDATE playlists SET name = ?1 WHERE server_id = ?2 AND id = ?3",
-        rusqlite::params![name, server_id, playlist_id],
-    )?;
-    Ok(())
-}
-
-pub(crate) fn local_delete_playlist(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    playlist_id: &str,
-) -> AppResult<()> {
-    conn.execute(
-        "DELETE FROM playlist_tracks WHERE server_id = ?1 AND playlist_id = ?2",
-        rusqlite::params![server_id, playlist_id],
-    )?;
-    conn.execute(
-        "DELETE FROM playlists WHERE server_id = ?1 AND id = ?2",
-        rusqlite::params![server_id, playlist_id],
-    )?;
-    Ok(())
-}
-
-pub(crate) fn local_add_track(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    playlist_id: &str,
-    track_id: &str,
-) -> AppResult<()> {
-    // Only append if track exists locally (JOIN in get_playlist_tracks would drop orphans).
-    let track_exists: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM tracks WHERE server_id = ?1 AND id = ?2)",
-            rusqlite::params![server_id, track_id],
-            |r| r.get(0),
-        )
-        .unwrap_or(false);
-    if track_exists {
-        let max_pos: Option<i64> = conn
-            .query_row(
-                "SELECT MAX(position) FROM playlist_tracks WHERE server_id = ?1 AND playlist_id = ?2",
-                rusqlite::params![server_id, playlist_id],
-                |r| r.get(0),
-            )
-            .ok()
-            .flatten();
-        let next = max_pos.map(|p| p + 1).unwrap_or(0);
-        conn.execute(
-            "INSERT INTO playlist_tracks (server_id, playlist_id, track_id, position) VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![server_id, playlist_id, track_id, next],
-        )?;
-    }
-    refresh_song_count(conn, server_id, playlist_id)?;
-    Ok(())
-}
-
-pub(crate) fn local_remove_track(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    playlist_id: &str,
-    index: u32,
-) -> AppResult<()> {
-    conn.execute(
-        "DELETE FROM playlist_tracks WHERE server_id = ?1 AND playlist_id = ?2 AND position = ?3",
-        rusqlite::params![server_id, playlist_id, index],
-    )?;
-    compact_positions(conn, server_id, playlist_id)?;
-    refresh_song_count(conn, server_id, playlist_id)?;
-    Ok(())
-}
-
-pub(crate) fn local_reorder_playlist(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    playlist_id: &str,
-    track_ids: &[String],
-) -> AppResult<()> {
-    conn.execute(
-        "DELETE FROM playlist_tracks WHERE server_id = ?1 AND playlist_id = ?2",
-        rusqlite::params![server_id, playlist_id],
-    )?;
-    for (i, tid) in track_ids.iter().enumerate() {
-        conn.execute(
-            "INSERT INTO playlist_tracks (server_id, playlist_id, track_id, position) VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![server_id, playlist_id, tid, i as i64],
-        )?;
-    }
-    refresh_song_count(conn, server_id, playlist_id)?;
-    Ok(())
-}
-
-/// Local song count for a playlist (flush reads it before a server reorder).
-pub(crate) fn local_track_count(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    playlist_id: &str,
-) -> AppResult<i64> {
-    Ok(conn.query_row(
-        "SELECT COUNT(*) FROM playlist_tracks WHERE server_id = ?1 AND playlist_id = ?2",
-        rusqlite::params![server_id, playlist_id],
-        |r| r.get::<_, i64>(0),
-    )?)
 }
 
 /// Create a playlist on the server and upsert the returned row locally.
@@ -227,8 +60,34 @@ pub async fn delete_playlist(
     let sid = db_state.active_server_id()?;
     let tx = conn.transaction()?;
     local_delete_playlist(&tx, &sid, &playlist_id)?;
+    // Ticket 09: a deleted playlist has no server baseline to defend.
+    resonance_core::queries::clear_server_snapshot(&tx, &sid, &playlist_id)?;
     tx.commit()?;
     Ok(())
+}
+
+/// Ticket 09: persisted server-observed track order for the active server.
+#[tauri::command]
+pub fn get_playlist_snapshot(
+    playlist_id: String,
+    db_state: State<'_, DbState>,
+) -> AppResult<Option<Vec<String>>> {
+    let conn = lock_conn(&db_state)?;
+    let sid = db_state.active_server_id()?;
+    resonance_core::queries::get_server_snapshot(&conn, &sid, &playlist_id)
+}
+
+/// Ticket 09: persist a confirmed server order (online mutation or snapshot
+/// read). The server id always comes from the active server, never the caller.
+#[tauri::command]
+pub fn save_playlist_snapshot(
+    playlist_id: String,
+    track_ids: Vec<String>,
+    db_state: State<'_, DbState>,
+) -> AppResult<()> {
+    let conn = lock_conn(&db_state)?;
+    let sid = db_state.active_server_id()?;
+    resonance_core::queries::replace_server_snapshot(&conn, &sid, &playlist_id, &track_ids)
 }
 
 /// Add track on server, then insert local row at end and bump song_count.
@@ -309,6 +168,7 @@ mod tests {
     use crate::subsonic_client::{AuthConfig, Playlist};
     use crate::test_helpers::shared::{in_memory_db, test_auth};
     use crate::test_helpers::sync_mocks::PlaylistMockApi;
+    use resonance_core::queries::refresh_song_count;
     use std::sync::Mutex;
 
     async fn create_via(
@@ -401,6 +261,11 @@ mod tests {
                 [],
             )
             .unwrap();
+            c.execute(
+                "INSERT INTO playlist_snapshots (server_id, playlist_id, position, track_id) VALUES ('', 'pl-1', 0, 'tr-1')",
+                [],
+            )
+            .unwrap();
         }
         mock.delete_playlist(&auth, "pl-1").await.unwrap();
         {
@@ -416,6 +281,8 @@ mod tests {
                 rusqlite::params!["pl-1"],
             )
             .unwrap();
+            // Ticket 09: the command clears the baseline in the same transaction.
+            resonance_core::queries::clear_server_snapshot(&tx, "", "pl-1").unwrap();
             tx.commit().unwrap();
         }
         let c = conn.lock().unwrap();
@@ -425,7 +292,11 @@ mod tests {
         let track_count: i64 = c
             .query_row("SELECT COUNT(*) FROM playlist_tracks", [], |r| r.get(0))
             .unwrap();
+        let snapshot_count: i64 = c
+            .query_row("SELECT COUNT(*) FROM playlist_snapshots", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(count, 0);
+        assert_eq!(snapshot_count, 0);
         assert_eq!(track_count, 0);
         assert_eq!(
             mock.deleted.lock().unwrap().as_slice(),
@@ -520,13 +391,8 @@ mod tests {
             .unwrap();
         {
             let c = conn.lock().unwrap();
-            c.execute(
-                "DELETE FROM playlist_tracks WHERE playlist_id = 'pl-1' AND position = 1",
-                [],
-            )
-            .unwrap();
-            compact_positions(&c, "", "pl-1").unwrap();
-            refresh_song_count(&c, "", "pl-1").unwrap();
+            // The command's local half; the helper now lives in the core.
+            local_remove_track(&c, "", "pl-1", 1).unwrap();
         }
         let c = conn.lock().unwrap();
         let count: i64 = c

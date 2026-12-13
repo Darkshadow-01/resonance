@@ -182,3 +182,29 @@ pub async fn get_starred(
     )
     .await
 }
+
+#[tauri::command]
+pub async fn get_local_discovery(db_state: State<'_, DbState>) -> AppResult<LocalDiscoveryDto> {
+    resonance_core::queries::get_local_discovery(db_state.inner()).await
+}
+
+#[tauri::command]
+pub async fn query_smart_filter_tracks(
+    filter: SmartFilterQueryDto,
+    db_state: State<'_, DbState>,
+) -> AppResult<Vec<TrackRow>> {
+    resonance_core::queries::query_smart_filter_tracks(filter, db_state.inner()).await
+}
+
+#[tauri::command]
+pub fn browse_library_facets(
+    params: BrowseFacetsQueryDto,
+    db_state: State<'_, DbState>,
+) -> AppResult<SearchResultsPage> {
+    resonance_core::queries::browse_library_facets(params, db_state.inner())
+}
+
+#[tauri::command]
+pub async fn get_library_decades(db_state: State<'_, DbState>) -> AppResult<Vec<i64>> {
+    resonance_core::queries::get_library_decades(db_state.inner()).await
+}

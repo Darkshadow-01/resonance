@@ -1,5 +1,20 @@
-import type { AlbumRow, ArtistRow, PlayedTrackRow, PlaylistRow, TrackRow } from './services/types';
+import type {
+  AlbumRow,
+  ArtistRow,
+  BrowseFacetsParams,
+  PersistedQueue,
+  PlayedTrackRow,
+  PlaylistRow,
+  ServerQueue,
+  SmartFilterQuery,
+  TrackRow,
+} from './services/types';
 import type { DownloadedTrack } from './services/download';
+import { parseTrackAudioFormat } from './services/audioQuality';
+import { computeLocalMixes } from './services/localMixes';
+import { browseFacets } from './services/libraryFacets';
+import { adoptQueueState } from './services/queueAdoption';
+import { createDemoQueue, type QueueTrack, type RepeatMode } from './services/demoQueue';
 
 type Args = Record<string, unknown> | undefined;
 type Handler = (args: Args) => unknown | Promise<unknown>;
@@ -493,10 +508,10 @@ async function fetchSubsonic(
 // ---------------------------------------------------------------------------
 // Installer
 // ---------------------------------------------------------------------------
-export function installWebTauriShim(): void {
+export function installWebTauriShim(options?: { force?: boolean }): void {
   if (typeof window === 'undefined') return;
   if ('__TAURI_INTERNALS__' in window) return;
-  if (import.meta.env?.VITEST) return;
+  if (!options?.force && import.meta.env?.VITEST) return;
 
   const win = window as unknown as Record<string, unknown>;
   const lib = createDemoData();
@@ -553,6 +568,7 @@ export function installWebTauriShim(): void {
   const playHistory = new Map<string, PlayedTrackRow>();
   let savedQueueJson: string | null = null;
   let savedQueueMeta: { queue_index: number; shuffle: boolean; repeat_mode: string } | null = null;
+  let serverPlayQueue: { tracks: QueueTrack[]; index: number; position_ms: number } | null = null;
   type DemoPinned = {
     kind: 'album' | 'playlist' | 'artist';
     entity_id: string;
@@ -596,43 +612,9 @@ export function installWebTauriShim(): void {
     bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   };
 
-  // Queue state
-  type QueueTrack = {
-    id: string;
-    title: string;
-    artist: string;
-    duration: number;
-    cover_art: string | null;
-    starred: string | null;
-  };
-  type QueueRepeat = 'off' | 'all' | 'one';
-  const queue = {
-    tracks: [] as QueueTrack[],
-    original: [] as QueueTrack[],
-    index: null as number | null,
-    shuffle: false,
-    repeat: 'off' as QueueRepeat,
-  };
-  const queueCurrent = (): QueueTrack | null =>
-    queue.index === null ? null : (queue.tracks[queue.index] ?? null);
-  const queuePeek = (): QueueTrack | null => {
-    if (queue.tracks.length === 0) return null;
-    if (queue.repeat === 'one') return queueCurrent();
-    if (queue.index !== null && queue.index < queue.tracks.length - 1) {
-      return queue.tracks[queue.index + 1] ?? null;
-    }
-    if (queue.repeat === 'all') return queue.tracks[0] ?? null;
-    return null;
-  };
-  const queueSnapshot = () => ({
-    queue: [...queue.tracks],
-    current_index: queue.index,
-    current_track: queueCurrent(),
-    peek_next: queuePeek(),
-    shuffle: queue.shuffle,
-    repeat: queue.repeat,
-  });
-  const queueStayed = () => ({ snapshot: queueSnapshot(), moved_to: null });
+  // The queue's rules live in the shared demo module; this shim only holds
+  // the value and answers the IPC commands with its snapshots.
+  const demoQueue = createDemoQueue({ tracks: [], index: null, shuffle: false, repeat: 'off' });
 
   // Callbacks & events
   const callbacks = new Map<number, (data: unknown) => void>();
@@ -1024,6 +1006,113 @@ export function installWebTauriShim(): void {
         num(args?.limit, SEARCH_PAGE),
         num(args?.offset, 0),
       ),
+    browse_library_facets: (args) => {
+      const params = (args?.params ?? args ?? {}) as BrowseFacetsParams;
+      return browseFacets(
+        {
+          artists: lib.artists,
+          albums: lib.albums,
+          tracks: lib.tracks,
+          downloadedTrackIds: lib.downloads.map((download) => download.track_id),
+        },
+        params,
+      );
+    },
+    get_library_decades: () => {
+      const decs = new Set<number>();
+      for (const a of lib.albums) {
+        if (typeof a.year === 'number' && a.year >= 1900) decs.add(Math.floor(a.year / 10) * 10);
+      }
+      for (const t of lib.tracks) {
+        const y = t.year ?? (t.album_id ? albumById(t.album_id)?.year : null);
+        if (typeof y === 'number' && y >= 1900) decs.add(Math.floor(y / 10) * 10);
+      }
+      return [...decs].sort((a, b) => b - a);
+    },
+    get_local_discovery: () => {
+      const historyRows = [...playHistory.values()];
+      const mixes = computeLocalMixes({
+        libraryTracks: lib.tracks,
+        playHistory: historyRows,
+        starredTracks: lib.tracks.filter((t) => !!t.starred),
+      });
+      const albumLastPlayed = new Map<string, string>();
+      for (const h of historyRows) {
+        const t = lib.tracks.find((tr) => tr.id === h.id);
+        if (t?.album_id && h.last_played_at) {
+          const prev = albumLastPlayed.get(t.album_id);
+          if (!prev || h.last_played_at > prev) albumLastPlayed.set(t.album_id, h.last_played_at);
+        }
+      }
+      const forgotten_albums = [...lib.albums]
+        .sort((a, b) => {
+          const al = albumLastPlayed.get(a.id) ?? '';
+          const bl = albumLastPlayed.get(b.id) ?? '';
+          if (!al && bl) return -1;
+          if (al && !bl) return 1;
+          return al.localeCompare(bl) || (a.created ?? '').localeCompare(b.created ?? '');
+        })
+        .slice(0, 12);
+
+      const decadeMap = new Map<number, { count: number; cover: string | null }>();
+      for (const al of lib.albums) {
+        if (typeof al.year === 'number' && al.year >= 1900) {
+          const d = Math.floor(al.year / 10) * 10;
+          const prev = decadeMap.get(d);
+          decadeMap.set(d, {
+            count: (prev?.count ?? 0) + 1,
+            cover: prev?.cover ?? al.cover_art,
+          });
+        }
+      }
+      const decades = [...decadeMap.entries()]
+        .map(([decade, info]) => ({ decade, album_count: info.count, cover_art: info.cover }))
+        .sort((a, b) => b.decade - a.decade);
+
+      const genreMap = new Map<string, { count: number; cover: string | null }>();
+      for (const al of lib.albums) {
+        const g = al.genre?.trim();
+        if (g) {
+          const prev = genreMap.get(g);
+          genreMap.set(g, {
+            count: (prev?.count ?? 0) + 1,
+            cover: prev?.cover ?? al.cover_art,
+          });
+        }
+      }
+      const top_genres = [...genreMap.entries()]
+        .map(([genre, info]) => ({ genre, album_count: info.count, cover_art: info.cover }))
+        .sort((a, b) => b.album_count - a.album_count || a.genre.localeCompare(b.genre))
+        .slice(0, 12);
+
+      return { mixes, forgotten_albums, decades, top_genres };
+    },
+    query_smart_filter_tracks: (args) => {
+      const f = (args?.filter ?? args ?? {}) as Partial<SmartFilterQuery>;
+      const genreNeedle = (f.genre ?? '').trim().toLowerCase();
+      const minYear = typeof f.minYear === 'number' ? f.minYear : null;
+      const maxYear = typeof f.maxYear === 'number' ? f.maxYear : null;
+      const favoritesOnly = Boolean(f.favoritesOnly);
+      const downloadedOnly = Boolean(f.downloadedOnly);
+      const losslessOnly = Boolean(f.losslessOnly);
+      const limit = Math.max(1, Math.min(200, typeof f.limit === 'number' ? f.limit : 50));
+      const downloadedIds = new Set(lib.downloads.map((d) => d.track_id));
+      const albumMap = new Map(lib.albums.map((a) => [a.id, a]));
+      return lib.tracks
+        .filter((t) => {
+          const al = t.album_id ? albumMap.get(t.album_id) : undefined;
+          const effGenre = (t.genre ?? al?.genre ?? '').toLowerCase();
+          const effYear = t.year ?? al?.year ?? null;
+          if (genreNeedle && !effGenre.includes(genreNeedle)) return false;
+          if (minYear !== null && (typeof effYear !== 'number' || effYear < minYear)) return false;
+          if (maxYear !== null && (typeof effYear !== 'number' || effYear > maxYear)) return false;
+          if (favoritesOnly && !t.starred) return false;
+          if (downloadedOnly && !downloadedIds.has(t.id)) return false;
+          if (losslessOnly && !parseTrackAudioFormat(t).isLossless) return false;
+          return true;
+        })
+        .slice(0, limit);
+    },
     search_remote: (args) => searchResults(str(args?.query)),
     get_lyrics: (args) => {
       const track = lib.tracks.find((t) => t.id === str(args?.songId));
@@ -1295,6 +1384,8 @@ export function installWebTauriShim(): void {
     set_rating: (args) => ({ source: 'server', rating: num(args?.rating, 0) }),
     enqueue_mutation: () => null,
     clear_mutations_for_server: () => null,
+    get_playlist_snapshot: () => null,
+    save_playlist_snapshot: () => null,
     flush_pending_mutations: () => ({
       flushed: 0,
       failed: 0,
@@ -1384,6 +1475,9 @@ export function installWebTauriShim(): void {
       lib.downloads = [];
       playHistory.clear();
       pinnedComforts = [];
+      savedQueueJson = null;
+      savedQueueMeta = null;
+      serverPlayQueue = null;
       eqProfile = { presetId: 'flat', bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
       return null;
     },
@@ -1449,135 +1543,59 @@ export function installWebTauriShim(): void {
       return { id, name: id, entries: [] };
     },
 
-    // Queue
-    queue_state: () => queueSnapshot(),
+    // Queue — every rule lives in the shared demo queue module.
+    queue_state: () => demoQueue.snapshot(),
     queue_play_track: (args) => {
       const track = args?.track as QueueTrack | undefined;
       const tracks = (args?.tracks as QueueTrack[] | undefined) ?? [];
-      queue.tracks = [...tracks];
-      queue.original = [...tracks];
-      const at = queue.tracks.findIndex((t) => t.id === track?.id);
-      queue.index = at === -1 ? (queue.tracks.length > 0 ? 0 : null) : at;
-      return queueStayed();
+      return demoQueue.playTrack(track, tracks);
     },
-    queue_next: () => {
-      let moved: QueueTrack | null = null;
-      if (queue.tracks.length > 0) {
-        if (queue.repeat === 'one') moved = queueCurrent();
-        else if (queue.index !== null && queue.index < queue.tracks.length - 1) {
-          queue.index += 1;
-          moved = queueCurrent();
-        } else if (queue.repeat === 'all') {
-          queue.index = 0;
-          moved = queueCurrent();
-        }
-      }
-      return { snapshot: queueSnapshot(), moved_to: moved };
-    },
-    queue_previous: () => {
-      let moved: QueueTrack | null = null;
-      if (queue.tracks.length > 0) {
-        if (queue.index !== null && queue.index > 0) queue.index -= 1;
-        moved = queueCurrent();
-      }
-      return { snapshot: queueSnapshot(), moved_to: moved };
-    },
-    queue_toggle_shuffle: () => {
-      queue.shuffle = !queue.shuffle;
-      const current = queueCurrent();
-      if (queue.shuffle) {
-        const rest = queue.original.filter((t) => t.id !== current?.id);
-        for (let i = rest.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
-          const tmp = rest[i]!;
-          rest[i] = rest[j]!;
-          rest[j] = tmp;
-        }
-        queue.tracks = current ? [current, ...rest] : rest;
-        queue.index = current ? 0 : null;
-      } else {
-        queue.tracks = [...queue.original];
-        queue.index = current ? queue.tracks.findIndex((t) => t.id === current.id) : null;
-        if (queue.index === -1) queue.index = null;
-      }
-      return queueStayed();
-    },
-    queue_toggle_repeat: () => {
-      queue.repeat = queue.repeat === 'off' ? 'all' : queue.repeat === 'all' ? 'one' : 'off';
-      return queueStayed();
-    },
-    queue_remove: (args) => {
-      const index = num(args?.index, -1);
-      if (index >= 0 && index < queue.tracks.length) {
-        const current = queue.index;
-        const [removed] = queue.tracks.splice(index, 1);
-        queue.original = queue.original.filter((t) => t.id !== removed?.id);
-        if (current !== null) {
-          if (index < current) queue.index = current - 1;
-          else if (index === current && current >= queue.tracks.length) {
-            queue.index = queue.tracks.length > 0 ? queue.tracks.length - 1 : null;
-          }
-        }
-      }
-      return queueStayed();
-    },
+    queue_next: () => demoQueue.next(),
+    queue_previous: () => demoQueue.previous(),
+    queue_toggle_shuffle: () => demoQueue.toggleShuffle(),
+    queue_toggle_repeat: () => demoQueue.toggleRepeat(),
+    queue_remove: (args) => demoQueue.remove(num(args?.index, -1)),
     queue_add: (args) => {
       const track = args?.track as QueueTrack | undefined;
-      if (track) {
-        queue.tracks.push(track);
-        queue.original.push(track);
-      }
-      return queueStayed();
+      if (!track) return { snapshot: demoQueue.snapshot(), moved_to: null };
+      return demoQueue.add(track);
     },
-    queue_jump_to: (args) => {
-      const index = num(args?.index, -1);
-      let moved: QueueTrack | null = null;
-      if (index >= 0 && index < queue.tracks.length) {
-        queue.index = index;
-        moved = queue.tracks[index] ?? null;
-      }
-      return { snapshot: queueSnapshot(), moved_to: moved };
-    },
-    queue_move: (args) => {
-      const from = num(args?.from, -1);
-      const to = num(args?.to, -1);
-      if (
-        from !== to &&
-        from >= 0 &&
-        from < queue.tracks.length &&
-        to >= 0 &&
-        to < queue.tracks.length
-      ) {
-        const current = queue.index;
-        const [track] = queue.tracks.splice(from, 1);
-        if (track) queue.tracks.splice(to, 0, track);
-        if (current !== null) {
-          if (current === from) queue.index = to;
-          else if (from < current && to >= current) queue.index = current - 1;
-          else if (from > current && to <= current) queue.index = current + 1;
-        }
-        queue.original = [...queue.tracks];
-      }
-      return queueStayed();
-    },
-    queue_clear: () => {
-      queue.tracks = [];
-      queue.original = [];
-      queue.index = null;
-      return queueStayed();
-    },
+    queue_jump_to: (args) => demoQueue.jumpTo(num(args?.index, -1)),
+    queue_move: (args) => demoQueue.move(num(args?.from, -1), num(args?.to, -1)),
+    queue_clear: () => demoQueue.clear(),
     queue_restore: (args) => {
       const tracks = (args?.tracks as QueueTrack[] | undefined) ?? [];
-      queue.tracks = [...tracks];
-      queue.original = [...tracks];
-      queue.index =
-        tracks.length === 0 ? null : Math.min(Math.max(num(args?.index, 0), 0), tracks.length - 1);
-      queue.shuffle = args?.shuffle === true;
-      queue.repeat = str(args?.repeat, 'off') as QueueRepeat;
-      return queueStayed();
+      return demoQueue.restore(
+        tracks,
+        num(args?.index, 0),
+        args?.shuffle === true,
+        str(args?.repeat, 'off') as RepeatMode,
+      );
     },
+    queue_adopt: (args) =>
+      adoptQueueState(
+        (args?.local as PersistedQueue | null | undefined) ?? null,
+        (args?.server as ServerQueue | null | undefined) ?? null,
+      ),
 
-    load_queue_state: () => savedQueueMeta,
+    load_queue_state: () => {
+      if (!savedQueueMeta) return null;
+      let tracks: QueueTrack[] = [];
+      if (savedQueueJson) {
+        try {
+          const parsed = JSON.parse(savedQueueJson);
+          if (Array.isArray(parsed)) tracks = parsed as QueueTrack[];
+        } catch {
+          tracks = [];
+        }
+      }
+      return {
+        tracks,
+        index: savedQueueMeta.queue_index,
+        shuffle: savedQueueMeta.shuffle,
+        repeat_mode: savedQueueMeta.repeat_mode,
+      };
+    },
     load_queue_track_json: () => savedQueueJson,
     save_queue_state: (args) => {
       savedQueueJson = str(args?.trackJson, '[]');
@@ -1589,6 +1607,31 @@ export function installWebTauriShim(): void {
       return null;
     },
     prune_stale_queue_state: (args) => str(args?.trackJson, '[]'),
+    get_server_play_queue: () => serverPlayQueue,
+    save_server_play_queue: (args) => {
+      const songIds = Array.isArray(args?.songIds) ? args.songIds.map(String) : [];
+      if (songIds.length === 0) return null;
+      const tracks: QueueTrack[] = songIds
+        .map((id) => lib.tracks.find((t) => t.id === id))
+        .filter((t): t is TrackRow => !!t)
+        .map((t) => ({
+          id: t.id,
+          title: t.title,
+          artist: t.artist ?? '',
+          duration: t.duration,
+          cover_art: t.cover_art,
+          starred: t.starred,
+        }));
+      if (tracks.length === 0) return null;
+      const currentId = str(args?.current);
+      const foundIdx = tracks.findIndex((t) => t.id === currentId);
+      serverPlayQueue = {
+        tracks,
+        index: foundIdx >= 0 ? foundIdx : 0,
+        position_ms: Math.max(0, num(args?.positionMs, 0)),
+      };
+      return null;
+    },
 
     classify_playback_failure: () => ({
       cause: 'unknown',

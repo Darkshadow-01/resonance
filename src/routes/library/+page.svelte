@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import {
+    Home,
     Disc3,
     Users,
     Heart,
@@ -113,25 +114,34 @@
     void loadCounts();
   });
 
-  const destinations = $derived([
+  const homeViews = $derived([
+    {
+      href: '/',
+      title: 'Listen Now',
+      detail: 'Discover & recent plays · Home',
+      icon: Home,
+    },
     {
       href: '/?tab=albums',
       title: 'Albums',
-      detail: `${albumCount} ${albumCount === 1 ? 'record' : 'records'}`,
+      detail: `${albumCount} ${albumCount === 1 ? 'record' : 'records'} · Home tab`,
       icon: Disc3,
     },
     {
       href: '/?tab=artists',
       title: 'Artists',
-      detail: `${artistCount} ${artistCount === 1 ? 'artist' : 'artists'}`,
+      detail: `${artistCount} ${artistCount === 1 ? 'artist' : 'artists'} · Home tab`,
       icon: Users,
     },
     {
       href: '/?tab=starred',
       title: 'Favorites',
-      detail: `${starredCount} starred`,
+      detail: `${starredCount} ${starredCount === 1 ? 'favorite' : 'favorites'} · Home tab`,
       icon: Heart,
     },
+  ]);
+
+  const collectionViews = $derived([
     {
       href: '/playlists',
       title: 'Playlists',
@@ -184,9 +194,19 @@
     <div>
       <p class="eyebrow mb-1 text-[var(--text-muted)]">Collection</p>
       <h1 class="heading heading-1 heading-serif text-[var(--text-primary)]">Library</h1>
+      <p class="text-sm text-[var(--text-tertiary)] mt-1.5">
+        Every view in one place. Listen Now, Albums, Artists, and Favorites also open as tabs on
+        Home.
+      </p>
     </div>
 
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
+      <a
+        href="/"
+        class="btn btn-secondary text-sm px-4 py-2 no-underline touch-44 inline-flex items-center"
+      >
+        Listen Now
+      </a>
       <a
         href="/search"
         class="btn btn-secondary text-sm px-4 py-2 no-underline touch-44 inline-flex items-center"
@@ -206,7 +226,7 @@
     </div>
   </header>
 
-  <section aria-label="Library destinations" class="mb-10">
+  <section aria-label="Library destinations" class="mb-10 space-y-8">
     {#if loading && albumCount === 0}
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {#each Array.from({ length: 6 }) as _, i (i)}
@@ -217,32 +237,66 @@
         {/each}
       </div>
     {:else}
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {#each destinations as dest (dest.href)}
-          {@const Icon = dest.icon}
-          <a
-            href={dest.href}
-            class="group flex items-center gap-3.5 p-4 rounded-xl no-underline btn-tactile bg-[var(--color-surface-2)] border border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--color-surface-3)] transition-colors"
-          >
-            <div
-              class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 bg-[var(--accent-tint)] text-[var(--accent)]"
+      <div>
+        <SectionHeader title="Home views" count={homeViews.length} />
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {#each homeViews as dest (dest.href)}
+            {@const Icon = dest.icon}
+            <a
+              href={dest.href}
+              class="group flex items-center gap-3.5 p-4 rounded-xl no-underline btn-tactile bg-[var(--color-surface-2)] border border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--color-surface-3)] transition-colors"
             >
-              <Icon size={18} />
-            </div>
-            <div class="min-w-0 flex-1">
-              <p class="text-sm font-semibold text-[var(--text-primary)] truncate">
-                {dest.title}
-              </p>
-              <p class="meta text-[var(--text-tertiary)] truncate mt-0.5">
-                {dest.detail}
-              </p>
-            </div>
-            <ChevronRight
-              size={16}
-              class="shrink-0 text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors"
-            />
-          </a>
-        {/each}
+              <div
+                class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 bg-[var(--accent-tint)] text-[var(--accent)]"
+              >
+                <Icon size={18} />
+              </div>
+              <div class="min-w-0 flex-1">
+                <p class="text-sm font-semibold text-[var(--text-primary)] truncate">
+                  {dest.title}
+                </p>
+                <p class="meta text-[var(--text-tertiary)] truncate mt-0.5">
+                  {dest.detail}
+                </p>
+              </div>
+              <ChevronRight
+                size={16}
+                class="shrink-0 text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors"
+              />
+            </a>
+          {/each}
+        </div>
+      </div>
+
+      <div>
+        <SectionHeader title="Collections & tools" count={collectionViews.length} />
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {#each collectionViews as dest (dest.href)}
+            {@const Icon = dest.icon}
+            <a
+              href={dest.href}
+              class="group flex items-center gap-3.5 p-4 rounded-xl no-underline btn-tactile bg-[var(--color-surface-2)] border border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--color-surface-3)] transition-colors"
+            >
+              <div
+                class="w-10 h-10 rounded-lg flex items-center justify-center shrink-0 bg-[var(--accent-tint)] text-[var(--accent)]"
+              >
+                <Icon size={18} />
+              </div>
+              <div class="min-w-0 flex-1">
+                <p class="text-sm font-semibold text-[var(--text-primary)] truncate">
+                  {dest.title}
+                </p>
+                <p class="meta text-[var(--text-tertiary)] truncate mt-0.5">
+                  {dest.detail}
+                </p>
+              </div>
+              <ChevronRight
+                size={16}
+                class="shrink-0 text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors"
+              />
+            </a>
+          {/each}
+        </div>
       </div>
     {/if}
   </section>

@@ -1,3 +1,5 @@
+import type { RepeatMode } from './queue';
+
 export interface ArtistRow {
   id: string;
   name: string;
@@ -105,6 +107,37 @@ export interface QueueState {
   repeat_mode: string;
 }
 
+/** This device's persisted `queue_state` row, before adoption. */
+export interface PersistedQueue {
+  tracks: QueuedTrackDto[];
+  index: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+}
+
+/** The server's saved play queue, before adoption. */
+export interface ServerQueue {
+  tracks: QueuedTrackDto[];
+  index: number | null;
+  position_ms: number;
+}
+
+/** Where the adopted queue came from. */
+export type QueueSource = 'server' | 'local';
+
+/** The queue to restore, as the core decided it. */
+export interface AdoptedQueue {
+  source: QueueSource;
+  tracks: QueuedTrackDto[];
+  /** Raw: the queue clamps it on restore. */
+  index: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  /** The server's saved position only; local restores use the saved-position store. */
+  resume_seconds: number | null;
+  resume_track_id: string | null;
+}
+
 /**
  * Ticket 17 — one row of local play history (`get_recently_played`): the
  * track plus its local play stats. `last_played_at` is a SQLite
@@ -149,4 +182,51 @@ export type QuietRitualId = 'unwind' | 'focus' | 'night_revisit';
 export interface EqProfileDto {
   presetId: string;
   bands: number[];
+}
+
+export interface LocalMixData {
+  id: 'on_repeat' | 'forgotten_favorites' | 'library_shuffle' | string;
+  title: string;
+  rule: string;
+  tracks: TrackRow[];
+}
+
+export interface DecadeCount {
+  decade: number;
+  album_count: number;
+  cover_art: string | null;
+}
+
+export interface DiscoveryGenre {
+  genre: string;
+  album_count: number;
+  cover_art: string | null;
+}
+
+export interface LocalDiscoveryData {
+  mixes: LocalMixData[];
+  forgotten_albums: AlbumRow[];
+  decades: DecadeCount[];
+  top_genres: DiscoveryGenre[];
+}
+
+export interface SmartFilterQuery {
+  genre: string | null;
+  minYear: number | null;
+  maxYear: number | null;
+  favoritesOnly: boolean;
+  downloadedOnly: boolean;
+  losslessOnly: boolean;
+  limit: number | null;
+}
+
+export interface BrowseFacetsParams {
+  query?: string | null;
+  section?: 'all' | 'artists' | 'albums' | 'tracks';
+  genre?: string | null;
+  decade?: number | null;
+  losslessOnly?: boolean;
+  downloadedOnly?: boolean;
+  limit?: number;
+  offset?: number;
 }

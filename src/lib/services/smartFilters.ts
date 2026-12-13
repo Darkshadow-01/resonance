@@ -1,4 +1,4 @@
-import type { TrackRow } from './types';
+import type { SmartFilterQuery } from './types';
 
 export interface SmartFilterRule {
   id: string;
@@ -8,6 +8,7 @@ export interface SmartFilterRule {
   maxYear: number | null;
   favoritesOnly: boolean;
   downloadedOnly: boolean;
+  losslessOnly: boolean;
   limit: number;
 }
 
@@ -41,7 +42,20 @@ export function normalizeSmartFilterRule(
     maxYear,
     favoritesOnly: Boolean(input.favoritesOnly),
     downloadedOnly: Boolean(input.downloadedOnly),
+    losslessOnly: Boolean(input.losslessOnly),
     limit: Math.max(1, Math.min(200, rawLimit)),
+  };
+}
+
+export function toSmartFilterQuery(rule: SmartFilterRule): SmartFilterQuery {
+  return {
+    genre: rule.genre.trim() || null,
+    minYear: rule.minYear,
+    maxYear: rule.maxYear,
+    favoritesOnly: rule.favoritesOnly,
+    downloadedOnly: rule.downloadedOnly,
+    losslessOnly: rule.losslessOnly,
+    limit: rule.limit,
   };
 }
 
@@ -95,41 +109,6 @@ export function deleteSmartFilter(id: string): SmartFilterRule[] {
   return next;
 }
 
-export function evaluateSmartFilter(
-  rule: SmartFilterRule,
-  context: {
-    tracks: TrackRow[];
-    downloadedIds?: ReadonlySet<string>;
-    starredIds?: ReadonlySet<string>;
-  },
-): TrackRow[] {
-  const genreNeedle = rule.genre.trim().toLowerCase();
-  const downloaded = context.downloadedIds ?? new Set<string>();
-  const starred = context.starredIds ?? new Set<string>();
-
-  const matched = context.tracks.filter((track) => {
-    if (genreNeedle) {
-      const trackGenre = (track.genre ?? '').toLowerCase();
-      if (!trackGenre.includes(genreNeedle)) return false;
-    }
-    if (rule.minYear !== null) {
-      if (typeof track.year !== 'number' || track.year < rule.minYear) return false;
-    }
-    if (rule.maxYear !== null) {
-      if (typeof track.year !== 'number' || track.year > rule.maxYear) return false;
-    }
-    if (rule.favoritesOnly) {
-      if (!track.starred && !starred.has(track.id)) return false;
-    }
-    if (rule.downloadedOnly) {
-      if (!downloaded.has(track.id)) return false;
-    }
-    return true;
-  });
-
-  return matched.slice(0, rule.limit);
-}
-
 export function describeSmartFilter(rule: SmartFilterRule): string {
   const parts: string[] = [];
   if (rule.genre) parts.push(rule.genre);
@@ -142,5 +121,6 @@ export function describeSmartFilter(rule: SmartFilterRule): string {
   }
   if (rule.favoritesOnly) parts.push('Favorites');
   if (rule.downloadedOnly) parts.push('Downloaded');
+  if (rule.losslessOnly) parts.push('Lossless');
   return parts.length > 0 ? parts.join(' · ') : 'All synced tracks';
 }

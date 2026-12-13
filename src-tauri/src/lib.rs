@@ -18,7 +18,11 @@ pub mod mpris;
 pub mod panic_stats;
 pub mod paths;
 pub mod queries;
+mod remote_image;
 pub mod stream_protocol;
+
+#[cfg(test)]
+mod test_support;
 
 use auth::AuthState;
 use commands::download as download_cmds;
@@ -28,8 +32,8 @@ use cover_cache::CoverCache;
 use db::init_db_at;
 use download_manager::DownloadManager;
 use paths::{covers_dir, default_db_path, downloads_dir};
+use remote_image::RemoteImageCache;
 use std::sync::Arc;
-use stream_protocol::RemoteImageCache;
 use subsonic_client::SubsonicClient;
 use tauri::{Emitter, Manager};
 
@@ -188,7 +192,7 @@ pub fn run() {
                 let auth = app.state::<AuthState>().get();
                 let response = if wants_remote {
                     let cache = app.state::<RemoteImageCache>();
-                    stream_protocol::remote_image_response(&cache, auth, remote_url.as_deref())
+                    remote_image::remote_image_response(&cache, auth, remote_url.as_deref())
                         .await
                 } else {
                     match auth {
@@ -201,7 +205,8 @@ pub fn run() {
                             let cache = app.state::<CoverCache>();
                             match cache.get_or_fetch(&auth, &cover_id, &size).await {
                                 Ok(bytes) => {
-                                    let mime = cover_cache::sniff_image_mime(&bytes);
+                                    let mime =
+                                        cover_cache::sniff_image_mime(&bytes).unwrap_or("image/jpeg");
                                     tauri::http::Response::builder()
                                         .status(200)
                                         .header("Content-Type", mime)
@@ -266,6 +271,10 @@ pub fn run() {
             crate::commands::play_stats::record_playback,
             crate::commands::play_stats::apply_server_play_stats,
             queries::search_local,
+            queries::browse_library_facets,
+            queries::get_library_decades,
+            queries::get_local_discovery,
+            queries::query_smart_filter_tracks,
             queries::get_genres,
             queries::get_albums_by_genre,
             queries::get_years,
@@ -305,6 +314,7 @@ pub fn run() {
             queue_cmds::queue_move,
             queue_cmds::queue_clear,
             queue_cmds::queue_restore,
+            queue_cmds::queue_adopt,
             queue_cmds::replay_gain_decision,
             queue_cmds::classify_playback_failure,
             queue_cmds::load_queue_track_json,
@@ -334,6 +344,8 @@ pub fn run() {
             crate::commands::playlists::create_playlist,
             crate::commands::playlists::rename_playlist,
             crate::commands::playlists::delete_playlist,
+            crate::commands::playlists::get_playlist_snapshot,
+            crate::commands::playlists::save_playlist_snapshot,
             crate::commands::playlists::add_track_to_playlist,
             crate::commands::playlists::remove_track_from_playlist,
             crate::commands::playlists::reorder_playlist,
@@ -366,4 +378,15 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn unknown_cover_bytes_still_serve_jpeg() {
+        assert_eq!(
+            super::cover_cache::sniff_image_mime(b"unknown").unwrap_or("image/jpeg"),
+            "image/jpeg"
+        );
+    }
 }

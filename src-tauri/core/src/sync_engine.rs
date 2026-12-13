@@ -1494,6 +1494,10 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
                 // Shared with the smart-playlist refresh path (ticket 36) so
                 // the track column list and rating handling can't drift.
                 crate::queries::replace_playlist_snapshot(&tx, &sid, &pl.id, entries)?;
+                // Ticket 09: the server-observed baseline queued mutations
+                // attach as `baseTrackIds`. Never sourced from playlist_tracks.
+                let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+                crate::queries::replace_server_snapshot(&tx, &sid, &pl.id, &ids)?;
             }
 
             // Playlist set-diff (slice 10): getPlaylists is a complete list
@@ -1505,6 +1509,7 @@ impl<'a, C: SyncApiClient> SyncEngine<'a, C> {
             // local-only state rides them), so mirroring an empty set is
             // correct and self-heals on the next sync if the empty
             // response was a glitch.
+            delete_missing(&tx, &sid, "playlist_snapshots", "playlist_id", &keep)?;
             delete_missing(&tx, &sid, "playlist_tracks", "playlist_id", &keep)?;
             delete_missing(&tx, &sid, "playlists", "id", &keep)?;
         }
@@ -1870,6 +1875,49 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM playlist_tracks", [], |row| row.get(0))
             .unwrap();
         assert_eq!(pt_count, 1);
+        // Ticket 09: the server order is persisted as the conflict baseline.
+        assert_eq!(
+            crate::queries::get_server_snapshot(&conn, &auth.server_id(), "pl-1").unwrap(),
+            Some(vec!["tr-1".to_string()])
+        );
+    }
+
+    /// Ticket 09: a failed per-playlist fetch keeps the previous baseline
+    /// rather than replacing it with an empty (and therefore absent) one.
+    #[tokio::test]
+    async fn sync_playlists_keeps_snapshot_when_fetch_fails() {
+        let conn = in_memory_db();
+        let auth = test_auth();
+        let sid = auth.server_id();
+        {
+            let c = conn.lock().unwrap();
+            crate::queries::replace_server_snapshot(&c, &sid, "pl-1", &["old".into()]).unwrap();
+        }
+        let mock = SyncMockApi {
+            playlists: vec![Playlist {
+                id: "pl-1".into(),
+                name: "Favorites".into(),
+                comment: None,
+                owner: None,
+                song_count: Some(1),
+                duration: None,
+                created: None,
+                cover_art: None,
+                readonly: None,
+                valid_until: None,
+            }],
+            fail_get_playlist: true,
+            ..SyncMockApi::empty()
+        };
+        let engine = SyncEngine::new(&mock, &auth);
+
+        engine.sync_all(&conn, &|_| {}).await.unwrap();
+
+        let conn = conn.lock().unwrap();
+        assert_eq!(
+            crate::queries::get_server_snapshot(&conn, &sid, "pl-1").unwrap(),
+            Some(vec!["old".to_string()])
+        );
     }
 
     /// Ticket 36: the smart flag round-trips from the server's OpenSubsonic

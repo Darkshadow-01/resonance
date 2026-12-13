@@ -1,4 +1,9 @@
 import { DEMO_SERVER, library, type Library } from './library';
+import {
+  createDemoQueue,
+  type QueueTrack,
+  type RepeatMode,
+} from '../../../src/lib/services/demoQueue';
 
 /**
  * Everything that runs *inside the page* to stand in for the Tauri IPC layer.
@@ -57,68 +62,9 @@ export function tauriShimMain(cfg: ShimConfig): void {
 
   // ---------------------------------------------------------------- the queue
   //
-  // The rules live in Rust; this is the shell's stand-in, so it answers the
-  // same commands with the same shapes.
-  type QueueTrack = {
-    id: string;
-    title: string;
-    artist: string;
-    duration: number;
-    cover_art: string | null;
-    starred: string | null;
-  };
-  type QueueRepeat = 'off' | 'all' | 'one';
-  const queue = {
-    tracks: [] as QueueTrack[],
-    original: [] as QueueTrack[],
-    index: null as number | null,
-    shuffle: false,
-    repeat: 'off' as QueueRepeat,
-  };
-  function queueCurrent(): QueueTrack | null {
-    if (queue.index === null) return null;
-    return queue.tracks[queue.index] ?? null;
-  }
-  function queuePeek(): QueueTrack | null {
-    if (queue.tracks.length === 0) return null;
-    if (queue.repeat === 'one') return queueCurrent();
-    if (queue.index !== null && queue.index < queue.tracks.length - 1) {
-      return queue.tracks[queue.index + 1] ?? null;
-    }
-    if (queue.repeat === 'all') return queue.tracks[0] ?? null;
-    return null;
-  }
-  function queueSnapshot() {
-    return {
-      queue: [...queue.tracks],
-      current_index: queue.index,
-      current_track: queueCurrent(),
-      peek_next: queuePeek(),
-      shuffle: queue.shuffle,
-      repeat: queue.repeat,
-    };
-  }
-  function queueStayed() {
-    return { snapshot: queueSnapshot(), moved_to: null };
-  }
-  function queueAdvance(): QueueTrack | null {
-    if (queue.tracks.length === 0) return null;
-    if (queue.repeat === 'one') return queueCurrent();
-    if (queue.index !== null && queue.index < queue.tracks.length - 1) {
-      queue.index += 1;
-      return queueCurrent();
-    }
-    if (queue.repeat === 'all') {
-      queue.index = 0;
-      return queueCurrent();
-    }
-    return null;
-  }
-  function queueRetreat(): QueueTrack | null {
-    if (queue.tracks.length === 0) return null;
-    if (queue.index !== null && queue.index > 0) queue.index -= 1;
-    return queueCurrent();
-  }
+  // The rules live in the shared demo module, which `buildShimInitScript`
+  // serialises ahead of this function because a classic script cannot import.
+  const demoQueue = win.__resonanceDemoQueue as ReturnType<typeof createDemoQueue>;
 
   // ---------------------------------------------------------------- runtime
   const callbacks = new Map<number, (data: unknown) => void>();
@@ -310,6 +256,31 @@ export function tauriShimMain(cfg: ShimConfig): void {
     },
     get_genres: () => lib.genres,
     get_years: () => [...lib.years].sort((a, b) => b.year - a.year),
+    get_library_decades: () =>
+      [...new Set(lib.albums.map((a) => (a.year == null ? null : Math.floor(a.year / 10) * 10)))]
+        .filter((decade): decade is number => decade !== null)
+        .sort((a, b) => b - a),
+    // Discover tab. Mixes/forgotten albums are omitted (they need the SQL
+    // discovery pass); decades and genres are derived so the tab is not blank.
+    get_local_discovery: () => {
+      const decades = [
+        ...new Set(lib.albums.map((a) => (a.year == null ? null : Math.floor(a.year / 10) * 10))),
+      ].filter((decade): decade is number => decade !== null);
+      return {
+        mixes: [],
+        forgotten_albums: [],
+        decades: decades
+          .sort((a, b) => b - a)
+          .map((decade) => ({
+            decade,
+            album_count: lib.albums.filter(
+              (a) => a.year != null && Math.floor(a.year / 10) * 10 === decade,
+            ).length,
+            cover_art: null,
+          })),
+        top_genres: lib.genres.map((g) => ({ ...g, cover_art: null })),
+      };
+    },
     get_starred: () => ({
       artists: lib.artists.filter((a) => a.starred),
       albums: lib.albums.filter((a) => a.starred),
@@ -474,118 +445,35 @@ export function tauriShimMain(cfg: ShimConfig): void {
       return `http://127.0.0.1:4533/stream?id=${encodeURIComponent(id)}`;
     },
     // --- the live queue ---------------------------------------------------
-    // The queue's rules live in Rust (resonance-core); the shell holds the
+    // The queue's rules live in the shared demo module; the shell holds the
     // value and the webview asks it over IPC. The shim stands in for the
-    // shell: it keeps a queue and answers the same commands, so the
-    // webview's client is exercised end to end without a Tauri process.
-    queue_state: () => queueSnapshot(),
-    queue_play_track: (args) => {
-      const track = args?.['track'] as QueueTrack;
-      const tracks = (args?.['tracks'] as QueueTrack[]) ?? [];
-      queue.tracks = [...tracks];
-      queue.original = [...tracks];
-      const at = queue.tracks.findIndex((t) => t.id === track?.id);
-      queue.index = at === -1 ? (queue.tracks.length > 0 ? 0 : null) : at;
-      return queueStayed();
-    },
-    queue_next: () => {
-      const moved = queueAdvance();
-      return { snapshot: queueSnapshot(), moved_to: moved };
-    },
-    queue_previous: () => {
-      const moved = queueRetreat();
-      return { snapshot: queueSnapshot(), moved_to: moved };
-    },
-    queue_toggle_shuffle: () => {
-      queue.shuffle = !queue.shuffle;
-      if (queue.shuffle) {
-        const current = queueCurrent();
-        const rest = queue.original.filter((t) => t.id !== current?.id);
-        queue.tracks = current ? [current, ...rest] : rest;
-        queue.index = current ? 0 : null;
-      } else {
-        const current = queueCurrent();
-        queue.tracks = [...queue.original];
-        queue.index = current ? queue.tracks.findIndex((t) => t.id === current.id) : null;
-        if (queue.index === -1) queue.index = null;
-      }
-      return queueStayed();
-    },
-    queue_toggle_repeat: () => {
-      queue.repeat = queue.repeat === 'off' ? 'all' : queue.repeat === 'all' ? 'one' : 'off';
-      return queueStayed();
-    },
-    queue_remove: (args) => {
-      const index = num(args?.['index'], -1);
-      if (index < 0 || index >= queue.tracks.length) return queueStayed();
-      const current = queue.index;
-      const [removed] = queue.tracks.splice(index, 1);
-      queue.original = queue.original.filter((t) => t.id !== removed?.id);
-      if (current !== null) {
-        if (index < current) queue.index = current - 1;
-        else if (index === current && current >= queue.tracks.length) {
-          queue.index = queue.tracks.length - 1;
-        }
-      }
-      return queueStayed();
-    },
+    // shell, so the client is exercised end to end without a Tauri process.
+    queue_state: () => demoQueue.snapshot(),
+    queue_play_track: (args) =>
+      demoQueue.playTrack(
+        args?.['track'] as QueueTrack | undefined,
+        (args?.['tracks'] as QueueTrack[]) ?? [],
+      ),
+    queue_next: () => demoQueue.next(),
+    queue_previous: () => demoQueue.previous(),
+    queue_toggle_shuffle: () => demoQueue.toggleShuffle(),
+    queue_toggle_repeat: () => demoQueue.toggleRepeat(),
+    queue_remove: (args) => demoQueue.remove(num(args?.['index'], -1)),
     queue_add: (args) => {
-      const track = args?.['track'] as QueueTrack;
-      if (track) {
-        queue.tracks.push(track);
-        queue.original.push(track);
-      }
-      return queueStayed();
+      const track = args?.['track'] as QueueTrack | undefined;
+      if (!track) return { snapshot: demoQueue.snapshot(), moved_to: null };
+      return demoQueue.add(track);
     },
-    queue_jump_to: (args) => {
-      const index = num(args?.['index'], -1);
-      let moved: QueueTrack | null = null;
-      if (index >= 0 && index < queue.tracks.length) {
-        queue.index = index;
-        moved = queue.tracks[index] ?? null;
-      }
-      return { snapshot: queueSnapshot(), moved_to: moved };
-    },
-    queue_move: (args) => {
-      const from = num(args?.['from'], -1);
-      const to = num(args?.['to'], -1);
-      if (
-        from !== to &&
-        from >= 0 &&
-        from < queue.tracks.length &&
-        to >= 0 &&
-        to < queue.tracks.length
-      ) {
-        const current = queue.index;
-        const [track] = queue.tracks.splice(from, 1);
-        if (track) queue.tracks.splice(to, 0, track);
-        if (current !== null) {
-          if (current === from) queue.index = to;
-          else if (from < current && to >= current) queue.index = current - 1;
-          else if (from > current && to <= current) queue.index = current + 1;
-        }
-        queue.original = [...queue.tracks];
-      }
-      return queueStayed();
-    },
-    queue_clear: () => {
-      queue.tracks = [];
-      queue.original = [];
-      queue.index = null;
-      return queueStayed();
-    },
-    queue_restore: (args) => {
-      const tracks = (args?.['tracks'] as QueueTrack[]) ?? [];
-      queue.tracks = [...tracks];
-      queue.original = [...tracks];
-      queue.index =
-        tracks.length === 0
-          ? null
-          : Math.min(Math.max(num(args?.['index'], 0), 0), tracks.length - 1);
-      queue.shuffle = args?.['shuffle'] === true;
-      queue.repeat = str(args?.['repeat'], 'off') as QueueRepeat;
-      return queueStayed();
-    },
+    queue_jump_to: (args) => demoQueue.jumpTo(num(args?.['index'], -1)),
+    queue_move: (args) => demoQueue.move(num(args?.['from'], -1), num(args?.['to'], -1)),
+    queue_clear: () => demoQueue.clear(),
+    queue_restore: (args) =>
+      demoQueue.restore(
+        (args?.['tracks'] as QueueTrack[]) ?? [],
+        num(args?.['index'], 0),
+        args?.['shuffle'] === true,
+        str(args?.['repeat'], 'off') as RepeatMode,
+      ),
     // --- the playback failure decision ------------------------------------
     // The *rule* — which cause a failure is, and what to do about it — is the
     // core's. The shim answers with a fixed decision, because the end-to-end
@@ -613,6 +501,10 @@ export function tauriShimMain(cfg: ShimConfig): void {
     load_queue_track_json: () => null,
     save_queue_state: () => null,
     prune_stale_queue_state: (args) => str(args?.trackJson),
+    // Both loads above are always null in this fixture, so "no adoption" is
+    // the accurate answer here — not a stand-in for the rule, which the core
+    // tests and test-vectors/queue-adoption.json prove.
+    queue_adopt: () => null,
     // Cross-client continuity is a server feature: the browser fixture has no
     // saved server queue, and publishing one is a no-op.
     get_server_play_queue: () => null,
@@ -1079,7 +971,8 @@ export function buildShimInitScript(options: {
     ...(options.syncNeverCompletes ? { syncNeverCompletes: true } : {}),
     ...(options.engineUnavailable ? { engineUnavailable: true } : {}),
   };
-  const src = `(${tauriShimMain.toString()})(${JSON.stringify(cfg)});`;
+  const queue = `window.__resonanceDemoQueue = (${createDemoQueue.toString()})({ tracks: [], index: null, shuffle: false, repeat: 'off' });`;
+  const src = `${queue}\n(${tauriShimMain.toString()})(${JSON.stringify(cfg)});`;
   new Function(src);
   return src;
 }

@@ -1236,6 +1236,16 @@ describe('PlayerStore', () => {
         if (cmd === 'load_queue_state') return savedState;
         if (cmd === 'load_queue_track_json') return JSON.stringify(savedState.tracks);
         if (cmd === 'prune_stale_queue_state') return JSON.stringify(savedState.tracks);
+        if (cmd === 'queue_adopt')
+          return {
+            source: 'local',
+            tracks: savedState.tracks,
+            index: savedState.index,
+            shuffle: savedState.shuffle,
+            repeat: savedState.repeat_mode,
+            resume_seconds: null,
+            resume_track_id: null,
+          };
         return null;
       });
       const s = new PlayerStore({
@@ -1284,6 +1294,16 @@ describe('PlayerStore', () => {
       vi.mocked(invoke).mockImplementation(async (cmd: string) => {
         if (cmd === 'load_queue_state') return localState;
         if (cmd === 'get_server_play_queue') return serverQueue;
+        if (cmd === 'queue_adopt')
+          return {
+            source: 'server',
+            tracks: serverQueue.tracks,
+            index: 1,
+            shuffle: true,
+            repeat: 'all',
+            resume_seconds: 42,
+            resume_track_id: 's2',
+          };
         return null;
       });
       const s = new PlayerStore({
@@ -1330,6 +1350,16 @@ describe('PlayerStore', () => {
         if (cmd === 'load_queue_track_json') return JSON.stringify(savedState.tracks);
         if (cmd === 'prune_stale_queue_state') return JSON.stringify(prunedTracks);
         if (cmd === 'save_queue_state') return undefined;
+        if (cmd === 'queue_adopt')
+          return {
+            source: 'local',
+            tracks: prunedTracks,
+            index: 0,
+            shuffle: false,
+            repeat: 'off',
+            resume_seconds: null,
+            resume_track_id: null,
+          };
         return null;
       });
       const s = new PlayerStore({
@@ -1383,6 +1413,23 @@ describe('PlayerStore', () => {
       await s.restoreQueue();
       expect(s.queue).toHaveLength(0);
       expect(consoleSpy).toHaveBeenCalled();
+      consoleSpy.mockRestore();
+    });
+
+    it('tolerates malformed server queue or missing tracks array without throwing', async () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === 'get_server_play_queue') return [];
+        if (cmd === 'load_queue_state') {
+          return { queue_index: 0, shuffle: false, repeat_mode: 'off' };
+        }
+        return null;
+      });
+      const s = new PlayerStore();
+
+      await s.restoreQueue();
+      expect(s.queue).toHaveLength(0);
+      expect(consoleSpy).not.toHaveBeenCalled();
       consoleSpy.mockRestore();
     });
   });

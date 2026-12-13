@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { tick } from 'svelte';
 import { render, screen, cleanup, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 
@@ -339,5 +340,148 @@ describe('Playlist hero transport parity with the album (item 8)', () => {
     // The list is unchanged in the DOM; only the queue was seeded.
     expect(screen.getByText('Breakwater')).toBeInTheDocument();
     expect(screen.getByText('Bloom')).toBeInTheDocument();
+  });
+});
+
+describe('Playlist drag-and-drop and multi-select batch actions (Rank 6)', () => {
+  const tracks = ['Breakwater', 'Sodium Light', 'Bloom', 'Amber'].map((title, i) => ({
+    id: `tr-${i + 1}`,
+    title,
+    album: 'Tidal Rooms',
+    artist: 'Aurora Vale',
+    track: i + 1,
+    year: 2024,
+    genre: 'Electronic',
+    cover_art: null,
+    size: 1024,
+    duration: 180 + i,
+    bit_rate: 320,
+    path: null,
+    album_id: 'alb-1',
+    artist_id: 'ar-1',
+    starred: null,
+  }));
+
+  function makeDataTransfer() {
+    const store: Record<string, string> = {};
+    return {
+      effectAllowed: 'all',
+      dropEffect: 'none',
+      setData: vi.fn((k: string, v: string) => {
+        store[k] = v;
+      }),
+      getData: vi.fn((k: string) => store[k] ?? ''),
+    };
+  }
+
+  async function dispatchDrag(
+    target: Element,
+    type: 'dragstart' | 'dragover' | 'drop' | 'dragend',
+    dataTransfer: ReturnType<typeof makeDataTransfer>,
+    clientY = 0,
+  ) {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientY });
+    Object.defineProperty(ev, 'dataTransfer', { value: dataTransfer });
+    target.dispatchEvent(ev);
+    await tick();
+    // Announcements land after the async reorder write resolves.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGetPlaylists.mockResolvedValue([{ ...playlist, song_count: tracks.length }]);
+    mockGetPlaylistTracks.mockResolvedValue(tracks);
+  });
+
+  afterEach(() => cleanup());
+
+  it('reorders via drag-and-drop and announces the updated position', async () => {
+    vi.mocked(playlistsService.reorderPlaylist).mockResolvedValue(true);
+    render(PlaylistPage);
+    await screen.findByText('Breakwater');
+
+    const list = screen.getByRole('list', { name: 'Playlist tracks' });
+    const draggables = list.querySelectorAll<HTMLElement>('[draggable="true"]');
+    expect(draggables).toHaveLength(4);
+
+    vi.spyOn(draggables[2]!, 'getBoundingClientRect').mockReturnValue({
+      top: 100,
+      height: 50,
+      bottom: 150,
+      left: 0,
+      right: 500,
+      width: 500,
+      x: 0,
+      y: 100,
+      toJSON: () => {},
+    });
+
+    const dt = makeDataTransfer();
+    await dispatchDrag(draggables[0]!, 'dragstart', dt, 10);
+    await dispatchDrag(draggables[2]!, 'dragover', dt, 140);
+    await dispatchDrag(draggables[2]!, 'drop', dt, 140);
+
+    expect(playlistsService.reorderPlaylist).toHaveBeenCalledWith('pl-1', [
+      'tr-2',
+      'tr-3',
+      'tr-1',
+      'tr-4',
+    ]);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Moved Breakwater from position 1 to 3 of 4.',
+    );
+  });
+
+  it('supports Shift+click multi-select, batch move, and descending batch removal', async () => {
+    const user = userEvent.setup();
+    vi.mocked(playlistsService.reorderPlaylist).mockResolvedValue(true);
+    vi.mocked(playlistsService.removeTrackFromPlaylist).mockResolvedValue(true);
+    render(PlaylistPage);
+    await screen.findByText('Breakwater');
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select Sodium Light' }));
+    await user.keyboard('{Shift>}');
+    await user.click(screen.getByRole('checkbox', { name: 'Select Amber' }));
+    await user.keyboard('{/Shift}');
+
+    const batchBar = screen.getByRole('region', { name: 'Playlist selection actions' });
+    expect(within(batchBar).getByText('3 selected')).toBeInTheDocument();
+
+    await user.click(within(batchBar).getByRole('button', { name: 'Move selected tracks to top' }));
+    expect(playlistsService.reorderPlaylist).toHaveBeenCalledWith('pl-1', [
+      'tr-2',
+      'tr-3',
+      'tr-4',
+      'tr-1',
+    ]);
+    expect(screen.getByRole('status')).toHaveTextContent('Moved 3 tracks to top of playlist.');
+
+    // Clear, select first and last in current order [tr-2, tr-3, tr-4, tr-1], then remove
+    await user.click(within(batchBar).getByRole('button', { name: 'Clear selection' }));
+    expect(screen.queryByRole('region', { name: 'Playlist selection actions' })).toBeNull();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select Sodium Light' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Select Breakwater' }));
+    await user.click(screen.getByRole('button', { name: 'Remove selected tracks from playlist' }));
+
+    expect(vi.mocked(playlistsService.removeTrackFromPlaylist).mock.calls).toEqual([
+      ['pl-1', 3],
+      ['pl-1', 0],
+    ]);
+    expect(screen.queryByText('Breakwater')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sodium Light')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Removed 2 tracks. 2 tracks remaining.');
+  });
+
+  it('hides drag-and-drop and multi-select controls on read-only smart playlists', async () => {
+    mockGetPlaylists.mockResolvedValue([{ ...playlist, smart: true, song_count: tracks.length }]);
+    render(PlaylistPage);
+    await screen.findByText('Breakwater');
+
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Playlist selection actions' })).toBeNull();
+    const list = screen.getByRole('list', { name: 'Playlist tracks' });
+    expect(list.querySelectorAll('[draggable="true"]')).toHaveLength(0);
   });
 });

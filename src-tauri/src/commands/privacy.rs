@@ -14,6 +14,7 @@ const WIPE_TABLES: &[&str] = &[
     "queue_state",
     "scrobble_queue",
     "offline_mutations",
+    "playlist_snapshots",
     "playlist_tracks",
     "playlists",
     "tracks",
@@ -128,6 +129,12 @@ mod tests {
         .unwrap();
         conn.execute("INSERT INTO playlists (id, name) VALUES ('p1', 'P')", [])
             .unwrap();
+        conn.execute(
+            "INSERT INTO playlist_snapshots (server_id, playlist_id, position, track_id)
+             VALUES ('', 'p1', 0, 't1')",
+            [],
+        )
+        .unwrap();
         conn.execute(
             "INSERT INTO queue_state (server_id, track_json, queue_index, updated_at) VALUES ('', '{}', 0, 'now')",
             [],

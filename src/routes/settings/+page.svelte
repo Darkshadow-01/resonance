@@ -19,6 +19,7 @@
   } from '$lib/services/download';
   import { clearAllServers, makeServerId, setInsecureAck } from '$lib/services/auth';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
+  import { getBuildPlatformLabel } from '$lib/utils/platformLabel';
   // Ticket 38 — kept in its own module (not folded into `sync`) so this page's
   // callers can mock the folder commands without mocking sync with them.
   import { getMusicFolders, setMusicFolder, type MusicFolder } from '$lib/services/music-folders';
@@ -1586,7 +1587,7 @@
       </div>
       <div class="flex justify-between items-center">
         <span class="text-sm" style="color: var(--text-tertiary);">Build</span>
-        <span class="text-sm" style="color: var(--text-primary);">Desktop (Linux)</span>
+        <span class="text-sm" style="color: var(--text-primary);">{getBuildPlatformLabel()}</span>
       </div>
 
       <div class="border-t pt-4 space-y-3" style="border-color: var(--border-subtle);">
