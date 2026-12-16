@@ -1,0 +1,8 @@
+[default]
+description = "Default permissions for the Android Keystore credential vault"
+permissions = [
+  "allow-get-item",
+  "allow-set-item",
+  "allow-remove-item",
+  "allow-is-available",
+]

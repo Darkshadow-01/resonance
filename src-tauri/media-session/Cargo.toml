@@ -1,0 +1,30 @@
+[package]
+name = "tauri-plugin-media-session"
+version = "0.1.0"
+description = "Resonance's Android media session — a Media3 MediaSessionService fed by the Rust engine (ADR-0006)"
+authors = ["you"]
+edition = "2021"
+license = "MIT"
+
+links = "tauri-plugin-media-session"
+build = "build.rs"
+
+[lib]
+name = "tauri_plugin_media_session"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

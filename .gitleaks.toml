@@ -1,0 +1,15 @@
+# The Subsonic token tests use the API documentation's published MD5 vector
+# and a placeholder credential; the generic-api-key rule flags them. Allow the
+# exact literals so the rule stays active for everything else.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Subsonic spec test vectors and fixture credentials"
+regexes = [
+  '''26719a1196d2a940705a59634eb18eab''',
+  '''0298f4ca3997558a3018df526451552d''',
+  '''0123456789abcdef0123456789abcdef''',
+  '''getSimilarSongs2''',
+]

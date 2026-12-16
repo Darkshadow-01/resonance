@@ -1,0 +1,32 @@
+# A disposable Navidrome for `live_navidrome.rs` and for poking the app
+# against a real server. Not used by the app; CI starts it as the live gate.
+#
+#   docker compose -f docker-compose.navidrome.yml up -d --wait
+#   (cd src-tauri/core && cargo test --test live_navidrome -- --ignored --nocapture)
+#   docker compose -f docker-compose.navidrome.yml down -v
+#
+# The admin password is the test fixture, not a secret: the container is
+# loopback-only and its data volume is disposable.
+
+services:
+  navidrome:
+    image: deluan/navidrome:0.64.2
+    ports:
+      - '4533:4533'
+    environment:
+      ND_MUSICFOLDER: /music
+      ND_DATAFOLDER: /data
+      ND_LOGLEVEL: warn
+      ND_SCANSCHEDULE: '0'
+      ND_DEVAUTOCREATEADMINPASSWORD: resonance-test
+    volumes:
+      - ./src-tauri/core/tests/fixtures/audio:/music:ro,z
+      - navidrome-data:/data
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:4533/ping']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  navidrome-data:

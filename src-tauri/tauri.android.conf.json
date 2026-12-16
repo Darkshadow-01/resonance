@@ -1,0 +1,11 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "Resonance",
+        "fullscreen": true,
+        "devtools": false
+      }
+    ]
+  }
+}

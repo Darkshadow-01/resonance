@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-sync-session"
+description = "Enables the sync_session command without any pre-configured scope."
+commands.allow = ["sync_session"]
+
+[[permission]]
+identifier = "deny-sync-session"
+description = "Denies the sync_session command without any pre-configured scope."
+commands.deny = ["sync_session"]

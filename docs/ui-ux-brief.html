@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Navidrome Client - UI/UX Brief</title>
+    <style>
+      :root {
+        --bg: #000000;
+        --surface: #111111;
+        --surface-hover: #1f1f1f;
+        --border: #222222;
+        --text-primary: #ffffff;
+        --text-secondary: #888888;
+        --accent: #ffffff;
+        /* Monochrome primary, letting album art provide color */
+        --radius-lg: 16px;
+        --radius-md: 10px;
+        --breakpoint-desktop: 768px;
+      }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif;
+        background-color: var(--bg);
+        color: var(--text-primary);
+        line-height: 1.6;
+        margin: 0;
+        padding: 40px;
+      }
+
+      .brief-container {
+        max-width: 900px;
+        margin: 0 auto;
+      }
+
+      h1 {
+        font-size: 2.5rem;
+        font-weight: 700;
+        letter-spacing: -0.04em;
+        margin-bottom: 8px;
+      }
+
+      h2 {
+        font-size: 1.5rem;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 8px;
+        margin-top: 40px;
+      }
+
+      h3 {
+        font-size: 1.1rem;
+        color: var(--text-secondary);
+        font-weight: 500;
+      }
+
+      p {
+        color: var(--text-secondary);
+        font-size: 1.05rem;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 24px;
+        margin-top: 24px;
+      }
+
+      .card {
+        background: var(--surface);
+        padding: 24px;
+        border-radius: var(--radius-lg);
+        border: 1px solid var(--border);
+      }
+
+      .card h4 {
+        margin-top: 0;
+        color: var(--text-primary);
+        font-weight: 600;
+      }
+
+      .color-swatch {
+        width: 100%;
+        height: 60px;
+        border-radius: var(--radius-md);
+        margin-bottom: 12px;
+        border: 1px solid var(--border);
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 16px;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--border);
+        color: var(--text-secondary);
+        font-size: 0.95rem;
+      }
+
+      th {
+        color: var(--text-primary);
+        font-weight: 600;
+      }
+
+      code {
+        background: var(--surface);
+        padding: 2px 6px;
+        border-radius: 4px;
+        font-size: 0.9em;
+        color: var(--text-primary);
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="brief-container">
+      <h1>UI/UX Design Brief</h1>
+      <p style="margin-top: 0">
+        A premium, tactile, privacy-respecting design system for <strong>Resonance</strong>.
+      </p>
+
+      <h2>1. Design Principles</h2>
+      <div class="grid">
+        <div class="card">
+          <h4>Let the Music Bleed</h4>
+          <p style="font-size: 0.95rem">
+            The UI should be strictly monochrome (blacks, greys, whites). The only color in the
+            application should come from the user's Album Art. We use subtle blurred background
+            layers extracted from album covers to give the player life.
+            <strong>Technical approach:</strong> CSS <code>filter: blur(80px)</code> on the raw
+            album art image at low opacity (0.15–0.3), positioned absolutely behind player controls.
+          </p>
+        </div>
+        <div class="card">
+          <h4>Tactile & Physical</h4>
+          <p style="font-size: 0.95rem">
+            Buttons should feel like they press. Gestures should carry momentum. We take inspiration
+            from high-end camera apps (Obscura) and professional tools (Affinity) to create a sense
+            of mechanical precision.
+          </p>
+        </div>
+        <div class="card">
+          <h4>Unapologetically Fast</h4>
+          <p style="font-size: 0.95rem">
+            Zero layout shift. Immediate tap responses. State changes (like/download) update
+            optimistically before the database resolves. The interface must keep up with the speed
+            of human thought.
+          </p>
+        </div>
+      </div>
+
+      <h2>2. Visual Direction & System</h2>
+      <div class="grid">
+        <div class="card">
+          <h4>Typography</h4>
+          <p style="font-size: 0.95rem">
+            <strong>Primary:</strong> Inter / SF Pro Display.<br />
+            Headers are tight (-0.03em tracking), heavy, and crisp. Track lists use tabular numbers
+            for track duration to prevent horizontal jumping. Text hierarchy strictly dictates
+            information importance.
+          </p>
+        </div>
+        <div class="card">
+          <h4>Motion & Transitions</h4>
+          <p style="font-size: 0.95rem">
+            Use spring physics for all interactions (e.g.,
+            <code>stiffness: 300, damping: 30</code>). No linear easing. The full-screen player
+            slides up from the mini-player seamlessly, expanding the album art in a shared-element
+            transition.
+          </p>
+        </div>
+        <div class="card">
+          <h4>Component Philosophy</h4>
+          <p style="font-size: 0.95rem">
+            Glassmorphism is used strictly for contextual layering (e.g., the bottom navigation bar
+            blurs the content beneath it to maintain context). Corner radii are rounded (12px to
+            16px) to feel modern and friendly, contrasting the sharp typography.
+          </p>
+        </div>
+      </div>
+
+      <h2>3. Color Palette (Dark Mode Only for MVP)</h2>
+      <p style="font-size: 0.95rem">
+        No light mode in Phase 1. The entire UI is dark-mode only to maintain the premium monochrome
+        aesthetic and reduce scope.
+      </p>
+      <div class="grid" style="grid-template-columns: repeat(4, 1fr)">
+        <div>
+          <div class="color-swatch" style="background: #000000"></div>
+          <h4 style="font-size: 0.9rem; margin-bottom: 0">Background</h4>
+          <p style="font-size: 0.8rem; margin-top: 0">#000000 (Pure OLED)</p>
+        </div>
+        <div>
+          <div class="color-swatch" style="background: #111111"></div>
+          <h4 style="font-size: 0.9rem; margin-bottom: 0">Surface</h4>
+          <p style="font-size: 0.8rem; margin-top: 0">#111111</p>
+        </div>
+        <div>
+          <div class="color-swatch" style="background: #222222"></div>
+          <h4 style="font-size: 0.9rem; margin-bottom: 0">Border</h4>
+          <p style="font-size: 0.8rem; margin-top: 0">#222222</p>
+        </div>
+        <div>
+          <div class="color-swatch" style="background: #ffffff"></div>
+          <h4 style="font-size: 0.9rem; margin-bottom: 0">Accent / Text</h4>
+          <p style="font-size: 0.8rem; margin-top: 0">#FFFFFF</p>
+        </div>
+      </div>
+
+      <h2>4. Responsive Breakpoints</h2>
+      <table>
+        <tr>
+          <th>Breakpoint</th>
+          <th>Layout</th>
+          <th>Navigation</th>
+          <th>Player</th>
+        </tr>
+        <tr>
+          <td><code>&lt; 768px</code> (Mobile)</td>
+          <td>Single column, full-width cards</td>
+          <td>Bottom tab bar (glassmorphism blur)</td>
+          <td>Mini-player above tabs, swipe up for full</td>
+        </tr>
+        <tr>
+          <td><code>≥ 768px</code> (Desktop)</td>
+          <td>Sidebar + main content area</td>
+          <td>Left sidebar navigation</td>
+          <td>Bottom bar, click to expand full player</td>
+        </tr>
+      </table>
+
+      <h2>5. Icon System</h2>
+      <p style="font-size: 0.95rem">
+        <strong>Library:</strong> Lucide Icons (MIT license, Svelte-native, consistent stroke
+        weight). Supplement with custom SVG sprites for brand-specific elements (logo, loading
+        animation). All icons use <code>currentColor</code> for monochrome consistency. Touch target
+        minimum: 44×44pt.
+      </p>
+
+      <h2>6. State Handling</h2>
+      <ul>
+        <li>
+          <p>
+            <strong>Loading:</strong> Skeleton loaders (shimmering dark grey) matching the exact
+            dimensions of incoming content. Never use full-screen spinners.
+          </p>
+        </li>
+        <li>
+          <p>
+            <strong>Empty:</strong> Clean, high-contrast typography explaining the empty state.
+            E.g., "No downloaded music." accompanied by a subtle icon, and a primary action button
+            ("Browse Library").
+          </p>
+        </li>
+        <li>
+          <p>
+            <strong>Error:</strong> Non-intrusive toast notifications at the bottom of the screen.
+            E.g., "Server unreachable. Switching to offline mode." with a red/orange border accent.
+            Errors during login show inline beneath the relevant input field with specific helper
+            text ("Check your server URL", "Invalid credentials").
+          </p>
+        </li>
+      </ul>
+
+      <h2>7. Accessibility Requirements</h2>
+      <ul>
+        <li>
+          <p>
+            <strong>Contrast:</strong> All text must pass WCAG 2.1 AA standards (minimum 4.5:1
+            ratio).
+          </p>
+        </li>
+        <li>
+          <p>
+            <strong>Touch Targets:</strong> Minimum 44x44pt on mobile for all playback controls and
+            list items.
+          </p>
+        </li>
+        <li>
+          <p>
+            <strong>Screen Readers:</strong> Comprehensive ARIA labels for icon-only buttons (Play,
+            Pause, Download, Heart/Star).
+          </p>
+        </li>
+        <li>
+          <p>
+            <strong>Focus Management:</strong> Visible focus rings for keyboard navigation on
+            desktop. Tab order follows logical reading order.
+          </p>
+        </li>
+      </ul>
+    </div>
+  </body>
+</html>

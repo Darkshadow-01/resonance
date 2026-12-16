@@ -1,0 +1,241 @@
+{
+  "tracks": {
+    "l1": {
+      "id": "l1",
+      "title": "L1",
+      "artist": "Artist",
+      "duration": 180.0,
+      "cover_art": null,
+      "starred": null
+    },
+    "l2": {
+      "id": "l2",
+      "title": "L2",
+      "artist": "Artist",
+      "duration": 180.0,
+      "cover_art": null,
+      "starred": null
+    },
+    "s1": {
+      "id": "s1",
+      "title": "S1",
+      "artist": "Artist",
+      "duration": 180.0,
+      "cover_art": null,
+      "starred": null
+    },
+    "s2": {
+      "id": "s2",
+      "title": "S2",
+      "artist": "Artist",
+      "duration": 180.0,
+      "cover_art": null,
+      "starred": null
+    },
+    "s3": {
+      "id": "s3",
+      "title": "S3",
+      "artist": "Artist",
+      "duration": 180.0,
+      "cover_art": null,
+      "starred": null
+    }
+  },
+  "cases": [
+    {
+      "description": "the server session wins and carries its index and position; local shuffle and repeat survive",
+      "local": {
+        "tracks": ["l1"],
+        "index": 0,
+        "shuffle": true,
+        "repeat": "all"
+      },
+      "server": {
+        "tracks": ["s1", "s2"],
+        "index": 1,
+        "position_ms": 42000
+      },
+      "expected": {
+        "source": "server",
+        "tracks": ["s1", "s2"],
+        "index": 1,
+        "shuffle": true,
+        "repeat": "all",
+        "resume_seconds": 42.0,
+        "resume_track_id": "s2"
+      }
+    },
+    {
+      "description": "a missing server index defaults to zero",
+      "local": null,
+      "server": {
+        "tracks": ["s1", "s2"],
+        "index": null,
+        "position_ms": 7000
+      },
+      "expected": {
+        "source": "server",
+        "tracks": ["s1", "s2"],
+        "index": 0,
+        "shuffle": false,
+        "repeat": "off",
+        "resume_seconds": 7.0,
+        "resume_track_id": "s1"
+      }
+    },
+    {
+      "description": "an out-of-range server index is returned raw for the queue to clamp; no resume track matches it",
+      "local": null,
+      "server": {
+        "tracks": ["s1", "s2"],
+        "index": 9,
+        "position_ms": 5000
+      },
+      "expected": {
+        "source": "server",
+        "tracks": ["s1", "s2"],
+        "index": 9,
+        "shuffle": false,
+        "repeat": "off",
+        "resume_seconds": 5.0,
+        "resume_track_id": null
+      }
+    },
+    {
+      "description": "a server adoption without a local row uses the defaults",
+      "local": null,
+      "server": {
+        "tracks": ["s1"],
+        "index": 0,
+        "position_ms": 0
+      },
+      "expected": {
+        "source": "server",
+        "tracks": ["s1"],
+        "index": 0,
+        "shuffle": false,
+        "repeat": "off",
+        "resume_seconds": null,
+        "resume_track_id": null
+      }
+    },
+    {
+      "description": "an empty server queue falls back to the local row",
+      "local": {
+        "tracks": ["l1", "l2"],
+        "index": 1,
+        "shuffle": true,
+        "repeat": "one"
+      },
+      "server": {
+        "tracks": [],
+        "index": null,
+        "position_ms": 0
+      },
+      "expected": {
+        "source": "local",
+        "tracks": ["l1", "l2"],
+        "index": 1,
+        "shuffle": true,
+        "repeat": "one",
+        "resume_seconds": null,
+        "resume_track_id": null
+      }
+    },
+    {
+      "description": "a missing server queue falls back to the local row",
+      "local": {
+        "tracks": ["l1"],
+        "index": 0,
+        "shuffle": false,
+        "repeat": "off"
+      },
+      "server": null,
+      "expected": {
+        "source": "local",
+        "tracks": ["l1"],
+        "index": 0,
+        "shuffle": false,
+        "repeat": "off",
+        "resume_seconds": null,
+        "resume_track_id": null
+      }
+    },
+    {
+      "description": "both sources empty is no queue",
+      "local": {
+        "tracks": [],
+        "index": 0,
+        "shuffle": false,
+        "repeat": "off"
+      },
+      "server": {
+        "tracks": [],
+        "index": null,
+        "position_ms": 0
+      },
+      "expected": null
+    },
+    {
+      "description": "no sources at all is no queue",
+      "local": null,
+      "server": null,
+      "expected": null
+    },
+    {
+      "description": "a zero position has no resume",
+      "local": null,
+      "server": {
+        "tracks": ["s1"],
+        "index": 0,
+        "position_ms": 0
+      },
+      "expected": {
+        "source": "server",
+        "tracks": ["s1"],
+        "index": 0,
+        "shuffle": false,
+        "repeat": "off",
+        "resume_seconds": null,
+        "resume_track_id": null
+      }
+    },
+    {
+      "description": "a negative position has no resume",
+      "local": null,
+      "server": {
+        "tracks": ["s1"],
+        "index": 0,
+        "position_ms": -5000
+      },
+      "expected": {
+        "source": "server",
+        "tracks": ["s1"],
+        "index": 0,
+        "shuffle": false,
+        "repeat": "off",
+        "resume_seconds": null,
+        "resume_track_id": null
+      }
+    },
+    {
+      "description": "a local index is preserved raw for the queue to clamp",
+      "local": {
+        "tracks": ["l1", "l2"],
+        "index": 9,
+        "shuffle": false,
+        "repeat": "off"
+      },
+      "server": null,
+      "expected": {
+        "source": "local",
+        "tracks": ["l1", "l2"],
+        "index": 9,
+        "shuffle": false,
+        "repeat": "off",
+        "resume_seconds": null,
+        "resume_track_id": null
+      }
+    }
+  ]
+}

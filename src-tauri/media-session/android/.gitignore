@@ -1,0 +1,5 @@
+# Copied in at build time by tauri-plugin's build script (it drops the Tauri Kotlin API
+# here for this module to compile against), and Gradle's own output.
+.tauri/
+build/
+.gradle/

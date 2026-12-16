@@ -1,0 +1,1420 @@
+/* `.eyebrow` (500) and inline `font-medium` on `.meta` need a real medium
+   weight — JetBrains Mono must stay loaded at 400 AND 500 (self-hosted in
+   src/fonts.css, latin subset, no Google Fonts request: the CSP's
+   `style-src 'self'` would block it and those would fall back to fake bold
+   or a system mono). Keep both faces. */
+@import './fonts.css';
+@import 'tailwindcss';
+@import './design-tokens.css';
+
+@theme {
+  /* The design document's desktop tier (design/resonance-design-system.figcraft,
+     "Desktop 01 · Home" at 1440) starts at 1100px, not Tailwind's `lg` at
+     1024: below 1100 the shell shows the design's tablet tier — a top nav bar
+     — and a 248px rail would eat a quarter of an 834px window. The content
+     grid follows the same boundary, so the shell and the shelves change tier
+     together. */
+  --breakpoint-desktop: 1100px;
+
+  --color-surface-0: #141210;
+  --color-surface-1: #1c1a17;
+  --color-surface-2: #252220;
+  --color-surface-3: #2e2a26;
+  --color-surface-4: #373229;
+
+  /* Clay — the muted steps of the card-accent sequence. Mirrors
+     design-tokens.css (Tailwind inlines @theme values at build time, so a
+     utility that reads the token needs the value here too). */
+  --color-clay-400: #7a6a4f;
+  --color-clay-500: #9a6b4f;
+
+  /* Shadow scale — must mirror design-tokens.css: Tailwind inlines @theme
+     values into `shadow-*` utilities at build time, so the reference-backed
+     4–8% two-layer scale has to live here too (design-tokens.css `:root`
+     only wins for direct `var(--shadow-*)` reads). */
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.06), 0 1px 3px rgb(0 0 0 / 0.04);
+  --shadow-md: 0 2px 5px rgb(0 0 0 / 0.07), 0 10px 24px rgb(0 0 0 / 0.06);
+  --shadow-lg: 0 4px 8px rgb(0 0 0 / 0.08), 0 12px 32px rgb(0 0 0 / 0.07);
+  --shadow-xl: 0 8px 16px rgb(0 0 0 / 0.08), 0 24px 48px rgb(0 0 0 / 0.08);
+  --shadow-2xl: 0 12px 24px rgb(0 0 0 / 0.08), 0 32px 64px rgb(0 0 0 / 0.1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+
+  /* Android/iOS WebView hygiene (DESIGN.md §5) — three declarations, all of
+     which only matter on a touch device:
+     - `overscroll-behavior: none` stops the document rubber-band and the
+       pull-to-refresh yank when the `main` scroller hits either end (the
+       `main` element carries `overscroll-none` for the same reason, so an
+       inner list can't chain its overscroll back out to the WebView).
+     - `tap-highlight` paints the brand tint instead of Android's grey flash
+       on every tap target.
+     - `text-size-adjust: 100%` disables Android font-boosting / iOS text
+       inflation, which reflow the fixed type scale against this design. */
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: var(--accent-tint);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Safe-area TOP (DESIGN.md §5) — the mirror of the bottom offsets. With
+   `viewport-fit=cover` (app.html) an edge-to-edge WebView draws under the
+   status bar / display cutout, so the app's only scroller reserves that band
+   before any route's own padding. `0px` on every window without an inset
+   (desktop Tauri window, Android ≤14 without edge-to-edge), so the desktop
+   layout does not move. Sticky headers cannot inherit this — a `sticky top-0`
+   child sticks to the *scrollport* edge, above the padding box — so the two
+   of them (Home's shelf header, Landing's nav) offset themselves with the
+   same `env()`. */
+#main-content {
+  padding-top: env(safe-area-inset-top, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    /* Decision 12: zero the delays too — staggered reveals (.stagger-1…8,
+       animation-delay up to 320ms) would otherwise hold their start state
+       before snapping to the end frame. */
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+}
+
+/* Selection */
+::selection {
+  background: rgba(232, 164, 58, 0.3);
+  color: var(--color-white);
+}
+
+/* Touch pointer hygiene (DESIGN.md §5): `manipulation` keeps panning and
+   pinch-zoom alive while dropping the 300ms double-tap-zoom delay that made
+   every tap feel sticky in a WebView. The custom seek sliders opt back out
+   with an inline `touch-action: none` (an inline style beats this layer), so
+   drag-to-seek still owns the gesture. */
+@layer base {
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  summary,
+  label,
+  [role='button'],
+  [role='tab'],
+  [role='slider'],
+  [role='switch'],
+  [role='menuitem'] {
+    touch-action: manipulation;
+  }
+}
+
+/* Range input — Apple Music style */
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 3px;
+  background: var(--range-track);
+  border-radius: var(--radius-full);
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 0;
+  height: 0;
+  background: transparent;
+  border-radius: var(--radius-full);
+  margin-top: 0;
+  transition:
+    width var(--transition-fast),
+    height var(--transition-fast);
+}
+
+input[type='range']:hover::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  background: var(--range-thumb);
+  margin-top: -4.5px;
+}
+
+input[type='range']::-moz-range-track {
+  height: 3px;
+  background: var(--range-track);
+  border-radius: var(--radius-full);
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 0;
+  height: 0;
+  background: transparent;
+  border-radius: var(--radius-full);
+  border: none;
+  transition:
+    width var(--transition-fast),
+    height var(--transition-fast);
+}
+
+input[type='range']:hover::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  background: var(--range-thumb);
+}
+
+input[type='search']::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+/* Focus visible — THE ring (ticket 27): every focused control gets this one
+   amber outline; nothing else in src/ may draw a ring of its own. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The one halo variant (DESIGN.md §4 "Search & Inputs"): for bordered
+   inputs/selects/kbds sitting in pill toolbars, where an offset outline
+   would collide with the toolbar around them — amber border + the shared
+   --focus-halo ring. One class replaces the five inline copies (hardcoded
+   3px amber-alpha shadow + `outline: none`) that used to live in SortControl
+   / FilterControl / search / ShortcutHelp
+   (the sixth, CommandPalette's, is :focus-within on its container — it now
+   reads the same --focus-halo token). */
+.focus-halo:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+
+/* Animations */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes slide-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-subtle {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+@keyframes now-playing-bar {
+  0%,
+  100% {
+    height: 3px;
+  }
+  50% {
+    height: 14px;
+  }
+}
+
+/* ——— Vinyl mode (ticket 26) ———
+   Opt-in full-player treatment: the sleeve slides aside and a record sits
+   beside it. The disc only turns under `.vinyl-spinning` (playing + motion
+   allowed — the JS gate in FullPlayer), and the media rule below kills the
+   spin outright for prefers-reduced-motion. Purely decorative (aria-hidden),
+   so no contrast requirement on the record itself. */
+.vinyl-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.vinyl-sleeve {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  width: 65%;
+  aspect-ratio: 1;
+}
+
+.vinyl-disc {
+  /* The disc is inert until a speed class and `.vinyl-spinning` both apply.
+     The speed class (below) carries the whole animation shorthand — name,
+     duration, curve and the initial `paused` — because the shorthand resets
+     `animation-play-state`, so a separate pause rule here would be silently
+     overridden by whichever variant landed. `.vinyl-spinning .vinyl-disc`
+     (higher specificity) is the single thing that starts it. */
+  position: relative;
+  z-index: 0;
+  flex: 0 0 auto;
+  width: 55%;
+  aspect-ratio: 1;
+  /* Overlaps the sleeve by 20% — 65 + 55 - 20 = 100% of the stage. */
+  margin-left: -20%;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at 50% 50%, #101010 0 2px, #1a1a1a 2px 4px);
+  box-shadow:
+    0 8px 24px rgb(0 0 0 / 0.45),
+    inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+/* Speed vocabulary (DESIGN.md §9.2). Exactly one of these lands on the disc,
+   chosen by the stored preference; `--motion-*`/`--ease-*` live in
+   design-tokens.css. A platter has constant angular velocity, so the two spin
+   tokens are linear; `wobble` is the off-centre variant and eases. */
+.vinyl-spin-slow {
+  animation: vinyl-spin var(--motion-spin-slow) var(--ease-spin) infinite paused;
+}
+
+.vinyl-spin-fast {
+  animation: vinyl-spin var(--motion-spin-fast) var(--ease-spin) infinite paused;
+}
+
+.vinyl-wobble {
+  animation: vinyl-wobble var(--motion-wobble) var(--ease-wobble) infinite paused;
+}
+
+.vinyl-spinning .vinyl-disc {
+  animation-play-state: running;
+}
+
+.vinyl-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 38%;
+  height: 38%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--color-surface-4);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12% 14%;
+  text-align: center;
+  overflow: hidden;
+}
+
+.vinyl-label::before,
+.vinyl-label::after {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-2xs);
+  line-height: 1.1;
+  color: var(--color-surface-0);
+  opacity: 0.88;
+}
+
+.vinyl-label::before {
+  content: attr(data-title);
+  font-weight: 700;
+}
+
+.vinyl-label::after {
+  content: attr(data-artist);
+  font-weight: 500;
+}
+
+.vinyl-hole {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7%;
+  height: 7%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--bg);
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.35);
+}
+
+.vinyl-tonearm {
+  position: absolute;
+  top: -4%;
+  right: 2%;
+  z-index: 3;
+  width: 24%;
+  height: 62%;
+  transform-origin: 72% 12%;
+  transform: rotate(-22deg);
+  transition: transform var(--transition-duration-slow) var(--ease-out);
+  pointer-events: none;
+}
+
+.vinyl-spinning .vinyl-tonearm {
+  transform: rotate(3deg);
+}
+
+.vinyl-tonearm-pivot {
+  position: absolute;
+  top: 2%;
+  right: 8%;
+  width: 44%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--vinyl-arm-pivot);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.45);
+}
+
+.vinyl-tonearm-shaft {
+  position: absolute;
+  top: 14%;
+  right: 26%;
+  width: 8%;
+  height: 72%;
+  border-radius: var(--radius-full);
+  background: var(--vinyl-arm-metal);
+  box-shadow: 0 4px 10px rgb(0 0 0 / 0.4);
+}
+
+.vinyl-tonearm-head {
+  position: absolute;
+  bottom: 4%;
+  right: 19%;
+  width: 22%;
+  height: 18%;
+  border-radius: var(--radius-sm);
+  background: var(--vinyl-arm-metal);
+  box-shadow: 0 4px 10px rgb(0 0 0 / 0.5);
+}
+
+/* FullPlayer foreground turntable showcase (keeps Landing hero stage intact) */
+.vinyl-stage-player {
+  display: block;
+}
+
+.vinyl-stage-player .vinyl-sleeve {
+  position: absolute;
+  top: 2%;
+  left: 0;
+  z-index: 1;
+  width: 58%;
+  box-shadow: 0 12px 28px rgb(0 0 0 / 0.55);
+}
+
+.vinyl-stage-player .vinyl-disc {
+  position: absolute;
+  right: 4%;
+  bottom: 0;
+  z-index: 2;
+  width: 74%;
+  margin-left: 0;
+  box-shadow:
+    0 14px 34px rgb(0 0 0 / 0.6),
+    inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+.vinyl-stage-player .vinyl-label {
+  width: 40%;
+  height: 40%;
+  background: var(--accent);
+}
+
+.vinyl-stage-player .vinyl-label::before,
+.vinyl-stage-player .vinyl-label::after {
+  color: var(--color-white);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.65);
+  opacity: 0.96;
+}
+
+.vinyl-stage-player .vinyl-tonearm {
+  top: -8%;
+  right: -2%;
+  z-index: 3;
+  width: 22%;
+  height: 62%;
+  transform-origin: 68% 12%;
+  transform: rotate(-18deg);
+}
+
+.vinyl-stage-player.vinyl-spinning .vinyl-tonearm {
+  transform: rotate(7deg);
+}
+
+.vinyl-stage-player .vinyl-tonearm-pivot {
+  top: 2%;
+  right: 14%;
+  width: 34%;
+  border: 2px solid rgb(255 255 255 / 0.45);
+}
+
+.vinyl-stage-player .vinyl-tonearm-shaft {
+  top: 12%;
+  right: 29%;
+  width: 6%;
+  height: 74%;
+}
+
+.vinyl-stage-player .vinyl-tonearm-head {
+  bottom: 3%;
+  right: 23%;
+  width: 17%;
+  height: 15%;
+}
+
+@keyframes vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The eccentric variant: the same full turn, with the whole disc carried on a
+   small off-axis orbit, so the label traces a circle rather than staying put —
+   a warped record rather than a metronome. `translate` follows the `rotate`,
+   so the offset rides in the rotating frame (the physical cause), and the
+   radius is a percentage of the disc so it holds at any stage size. */
+@keyframes vinyl-wobble {
+  from {
+    transform: rotate(0deg) translate(0.7%, 0);
+  }
+  to {
+    transform: rotate(360deg) translate(0.7%, 0);
+  }
+}
+
+/* Reduced motion is cut twice, as DESIGN.md §9.2 requires: the JS gate
+   (`prefersReducedMotion()`, shared with the crossfade) withholds
+   `.vinyl-spinning`, and this rule kills the rotation outright. It is written
+   after the three speed classes on purpose — same specificity, later wins — so
+   adding a fourth variant cannot silently outrank the accessibility rule. */
+@media (prefers-reduced-motion: reduce) {
+  .vinyl-disc {
+    animation: none;
+  }
+  .vinyl-tonearm {
+    transition: none;
+  }
+}
+
+@layer utilities {
+  .animate-fade-in {
+    animation: fade-in 250ms ease-out both;
+  }
+
+  .animate-fade-in-up {
+    animation: fade-in-up 350ms ease-out both;
+  }
+
+  .animate-scale-in {
+    animation: scale-in 200ms ease-out both;
+  }
+
+  .animate-slide-up {
+    animation: slide-up 300ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  /* 40ms rhythm — the stagger unit used across the reference sets */
+  .stagger-1 {
+    animation-delay: 40ms;
+  }
+  .stagger-2 {
+    animation-delay: 80ms;
+  }
+  .stagger-3 {
+    animation-delay: 120ms;
+  }
+  .stagger-4 {
+    animation-delay: 160ms;
+  }
+  .stagger-5 {
+    animation-delay: 200ms;
+  }
+  .stagger-6 {
+    animation-delay: 240ms;
+  }
+  .stagger-7 {
+    animation-delay: 280ms;
+  }
+  .stagger-8 {
+    animation-delay: 320ms;
+  }
+
+  /* Scroll reveals — the landing's below-fold sections (Landing.svelte arms
+     them through its `reveal` action, which only runs when IntersectionObserver
+     exists: no JS / no IO leaves every section fully visible). The armed state
+     carries the transition; crossing `.is-visible` plays it once. Durations
+     come from the motion scale (DESIGN §6) — the global reduced-motion rule
+     above zeroes them, so this collapses to an instant state change. */
+  .scroll-reveal {
+    opacity: 0;
+    transform: translateY(12px);
+    transition:
+      opacity var(--transition-duration-slow) var(--ease-out),
+      transform var(--transition-duration-slow) var(--ease-out);
+  }
+  .scroll-reveal.is-visible {
+    opacity: 1;
+    transform: none;
+  }
+
+  /* Display headline — large, tight leading, negative tracking (curated.design,
+     skiper-ui, aicss.dev hero type). Note: this is the *sans* display tier
+     (DM Sans 600) — `--font-display` (Instrument Serif) is a different voice,
+     used by `.heading-serif`. */
+  .display {
+    font-family: var(--font-sans);
+    font-weight: 600;
+    font-size: clamp(2.5rem, 6vw, 4.5rem);
+    line-height: 0.95;
+    letter-spacing: -0.045em;
+    color: var(--text-primary);
+    margin: 0;
+  }
+
+  /* Second display tier — same voice at statement scale (Landing's closing CTA).
+     Exists so callers stop half-overriding `.display` with an inline
+     `font-size`, which left the hero's line-height/tracking on a smaller size. */
+  .display-sm {
+    font-family: var(--font-sans);
+    font-weight: 600;
+    font-size: clamp(2rem, 4.5vw, 3.25rem);
+    line-height: 1;
+    letter-spacing: -0.04em;
+    color: var(--text-primary);
+    margin: 0;
+  }
+
+  /* Micro label — uppercase mono, wide tracking (threeui.com, godly.design,
+     curated.design card captions) */
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: var(--text-2xs);
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+  }
+
+  .now-playing-indicator {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 14px;
+  }
+  .now-playing-indicator span {
+    display: block;
+    width: 2px;
+    background: var(--accent);
+    border-radius: 1px;
+    animation: now-playing-bar 0.8s ease-in-out infinite;
+  }
+
+  .now-playing-indicator span:nth-child(1) {
+    animation-delay: 0s;
+  }
+  .now-playing-indicator span:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+  .now-playing-indicator span:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+  .now-playing-indicator span:nth-child(4) {
+    animation-delay: 0.45s;
+  }
+
+  /* Text gradient */
+  .text-gradient {
+    background: linear-gradient(135deg, var(--color-amber-400), var(--color-coral-400));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  /* Card hover = hairline + surface step (brand-guidelines "no hover-lift");
+     the old `.hover-lift` utility had zero call sites after the Landing lead
+     block moved to the card tokens, so it was deleted rather than left dead. */
+
+  /* Tactile button push — the one transition set for interactive controls.
+     Covers every state `.btn-tactile` elements animate (transform press/hover,
+     opacity disabled/reveal, background + text hover). Callers used to stack a
+     utility `transition-all` on top, which won the cascade and negated this
+     rule; those are gone (ticket 27), so this is now the single source. */
+  .btn-tactile {
+    transition:
+      transform var(--transition-fast),
+      opacity var(--transition-fast),
+      background-color var(--transition-fast),
+      color var(--transition-fast),
+      border-color var(--transition-fast);
+    touch-action: manipulation;
+  }
+  .btn-tactile:active {
+    transform: translateY(1px) scale(0.98);
+  }
+
+  /* Tabular numbers for duration and time */
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Metadata mono labels — reference pattern: threeui.com runs 11px mono with
+     +0.66–0.88px tracking (100/100), skiper-ui mono captions (97/100).
+     12px floor for readability (recent.design's 13px body was the sample's
+     worst offender — meta stays small, body never goes below 14px). */
+  .meta {
+    font-family: var(--meta-font);
+    font-size: var(--meta-size);
+    letter-spacing: var(--meta-tracking);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 11px utility — registered here because --text-2xs lives in :root
+     (design-tokens.css), outside Tailwind's @theme, so `text-2xs` would
+     otherwise generate no font-size at all. */
+  .text-2xs {
+    font-size: var(--text-2xs);
+    line-height: 1.35;
+  }
+
+  /* Centered, but never so centered that a stack taller than the box loses its
+     top (full-player content at the 600px window minimum). `safe`/`unsafe`
+     alignment keywords only parse on Chrome/Edge 115+, Firefox 63+,
+     Safari 17.6+ — an unparseable value drops the *whole* declaration, which
+     would silently turn this into top-alignment. So declare plain `center`
+     first, then upgrade it where `safe center` is understood. */
+  .safe-center {
+    justify-content: center;
+  }
+
+  @supports (justify-content: safe center) {
+    .safe-center {
+      justify-content: safe center;
+    }
+  }
+
+  /* Track row grid — ONE literal for TrackRow (the data rows) and the album
+     header row, so columns line up across two separate grids. The columns are
+     fixed rather than `auto` for exactly that reason: the header and the rows
+     compute their templates independently, so only fixed tracks can agree.
+     3.75rem clears the widest .meta duration (`1:03:45` ≈55px at 12px mono) and
+     4.75rem clears the three action icons (≈70px), both with headroom — the
+     pre-existing 3.5rem/4.5rem sat 1–2px off those ceilings. */
+  .track-row-grid {
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr) 3.75rem 4.75rem;
+    gap: 1rem;
+    align-items: center;
+  }
+
+  /* Overflow-menu item — ONE source for every row menu: TrackRow's own ⋯
+     menu (queue/playlist/details/rating) and the playlist route's injected
+     Move up / Move down / Remove items. Promoted from TrackRow's scoped
+     style to the components layer so injected items can share the chrome
+     without duplicating it (scoped class hashes don't cross components). */
+  .track-row-menu-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    text-align: left;
+    padding: 0.75rem;
+    font-size: var(--text-sm);
+    line-height: 1.25rem;
+    color: var(--text-primary);
+    border-radius: var(--radius-md);
+    transition: background-color var(--transition-fast);
+  }
+
+  .track-row-menu-item:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .track-row-menu-item:disabled {
+    opacity: 0.5;
+  }
+
+  /* Current track row — amber tint (never a fill, §4). Lives here rather than
+     in an inline style attribute because an inline `background` silently beat
+     the row's own hover/focus tint, so non-current rows never highlighted. */
+  .track-current,
+  .track-current:hover,
+  .track-current:focus-visible {
+    background: var(--accent-tint-quiet);
+  }
+}
+
+/* ——— Mobile row grid (<768px) — the ONE rule for every track row AND the
+   album header row, which share `.track-row-grid` but compute their
+   templates independently (only a shared literal keeps them aligned, so
+   they must move together).
+
+   History: P0-7 first shipped this as a playlist-only `--compact` modifier,
+   and its comment measured the *column* (82px) as if it were the title —
+   after artwork (36px) and gap (12px) the text got 34px, so album/artist
+   rows kept rendering "Bre…" at 390px (the half of the complaint
+   docs/design-references/design-brief.md §11 called "heavy truncation").
+   Generalizing onto the base class fixes every list at once.
+
+   - 3 columns: index / art+title / actions. The Duration column drops —
+     its value moves to the row's subtitle (TrackRow's
+     `.track-row-sub-duration`, shown below 768px only) — and the album
+     header's Time + spacer cells drop with it via `.track-row-time`, so no
+     phantom fourth cell re-flows into an empty second grid row.
+   - padding-inline 0.75rem: UNLAYERED on purpose — px-4 on the row and on
+     the header sits in a layer and would beat this, and header/rows must
+     agree to the pixel.
+   - measured at 390px: 358 content − 24 padding = 334 grid →
+     334 − (24 index + 12 + 48 art/gap + 12 + 76 actions) = 162px of
+     title, which fits full track names. */
+@media (max-width: 767.98px) {
+  .track-row-grid {
+    grid-template-columns: 1.5rem minmax(0, 1fr) 4.75rem;
+    gap: 0.75rem;
+    padding-inline: 0.75rem;
+  }
+
+  .track-row-duration,
+  .track-row-time {
+    display: none;
+  }
+}
+
+/* ——— Button system (DoD §4) ——— */
+@layer components {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    font-weight: 500;
+    font-size: var(--text-sm);
+    line-height: 1.25rem;
+    border-radius: 9999px;
+    padding: 0.625rem 1.25rem;
+    cursor: pointer;
+    border: 1px solid transparent;
+    /* Containing block for the 44px touch overlay below (and for any
+       caller-placed absolute child). */
+    position: relative;
+    touch-action: manipulation;
+    /* The button transition set (ticket 27): transform (hover/active scale),
+       color + background (variant hovers), filter (.btn-primary brightness),
+       border/opacity/box-shadow (states). Utilities may still narrow this per
+       call site, but call sites may no longer widen it to `transition-all`. */
+    transition:
+      transform var(--transition-fast),
+      color var(--transition-fast),
+      background-color var(--transition-fast),
+      filter var(--transition-fast),
+      border-color var(--transition-fast),
+      opacity var(--transition-fast),
+      box-shadow var(--transition-fast);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .btn:active:not(:disabled) {
+    transform: translateY(1px) scale(0.98);
+  }
+
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /*
+   * The one amber CTA treatment (decision 7: exactly one per view; decision 13:
+   * dark foreground, never white). Geometry lives on `.btn*` / the caller, so
+   * routes attach this class instead of copy-pasting the triple inline — the
+   * inline copies were how album/playlist/settings/FullPlayer drifted apart.
+   */
+  .btn-primary {
+    background: var(--button-primary-bg);
+    color: var(--button-primary-text);
+    border-color: var(--button-primary-border);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+
+  .btn-secondary {
+    background: var(--button-secondary-bg);
+    color: var(--button-secondary-text);
+    border-color: var(--button-secondary-border);
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--button-secondary-bg-hover);
+    color: var(--text-primary);
+  }
+
+  .btn-ghost {
+    background: var(--button-ghost-bg);
+    color: var(--button-ghost-text);
+    border-color: transparent;
+    padding-inline: 0.75rem;
+  }
+
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--button-ghost-bg-hover);
+    color: var(--text-primary);
+  }
+
+  .btn-danger {
+    background: var(--button-danger-bg);
+    color: var(--button-danger-text);
+    border-color: var(--button-danger-border);
+  }
+
+  .btn-danger:hover:not(:disabled) {
+    background: var(--button-danger-bg-hover);
+  }
+
+  /* Warning CTA (ticket 24) — solid deep-amber fill, white label: the same
+     treatment the login HTTP dialogs paint inline, so adopting this class
+     there is a no-op visually. Hover comes from the token; active/disabled
+     come from `.btn` above and the global `:focus-visible` ring. */
+  .btn-warning {
+    background: var(--button-warning-bg);
+    color: var(--button-warning-text);
+    border-color: var(--button-warning-border);
+  }
+
+  .btn-warning:hover:not(:disabled) {
+    background: var(--button-warning-bg-hover);
+  }
+
+  /* Ticket 24's attribute-selector bridge (`button[style*='--color-*-600']`)
+     is gone — its upgrade path shipped: the login HTTP dialogs attach
+     `.btn-warning` / `.btn-danger` (contrast.test.ts asserts both classes and
+     that no inline `var(--color-(yellow|red)-600)` fill remains), so hover /
+     active / disabled now come from those classes through `.btn`. */
+
+  /* Small = tighter padding, not a smaller type size — decision 10 keeps a hard
+     14px floor for actions (the old 0.8125rem was the last 13px tier left). */
+  .btn-sm {
+    padding: 0.375rem 0.875rem;
+    font-size: var(--text-sm);
+  }
+
+  .btn-lg {
+    padding: 0.75rem 1.75rem;
+    font-size: var(--text-base);
+  }
+
+  /* ——— 44px touch floor (DESIGN.md §5: "≥ 44px × 44px physical tap targets") ———
+     A transparent `::after` overlay grows the *hit area* to `2.75rem` on each
+     axis while leaving every pixel of layout exactly where decision 7/10/11
+     put it: the 34px `.btn-sm`, the 18px heart, the 20px section-header action
+     and the 36px icon buttons all become full-size taps without their visual
+     box moving. Applied as `.touch-44` (any control) or implicitly to every
+     `.btn` (the 42px base + `.btn-sm` both sat under the floor).
+
+     Notes for callers:
+     - It lives in the *components* layer, so Tailwind's utilities layer still
+       wins when an element needs `absolute`/`fixed` positioning of its own;
+       `.btn`/`.touch-44` pin `position: relative` so the overlay anchors to
+       the control rather than the page.
+     - Use it only where the ~12px halo can reach: inside padding, or over
+       non-interactive content. Where a row is `overflow`-clipped (Home's
+       tab strip) or neighbours sit closer than two halos, give the control a
+       real `min-h-11 min-w-11` box instead — an overlay would be cut off or
+       would let one control steal the other's taps. */
+  .touch-44 {
+    position: relative;
+  }
+
+  .btn::after,
+  .touch-44::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: max(100%, 2.75rem);
+    height: max(100%, 2.75rem);
+    border-radius: inherit;
+  }
+
+  /* ——— Heading system (DoD §4) ——— */
+  .heading {
+    color: var(--text-primary);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+    margin: 0;
+  }
+
+  .heading-serif {
+    font-family: 'Instrument Serif', Georgia, serif;
+    font-weight: 400;
+    /* Upright, per the design doc (design/resonance-design-system.figcraft):
+       every serif header there — "Your library", "Made for you", "Good
+       evening." — is roman, not italic. */
+    font-style: normal;
+  }
+
+  .heading-1 {
+    font-size: clamp(1.75rem, 3.5vw, 2.75rem);
+  }
+
+  .heading-2 {
+    font-size: clamp(1.35rem, 2.5vw, 1.85rem);
+  }
+
+  .heading-3 {
+    font-size: var(--text-lg);
+    letter-spacing: -0.01em;
+  }
+
+  .heading-4 {
+    font-size: var(--text-base);
+    letter-spacing: 0;
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  /* ——— Loading spinner (ticket 27) ———
+     THE one spinner: a faint track with a single accent arc. Nine ad-hoc
+     variants (w-4…w-8, three track alphas, one inverted arc) collapsed into
+     this rule; the caller supplies only the box via its own width/height
+     utilities. `.spinner-inverse` is the amber-CTA variant (login) where an
+     accent arc would vanish into the button fill — it flips both the track
+     and the arc to white, which is what that button shipped with. Arc =
+     border-top-color; 700ms is an *animation* duration (spin), not part of
+     the transition scale. Under prefers-reduced-motion the global
+     Decision-12 rule freezes it after one frame, as before. */
+  .spinner {
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spinner-rotate 700ms linear infinite;
+  }
+
+  .spinner-inverse {
+    border-color: rgba(255, 255, 255, 0.3);
+    border-top-color: var(--color-white);
+  }
+
+  @keyframes spinner-rotate {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  /* ——— Skeleton shimmer (DoD §4) ——— */
+  .skeleton {
+    background: linear-gradient(
+      90deg,
+      var(--color-surface-2) 0%,
+      var(--color-surface-3) 50%,
+      var(--color-surface-2) 100%
+    );
+    background-size: 200% 100%;
+    animation: skeleton-shimmer 1.4s ease-in-out infinite;
+    display: block;
+  }
+
+  @keyframes skeleton-shimmer {
+    0% {
+      background-position: 200% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton {
+      animation: none;
+      background: var(--color-surface-2);
+    }
+  }
+}
+
+/* Hide scrollbar utility */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+/* Page transition — fade + 6px slide, 180/140ms. Driven by
+   document.startViewTransition in +layout.svelte; composites on the GPU. */
+::view-transition-old(root) {
+  animation: vt-out 140ms var(--ease-soft) both;
+}
+::view-transition-new(root) {
+  animation: vt-in 180ms var(--ease-out) both;
+}
+
+@keyframes vt-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes vt-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Glass tier (ADR-0008) — a PROPERTY, not a surface list.
+
+   The allow-list is "a bar that scrolling content passes beneath": the
+   now-playing bar, the phone's bottom nav, the full-screen player's header, the
+   queue sheet, dialogs and their scrims, toasts, and a page's own sticky header.
+   It is never a card, a list row, or a list/page background — a blurred overlay
+   measured +46–85% frame time in the slice-18a probe, which is a price worth
+   paying for transient chrome and not for the content plane. A bar nothing
+   scrolls under is excluded by the property, which is why the desktop sidebar
+   is not glassed (measured 0 px² overlap, byte-identical pixels — nothing
+   behind it to blur).
+
+   Never load-bearing: the opaque fill is the *base* rule, and the blur is added
+   only where the engine proves it supports `backdrop-filter`. `backdrop-filter`
+   must not appear outside this file (ratcheted).
+   --------------------------------------------------------------------------- */
+.glass,
+.glass-strong {
+  background: var(--glass-bg-solid);
+}
+
+.glass-strong {
+  border: 1px solid var(--glass-border-strong);
+}
+
+/* The dimming layer behind a modal task (Apple: "dim to focus" — a modal pairs
+   its surface with a scrim and pushes the background back). It belongs to the
+   same family so that **one file owns `backdrop-filter`** and the accessibility
+   opt-outs cannot be forgotten for it: before this, the command palette's scrim
+   blurred at its own radius and kept blurring under `prefers-reduced-
+   transparency`. Its fill is darker than `.glass`'s — a scrim separates rather
+   than carries content — and its blur is far smaller, because it only has to
+   push the background back rather than render a material. */
+.scrim {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .glass {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  }
+
+  .glass-strong {
+    background: var(--glass-bg-heavy);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  }
+
+  .scrim {
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+  }
+}
+
+/* Opt-out. The setting ("Reduce transparency") is off by default, so glass is
+   ON by default; the OS-level preference is honoured unconditionally. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .glass-strong {
+    background: var(--glass-bg-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  /* The scrim keeps its fill — it is a dim layer, not a material — and only
+     drops the blur. */
+  .scrim {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+:root[data-transparency='reduced'] .glass,
+:root[data-transparency='reduced'] .glass-strong {
+  background: var(--glass-bg-solid);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-transparency='reduced'] .scrim {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* The third accessibility axis, straight from Apple's own description of the
+   material ("increased contrast makes elements predominantly black or white and
+   highlights them with a contrasting border"). An opaque fill with a defined
+   edge beats a prettier blur the user cannot read. The edge is an inset shadow
+   rather than a border so the surface does not reflow by 1px when the
+   preference flips. */
+@media (prefers-contrast: more) {
+  .glass,
+  .glass-strong {
+    background: var(--glass-bg-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .glass {
+    box-shadow: inset 0 0 0 var(--border-w) var(--border-strong);
+  }
+
+  .glass-strong {
+    border-color: var(--border-strong);
+  }
+
+  .scrim {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Ambient backdrop — the full-screen player's artwork wash (ADR-0008).
+
+   The glass chrome only reads as *glass* when there is colour behind it to
+   frost, so the wash is deliberately vivid: full-bleed cover art at `object-
+   cover`, blurred so no detail competes with the content, saturated to keep the
+   hue alive, and darkened so the wash never becomes a light surface that the
+   light text would have to fight.
+
+   The scrims are what carry text contrast, and they are exactly why a
+   still-glass fill alpha is not asked to do it: slice 18a measured that no
+   alpha which still reads as glass can carry a secondary text *colour step*
+   over arbitrary artwork. So the contrast guarantee moves here, to gradients
+   that return to `--bg` precisely where text lives. The bottom scrim is solid
+   `--bg` from the bottom edge to 50% of the viewport and has faded out by 60%,
+   so:
+
+     - text in the plateau sits on `--bg` itself, keeping every audited text
+       pair (primary/secondary/tertiary/muted on the canvas) at its recorded
+       ratio rather than at a new one, and
+     - the hero area above 60% stays vivid, because that is where the album art
+       and the ambient tint are.
+
+   The 50% plateau is not eyeballed: the title's top edge measures ~39% of the
+   viewport from the bottom in the worst real case (a 600px-tall window, where
+   the content overflows and `safe-center` stops centring), and the geometry is
+   asserted against the *rendered* bounding box in tests/e2e/glass-surfaces.spec
+   so a layout change that pushes text up into the wash fails a test rather than
+   shipping unreadable.
+
+   A vertical scrim is correct at every width: this player is a single centred
+   column on desktop too, not a side-by-side layout. Worst case for the wash is
+   a pure-white cover — brightness(45%) caps every channel at 45%, so no colour
+   can be brighter — and the maths is pinned in ambient-contrast.test.ts. */
+.ambient-wash {
+  filter: blur(80px) saturate(150%) brightness(45%);
+  opacity: 0.7;
+}
+
+.ambient-scrim-top {
+  background: linear-gradient(to bottom, var(--bg) 0%, transparent 24%);
+}
+
+.ambient-scrim-bottom {
+  background: linear-gradient(to top, var(--bg) 0%, var(--bg) 50%, transparent 60%);
+}
+
+/* ---------------------------------------------------------------------------
+   iOS 26/27 Liquid Glass additions (ADR-0008 addendum)
+   Additive specular rim + sheen envelope over the calibrated 0.82 / 20px
+   --glass-bg foundation so contrast guarantees stay identical while floating
+   pills, circular hero buttons, and the phone dock carry authentic edge shine.
+   --------------------------------------------------------------------------- */
+.glass-liquid,
+.glass-liquid-pill,
+.glass-liquid-circle {
+  background: var(--glass-bg-solid);
+  border: 1px solid var(--glass-liquid-border);
+  box-shadow: var(--glass-liquid-specular), var(--glass-liquid-shadow);
+}
+
+.glass-liquid-active {
+  background: var(--glass-liquid-active);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .glass-liquid,
+  .glass-liquid-pill,
+  .glass-liquid-circle {
+    background: var(--glass-bg);
+    background-image: var(--glass-liquid-sheen);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-liquid,
+  .glass-liquid-pill,
+  .glass-liquid-circle {
+    background: var(--glass-bg-solid);
+    background-image: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+:root[data-transparency='reduced'] .glass-liquid,
+:root[data-transparency='reduced'] .glass-liquid-pill,
+:root[data-transparency='reduced'] .glass-liquid-circle {
+  background: var(--glass-bg-solid);
+  background-image: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (prefers-contrast: more) {
+  .glass-liquid,
+  .glass-liquid-pill,
+  .glass-liquid-circle {
+    background: var(--glass-bg-solid);
+    background-image: none;
+    border-color: var(--border-strong);
+    box-shadow: inset 0 0 0 var(--border-w) var(--border-strong);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Apple Music Sing-style synced lyric focal hierarchy */
+.lyric-line-sing {
+  transition:
+    opacity var(--transition-duration-base) var(--ease-out),
+    transform var(--transition-duration-base) var(--ease-out),
+    filter var(--transition-duration-base) var(--ease-out);
+}
+
+.lyric-line-active {
+  opacity: 1;
+  color: var(--text-primary);
+  filter: none;
+}
+
+.lyric-line-near {
+  opacity: 0.62;
+  color: var(--text-primary);
+  filter: none;
+}
+
+.lyric-line-far {
+  opacity: 0.36;
+  color: var(--text-secondary);
+  filter: blur(0.6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lyric-line-far {
+    filter: none;
+    opacity: 0.45;
+  }
+}
+
+/* Editorial browse category tile gradients */
+.genre-tile-emerald {
+  background: linear-gradient(145deg, var(--tile-emerald-a), var(--tile-emerald-b));
+}
+.genre-tile-violet {
+  background: linear-gradient(145deg, var(--tile-violet-a), var(--tile-violet-b));
+}
+.genre-tile-cobalt {
+  background: linear-gradient(145deg, var(--tile-cobalt-a), var(--tile-cobalt-b));
+}
+.genre-tile-crimson {
+  background: linear-gradient(145deg, var(--tile-crimson-a), var(--tile-crimson-b));
+}
+.genre-tile-amber {
+  background: linear-gradient(145deg, var(--tile-amber-a), var(--tile-amber-b));
+}
+.genre-tile-rose {
+  background: linear-gradient(145deg, var(--tile-rose-a), var(--tile-rose-b));
+}
+.genre-tile-teal {
+  background: linear-gradient(145deg, var(--tile-teal-a), var(--tile-teal-b));
+}
+.genre-tile-ochre {
+  background: linear-gradient(145deg, var(--tile-ochre-a), var(--tile-ochre-b));
+}

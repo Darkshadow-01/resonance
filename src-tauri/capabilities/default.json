@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "secure-storage:default",
+    "android-vault:default",
+    "media-session:default",
+    "native-audio:default",
+    "updater:default",
+    "process:allow-restart"
+  ]
+}

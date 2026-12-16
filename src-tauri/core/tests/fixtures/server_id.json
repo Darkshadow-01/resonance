@@ -1,0 +1,22 @@
+[
+  {
+    "url": "https://music.example.com",
+    "user": "alice",
+    "id": "https://music.example.com::alice"
+  },
+  {
+    "url": "https://music.example.com/",
+    "user": "alice",
+    "id": "https://music.example.com::alice"
+  },
+  {
+    "url": "http://192.168.1.10:4533",
+    "user": "Admin",
+    "id": "http://192.168.1.10:4533::admin"
+  },
+  {
+    "url": "HTTP://Music.Example.COM",
+    "user": "Bob",
+    "id": "http://music.example.com::bob"
+  }
+]

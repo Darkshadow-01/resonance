@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <!--
+    Resonance favicon — the same groove mark the app renders inline
+    (src/lib/components/Common/BrandMark.svelte). Concrete colours instead of
+    the component's CSS tokens (a favicon file gets no stylesheet); the amber
+    reads on both light and dark browser chrome. Path order matches
+    BrandMark.svelte so the copy test sees one glyph, not two.
+  -->
+  <path d="M16 12.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Z" fill="#E8A43A" />
+  <path
+    d="M17.84 8.01A8.2 8.2 0 1 0 23.99 14.16"
+    stroke="#E8A43A"
+    stroke-width="2.4"
+    stroke-linecap="round"
+  />
+  <path
+    d="M19.19 2.16A14.2 14.2 0 1 0 29.84 12.81"
+    stroke="#E8A43A"
+    stroke-width="2.4"
+    stroke-linecap="round"
+  />
+</svg>

@@ -1,0 +1,6 @@
+{
+  "summary":  "Phase 2 blueprint for Resonance: Cross-platform Windows & macOS desktop packaging and signed updater manifests, native Windows SMTC & macOS Now Playing OS media-key integration, modular Settings & single-line Navigation cleanup, and end-to-end Subsonic Jukebox remote playback control.",
+  "updatedAt":  "2026-12-14T08:42:50.086830019Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

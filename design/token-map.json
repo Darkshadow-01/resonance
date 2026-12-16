@@ -1,0 +1,116 @@
+{
+  "$comment": [
+    "The map from the design file's historical values to the ones the code owns.",
+    "Every entry names the token it lands on, because a colour with no owner",
+    "is how a design file drifts away from the product.",
+    "",
+    "Sources of truth:",
+    "  src/design-tokens.css  — the tokens themselves",
+    "  DESIGN.md §2, §3, §7   — the rules (no pure black, no Inter, one palette)",
+    "  docs/brand-guidelines.md — the human-readable summary",
+    "",
+    "Applied by design/sync-tokens.py, checked by src-tauri/tests/design_file.rs."
+  ],
+
+  "fonts": {
+    "Inter": {
+      "family": "DM Sans",
+      "reason": "DESIGN.md §7 bans Inter outright: the UI face is DM Sans.",
+      "styles": {
+        "Regular": "Regular",
+        "Medium": "Medium",
+        "SemiBold": "SemiBold",
+        "Bold": "Bold"
+      }
+    },
+    "Source Serif 4": {
+      "family": "Instrument Serif",
+      "reason": "DESIGN.md §3 names Instrument Serif as the display face. It ships 400 only, so every weight request collapses to Regular — a SemiBold request would be a synthetic weight, which §3 bans for display type.",
+      "styles": {
+        "Regular": "Regular",
+        "Medium": "Regular",
+        "SemiBold": "Regular"
+      }
+    }
+  },
+
+  "colors": {
+    "#6E6860": { "to": "#9A9490", "token": "--text-secondary" },
+    "#F7F4EF": { "to": "#F0EDE8", "token": "--text-primary" },
+    "#A29B92": { "to": "#95908B", "token": "--text-tertiary" },
+    "#F4F1EB": { "to": "#F0EDE8", "token": "--text-primary" },
+    "#7E7870": { "to": "#8F8A85", "token": "--text-muted" },
+    "#857E75": { "to": "#8F8A85", "token": "--text-muted" },
+    "#A8A29A": { "to": "#95908B", "token": "--text-tertiary" },
+    "#6E6760": { "to": "#8F8A85", "token": "--text-muted" },
+    "#C9C3B9": { "to": "#F0EDE8", "token": "--text-primary" },
+    "#8A827A": { "to": "#8F8A85", "token": "--text-muted" },
+    "#55504A": { "to": "#8F8A85", "token": "--text-muted" },
+    "#E8E3D9": { "to": "#F0EDE8", "token": "--text-primary" },
+    "#FFF8EE": { "to": "#F0EDE8", "token": "--text-primary" },
+    "#F6F2EC": { "to": "#F0EDE8", "token": "--text-primary" },
+    "#D8D2C8": { "to": "#F0EDE8", "token": "--text-primary" },
+    "#D9D1C3": { "to": "#F0EDE8", "token": "--text-primary" },
+    "#FFFDF8": { "to": "#F0EDE8", "token": "--text-primary" },
+    "#FFF6E8": { "to": "#F0EDE8", "token": "--text-primary" },
+
+    "#26221D": { "to": "#252220", "token": "--color-surface-2" },
+    "#191510": { "to": "#141210", "token": "--color-surface-0" },
+    "#000000": { "to": "#141210", "token": "--color-surface-0" },
+    "#0D0B09": { "to": "#141210", "token": "--color-surface-0" },
+    "#332E28": { "to": "#2E2A26", "token": "--color-surface-3" },
+    "#14110E": { "to": "#141210", "token": "--color-surface-0" },
+    "#1B1917": { "to": "#1C1A17", "token": "--color-surface-1" },
+    "#1B1206": { "to": "#252220", "token": "--color-surface-2" },
+    "#171310": { "to": "#1C1A17", "token": "--color-surface-1" },
+    "#1B1815": { "to": "#1C1A17", "token": "--color-surface-1" },
+    "#1A1714": { "to": "#1C1A17", "token": "--color-surface-1" },
+    "#111009": { "to": "#141210", "token": "--color-surface-0" },
+    "#211D17": { "to": "#252220", "token": "--color-surface-2" },
+    "#12100E": { "to": "#141210", "token": "--color-surface-0" },
+    "#24211D": { "to": "#252220", "token": "--color-surface-2" },
+    "#2A2622": { "to": "#2E2A26", "token": "--color-surface-3" },
+    "#171411": { "to": "#1C1A17", "token": "--color-surface-1" },
+    "#1F1C18": { "to": "#1C1A17", "token": "--color-surface-1" },
+    "#17130F": { "to": "#1C1A17", "token": "--color-surface-1" },
+    "#0B0A09": { "to": "#141210", "token": "--color-surface-0" },
+    "#0E0C0B": { "to": "#141210", "token": "--color-surface-0" },
+    "#3A352E": { "to": "#373229", "token": "--color-surface-4" },
+    "#0E1512": { "to": "#252220", "token": "--color-surface-2" },
+    "#2E2214": { "to": "#252220", "token": "--color-surface-2" },
+    "#D9D9D9": { "to": "#252220", "token": "--color-surface-2" },
+
+    "#A85F10": { "to": "#E8A43A", "token": "--color-amber-400" },
+    "#F0B45C": { "to": "#F0B86A", "token": "--color-amber-300" },
+    "#D99428": { "to": "#E8A43A", "token": "--color-amber-400" },
+    "#F4C77A": { "to": "#F0B86A", "token": "--color-amber-300" },
+    "#C79A3C": { "to": "#E8A43A", "token": "--color-amber-400" },
+    "#5B7A8B": { "to": "#5B9A8B", "token": "--color-teal-400" },
+    "#1F4A4A": { "to": "#5B9A8B", "token": "--color-teal-400" },
+    "#173B33": { "to": "#5B9A8B", "token": "--color-teal-400" },
+    "#9747FF": { "to": "#E07A5F", "token": "--color-coral-400" }
+  },
+
+  "$keep": [
+    "#FFFFFF",
+    "#E8A43A",
+    "#F0B86A",
+    "#E07A5F",
+    "#5B9A8B",
+    "#141210",
+    "#1C1A17",
+    "#252220",
+    "#2E2A26",
+    "#373229",
+    "#F0EDE8",
+    "#9A9490",
+    "#95908B",
+    "#8F8A85"
+  ],
+  "$keep_reason": [
+    "The canonical palette, plus white for the marks and icons that sit on amber.",
+    "The warm browns and olives the sleeve and label illustrations use are left",
+    "alone: they are artwork tints inside the warm family, not semantic tokens,",
+    "and flattening them to the ladder would drain the artwork."
+  ]
+}

@@ -1,0 +1,4 @@
+<resources>
+    <string name="resonance_playback_channel_name">Now Playing</string>
+    <string name="resonance_widget_label">Resonance Player</string>
+</resources>

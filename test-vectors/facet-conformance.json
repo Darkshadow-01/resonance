@@ -1,0 +1,459 @@
+{
+  "seed": {
+    "artists": [
+      {
+        "id": "ar-1",
+        "name": "Tidal Echoes",
+        "album_count": 1,
+        "cover_art": "ca-ar-1",
+        "starred": null
+      },
+      {
+        "id": "ar-2",
+        "name": "Neon Drift",
+        "album_count": 1,
+        "cover_art": "ca-ar-2",
+        "starred": null
+      },
+      {
+        "id": "ar-3",
+        "name": "Oak & String",
+        "album_count": 1,
+        "cover_art": "ca-ar-3",
+        "starred": null
+      }
+    ],
+    "albums": [
+      {
+        "id": "al-1",
+        "name": "Low Tide",
+        "artist": "Tidal Echoes",
+        "artist_id": "ar-1",
+        "song_count": 1,
+        "duration": 210,
+        "created": "2024-01-01",
+        "cover_art": "ca-al-1",
+        "year": 2021,
+        "genre": "Ambient",
+        "starred": null
+      },
+      {
+        "id": "al-2",
+        "name": "VHS Rain",
+        "artist": "Neon Drift",
+        "artist_id": "ar-2",
+        "song_count": 1,
+        "duration": 210,
+        "created": "2019-06-01",
+        "cover_art": "ca-al-2",
+        "year": 1998,
+        "genre": "Electronic",
+        "starred": null
+      },
+      {
+        "id": "al-3",
+        "name": "Winter Hearth",
+        "artist": "Oak & String",
+        "artist_id": "ar-3",
+        "song_count": 1,
+        "duration": 210,
+        "created": "2020-02-01",
+        "cover_art": "ca-al-3",
+        "year": 2015,
+        "genre": "Folk",
+        "starred": null
+      },
+      {
+        "id": "al-4",
+        "name": "Harbor Lights",
+        "artist": "Tidal Echoes",
+        "artist_id": "ar-1",
+        "song_count": 1,
+        "duration": 210,
+        "created": "2022-05-01",
+        "cover_art": "ca-al-4",
+        "year": 2021,
+        "genre": "Ambient",
+        "starred": null
+      },
+      {
+        "id": "al-5",
+        "name": "Static Bloom",
+        "artist": "Neon Drift",
+        "artist_id": "ar-2",
+        "song_count": 1,
+        "duration": 210,
+        "created": "2021-03-01",
+        "cover_art": "ca-al-5",
+        "year": 2022,
+        "genre": "Ambient",
+        "starred": null
+      },
+      {
+        "id": "al-6",
+        "name": "Blue Hour",
+        "artist": "Oak & String",
+        "artist_id": "ar-3",
+        "song_count": 1,
+        "duration": 210,
+        "created": "2023-01-01",
+        "cover_art": "ca-al-6",
+        "year": 2019,
+        "genre": "Ambient",
+        "starred": null
+      }
+    ],
+    "tracks": [
+      {
+        "id": "tr-1",
+        "title": "Driftwood",
+        "album": "Low Tide",
+        "artist": "Tidal Echoes",
+        "track": 1,
+        "year": 2021,
+        "genre": "Ambient",
+        "cover_art": "ca-al-1",
+        "size": 1000,
+        "duration": 210,
+        "bit_rate": 960,
+        "path": "/music/driftwood.flac",
+        "album_id": "al-1",
+        "artist_id": "ar-1",
+        "starred": null
+      },
+      {
+        "id": "tr-2",
+        "title": "Harbor Fog",
+        "album": "Low Tide",
+        "artist": "Tidal Echoes",
+        "track": 2,
+        "year": null,
+        "genre": null,
+        "cover_art": "ca-al-1",
+        "size": 1000,
+        "duration": 210,
+        "bit_rate": 960,
+        "path": "/music/harbor.flac",
+        "album_id": "al-1",
+        "artist_id": "ar-1",
+        "starred": null
+      },
+      {
+        "id": "tr-3",
+        "title": "Neon Dusk",
+        "album": "VHS Rain",
+        "artist": "Neon Drift",
+        "track": 1,
+        "year": 1998,
+        "genre": "Electronic",
+        "cover_art": "ca-al-2",
+        "size": 1000,
+        "duration": 210,
+        "bit_rate": 320,
+        "path": "/music/neon.mp3",
+        "album_id": "al-2",
+        "artist_id": "ar-2",
+        "starred": null
+      },
+      {
+        "id": "tr-4",
+        "title": "Cedar Smoke",
+        "album": "Winter Hearth",
+        "artist": "Oak & String",
+        "track": 1,
+        "year": 2015,
+        "genre": "Folk",
+        "cover_art": "ca-al-3",
+        "size": 1000,
+        "duration": 210,
+        "bit_rate": 128,
+        "path": "/music/cedar.ogg",
+        "album_id": "al-3",
+        "artist_id": "ar-3",
+        "starred": null
+      },
+      {
+        "id": "tr-5",
+        "title": "Sodium Light",
+        "album": "Harbor Lights",
+        "artist": "Tidal Echoes",
+        "track": 1,
+        "year": null,
+        "genre": null,
+        "cover_art": "ca-al-4",
+        "size": 1000,
+        "duration": 210,
+        "bit_rate": 960,
+        "path": "/music/sodium.flac",
+        "album_id": "al-4",
+        "artist_id": "ar-1",
+        "starred": null
+      },
+      {
+        "id": "tr-6",
+        "title": "Glass Arcade",
+        "album": "Static Bloom",
+        "artist": "Neon Drift",
+        "track": 1,
+        "year": null,
+        "genre": null,
+        "cover_art": "ca-al-5",
+        "size": 1000,
+        "duration": 210,
+        "bit_rate": 960,
+        "path": "/music/glass.flac",
+        "album_id": "al-5",
+        "artist_id": "ar-2",
+        "starred": null
+      },
+      {
+        "id": "tr-7",
+        "title": "Quiet Signal",
+        "album": "Blue Hour",
+        "artist": "Oak & String",
+        "track": 1,
+        "year": null,
+        "genre": "Jazz",
+        "cover_art": "ca-al-6",
+        "size": 1000,
+        "duration": 210,
+        "bit_rate": 960,
+        "path": "/music/quiet.flac",
+        "album_id": "al-6",
+        "artist_id": "ar-3",
+        "starred": null
+      }
+    ],
+    "downloads": [
+      {
+        "track_id": "tr-1",
+        "file_path": "/downloads/tr-1.flac",
+        "status": "completed"
+      },
+      {
+        "track_id": "tr-3",
+        "file_path": "/downloads/tr-3.mp3",
+        "status": "pending"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "description": "genre from the album returns its tracks, artists and albums; no query sorts each section",
+      "params": {
+        "genre": "Ambient"
+      },
+      "expected": {
+        "artists": ["ar-2", "ar-1"],
+        "albums": ["al-1", "al-6", "al-4", "al-5"],
+        "tracks": ["tr-5", "tr-1", "tr-2", "tr-6"],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    },
+    {
+      "description": "decade is inherited from the album year when the track has none",
+      "params": {
+        "decade": 2020
+      },
+      "expected": {
+        "artists": ["ar-2", "ar-1"],
+        "albums": ["al-1", "al-4", "al-5"],
+        "tracks": ["tr-5", "tr-1", "tr-2", "tr-6"],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    },
+    {
+      "description": "genre and decade combine",
+      "params": {
+        "genre": "Ambient",
+        "decade": 2020
+      },
+      "expected": {
+        "artists": ["ar-2", "ar-1"],
+        "albums": ["al-1", "al-4", "al-5"],
+        "tracks": ["tr-5", "tr-1", "tr-2", "tr-6"],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    },
+    {
+      "description": "lossless is the path extension, not the bitrate: a 320kbps mp3 is excluded",
+      "params": {
+        "losslessOnly": true
+      },
+      "expected": {
+        "artists": ["ar-2", "ar-3", "ar-1"],
+        "albums": ["al-1", "al-6", "al-4", "al-5"],
+        "tracks": ["tr-7", "tr-5", "tr-1", "tr-2", "tr-6"],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    },
+    {
+      "description": "genre on the album and lossless on a track stay independent, as in SQL",
+      "params": {
+        "genre": "Ambient",
+        "losslessOnly": true
+      },
+      "expected": {
+        "artists": ["ar-2", "ar-1"],
+        "albums": ["al-1", "al-6", "al-4", "al-5"],
+        "tracks": ["tr-5", "tr-1", "tr-2", "tr-6"],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    },
+    {
+      "description": "downloaded only counts completed downloads",
+      "params": {
+        "downloadedOnly": true
+      },
+      "expected": {
+        "artists": ["ar-1"],
+        "albums": ["al-1"],
+        "tracks": ["tr-1"],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    },
+    {
+      "description": "query and facet together (membership only: FTS rank is not reimplemented)",
+      "params": {
+        "query": "tidal",
+        "genre": "Ambient"
+      },
+      "unordered": true,
+      "expected": {
+        "artists": ["ar-1"],
+        "albums": ["al-1", "al-4"],
+        "tracks": ["tr-5", "tr-1", "tr-2"],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    },
+    {
+      "description": "a section request fills only that section",
+      "params": {
+        "genre": "Ambient",
+        "section": "albums"
+      },
+      "expected": {
+        "artists": [],
+        "albums": ["al-1", "al-6", "al-4", "al-5"],
+        "tracks": [],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    },
+    {
+      "description": "pagination reports has_more from the extra row",
+      "params": {
+        "genre": "Ambient",
+        "section": "tracks",
+        "limit": 1,
+        "offset": 0
+      },
+      "expected": {
+        "artists": [],
+        "albums": [],
+        "tracks": ["tr-5"],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": true
+        }
+      }
+    },
+    {
+      "description": "the last page reports has_more false",
+      "params": {
+        "genre": "Ambient",
+        "section": "tracks",
+        "limit": 1,
+        "offset": 3
+      },
+      "expected": {
+        "artists": [],
+        "albums": [],
+        "tracks": ["tr-6"],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    },
+    {
+      "description": "an empty window returns nothing",
+      "params": {},
+      "expected": {
+        "artists": [],
+        "albums": [],
+        "tracks": [],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    },
+    {
+      "description": "a track genre overrides its album genre for the track and artist sections",
+      "params": {
+        "genre": "Jazz"
+      },
+      "expected": {
+        "artists": ["ar-3"],
+        "albums": [],
+        "tracks": ["tr-7"],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    },
+    {
+      "description": "a facet with no matches returns nothing",
+      "params": {
+        "genre": "Polka"
+      },
+      "expected": {
+        "artists": [],
+        "albums": [],
+        "tracks": [],
+        "has_more": {
+          "artists": false,
+          "albums": false,
+          "tracks": false
+        }
+      }
+    }
+  ]
+}

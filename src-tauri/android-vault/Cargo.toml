@@ -1,0 +1,33 @@
+[package]
+name = "tauri-plugin-android-vault"
+version = "0.1.0"
+description = "Android Keystore AES-256-GCM credential vault for Resonance (Ticket 49)"
+authors = ["you"]
+edition = "2021"
+license = "MIT"
+
+# Mirrors `tauri-plugin-media-session`: `links` + `build.rs` publishes
+# `android_library_path` so `tauri-build` emits `:tauri-plugin-android-vault`
+# into `gen/android/tauri.settings.gradle` on Android builds.
+links = "tauri-plugin-android-vault"
+build = "build.rs"
+
+[lib]
+name = "tauri_plugin_android_vault"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

@@ -1,0 +1,7 @@
+[default]
+description = "Default permissions for Resonance Android Media3 session and home widget"
+permissions = [
+  "allow-sync-session",
+  "allow-clear-session",
+  "allow-update-widget",
+]
