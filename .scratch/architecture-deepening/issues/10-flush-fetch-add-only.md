@@ -1,6 +1,6 @@
 # 10 — Flush-time fetch for no-snapshot adds (ticket 07 layer 2)
 
-Status: ready-for-agent
+Status: done
 Type: task
 Blocked by: 09
 
@@ -192,3 +192,16 @@ not lift.
   same playlist; the remove remains best-effort, as documented.
 - **HashMap iteration order** replaces the old `checked` order; the abort outcome is
   unchanged, but any test must assert the outcome, not which playlist was probed first.
+
+## Comments
+
+2026-12-17 — Implemented. `ConflictPlan.fetched_add_ids` + two-phase `check_conflicts`,
+add-if-absent/dedupe in `execute_mutation`'s add arm, best-effort fetch failure,
+`TestOutboxApi` error/call-counter hooks. New tests:
+`flush_no_snapshot_add_skips_track_already_on_server`,
+`flush_no_snapshot_add_applies_absent_track`, `flush_no_snapshot_add_dedupes_payload`,
+`flush_no_snapshot_add_fetches_once_per_playlist`,
+`flush_no_snapshot_add_fetch_error_falls_back`,
+`flush_no_snapshot_rename_does_not_fetch`, `flush_snapshot_probe_transient_error_aborts`.
+Pin `flush_without_snapshot_replays_best_effort` untouched. ADR-0004 addendum added;
+module/arm comments updated.

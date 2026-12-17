@@ -102,3 +102,12 @@ An empty server playlist has no snapshot rows and reads as absent (`None`), not 
 empty baseline. Layer 2 (flush-time fetch, add-only) covers the residual no-snapshot add
 window; layers 1+2 do not restore conflict detection for remove/reorder, and the rename
 blind spot remains ticket 08.
+
+## Addendum (2026-12-17, ticket 10)
+
+No-snapshot adds are now mitigated at flush: `check_conflicts` fetches the playlist's
+current track ids once per no-snapshot playlist with a queued add, and the add arm skips
+ids already on the server (also deduping repeated payload ids). The fetch is best-effort:
+a failure (even a permanent one) logs and falls back to the previous unconditional add,
+never aborting the flush. Remove (index-based), rename (no pre-image) and reorder (no
+baseline) remain the documented ceiling; the rename blind spot is still ticket 08.
