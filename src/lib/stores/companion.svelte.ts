@@ -1,16 +1,16 @@
+import { read, write } from '../services/storage';
+
 const KEY_OPEN = 'resonance.companion_open';
 const KEY_TAB = 'resonance.companion_tab';
 
 export type CompanionTab = 'queue' | 'lyrics';
 
 function readInitialOpen(): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  return localStorage.getItem(KEY_OPEN) === 'true';
+  return read(KEY_OPEN, (raw) => raw === 'true', false);
 }
 
 function readInitialTab(): CompanionTab {
-  if (typeof localStorage === 'undefined') return 'queue';
-  return localStorage.getItem(KEY_TAB) === 'lyrics' ? 'lyrics' : 'queue';
+  return read(KEY_TAB, (raw) => (raw === 'lyrics' ? 'lyrics' : 'queue'), 'queue');
 }
 
 export class CompanionStore {
@@ -18,9 +18,8 @@ export class CompanionStore {
   activeTab = $state<CompanionTab>(readInitialTab());
 
   private persist(): void {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(KEY_OPEN, String(this.isOpen));
-    localStorage.setItem(KEY_TAB, this.activeTab);
+    write(KEY_OPEN, String(this.isOpen));
+    write(KEY_TAB, this.activeTab);
   }
 
   toggle(): void {

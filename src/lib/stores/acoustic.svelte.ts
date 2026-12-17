@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { EqProfileDto } from '../services/types';
+import { read, write } from '../services/storage';
 import { sanitizeErrorMessage } from '../utils/redact';
 import { toast } from './toast.svelte';
 import {
@@ -106,52 +107,40 @@ function normalizeBands(raw: unknown): number[] {
 }
 
 function readLocalProfile(): EqProfileDto | null {
-  if (typeof localStorage === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<EqProfileDto>;
-    if (typeof parsed.presetId !== 'string') return null;
-    return {
-      presetId: parsed.presetId,
-      bands: normalizeBands(parsed.bands),
-    };
-  } catch {
-    return null;
-  }
+  return read(
+    STORAGE_KEY,
+    (raw) => {
+      const parsed = JSON.parse(raw) as Partial<EqProfileDto>;
+      if (typeof parsed.presetId !== 'string') return null;
+      return {
+        presetId: parsed.presetId,
+        bands: normalizeBands(parsed.bands),
+      };
+    },
+    null,
+  );
 }
 
 function writeLocalProfile(presetId: string, bands: number[]): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ presetId, bands }));
-  } catch {
-    // Ignore storage quota errors
-  }
+  write(STORAGE_KEY, JSON.stringify({ presetId, bands }));
 }
 
 function readPreampSettings(): { preampDb: number; clipGuard: boolean } {
-  if (typeof localStorage === 'undefined') return { preampDb: 0, clipGuard: true };
-  try {
-    const raw = localStorage.getItem(PREAMP_STORAGE_KEY);
-    if (!raw) return { preampDb: 0, clipGuard: true };
-    const parsed = JSON.parse(raw) as { preampDb?: unknown; clipGuard?: unknown };
-    return {
-      preampDb: typeof parsed.preampDb === 'number' ? clampPreampDb(parsed.preampDb) : 0,
-      clipGuard: typeof parsed.clipGuard === 'boolean' ? parsed.clipGuard : true,
-    };
-  } catch {
-    return { preampDb: 0, clipGuard: true };
-  }
+  return read(
+    PREAMP_STORAGE_KEY,
+    (raw) => {
+      const parsed = JSON.parse(raw) as { preampDb?: unknown; clipGuard?: unknown };
+      return {
+        preampDb: typeof parsed.preampDb === 'number' ? clampPreampDb(parsed.preampDb) : 0,
+        clipGuard: typeof parsed.clipGuard === 'boolean' ? parsed.clipGuard : true,
+      };
+    },
+    { preampDb: 0, clipGuard: true },
+  );
 }
 
 function writePreampSettings(preampDb: number, clipGuard: boolean): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(PREAMP_STORAGE_KEY, JSON.stringify({ preampDb, clipGuard }));
-  } catch {
-    // Ignore storage quota errors
-  }
+  write(PREAMP_STORAGE_KEY, JSON.stringify({ preampDb, clipGuard }));
 }
 
 function isMissingTauriBridge(err: unknown): boolean {

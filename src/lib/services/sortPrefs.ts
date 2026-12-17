@@ -1,12 +1,13 @@
 import type { SortChoice, SortDirection } from './sort';
+import { read, write } from './storage';
 
 /**
  * localStorage persistence for per-surface sort + filter choices (P1-4).
  *
- * Follows the `prefs.ts` pattern: `resonance.*` keys, guarded
- * `typeof localStorage === 'undefined'` reads (SSR/tests), and validation on
- * read so a stale or corrupt value can never break a page — anything unknown
- * falls back to the surface's default.
+ * Follows the `prefs.ts` pattern: `resonance.*` keys read through the storage
+ * adapter (SSR/tests absent ⇒ default), and validation on read so a stale or
+ * corrupt value can never break a page — anything unknown falls back to the
+ * surface's default.
  *
  * Storage format: one flat string per surface — `"<key>:<dir>"` for sorts
  * (keys are fixed identifiers, never user text) and the raw value for
@@ -15,11 +16,6 @@ import type { SortChoice, SortDirection } from './sort';
 
 const SORT_PREFIX = 'resonance.sort.';
 const FILTER_PREFIX = 'resonance.filter.';
-
-function readRaw(prefix: string, surface: string): string | null {
-  if (typeof localStorage === 'undefined') return null;
-  return localStorage.getItem(prefix + surface);
-}
 
 /**
  * The persisted sort for `surface`, clamped to `allowedKeys` when given.
@@ -31,7 +27,7 @@ export function getSortChoice(
   fallback: SortChoice,
   allowedKeys?: readonly string[],
 ): SortChoice {
-  const raw = readRaw(SORT_PREFIX, surface);
+  const raw = read(SORT_PREFIX + surface, (value) => value, null);
   if (raw === null) return { ...fallback };
   const sep = raw.lastIndexOf(':');
   if (sep <= 0) return { ...fallback };
@@ -43,8 +39,7 @@ export function getSortChoice(
 }
 
 export function setSortChoice(surface: string, choice: SortChoice): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(SORT_PREFIX + surface, `${choice.key}:${choice.dir}`);
+  write(SORT_PREFIX + surface, `${choice.key}:${choice.dir}`);
 }
 
 /**
@@ -52,15 +47,9 @@ export function setSortChoice(surface: string, choice: SortChoice): void {
  * Returned as-is — no key vocabulary, so no parsing, no silent drops.
  */
 export function getFilterValue(surface: string, fallback = ''): string {
-  const raw = readRaw(FILTER_PREFIX, surface);
-  return raw === null ? fallback : raw;
+  return read(FILTER_PREFIX + surface, (value) => value, fallback);
 }
 
 export function setFilterValue(surface: string, value: string): void {
-  if (typeof localStorage === 'undefined') return;
-  if (value === '') {
-    localStorage.removeItem(FILTER_PREFIX + surface);
-    return;
-  }
-  localStorage.setItem(FILTER_PREFIX + surface, value);
+  write(FILTER_PREFIX + surface, value === '' ? null : value);
 }

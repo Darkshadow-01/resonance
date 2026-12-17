@@ -5,6 +5,8 @@
  * unnormalized string where a canonical device identifier belongs.
  */
 
+import { read, write } from './storage';
+
 export type DeviceEqKey = string & { readonly __brand: 'DeviceEqKey' };
 
 export interface DeviceEqProfile {
@@ -57,53 +59,45 @@ export function deriveDeviceEqKey(device: DeviceEqMetadata | null | undefined): 
 }
 
 export function getAutoDeviceEqEnabled(): boolean {
-  if (typeof localStorage === 'undefined') return true;
-  return localStorage.getItem(AUTO_DEVICE_EQ_KEY) !== 'false';
+  return read(AUTO_DEVICE_EQ_KEY, (raw) => raw !== 'false', true);
 }
 
 export function setAutoDeviceEqEnabled(enabled: boolean): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(AUTO_DEVICE_EQ_KEY, String(enabled));
+  write(AUTO_DEVICE_EQ_KEY, String(enabled));
 }
 
 export function loadDeviceEqProfiles(): DeviceEqProfile[] {
-  if (typeof localStorage === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(DEVICE_PROFILES_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const out: DeviceEqProfile[] = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object') continue;
-      const candidate = item as Partial<DeviceEqProfile>;
-      if (typeof candidate.key !== 'string' || !candidate.key.trim()) continue;
-      out.push({
-        key: candidate.key.trim() as DeviceEqKey,
-        label:
-          typeof candidate.label === 'string' && candidate.label.trim()
-            ? candidate.label.trim()
-            : candidate.key.trim(),
-        presetId: typeof candidate.presetId === 'string' ? candidate.presetId : 'custom',
-        bands: normalizeDeviceBands(candidate.bands),
-        preampDb: clampDevicePreamp(candidate.preampDb),
-        clipGuard: typeof candidate.clipGuard === 'boolean' ? candidate.clipGuard : true,
-        updatedAt: typeof candidate.updatedAt === 'number' ? candidate.updatedAt : 0,
-      });
-    }
-    return out.sort((a, b) => b.updatedAt - a.updatedAt || a.label.localeCompare(b.label));
-  } catch {
-    return [];
-  }
+  return read(
+    DEVICE_PROFILES_KEY,
+    (raw) => {
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const out: DeviceEqProfile[] = [];
+      for (const item of parsed) {
+        if (!item || typeof item !== 'object') continue;
+        const candidate = item as Partial<DeviceEqProfile>;
+        if (typeof candidate.key !== 'string' || !candidate.key.trim()) continue;
+        out.push({
+          key: candidate.key.trim() as DeviceEqKey,
+          label:
+            typeof candidate.label === 'string' && candidate.label.trim()
+              ? candidate.label.trim()
+              : candidate.key.trim(),
+          presetId: typeof candidate.presetId === 'string' ? candidate.presetId : 'custom',
+          bands: normalizeDeviceBands(candidate.bands),
+          preampDb: clampDevicePreamp(candidate.preampDb),
+          clipGuard: typeof candidate.clipGuard === 'boolean' ? candidate.clipGuard : true,
+          updatedAt: typeof candidate.updatedAt === 'number' ? candidate.updatedAt : 0,
+        });
+      }
+      return out.sort((a, b) => b.updatedAt - a.updatedAt || a.label.localeCompare(b.label));
+    },
+    [],
+  );
 }
 
 function writeDeviceEqProfiles(profiles: DeviceEqProfile[]): void {
-  if (typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(DEVICE_PROFILES_KEY, JSON.stringify(profiles));
-  } catch {
-    // Ignore storage quota errors
-  }
+  write(DEVICE_PROFILES_KEY, JSON.stringify(profiles));
 }
 
 export function getDeviceEqProfile(key: DeviceEqKey | null | undefined): DeviceEqProfile | null {

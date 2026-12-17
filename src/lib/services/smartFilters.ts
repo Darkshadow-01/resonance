@@ -1,4 +1,5 @@
 import type { SmartFilterQuery } from './types';
+import { read, write } from './storage';
 
 export interface SmartFilterRule {
   id: string;
@@ -13,10 +14,6 @@ export interface SmartFilterRule {
 }
 
 const STORAGE_KEY = 'resonance.smart_filters';
-
-function hasStorage(): boolean {
-  return typeof localStorage !== 'undefined';
-}
 
 export function normalizeSmartFilterRule(
   input: Partial<SmartFilterRule> & { name: string },
@@ -60,33 +57,27 @@ export function toSmartFilterQuery(rule: SmartFilterRule): SmartFilterQuery {
 }
 
 export function loadSmartFilters(): SmartFilterRule[] {
-  if (!hasStorage()) return [];
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (item): item is SmartFilterRule =>
-          Boolean(item) &&
-          typeof item === 'object' &&
-          typeof (item as SmartFilterRule).name === 'string' &&
-          (item as SmartFilterRule).name.trim().length > 0,
-      )
-      .map((item) => normalizeSmartFilterRule(item));
-  } catch {
-    return [];
-  }
+  return read(
+    STORAGE_KEY,
+    (raw) => {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter(
+          (item): item is SmartFilterRule =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            typeof (item as SmartFilterRule).name === 'string' &&
+            (item as SmartFilterRule).name.trim().length > 0,
+        )
+        .map((item) => normalizeSmartFilterRule(item));
+    },
+    [],
+  );
 }
 
 export function persistSmartFilters(rules: SmartFilterRule[]): void {
-  if (!hasStorage()) return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(rules));
-  } catch {
-    // Ignore storage quota errors
-  }
+  write(STORAGE_KEY, JSON.stringify(rules));
 }
 
 export function saveSmartFilter(

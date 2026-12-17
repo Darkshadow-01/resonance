@@ -22,6 +22,7 @@ import {
   type TrackId,
 } from '$lib/types/brand';
 import { assertNever } from '$lib/types/exhaustive';
+import { read, write } from './storage';
 import { rankCommands } from '$lib/components/CommandPalette/fuzzy';
 import type { Command } from '$lib/components/CommandPalette/commands';
 
@@ -63,28 +64,18 @@ export interface SpotlightSearchResult {
 const RECENT_SPOTLIGHT_KEY = 'resonance.spotlight_recent';
 const MAX_RECENT_QUERIES = 5;
 
-function getStorage(): Storage | null {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage : null;
-  } catch {
-    return null;
-  }
-}
-
 export function getRecentSpotlightQueries(): string[] {
-  const storage = getStorage();
-  if (!storage) return [];
-  try {
-    const raw = storage.getItem(RECENT_SPOTLIGHT_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
-      .slice(0, MAX_RECENT_QUERIES);
-  } catch {
-    return [];
-  }
+  return read(
+    RECENT_SPOTLIGHT_KEY,
+    (raw) => {
+      const parsed: unknown = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+        .slice(0, MAX_RECENT_QUERIES);
+    },
+    [],
+  );
 }
 
 export function saveRecentSpotlightQuery(query: string): string[] {
@@ -94,25 +85,12 @@ export function saveRecentSpotlightQuery(query: string): string[] {
     trimmed,
     ...getRecentSpotlightQueries().filter((q) => q.toLowerCase() !== trimmed.toLowerCase()),
   ].slice(0, MAX_RECENT_QUERIES);
-  const storage = getStorage();
-  if (storage) {
-    try {
-      storage.setItem(RECENT_SPOTLIGHT_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore quota / private mode failures.
-    }
-  }
+  write(RECENT_SPOTLIGHT_KEY, JSON.stringify(next));
   return next;
 }
 
 export function clearRecentSpotlightQueries(): void {
-  const storage = getStorage();
-  if (!storage) return;
-  try {
-    storage.removeItem(RECENT_SPOTLIGHT_KEY);
-  } catch {
-    // Ignore storage failures.
-  }
+  write(RECENT_SPOTLIGHT_KEY, null);
 }
 
 export function getSpotlightItemId(item: SpotlightItem): string {

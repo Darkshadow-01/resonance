@@ -1,3 +1,5 @@
+import { read, write } from './storage';
+
 const STORAGE_PREFIX = 'resonance.';
 
 /** One-time migrate aurora.* localStorage keys to resonance.* */
@@ -21,14 +23,11 @@ export function migrateLegacyKeys(): void {
 const PREF_RESTORE_QUEUE = STORAGE_PREFIX + 'restore_queue_on_startup';
 
 export function getRestoreQueueOnStartup(): boolean {
-  if (typeof localStorage === 'undefined') return true;
-  const val = localStorage.getItem(PREF_RESTORE_QUEUE);
-  return val !== 'false';
+  return read(PREF_RESTORE_QUEUE, (val) => val !== 'false', true);
 }
 
 export function setRestoreQueueOnStartup(value: boolean): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_RESTORE_QUEUE, String(value));
+  write(PREF_RESTORE_QUEUE, String(value));
 }
 
 /**
@@ -39,30 +38,30 @@ export function setRestoreQueueOnStartup(value: boolean): void {
 const PREF_UPDATE_CHECK = STORAGE_PREFIX + 'update_check_enabled';
 
 export function getUpdateCheckEnabled(): boolean {
-  if (typeof localStorage === 'undefined') return true;
-  return localStorage.getItem(PREF_UPDATE_CHECK) !== 'false';
+  return read(PREF_UPDATE_CHECK, (val) => val !== 'false', true);
 }
 
 export function setUpdateCheckEnabled(value: boolean): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_UPDATE_CHECK, String(value));
+  write(PREF_UPDATE_CHECK, String(value));
 }
 
 const PREF_VOLUME = STORAGE_PREFIX + 'volume';
 const DEFAULT_VOLUME = 1;
 
 export function getVolume(): number {
-  if (typeof localStorage === 'undefined') return DEFAULT_VOLUME;
-  const raw = localStorage.getItem(PREF_VOLUME);
-  if (raw === null) return DEFAULT_VOLUME;
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return DEFAULT_VOLUME;
-  return Math.max(0, Math.min(1, n));
+  return read(
+    PREF_VOLUME,
+    (raw) => {
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return DEFAULT_VOLUME;
+      return Math.max(0, Math.min(1, n));
+    },
+    DEFAULT_VOLUME,
+  );
 }
 
 export function setVolumePreference(vol: number): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_VOLUME, String(Math.max(0, Math.min(1, vol))));
+  write(PREF_VOLUME, String(Math.max(0, Math.min(1, vol))));
 }
 
 const PREF_PLAYBACK_SPEED = STORAGE_PREFIX + 'playback_speed';
@@ -70,18 +69,19 @@ const DEFAULT_SPEED = 1;
 export const VALID_SPEEDS = [0.5, 1, 1.5, 2];
 
 export function getPlaybackSpeed(): number {
-  if (typeof localStorage === 'undefined') return DEFAULT_SPEED;
-  const raw = localStorage.getItem(PREF_PLAYBACK_SPEED);
-  if (raw === null) return DEFAULT_SPEED;
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return DEFAULT_SPEED;
-  return VALID_SPEEDS.includes(n) ? n : DEFAULT_SPEED;
+  return read(
+    PREF_PLAYBACK_SPEED,
+    (raw) => {
+      const n = Number(raw);
+      return VALID_SPEEDS.includes(n) ? n : DEFAULT_SPEED;
+    },
+    DEFAULT_SPEED,
+  );
 }
 
 export function setPlaybackSpeedPreference(speed: number): void {
-  if (typeof localStorage === 'undefined') return;
   const clamped = VALID_SPEEDS.includes(speed) ? speed : DEFAULT_SPEED;
-  localStorage.setItem(PREF_PLAYBACK_SPEED, String(clamped));
+  write(PREF_PLAYBACK_SPEED, String(clamped));
 }
 
 const PREF_SCOBBLE = STORAGE_PREFIX + 'scrobble_enabled';
@@ -93,13 +93,11 @@ const PREF_SCOBBLE = STORAGE_PREFIX + 'scrobble_enabled';
  * value we did not write) stays off.
  */
 export function getScrobbleEnabled(): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  return localStorage.getItem(PREF_SCOBBLE) === 'true';
+  return read(PREF_SCOBBLE, (raw) => raw === 'true', false);
 }
 
 export function setScrobbleEnabled(value: boolean): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_SCOBBLE, String(value));
+  write(PREF_SCOBBLE, String(value));
 }
 
 const PREF_VINYL_MODE = STORAGE_PREFIX + 'vinyl_mode';
@@ -140,18 +138,20 @@ export type VinylMode = (typeof VALID_VINYL_MODES)[number];
 export const DEFAULT_VINYL_MODE: VinylMode = 'full';
 
 export function getVinylMode(): VinylMode {
-  if (typeof localStorage === 'undefined') return DEFAULT_VINYL_MODE;
-  const raw = localStorage.getItem(PREF_VINYL_MODE);
-  if (raw === null) return DEFAULT_VINYL_MODE;
-  // Pre-ticket-42 storage held `String(boolean)`.
-  if (raw === 'false') return 'off';
-  if (raw === 'true') return 'full';
-  return raw === 'simplified' || raw === 'off' ? raw : DEFAULT_VINYL_MODE;
+  return read(
+    PREF_VINYL_MODE,
+    (raw) => {
+      // Pre-ticket-42 storage held `String(boolean)`.
+      if (raw === 'false') return 'off';
+      if (raw === 'true') return 'full';
+      return raw === 'simplified' || raw === 'off' ? raw : DEFAULT_VINYL_MODE;
+    },
+    DEFAULT_VINYL_MODE,
+  );
 }
 
 export function setVinylMode(value: VinylMode): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_VINYL_MODE, value);
+  write(PREF_VINYL_MODE, value);
 }
 
 /**
@@ -166,17 +166,17 @@ export type AccentId = (typeof VALID_ACCENTS)[number];
 export const DEFAULT_ACCENT_ID: AccentId = 'amber';
 
 export function getAccentId(): AccentId {
-  if (typeof localStorage === 'undefined') return DEFAULT_ACCENT_ID;
-  const raw = localStorage.getItem(STORAGE_PREFIX + 'accent');
-  return (VALID_ACCENTS as readonly string[]).includes(raw ?? '')
-    ? (raw as AccentId)
-    : DEFAULT_ACCENT_ID;
+  return read(
+    STORAGE_PREFIX + 'accent',
+    (raw) =>
+      (VALID_ACCENTS as readonly string[]).includes(raw) ? (raw as AccentId) : DEFAULT_ACCENT_ID,
+    DEFAULT_ACCENT_ID,
+  );
 }
 
 export function setAccentId(value: AccentId): void {
-  if (typeof localStorage === 'undefined') return;
   const clamped = (VALID_ACCENTS as readonly string[]).includes(value) ? value : DEFAULT_ACCENT_ID;
-  localStorage.setItem(STORAGE_PREFIX + 'accent', clamped);
+  write(STORAGE_PREFIX + 'accent', clamped);
 }
 
 /**
@@ -199,19 +199,21 @@ export type VinylMotion = (typeof VALID_VINYL_MOTIONS)[number];
 export const DEFAULT_VINYL_MOTION: VinylMotion = 'slow';
 
 export function getVinylMotion(): VinylMotion {
-  if (typeof localStorage === 'undefined') return DEFAULT_VINYL_MOTION;
-  const raw = localStorage.getItem(STORAGE_PREFIX + 'vinyl_motion');
-  return (VALID_VINYL_MOTIONS as readonly string[]).includes(raw ?? '')
-    ? (raw as VinylMotion)
-    : DEFAULT_VINYL_MOTION;
+  return read(
+    STORAGE_PREFIX + 'vinyl_motion',
+    (raw) =>
+      (VALID_VINYL_MOTIONS as readonly string[]).includes(raw)
+        ? (raw as VinylMotion)
+        : DEFAULT_VINYL_MOTION,
+    DEFAULT_VINYL_MOTION,
+  );
 }
 
 export function setVinylMotion(value: VinylMotion): void {
-  if (typeof localStorage === 'undefined') return;
   const clamped = (VALID_VINYL_MOTIONS as readonly string[]).includes(value)
     ? value
     : DEFAULT_VINYL_MOTION;
-  localStorage.setItem(STORAGE_PREFIX + 'vinyl_motion', clamped);
+  write(STORAGE_PREFIX + 'vinyl_motion', clamped);
 }
 
 /** Subsonic maxBitRate kbps. 0 = original (no param). */
@@ -228,30 +230,24 @@ const PREF_WIFI_MAX_BITRATE = STORAGE_PREFIX + 'wifi_max_bitrate';
 const PREF_METERED_MAX_BITRATE = STORAGE_PREFIX + 'metered_max_bitrate';
 export const DEFAULT_METERED_MAX_BITRATE: MaxBitRate = 192;
 
-function parseValidBitRate(raw: string | null, fallback: MaxBitRate): MaxBitRate {
-  if (raw === null) return fallback;
+function parseValidBitRate(raw: string, fallback: MaxBitRate): MaxBitRate {
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return (VALID_BITRATES as readonly number[]).includes(n) ? (n as MaxBitRate) : fallback;
 }
 
 export function getMaxBitRate(): MaxBitRate {
-  if (typeof localStorage === 'undefined') return 0;
-  return parseValidBitRate(localStorage.getItem(PREF_MAX_BITRATE), 0);
+  return read(PREF_MAX_BITRATE, (raw) => parseValidBitRate(raw, 0), 0);
 }
 
 export function setMaxBitRate(value: MaxBitRate): void {
-  if (typeof localStorage === 'undefined') return;
   const clamped = (VALID_BITRATES as readonly number[]).includes(value) ? value : 0;
-  localStorage.setItem(PREF_MAX_BITRATE, String(clamped));
-  localStorage.setItem(PREF_WIFI_MAX_BITRATE, String(clamped));
+  write(PREF_MAX_BITRATE, String(clamped));
+  write(PREF_WIFI_MAX_BITRATE, String(clamped));
 }
 
 export function getWifiMaxBitRate(): MaxBitRate {
-  if (typeof localStorage === 'undefined') return 0;
-  const wifiRaw = localStorage.getItem(PREF_WIFI_MAX_BITRATE);
-  if (wifiRaw !== null) return parseValidBitRate(wifiRaw, 0);
-  return getMaxBitRate();
+  return read(PREF_WIFI_MAX_BITRATE, (raw) => parseValidBitRate(raw, 0), getMaxBitRate());
 }
 
 export function setWifiMaxBitRate(value: MaxBitRate): void {
@@ -259,35 +255,36 @@ export function setWifiMaxBitRate(value: MaxBitRate): void {
 }
 
 export function getMeteredMaxBitRate(): MaxBitRate {
-  if (typeof localStorage === 'undefined') return DEFAULT_METERED_MAX_BITRATE;
-  return parseValidBitRate(
-    localStorage.getItem(PREF_METERED_MAX_BITRATE),
+  return read(
+    PREF_METERED_MAX_BITRATE,
+    (raw) => parseValidBitRate(raw, DEFAULT_METERED_MAX_BITRATE),
     DEFAULT_METERED_MAX_BITRATE,
   );
 }
 
 export function setMeteredMaxBitRate(value: MaxBitRate): void {
-  if (typeof localStorage === 'undefined') return;
   const clamped = (VALID_BITRATES as readonly number[]).includes(value)
     ? value
     : DEFAULT_METERED_MAX_BITRATE;
-  localStorage.setItem(PREF_METERED_MAX_BITRATE, String(clamped));
+  write(PREF_METERED_MAX_BITRATE, String(clamped));
 }
 
 export function getTranscodeFormat(): TranscodeFormat {
-  if (typeof localStorage === 'undefined') return DEFAULT_TRANSCODE_FORMAT;
-  const raw = localStorage.getItem(PREF_TRANSCODE_FORMAT);
-  return (VALID_TRANSCODE_FORMATS as readonly string[]).includes(raw ?? '')
-    ? (raw as TranscodeFormat)
-    : DEFAULT_TRANSCODE_FORMAT;
+  return read(
+    PREF_TRANSCODE_FORMAT,
+    (raw) =>
+      (VALID_TRANSCODE_FORMATS as readonly string[]).includes(raw)
+        ? (raw as TranscodeFormat)
+        : DEFAULT_TRANSCODE_FORMAT,
+    DEFAULT_TRANSCODE_FORMAT,
+  );
 }
 
 export function setTranscodeFormat(value: TranscodeFormat): void {
-  if (typeof localStorage === 'undefined') return;
   const clamped = (VALID_TRANSCODE_FORMATS as readonly string[]).includes(value)
     ? value
     : DEFAULT_TRANSCODE_FORMAT;
-  localStorage.setItem(PREF_TRANSCODE_FORMAT, clamped);
+  write(PREF_TRANSCODE_FORMAT, clamped);
 }
 
 /** Crossfade duration in seconds. 0 = off. */
@@ -303,24 +300,24 @@ export type CrossfadeSeconds = (typeof VALID_CROSSFADE_SECONDS)[number];
 export const DEFAULT_CROSSFADE_SECONDS: CrossfadeSeconds = 2;
 
 export function getCrossfadeSeconds(): CrossfadeSeconds {
-  if (typeof localStorage === 'undefined') return DEFAULT_CROSSFADE_SECONDS;
-  const raw = localStorage.getItem(STORAGE_PREFIX + 'crossfade_seconds');
-  // getItem returns null when unset; Number(null) === 0, which would silently
-  // read as "off" instead of "never configured".
-  if (raw === null) return DEFAULT_CROSSFADE_SECONDS;
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return DEFAULT_CROSSFADE_SECONDS;
-  return (VALID_CROSSFADE_SECONDS as readonly number[]).includes(n)
-    ? (n as CrossfadeSeconds)
-    : DEFAULT_CROSSFADE_SECONDS;
+  return read(
+    STORAGE_PREFIX + 'crossfade_seconds',
+    (raw) => {
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return DEFAULT_CROSSFADE_SECONDS;
+      return (VALID_CROSSFADE_SECONDS as readonly number[]).includes(n)
+        ? (n as CrossfadeSeconds)
+        : DEFAULT_CROSSFADE_SECONDS;
+    },
+    DEFAULT_CROSSFADE_SECONDS,
+  );
 }
 
 export function setCrossfadeSeconds(value: CrossfadeSeconds): void {
-  if (typeof localStorage === 'undefined') return;
   const clamped = (VALID_CROSSFADE_SECONDS as readonly number[]).includes(value)
     ? value
     : DEFAULT_CROSSFADE_SECONDS;
-  localStorage.setItem(STORAGE_PREFIX + 'crossfade_seconds', String(clamped));
+  write(STORAGE_PREFIX + 'crossfade_seconds', String(clamped));
 }
 
 /** ReplayGain source mode. */
@@ -341,13 +338,11 @@ const PREF_REQUIRE_HTTPS = STORAGE_PREFIX + 'require_https';
  * is cleartext either way.
  */
 export function getRequireHttps(): boolean {
-  if (typeof localStorage === 'undefined') return true;
-  return localStorage.getItem(PREF_REQUIRE_HTTPS) !== 'false';
+  return read(PREF_REQUIRE_HTTPS, (raw) => raw !== 'false', true);
 }
 
 export function setRequireHttps(value: boolean): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_REQUIRE_HTTPS, String(value));
+  write(PREF_REQUIRE_HTTPS, String(value));
 }
 
 const PREF_REDUCE_TRANSPARENCY = STORAGE_PREFIX + 'reduce_transparency';
@@ -364,13 +359,11 @@ const PREF_REDUCE_TRANSPARENCY = STORAGE_PREFIX + 'reduce_transparency';
  * independent of this setting; the two are additive, not alternatives.
  */
 export function getReduceTransparency(): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  return localStorage.getItem(PREF_REDUCE_TRANSPARENCY) === 'true';
+  return read(PREF_REDUCE_TRANSPARENCY, (raw) => raw === 'true', false);
 }
 
 export function setReduceTransparency(value: boolean): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_REDUCE_TRANSPARENCY, String(value));
+  write(PREF_REDUCE_TRANSPARENCY, String(value));
 }
 
 /**
@@ -386,17 +379,19 @@ export function applyTransparencyPreference(): void {
 }
 
 export function getReplayGainMode(): ReplayGainMode {
-  if (typeof localStorage === 'undefined') return 'track';
-  const raw = localStorage.getItem(STORAGE_PREFIX + 'replaygain_mode');
-  return (VALID_REPLAYGAIN_MODES as readonly string[]).includes(raw ?? '')
-    ? (raw as ReplayGainMode)
-    : 'track';
+  return read(
+    STORAGE_PREFIX + 'replaygain_mode',
+    (raw) =>
+      (VALID_REPLAYGAIN_MODES as readonly string[]).includes(raw)
+        ? (raw as ReplayGainMode)
+        : 'track',
+    'track',
+  );
 }
 
 export function setReplayGainMode(mode: ReplayGainMode): void {
-  if (typeof localStorage === 'undefined') return;
   const clamped = (VALID_REPLAYGAIN_MODES as readonly string[]).includes(mode) ? mode : 'track';
-  localStorage.setItem(STORAGE_PREFIX + 'replaygain_mode', clamped);
+  write(STORAGE_PREFIX + 'replaygain_mode', clamped);
 }
 
 const PREF_ORIENTATION_SEEN = STORAGE_PREFIX + 'orientation_seen';
@@ -408,13 +403,11 @@ const PREF_ORIENTATION_SEEN = STORAGE_PREFIX + 'orientation_seen';
  * SSR, which has no storage) starts unset.
  */
 export function getOrientationSeen(): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  return localStorage.getItem(PREF_ORIENTATION_SEEN) === 'true';
+  return read(PREF_ORIENTATION_SEEN, (raw) => raw === 'true', false);
 }
 
 export function markOrientationSeen(): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_ORIENTATION_SEEN, 'true');
+  write(PREF_ORIENTATION_SEEN, 'true');
 }
 
 /**
@@ -436,14 +429,12 @@ const ratingUnsupportedKey = (serverUrl: string | null): string =>
 
 /** True once this server has told us it cannot store ratings. */
 export function isRatingUnsupported(serverUrl: string | null): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  return localStorage.getItem(ratingUnsupportedKey(serverUrl)) === 'true';
+  return read(ratingUnsupportedKey(serverUrl), (raw) => raw === 'true', false);
 }
 
 /** Remember a `source: 'unsupported'` answer for the active server. */
 export function markRatingUnsupported(serverUrl: string | null): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(ratingUnsupportedKey(serverUrl), 'true');
+  write(ratingUnsupportedKey(serverUrl), 'true');
 }
 
 const PREF_LRCLIB_ENABLED = STORAGE_PREFIX + 'lrclib_enabled';
@@ -453,13 +444,11 @@ const PREF_LRCLIB_ENABLED = STORAGE_PREFIX + 'lrclib_enabled';
  * (title, artist, album, duration) is never sent to lrclib.net without explicit opt-in.
  */
 export function getLrclibEnabled(): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  return localStorage.getItem(PREF_LRCLIB_ENABLED) === 'true';
+  return read(PREF_LRCLIB_ENABLED, (raw) => raw === 'true', false);
 }
 
 export function setLrclibEnabled(value: boolean): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_LRCLIB_ENABLED, String(value));
+  write(PREF_LRCLIB_ENABLED, String(value));
 }
 
 export const VALID_SLEEP_MINUTES = [15, 30, 45, 60] as const;
@@ -468,21 +457,23 @@ export const DEFAULT_SLEEP_MINUTES: SleepMinutes = 30;
 const PREF_DEFAULT_SLEEP_MINUTES = STORAGE_PREFIX + 'default_sleep_minutes';
 
 export function getDefaultSleepMinutes(): SleepMinutes {
-  if (typeof localStorage === 'undefined') return DEFAULT_SLEEP_MINUTES;
-  const raw = localStorage.getItem(PREF_DEFAULT_SLEEP_MINUTES);
-  if (raw === null) return DEFAULT_SLEEP_MINUTES;
-  const n = Number(raw);
-  return (VALID_SLEEP_MINUTES as readonly number[]).includes(n)
-    ? (n as SleepMinutes)
-    : DEFAULT_SLEEP_MINUTES;
+  return read(
+    PREF_DEFAULT_SLEEP_MINUTES,
+    (raw) => {
+      const n = Number(raw);
+      return (VALID_SLEEP_MINUTES as readonly number[]).includes(n)
+        ? (n as SleepMinutes)
+        : DEFAULT_SLEEP_MINUTES;
+    },
+    DEFAULT_SLEEP_MINUTES,
+  );
 }
 
 export function setDefaultSleepMinutes(value: SleepMinutes): void {
-  if (typeof localStorage === 'undefined') return;
   const clamped = (VALID_SLEEP_MINUTES as readonly number[]).includes(value)
     ? value
     : DEFAULT_SLEEP_MINUTES;
-  localStorage.setItem(PREF_DEFAULT_SLEEP_MINUTES, String(clamped));
+  write(PREF_DEFAULT_SLEEP_MINUTES, String(clamped));
 }
 
 const PREF_AUTO_BITRATE = STORAGE_PREFIX + 'auto_bitrate';
@@ -492,13 +483,11 @@ const PREF_AUTO_BITRATE = STORAGE_PREFIX + 'auto_bitrate';
  * slow cellular links (`2g`/`3g` or Save-Data) and uses Original on fast links.
  */
 export function getAutoBitrateEnabled(): boolean {
-  if (typeof localStorage === 'undefined') return false;
-  return localStorage.getItem(PREF_AUTO_BITRATE) === 'true';
+  return read(PREF_AUTO_BITRATE, (raw) => raw === 'true', false);
 }
 
 export function setAutoBitrateEnabled(value: boolean): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_AUTO_BITRATE, String(value));
+  write(PREF_AUTO_BITRATE, String(value));
 }
 
 export interface NetworkConnectionLike {
@@ -546,13 +535,11 @@ const PREF_AUTOPLAY = STORAGE_PREFIX + 'autoplay_similar';
 
 /** Automatically queue similar tracks when reaching the end of the queue. */
 export function getAutoplayEnabled(): boolean {
-  if (typeof localStorage === 'undefined') return true;
-  return localStorage.getItem(PREF_AUTOPLAY) !== 'false';
+  return read(PREF_AUTOPLAY, (raw) => raw !== 'false', true);
 }
 
 export function setAutoplayEnabled(value: boolean): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_AUTOPLAY, String(value));
+  write(PREF_AUTOPLAY, String(value));
 }
 
 export interface SavedPlaybackPosition {
@@ -568,28 +555,27 @@ function resumePosKey(serverKey: string | null | undefined): string {
 export function getSavedPlaybackPosition(
   serverKey: string | null | undefined,
 ): SavedPlaybackPosition | null {
-  if (typeof localStorage === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem(resumePosKey(serverKey));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<SavedPlaybackPosition>;
-    if (
-      typeof parsed.trackId !== 'string' ||
-      !parsed.trackId ||
-      typeof parsed.positionSeconds !== 'number' ||
-      !Number.isFinite(parsed.positionSeconds) ||
-      parsed.positionSeconds <= 0
-    ) {
-      return null;
-    }
-    return {
-      trackId: parsed.trackId,
-      positionSeconds: parsed.positionSeconds,
-      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-    };
-  } catch {
-    return null;
-  }
+  return read(
+    resumePosKey(serverKey),
+    (raw) => {
+      const parsed = JSON.parse(raw) as Partial<SavedPlaybackPosition>;
+      if (
+        typeof parsed.trackId !== 'string' ||
+        !parsed.trackId ||
+        typeof parsed.positionSeconds !== 'number' ||
+        !Number.isFinite(parsed.positionSeconds) ||
+        parsed.positionSeconds <= 0
+      ) {
+        return null;
+      }
+      return {
+        trackId: parsed.trackId,
+        positionSeconds: parsed.positionSeconds,
+        updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+      };
+    },
+    null,
+  );
 }
 
 export function setSavedPlaybackPosition(
@@ -597,28 +583,23 @@ export function setSavedPlaybackPosition(
   trackId: string,
   positionSeconds: number,
 ): void {
-  if (typeof localStorage === 'undefined' || !trackId) return;
+  if (!trackId) return;
   if (!Number.isFinite(positionSeconds) || positionSeconds <= 0) {
     clearSavedPlaybackPosition(serverKey);
     return;
   }
-  try {
-    localStorage.setItem(
-      resumePosKey(serverKey),
-      JSON.stringify({
-        trackId,
-        positionSeconds: Math.round(positionSeconds * 10) / 10,
-        updatedAt: Date.now(),
-      }),
-    );
-  } catch {
-    // Ignore storage quota errors
-  }
+  write(
+    resumePosKey(serverKey),
+    JSON.stringify({
+      trackId,
+      positionSeconds: Math.round(positionSeconds * 10) / 10,
+      updatedAt: Date.now(),
+    }),
+  );
 }
 
 export function clearSavedPlaybackPosition(serverKey: string | null | undefined): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.removeItem(resumePosKey(serverKey));
+  write(resumePosKey(serverKey), null);
 }
 
 function lyricsOffsetKey(trackId: string): string {
@@ -626,24 +607,24 @@ function lyricsOffsetKey(trackId: string): string {
 }
 
 export function getTrackLyricsOffsetMs(trackId: string | null | undefined): number {
-  if (typeof localStorage === 'undefined' || !trackId) return 0;
-  const raw = localStorage.getItem(lyricsOffsetKey(trackId));
-  if (raw === null) return 0;
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(-5000, Math.min(5000, Math.round(n)));
+  if (!trackId) return 0;
+  return read(
+    lyricsOffsetKey(trackId),
+    (raw) => {
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return 0;
+      return Math.max(-5000, Math.min(5000, Math.round(n)));
+    },
+    0,
+  );
 }
 
 export function setTrackLyricsOffsetMs(trackId: string | null | undefined, offsetMs: number): void {
-  if (typeof localStorage === 'undefined' || !trackId) return;
+  if (!trackId) return;
   const clamped = Number.isFinite(offsetMs)
     ? Math.max(-5000, Math.min(5000, Math.round(offsetMs)))
     : 0;
-  if (clamped === 0) {
-    localStorage.removeItem(lyricsOffsetKey(trackId));
-    return;
-  }
-  localStorage.setItem(lyricsOffsetKey(trackId), String(clamped));
+  write(lyricsOffsetKey(trackId), clamped === 0 ? null : String(clamped));
 }
 
 export const VALID_BUFFER_PROFILES = ['standard', 'high_stability'] as const;
@@ -653,12 +634,13 @@ export const DEFAULT_BUFFER_PROFILE: BufferProfileMode = 'standard';
 const PREF_BUFFER_PROFILE = STORAGE_PREFIX + 'buffer_profile';
 
 export function getBufferProfilePreference(): BufferProfileMode {
-  if (typeof localStorage === 'undefined') return DEFAULT_BUFFER_PROFILE;
-  const raw = localStorage.getItem(PREF_BUFFER_PROFILE);
-  return raw === 'high_stability' ? 'high_stability' : DEFAULT_BUFFER_PROFILE;
+  return read(
+    PREF_BUFFER_PROFILE,
+    (raw) => (raw === 'high_stability' ? 'high_stability' : DEFAULT_BUFFER_PROFILE),
+    DEFAULT_BUFFER_PROFILE,
+  );
 }
 
 export function setBufferProfilePreference(profile: BufferProfileMode): void {
-  if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(PREF_BUFFER_PROFILE, profile);
+  write(PREF_BUFFER_PROFILE, profile);
 }
