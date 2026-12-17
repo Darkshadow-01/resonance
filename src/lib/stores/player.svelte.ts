@@ -84,17 +84,16 @@ import {
 import { onMediaCommand, reportPlayback, type MediaCommand } from '../services/mpris';
 import { isAndroidRuntime } from '../navigation/platform';
 import { acoustic } from './acoustic.svelte';
-import { assertNever } from '../types/exhaustive';
+import type { JukeboxStatus, OutputTarget } from '../services/jukebox';
 import {
-  classifyJukeboxError,
-  formatOutputServerLabel,
-  jukeboxControl,
-  jukeboxEntriesToQueuedTracks,
-  mergeJukeboxStatus,
-  type JukeboxCommand,
-  type JukeboxStatus,
-  type OutputTarget,
-} from '../services/jukebox';
+  JukeboxOutput,
+  LocalOutput,
+  type ControllerKind,
+  type JukeboxProjection,
+  type LocalOutputTarget,
+  type LocalPlaybackHost,
+  type PlaybackOutput,
+} from '../services/playback-output';
 
 export type { RepeatMode, QueuedTrack } from '../services/queue';
 export type { OutputTarget, JukeboxStatus } from '../services/jukebox';
@@ -328,7 +327,7 @@ export class PlayerStore {
   /** Non-persisted sleep wind-down multiplier (1 -> 0 over final 15s). */
   sleepGainMultiplier: number = $state(1);
   currentIndex: number | null = $state(null);
-  controllerKind: 'engine' | 'native' | 'html' = $state('html');
+  controllerKind: ControllerKind = $state('html');
   /** What the native engine last decoded. `null` on the HTML/native paths. */
   liveSource: LiveSourceInfo | null = $state(null);
   bufferHealth: BufferTelemetryInput | null = $state(null);
@@ -456,8 +455,7 @@ export class PlayerStore {
    * every 200 ms tick for the rest of the track — cleared with the track context.
    */
   private _queueNextFailedFor: string | null = null;
-  private _jukeboxPollTimer: ReturnType<typeof setInterval> | null = null;
-  private _jukeboxPollInFlight = false;
+  private output: PlaybackOutput;
 
   constructor(deps: PlayerDependencies = {}) {
     this.qm = deps.queue ?? new QueueClient();
@@ -468,6 +466,7 @@ export class PlayerStore {
     this._flushPersist = () => {
       doPersist();
     };
+    this.output = this.createLocalOutput();
   }
 
   init(controller: AudioController) {
@@ -517,24 +516,8 @@ export class PlayerStore {
     }
 
     this._mediaSessionCleanup = installMediaSession({
-      play: () => {
-        if (this.outputTarget.kind === 'jukebox') {
-          if (!this.isPlaying) {
-            void this.togglePlay();
-          }
-          return;
-        }
-        return this.audio?.play().catch(() => {});
-      },
-      pause: () => {
-        if (this.outputTarget.kind === 'jukebox') {
-          if (this.isPlaying) {
-            void this.togglePlay();
-          }
-          return;
-        }
-        return this.audio?.pause();
-      },
+      play: () => (this.isPlaying ? undefined : this.output.play()),
+      pause: () => (this.isPlaying ? this.output.pause() : undefined),
       nextTrack: () => this.playNext(),
       previousTrack: () => this.playPrevious(),
       seekTo: (seconds: number) => this.seek(seconds),
@@ -574,13 +557,10 @@ export class PlayerStore {
         : controller.handlesTransitions
           ? 'engine'
           : 'html';
-    if (this.outputTarget.kind === 'local') {
-      this.outputTarget = {
-        kind: 'local',
-        controllerKind: this.controllerKind,
-        deviceName: controller.deviceInfo?.name ?? this.outputTarget.deviceName,
-      };
-    }
+    this.output.controllerChanged(
+      this.controllerKind,
+      controller.deviceInfo?.name ?? undefined,
+    );
     const on = (off: () => void) => this._audioCleanup.push(off);
     this.liveSource = null;
     on(
@@ -671,12 +651,7 @@ export class PlayerStore {
     if (offTrackChange) on(offTrackChange);
     const offDeviceChange = controller.onDeviceChange?.((device) => {
       acoustic.applyEngineDevice(device);
-      if (this.outputTarget.kind === 'local') {
-        this.outputTarget = {
-          ...this.outputTarget,
-          deviceName: device?.name ?? null,
-        };
-      }
+      this.output.deviceChanged(device?.name ?? null);
     });
     if (offDeviceChange) on(offDeviceChange);
     const off = controller.onTrackFormat?.((info) => {
@@ -856,22 +831,10 @@ export class PlayerStore {
   private async applyMediaCommand(command: MediaCommand) {
     switch (command.action) {
       case 'play':
-        if (!this.isPlaying) {
-          if (this.outputTarget.kind === 'jukebox') {
-            await this.runJukeboxCommand({ action: 'start' });
-          } else {
-            this.audio?.play().catch(logPlaybackError);
-          }
-        }
+        if (!this.isPlaying) await this.output.play();
         break;
       case 'pause':
-        if (this.isPlaying) {
-          if (this.outputTarget.kind === 'jukebox') {
-            await this.runJukeboxCommand({ action: 'stop' });
-          } else {
-            this.audio?.pause();
-          }
-        }
+        if (this.isPlaying) await this.output.pause();
         break;
       case 'playPause':
         this.togglePlay();
@@ -879,11 +842,7 @@ export class PlayerStore {
       case 'stop':
         // The store has no "stopped but loaded" state: Stop = pause at zero
         // (the next report still says `paused`, which is what we are).
-        if (this.outputTarget.kind === 'jukebox') {
-          await this.runJukeboxCommand({ action: 'stop' });
-        } else {
-          this.audio?.pause();
-        }
+        await this.output.pause();
         this.seek(0);
         break;
       case 'next':
@@ -979,7 +938,7 @@ export class PlayerStore {
   }
 
   async switchToJukebox(): Promise<boolean> {
-    if (this.outputTarget.kind === 'jukebox') return true;
+    if (this.output.kind === 'jukebox') return true;
     if (!auth.serverUrl) {
       toast.showToast({
         type: 'error',
@@ -989,54 +948,40 @@ export class PlayerStore {
       return false;
     }
 
-    try {
-      let status = await jukeboxControl({ action: 'get' });
-      this.audio?.pause();
-      this.cancelCrossfade();
-
-      if (status.entries.length === 0 && this.qm.queue.length > 0) {
-        const songIds = this.qm.queue.filter((t) => t.id !== 'local').map((t) => t.id);
-        if (songIds.length > 0) {
-          await jukeboxControl({ action: 'set', songIds });
-          const targetIdx = this.qm.currentIndex ?? 0;
-          if (targetIdx > 0 && targetIdx < songIds.length) {
-            await jukeboxControl({ action: 'skip', index: targetIdx, offset: 0 });
-          }
-          status = await jukeboxControl({ action: 'get' });
-        }
-      }
-
-      this.outputTarget = {
-        kind: 'jukebox',
-        serverName: formatOutputServerLabel(auth.serverUrl),
-        status,
-        lastError: null,
-        syncing: false,
-      };
-      this.applyJukeboxStatus(status);
-      this.startJukeboxPolling();
-      return true;
-    } catch (err) {
-      const classified = classifyJukeboxError(err);
-      toast.showToast({
-        type: 'error',
-        title: 'Server Jukebox unavailable',
-        message: sanitizeErrorMessage(classified.message),
-      });
-      return false;
-    }
+    const jukebox = new JukeboxOutput({
+      serverUrl: auth.serverUrl,
+      observer: {
+        onTarget: (target) => {
+          this.outputTarget = target;
+        },
+        onProjection: (projection) => this.applyJukeboxProjection(projection),
+        onToast: (title, message) => toast.showToast({ type: 'error', title, message }),
+        captureTrackMeta: (tracks) => this.captureTrackMeta(tracks),
+        onTime: (seconds) => {
+          this.currentTime = seconds;
+        },
+      },
+    });
+    const connected = await jukebox.connect({
+      getQueue: () => ({
+        songIds: this.qm.queue.filter((t) => t.id !== 'local').map((t) => t.id),
+        currentIndex: this.qm.currentIndex,
+      }),
+      onTakeOver: () => {
+        this.audio?.pause();
+        this.cancelCrossfade();
+      },
+    });
+    if (!connected) return false;
+    this.output = jukebox;
+    return true;
   }
 
   switchToLocal(options: { stopServer?: boolean } = {}): void {
-    this.stopJukeboxPolling();
-    if (this.outputTarget.kind === 'jukebox' && options.stopServer) {
-      void jukeboxControl({ action: 'stop' }).catch(() => {});
-    }
-    this.outputTarget = {
-      kind: 'local',
-      controllerKind: this.controllerKind,
-      deviceName: acoustic.deviceInfo?.name ?? this.audio?.deviceInfo?.name ?? null,
-    };
+    this.output.close(options);
+    this.output = this.createLocalOutput(
+      acoustic.deviceInfo?.name ?? this.audio?.deviceInfo?.name ?? null,
+    );
     this.supportsVolume = this.audio?.supportsVolume ?? true;
     this.supportsPlaybackRate = this.audio?.supportsPlaybackRate ?? true;
     this.queue = this.qm.queue;
@@ -1051,118 +996,57 @@ export class PlayerStore {
   }
 
   async refreshJukebox(): Promise<void> {
-    if (this.outputTarget.kind !== 'jukebox') return;
-    await this.runJukeboxCommand({ action: 'get' });
+    await this.output.refreshJukebox?.();
   }
 
   async syncLocalQueueToJukebox(): Promise<void> {
-    if (this.outputTarget.kind !== 'jukebox') return;
     const songIds = this.qm.queue.filter((t) => t.id !== 'local').map((t) => t.id);
-    if (songIds.length === 0) return;
-    await jukeboxControl({ action: 'set', songIds });
-    const targetIdx = this.qm.currentIndex ?? 0;
-    if (targetIdx > 0 && targetIdx < songIds.length) {
-      await jukeboxControl({ action: 'skip', index: targetIdx, offset: 0 });
-    }
-    await this.runJukeboxCommand({ action: 'get' });
+    await this.output.syncQueueToJukebox?.(songIds, this.qm.currentIndex);
   }
 
   async shuffleJukebox(): Promise<void> {
-    if (this.outputTarget.kind !== 'jukebox') return;
-    await this.runJukeboxCommand({ action: 'shuffle' }, { refreshPlaylist: true });
+    await this.output.shuffleJukebox?.();
   }
 
   async clearJukebox(): Promise<void> {
-    if (this.outputTarget.kind !== 'jukebox') return;
-    await this.runJukeboxCommand({ action: 'clear' }, { refreshPlaylist: true });
+    await this.output.clearJukebox?.();
   }
 
-  private startJukeboxPolling(): void {
-    this.stopJukeboxPolling();
-    if (typeof setInterval === 'undefined') return;
-    this._jukeboxPollTimer = setInterval(() => {
-      void this.pollJukebox();
-    }, 2000);
-  }
-
-  private stopJukeboxPolling(): void {
-    if (this._jukeboxPollTimer !== null) {
-      clearInterval(this._jukeboxPollTimer);
-      this._jukeboxPollTimer = null;
-    }
-    this._jukeboxPollInFlight = false;
-  }
-
-  private async pollJukebox(): Promise<void> {
-    if (this.outputTarget.kind !== 'jukebox' || this._jukeboxPollInFlight) return;
-    this._jukeboxPollInFlight = true;
-    try {
-      const prev = this.outputTarget.status;
-      let status = await jukeboxControl({ action: 'status' });
-      const indexChanged = prev?.currentIndex !== status.currentIndex;
-      const missingEntries =
-        status.currentIndex !== null && (!prev || prev.entries.length === 0);
-      if (indexChanged || missingEntries) {
-        status = await jukeboxControl({ action: 'get' });
-      }
-      this.applyJukeboxStatus(status);
-    } catch (err) {
-      if (this.outputTarget.kind === 'jukebox') {
-        const classified = classifyJukeboxError(err);
-        this.outputTarget = {
-          ...this.outputTarget,
-          lastError: classified.message,
-          syncing: false,
-        };
-      }
-    } finally {
-      this._jukeboxPollInFlight = false;
-    }
-  }
-
-  private async runJukeboxCommand(
-    command: JukeboxCommand,
-    opts: { refreshPlaylist?: boolean } = {},
-  ): Promise<JukeboxStatus | null> {
-    if (this.outputTarget.kind === 'jukebox') {
-      this.outputTarget = { ...this.outputTarget, syncing: true };
-    }
-    try {
-      let status = await jukeboxControl(command);
-      if (opts.refreshPlaylist && !status.hasEntries) {
-        status = await jukeboxControl({ action: 'get' });
-      }
-      this.applyJukeboxStatus(status);
-      return status;
-    } catch (err) {
-      const classified = classifyJukeboxError(err);
-      if (this.outputTarget.kind === 'jukebox') {
-        this.outputTarget = {
-          ...this.outputTarget,
-          syncing: false,
-          lastError: classified.message,
-        };
-      }
-      toast.showToast({
-        type: 'error',
-        title: 'Server Jukebox error',
-        message: sanitizeErrorMessage(classified.message),
-      });
-      return null;
-    }
-  }
-
-  private applyJukeboxStatus(raw: JukeboxStatus): void {
-    if (this.outputTarget.kind !== 'jukebox') return;
-    const merged = mergeJukeboxStatus(this.outputTarget.status, raw);
-    this.outputTarget = {
-      ...this.outputTarget,
-      status: merged,
-      lastError: null,
-      syncing: false,
+  private createLocalOutput(deviceName?: string | null): LocalOutput {
+    const target: LocalOutputTarget = {
+      kind: 'local',
+      controllerKind: this.controllerKind,
+      deviceName:
+        deviceName !== undefined
+          ? deviceName
+          : this.outputTarget?.kind === 'local'
+            ? this.outputTarget.deviceName
+            : null,
     };
+    this.outputTarget = target;
+    const host: LocalPlaybackHost = {
+      playTrack: (track, queue) => this.localPlayTrack(track, queue),
+      togglePlay: () => this.localTogglePlay(),
+      playNext: () => this.localPlayNext(),
+      playPrevious: (threshold) => this.localPlayPrevious(threshold),
+      toggleShuffle: () => this.localToggleShuffle(),
+      seek: (time) => this.localSeek(time),
+      setVolume: (volume) => this.localSetVolume(volume),
+      removeFromQueue: (index) => this.localRemoveFromQueue(index),
+      moveTrack: (from, to) => this.localMoveTrack(from, to),
+      addToQueue: (track) => this.localAddToQueue(track),
+      clearQueue: () => this.localClearQueue(),
+      playTrackInQueue: (index) => this.localPlayTrackInQueue(index),
+      play: () => this.localPlay(),
+      pause: () => this.localPause(),
+    };
+    return new LocalOutput(host, target, (next) => {
+      this.outputTarget = next;
+    });
+  }
 
-    for (const entry of merged.entries) {
+  private applyJukeboxProjection(projection: JukeboxProjection): void {
+    for (const entry of projection.status.entries) {
       this._trackMeta.set(entry.id, {
         album: entry.album || null,
         album_id: this._trackMeta.get(entry.id)?.album_id ?? null,
@@ -1177,50 +1061,26 @@ export class PlayerStore {
       });
     }
 
-    this.isPlaying = merged.playing;
-    this.volume = merged.gain;
+    this.isPlaying = projection.isPlaying;
+    this.volume = projection.volume;
     this.supportsVolume = true;
     this.supportsPlaybackRate = false;
-    if (merged.positionSecs !== null) {
-      this.currentTime = merged.positionSecs;
+    if (projection.currentTime !== null) {
+      this.currentTime = projection.currentTime;
     }
-    const projected = jukeboxEntriesToQueuedTracks(merged.entries);
-    this.queue = projected;
-    const idx =
-      merged.currentIndex !== null &&
-      merged.currentIndex >= 0 &&
-      merged.currentIndex < projected.length
-        ? merged.currentIndex
-        : projected.length > 0
-          ? 0
-          : null;
-    this.currentIndex = idx;
-    const active = idx !== null ? (projected[idx] ?? null) : null;
-    this.currentTrack = active;
-    this.duration = active?.duration ?? 0;
+    this.queue = projection.queue;
+    this.currentIndex = projection.currentIndex;
+    this.currentTrack = projection.currentTrack;
+    this.duration = projection.duration;
     this.currentIsLocal = false;
     this.updateMediaSession();
   }
 
   async playTrack(track: TrackRow, queue: TrackRow[] = []) {
-    switch (this.outputTarget.kind) {
-      case 'jukebox': {
-        const sourceList = queue.length > 0 ? queue : [track];
-        this.captureTrackMeta(sourceList);
-        const songIds = sourceList.map((t) => t.id);
-        const startIdx = Math.max(0, songIds.indexOf(track.id));
-        await this.runJukeboxCommand({ action: 'set', songIds });
-        if (startIdx > 0) {
-          await this.runJukeboxCommand({ action: 'skip', index: startIdx, offset: 0 });
-        }
-        await this.runJukeboxCommand({ action: 'start' }, { refreshPlaylist: true });
-        return;
-      }
-      case 'local':
-        break;
-      default:
-        return assertNever(this.outputTarget);
-    }
+    await this.output.playTrack(track, queue);
+  }
+
+  private async localPlayTrack(track: TrackRow, queue: TrackRow[]) {
     if (!this.audio) return;
     this.cancelCrossfade();
     this._pendingResumePosition = null;
@@ -1471,17 +1331,10 @@ export class PlayerStore {
   }
 
   togglePlay() {
-    switch (this.outputTarget.kind) {
-      case 'jukebox': {
-        const playing = this.outputTarget.status?.playing ?? this.isPlaying;
-        void this.runJukeboxCommand({ action: playing ? 'stop' : 'start' });
-        return;
-      }
-      case 'local':
-        break;
-      default:
-        return assertNever(this.outputTarget);
-    }
+    this.output.togglePlay();
+  }
+
+  private localTogglePlay() {
     if (!this.audio) return;
     if (this.isPlaying) {
       this.audio.pause();
@@ -1524,23 +1377,10 @@ export class PlayerStore {
   }
 
   async playNext() {
-    switch (this.outputTarget.kind) {
-      case 'jukebox': {
-        const len = this.outputTarget.status?.entries.length ?? this.queue.length;
-        if (len === 0) return;
-        const curr = this.outputTarget.status?.currentIndex ?? this.currentIndex ?? 0;
-        const nextIdx = curr + 1 < len ? curr + 1 : 0;
-        await this.runJukeboxCommand(
-          { action: 'skip', index: nextIdx, offset: 0 },
-          { refreshPlaylist: true },
-        );
-        return;
-      }
-      case 'local':
-        break;
-      default:
-        return assertNever(this.outputTarget);
-    }
+    await this.output.playNext();
+  }
+
+  private async localPlayNext() {
     const next = await this.qm.next();
     if (next) {
       void this.playAtCurrent(next);
@@ -1628,28 +1468,10 @@ export class PlayerStore {
   }
 
   async playPrevious(seekThreshold = 3) {
-    switch (this.outputTarget.kind) {
-      case 'jukebox': {
-        const len = this.outputTarget.status?.entries.length ?? this.queue.length;
-        if (len === 0) return;
-        const curr = this.outputTarget.status?.currentIndex ?? this.currentIndex ?? 0;
-        const pos = this.outputTarget.status?.positionSecs ?? this.currentTime;
-        if (pos > seekThreshold) {
-          await this.runJukeboxCommand({ action: 'skip', index: curr, offset: 0 });
-          return;
-        }
-        const prevIdx = curr > 0 ? curr - 1 : len - 1;
-        await this.runJukeboxCommand(
-          { action: 'skip', index: prevIdx, offset: 0 },
-          { refreshPlaylist: true },
-        );
-        return;
-      }
-      case 'local':
-        break;
-      default:
-        return assertNever(this.outputTarget);
-    }
+    await this.output.playPrevious(seekThreshold);
+  }
+
+  private async localPlayPrevious(seekThreshold: number) {
     if (!this.audio) return;
 
     if (this.audio.currentTime > seekThreshold) {
@@ -1687,15 +1509,10 @@ export class PlayerStore {
   }
 
   async toggleShuffle() {
-    switch (this.outputTarget.kind) {
-      case 'jukebox':
-        await this.shuffleJukebox();
-        return;
-      case 'local':
-        break;
-      default:
-        return assertNever(this.outputTarget);
-    }
+    await this.output.toggleShuffle();
+  }
+
+  private async localToggleShuffle() {
     await this.qm.toggleShuffle();
     this.shuffle = this.qm.shuffle;
     this.queue = this.qm.queue;
@@ -1712,22 +1529,12 @@ export class PlayerStore {
     this.reportMpris();
   }
 
-  /** Equal-power fade on seek: dip to 0, seek, ramp back. */
   seek(time: number) {
-    switch (this.outputTarget.kind) {
-      case 'jukebox': {
-        const idx = this.outputTarget.status?.currentIndex ?? this.currentIndex;
-        if (idx === null || idx < 0) return;
-        const clamped = Math.max(0, Math.round(time));
-        this.currentTime = clamped;
-        void this.runJukeboxCommand({ action: 'skip', index: idx, offset: clamped });
-        return;
-      }
-      case 'local':
-        break;
-      default:
-        return assertNever(this.outputTarget);
-    }
+    this.output.seek(time);
+  }
+
+  /** Equal-power fade on seek: dip to 0, seek, ramp back. */
+  private localSeek(time: number) {
     if (!this.audio) return;
     this.cancelCrossfade();
     this._pendingResumePosition = null;
@@ -1777,17 +1584,12 @@ export class PlayerStore {
   setVolume(vol: number) {
     const clamped = Math.max(0, Math.min(1, vol));
     this.volume = clamped;
-    switch (this.outputTarget.kind) {
-      case 'jukebox':
-        void this.runJukeboxCommand({ action: 'setGain', gain: clamped });
-        return;
-      case 'local':
-        break;
-      default:
-        return assertNever(this.outputTarget);
-    }
+    this.output.setVolume(clamped);
+  }
+
+  private localSetVolume(volume: number) {
     this.applyVolume();
-    setVolumePreference(clamped);
+    setVolumePreference(volume);
     this.reportMpris();
   }
 
@@ -2313,15 +2115,10 @@ export class PlayerStore {
   }
 
   async removeFromQueue(index: number) {
-    switch (this.outputTarget.kind) {
-      case 'jukebox':
-        await this.runJukeboxCommand({ action: 'remove', index }, { refreshPlaylist: true });
-        return;
-      case 'local':
-        break;
-      default:
-        return assertNever(this.outputTarget);
-    }
+    await this.output.removeFromQueue(index);
+  }
+
+  private async localRemoveFromQueue(index: number) {
     if (index < 0 || index >= this.qm.queue.length) return;
     const removingCurrent = index === this.qm.currentIndex;
     await this.qm.remove(index);
@@ -2340,22 +2137,19 @@ export class PlayerStore {
   }
 
   async moveTrack(fromIndex: number, toIndex: number) {
-    if (this.outputTarget.kind === 'jukebox') return;
+    await this.output.moveTrack(fromIndex, toIndex);
+  }
+
+  private async localMoveTrack(fromIndex: number, toIndex: number) {
     await this.qm.move(fromIndex, toIndex);
     this.syncState();
   }
 
   async addToQueue(track: TrackRow) {
-    switch (this.outputTarget.kind) {
-      case 'jukebox':
-        this.captureTrackMeta([track]);
-        await this.runJukeboxCommand({ action: 'add', songIds: [track.id] }, { refreshPlaylist: true });
-        return;
-      case 'local':
-        break;
-      default:
-        return assertNever(this.outputTarget);
-    }
+    await this.output.addToQueue(track);
+  }
+
+  private async localAddToQueue(track: TrackRow) {
     if (!this.audio) return;
     let url: string;
     let isLocal: boolean;
@@ -2472,15 +2266,10 @@ export class PlayerStore {
   }
 
   async clearQueue() {
-    switch (this.outputTarget.kind) {
-      case 'jukebox':
-        await this.clearJukebox();
-        return;
-      case 'local':
-        break;
-      default:
-        return assertNever(this.outputTarget);
-    }
+    await this.output.clearQueue();
+  }
+
+  private async localClearQueue() {
     this.cancelCrossfade();
     this._pendingResumePosition = null;
     this._seekAfterLoad = null;
@@ -2497,20 +2286,22 @@ export class PlayerStore {
   }
 
   async playTrackInQueue(index: number) {
-    switch (this.outputTarget.kind) {
-      case 'jukebox':
-        await this.runJukeboxCommand({ action: 'skip', index, offset: 0 });
-        await this.runJukeboxCommand({ action: 'start' }, { refreshPlaylist: true });
-        return;
-      case 'local':
-        break;
-      default:
-        return assertNever(this.outputTarget);
-    }
+    await this.output.playTrackInQueue(index);
+  }
+
+  private async localPlayTrackInQueue(index: number) {
     const track = await this.qm.jumpTo(index);
     if (track) {
       await this.playAtCurrent(track);
     }
+  }
+
+  private localPlay(): Promise<void> | void {
+    return this.audio?.play().catch(logPlaybackError);
+  }
+
+  private localPause(): void {
+    this.audio?.pause();
   }
 
   private beginScrobbleSession(trackId: string) {
@@ -2790,7 +2581,7 @@ export class PlayerStore {
   }
 
   destroy() {
-    this.stopJukeboxPolling();
+    this.output.close();
     this._mediaSessionCleanup?.();
     this._mediaSessionCleanup = null;
     this._eqUnsub?.();

@@ -2718,3 +2718,67 @@ describe('engine controller hand-off (19f-d-3)', () => {
     expect(engine.replayGainCalls.at(-1)).toMatchObject({ gainDb: -6.0206, peak: 0.5 });
   });
 });
+
+describe('jukebox output through the public player API', () => {
+  it('routes transport controls through the remote output and stops polling on local switch', async () => {
+    const previousServerUrl = auth.serverUrl;
+    const calls: Array<Record<string, unknown>> = [];
+    vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+      if (cmd === 'classify_playback_failure') return null;
+      if (cmd === 'jukebox_control') {
+        const payload = (args ?? {}) as Record<string, unknown>;
+        calls.push({ cmd, ...payload });
+        return {
+          current_index: 0,
+          playing: false,
+          gain: 0.5,
+          position_secs: 12,
+          has_entries: true,
+          entries: [{ id: 't1', title: 'Remote Track', duration: 180 }],
+        };
+      }
+      return null;
+    });
+    auth.serverUrl = 'https://music.example.org';
+    const store = new PlayerStore();
+    const audio = new MockAudioController();
+    store.init(audio);
+    try {
+      await expect(store.switchToJukebox()).resolves.toBe(true);
+      expect(store.isJukeboxActive).toBe(true);
+      expect(store.jukeboxStatus?.entries[0]?.title).toBe('Remote Track');
+      expect(store.currentTrack?.id).toBe('t1');
+      expect(store.currentTime).toBe(12);
+      expect(store.outputTarget).toMatchObject({
+        kind: 'jukebox',
+        serverName: 'music.example.org',
+      });
+
+      store.togglePlay();
+      await Promise.resolve();
+      expect(calls).toContainEqual({ cmd: 'jukebox_control', action: 'start' });
+
+      store.seek(30);
+      expect(calls).toContainEqual({
+        cmd: 'jukebox_control',
+        action: 'skip',
+        index: 0,
+        offset: 30,
+      });
+
+      store.setVolume(0.25);
+      await Promise.resolve();
+      expect(calls).toContainEqual({ cmd: 'jukebox_control', action: 'setGain', gain: 0.25 });
+
+      await store.addToQueue(makeTrack({ id: 't2' }));
+      expect(calls).toContainEqual({ cmd: 'jukebox_control', action: 'add', songIds: ['t2'] });
+
+      store.switchToLocal({ stopServer: true });
+      expect(store.isJukeboxActive).toBe(false);
+      expect(calls).toContainEqual({ cmd: 'jukebox_control', action: 'stop' });
+    } finally {
+      store.destroy();
+      auth.serverUrl = previousServerUrl;
+    }
+  });
+});
