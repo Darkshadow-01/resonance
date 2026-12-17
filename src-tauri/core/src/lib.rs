@@ -32,6 +32,7 @@ pub mod credentials;
 pub mod db;
 pub mod download_manager;
 pub mod error;
+pub mod listening_history;
 pub mod outbox;
 pub mod perf;
 pub mod playback_error;
@@ -66,6 +67,7 @@ pub use core::{ConnectionState, Core, CorePaths, CoreSnapshot, LibraryCounts, Sy
 pub use credentials::{CredentialStore, MemoryCredentialStore, StoredServer};
 pub use db::{in_memory_db, init_db_at, DbState};
 pub use error::{AppError, AppResult};
+pub use listening_history::PlayStat;
 pub use playback_error::{
     classify, classify_error, PlaybackAction, PlaybackCause, PlaybackContext, PlaybackFailure,
 };

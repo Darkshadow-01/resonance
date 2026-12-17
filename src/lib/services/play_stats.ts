@@ -15,7 +15,7 @@ import type { PlayedTrackRow, PlayStat } from './types';
  * `getTopSongs` is artist-scoped and returns plain `TrackRow`s, `getNowPlaying`
  * is pure presence — so reconciliation is presence-based (see
  * {@link remotePresenceStats}) and merge rules live in Rust
- * (`play_stats::merge_pair`: count = max, timestamp = later, null loses).
+ * (`listening_history::merge_pair`: count = max, timestamp = later, null loses).
  */
 
 /** Rows of local history pulled per reconciliation (shelf size + artist probes). */

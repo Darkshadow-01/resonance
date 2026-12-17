@@ -159,7 +159,8 @@ export interface PlayedTrackRow {
 
 /**
  * Ticket 17 — a track's play stats as exchanged with the reconciliation
- * command (`apply_server_play_stats`); mirrors Rust `commands::PlayStat`.
+ * command (`apply_server_play_stats`); mirrors Rust
+ * `resonance_core::listening_history::PlayStat`.
  */
 export interface PlayStat {
   track_id: string;
