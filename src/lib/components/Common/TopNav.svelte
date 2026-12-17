@@ -46,7 +46,7 @@
     <button
       type="button"
       onclick={() => commandPalette.open()}
-      aria-label="Open Spotlight search"
+      aria-label="Open Spotlight search, {spotlightShortcut}"
       title="Spotlight search ({spotlightShortcut})"
       class="meta px-2 py-1 rounded-md bg-[var(--color-surface-2)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border)] transition-colors duration-fast cursor-pointer shrink-0 whitespace-nowrap"
     >

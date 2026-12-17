@@ -31,7 +31,11 @@
   import { flushScrobbles } from '$lib/services/scrobble';
   import { flushOfflineMutations } from '$lib/services/offline-outbox';
   import { applySyncProgress, onSyncProgress } from '$lib/services/sync';
-  import { markInteractive, recordEngineStartFailure } from '$lib/services/metrics';
+  import {
+    markInteractive,
+    recordEngineStartFailure,
+    sampleScrollActivity,
+  } from '$lib/services/metrics';
   import { downloads } from '$lib/stores/downloads.svelte';
   import { viewport } from '$lib/navigation/viewport.svelte';
   import { isMobileOs } from '$lib/navigation/platform';
@@ -270,6 +274,7 @@
     <main
       id="main-content"
       class="flex-1 min-w-0 overflow-y-auto overflow-x-hidden scroll-smooth overscroll-none"
+      onscroll={sampleScrollActivity}
       style={player.currentTrack
         ? isMobile
           ? 'padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0));'

@@ -53,17 +53,16 @@ Strict single-palette warm charcoal foundation. Zero pure black (`#000000`), zer
 ### Typography & Content Tone
 
 - **Linen Cream (`#F0EDE8`)** — Primary text, headings, track titles. High contrast against Surface 0 without glare.
-- **Muted Warm Gray (`#9A9490`)** — Secondary text: artist names, tab labels, time displays.
-- **Tertiary Gray (`#95908B`)** — Album titles in track rows, minor subtitles.
-  Re-measured from the legacy `#807A74`: **5.9:1** on Canvas (`#141210`), **5.5:1** on
-  Surface 1, **5.0:1** on Surface 2, **4.5:1** on Surface 3 — AA (4.5:1) everywhere, and
-  still one clear step below secondary (`--text-secondary` is 6.8:1 on Canvas).
-- **Deep Muted (`#8F8A85`)** — Deepest text tier (`--text-muted`, timestamps/disabled
-  metadata). Legacy `#6B6560` measured 3.7:1 on Canvas (fails AA). `#8F8A85` measures
-  **5.5:1** on Canvas, **5.1:1** on Surface 1, **4.6:1** on Surface 2, and **4.2:1** on
-  Surface 3 — AA on Canvas/Surface 1/2, and ≥3:1 (AA-large / non-text threshold) on
-  Surface 3. That Surface 3 residual is the one documented gap: closing it would need
-  ~`#97918c`, which collapses the tertiary/muted step; flagged as accepted.
+- **Muted Warm Gray (`#A19B96`)** — Secondary text: artist names, tab labels, time displays.
+  **6.8:1** on Canvas (`#141210`), **6.3:1** on Surface 1, **5.8:1** on Surface 2,
+  **5.2:1** on Surface 3.
+- **Tertiary Gray (`#9C9691`)** — Album titles in track rows, minor subtitles.
+  **6.4:1** on Canvas, **5.9:1** on Surface 1, **5.4:1** on Surface 2, **4.9:1** on
+  Surface 3 — AA (4.5:1) everywhere, and one step below secondary.
+- **Deep Muted (`#97918C`)** — Deepest text tier (`--text-muted`, timestamps/disabled
+  metadata). **6.0:1** on Canvas, **5.6:1** on Surface 1, **5.1:1** on Surface 2,
+  **4.6:1** on Surface 3 — AA on all four surfaces; the earlier Surface-3 residual
+  (4.2:1 at `#8F8A85`) is closed.
 - **Muted Border (`rgba(255, 255, 255, 0.08)`)** — 1px (`--border-w`) physical hairline boundaries.
 - **Subtle Border (`rgba(255, 255, 255, 0.05)`)** — Table row and divider lines.
 

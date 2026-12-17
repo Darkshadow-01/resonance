@@ -177,7 +177,7 @@
           bind:this={expandBtn}
           onclick={(e) => onExpand(e.currentTarget)}
           class="flex items-center gap-2.5 flex-1 min-w-0 min-h-11 rounded-full pr-1 text-left cursor-pointer"
-          aria-label="Open full player"
+          aria-label="Open full player, {player.currentTrack.title}, {player.currentTrack.artist}"
           title="Open full player for {player.currentTrack.title}"
         >
           <Artwork

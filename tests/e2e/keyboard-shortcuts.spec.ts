@@ -52,7 +52,7 @@ async function startPlayback(page: Page): Promise<void> {
   await page.goto('/album/al-tidal');
   await waitForShortcuts(page);
   await page.getByRole('button', { name: 'Play Slow Tide' }).click();
-  await expect(page.locator('[aria-label="Open full player"]')).toBeVisible();
+  await expect(page.locator('[aria-label^="Open full player"]')).toBeVisible();
 }
 
 test.describe('Global shortcut scoping', () => {
@@ -63,12 +63,12 @@ test.describe('Global shortcut scoping', () => {
   }) => {
     await startPlayback(page);
 
-    const expand = page.locator('[aria-label="Open full player"]');
+    const expand = page.locator('[aria-label^="Open full player"]');
     await expand.focus();
     // Not default-prevented: the button keeps its native Space activation…
-    expect(await probeKey(page, { code: 'Space', target: '[aria-label="Open full player"]' })).toBe(
-      false,
-    );
+    expect(
+      await probeKey(page, { code: 'Space', target: '[aria-label^="Open full player"]' }),
+    ).toBe(false);
     // …which the real key press then exercises.
     await page.keyboard.press('Space');
     await expect(page.getByRole('dialog', { name: 'Full player' })).toBeVisible();
@@ -159,7 +159,7 @@ test.describe('Global shortcut scoping', () => {
 
   test('shortcuts are scoped out while the full player dialog is open', async ({ page }) => {
     await startPlayback(page);
-    await page.locator('[aria-label="Open full player"]').click();
+    await page.locator('[aria-label^="Open full player"]').click();
     const dialog = page.getByRole('dialog', { name: 'Full player' });
     await expect(dialog).toBeVisible();
 

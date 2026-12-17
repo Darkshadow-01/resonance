@@ -561,6 +561,9 @@ export function tauriShimMain(cfg: ShimConfig): void {
     // Linux-only in the app (`/proc/self/status`); the shim answers with a
     // plausible MiB figure so the row renders a value rather than "unavailable".
     get_process_rss_mb: () => 184,
+    // The core's own EQ probe is ~0.4% of a core; a plausible fix so the row
+    // renders a value rather than "—".
+    get_eq_cpu_pct: () => 0.42,
 
     // --- audio device / EQ ------------------------------------------------
     // The signal-path line compares the decoded source rate with the device

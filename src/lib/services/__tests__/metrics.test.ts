@@ -18,6 +18,7 @@ import {
   recordStreamStart,
   recordSyncAlbumsPerMin,
   resetMetrics,
+  sampleScrollActivity,
   startFrameSampler,
   stopFrameSampler,
   syncAlbumsPerMin,
@@ -138,12 +139,53 @@ describe('frame sampler (library.scroll_fps, in-app half)', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('keeps sampling while another consumer still holds it', () => {
+    let cancelled = 0;
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      cancelled += 1;
+    });
+    try {
+      const stopA = startFrameSampler();
+      const stopB = startFrameSampler();
+      stopA();
+      expect(cancelled).toBe(0);
+      stopB();
+      expect(cancelled).toBe(1);
+    } finally {
+      stopFrameSampler();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('samples scroll activity and releases after the quiet window', () => {
+    vi.useFakeTimers();
+    let cancelled = 0;
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      cancelled += 1;
+    });
+    try {
+      sampleScrollActivity();
+      expect(cancelled).toBe(0);
+      vi.advanceTimersByTime(1000);
+      expect(cancelled).toBe(1);
+    } finally {
+      stopFrameSampler();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('diagnostics report carries the environment-bound numbers', () => {
-  it('includes rssMb when read, null otherwise', () => {
-    expect(buildDiagnosticsReport().rssMb).toBeNull();
-    expect(buildDiagnosticsReport({ rssMb: 512 }).rssMb).toBe(512);
+  it('includes rssMb and eqCpuPct when read, null otherwise', () => {
+    const report = buildDiagnosticsReport();
+    expect(report.rssMb).toBeNull();
+    expect(report.eqCpuPct).toBeNull();
+    expect(buildDiagnosticsReport({ rssMb: 512, eqCpuPct: 0.42 }).rssMb).toBe(512);
+    expect(buildDiagnosticsReport({ rssMb: 512, eqCpuPct: 0.42 }).eqCpuPct).toBe(0.42);
   });
 });
 

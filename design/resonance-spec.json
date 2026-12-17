@@ -31,9 +31,9 @@
     },
     "text": {
       "--text-primary": "#F0EDE8",
-      "--text-secondary": "#9A9490",
-      "--text-tertiary": "#95908B",
-      "--text-muted": "#8F8A85",
+      "--text-secondary": "#A19B96",
+      "--text-tertiary": "#9C9691",
+      "--text-muted": "#97918C",
       "--text-disabled": "#5A5550",
       "--text-inverse": "var(--color-surface-0)"
     },
@@ -97,7 +97,7 @@
       "description": "src/design-tokens.css \u2014 --color-surface-2. Cards, inputs, insets."
     },
     "color/textSecondary": {
-      "hex": "#9A9490",
+      "hex": "#A19B96",
       "token": "--text-secondary",
       "description": "src/design-tokens.css \u2014 --text-secondary. 6.8:1 on the canvas."
     },
@@ -127,12 +127,12 @@
       "description": "src/design-tokens.css \u2014 --color-surface-4. Hover and pressed depth."
     },
     "color/textTertiary": {
-      "hex": "#95908B",
+      "hex": "#9C9691",
       "token": "--text-tertiary",
       "description": "src/design-tokens.css \u2014 --text-tertiary. Album titles in rows."
     },
     "color/textMuted": {
-      "hex": "#8F8A85",
+      "hex": "#97918C",
       "token": "--text-muted",
       "description": "src/design-tokens.css \u2014 --text-muted. Timestamps and quiet metadata."
     }

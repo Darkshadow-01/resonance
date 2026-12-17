@@ -43,7 +43,7 @@ test.describe('Folder browsing', () => {
     // "Play 5", not "Play Breakwater": the folder plays as a list, in disc order.
     await main(page).getByRole('button', { name: 'Play 5', exact: true }).click();
 
-    await expect(page.locator('[aria-label="Open full player"]')).toBeVisible();
+    await expect(page.locator('[aria-label^="Open full player"]')).toBeVisible();
     const region = page.getByRole('status').filter({ hasText: 'Now playing:' });
     await expect(region).toContainText('Now playing: Breakwater');
   });

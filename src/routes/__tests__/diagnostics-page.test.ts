@@ -85,14 +85,16 @@ describe('Diagnostics panel (ticket 40)', () => {
     expect(screen.getByText(/stays on this device/)).toBeInTheDocument();
   });
 
-  it('reads the backend panic count and process RSS once each, and shows them', async () => {
+  it('reads the backend panic count, process RSS and EQ CPU once each, and shows them', async () => {
     mockInvoke.mockResolvedValue(7);
     render(DiagnosticsPage);
     await waitFor(() => expect(metricValue('Backend panics')).toBe('7'));
     expect(mockInvoke).toHaveBeenCalledWith('get_panic_count');
     expect(mockInvoke).toHaveBeenCalledWith('get_process_rss_mb');
-    expect(mockInvoke).toHaveBeenCalledTimes(2);
+    expect(mockInvoke).toHaveBeenCalledWith('get_eq_cpu_pct');
+    expect(mockInvoke).toHaveBeenCalledTimes(3);
     await waitFor(() => expect(metricValue('Resident memory')).toBe('7 MiB'));
+    await waitFor(() => expect(metricValue('EQ CPU (10-band)')).toBe('7.00%'));
 
     cleanup();
     mockInvoke.mockRejectedValueOnce(new Error('no backend'));

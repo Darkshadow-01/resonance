@@ -83,7 +83,8 @@
                 </h3>
               </div>
               <span class="meta tabular-nums text-[var(--text-muted)] shrink-0">
-                {mix.tracks.length} tracks
+                {mix.tracks.length}
+                {mix.tracks.length === 1 ? 'track' : 'tracks'}
               </span>
             </div>
             <p class="text-xs mt-1.5 text-[var(--text-tertiary)]">{mix.rule}</p>

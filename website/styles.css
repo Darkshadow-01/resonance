@@ -84,9 +84,9 @@
 
   /* Text tiers. Every pair below clears AA on --surface-0. */
   --text-primary: #f0ede8;
-  --text-secondary: #9a9490;
-  --text-tertiary: #95908b;
-  --text-muted: #8f8a85;
+  --text-secondary: #a19b96;
+  --text-tertiary: #9c9691;
+  --text-muted: #97918c;
   --text-on-amber: #141210;
 
   /* Hairlines */

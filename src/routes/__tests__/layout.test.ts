@@ -381,7 +381,7 @@ describe('full player is route-anchored (ticket 25)', () => {
     await mount();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Open full player' }));
+    await user.click(screen.getByRole('button', { name: /Open full player/ }));
 
     expect(mockGoto).toHaveBeenCalledWith('/now-playing');
   });

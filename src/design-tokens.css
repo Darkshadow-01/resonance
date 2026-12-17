@@ -217,13 +217,13 @@
 
   /* Text — soft, warm whites */
   --text-primary: #f0ede8;
-  --text-secondary: #9a9490;
-  /* Contrast: tertiary/muted are lifted from the legacy #807a74/#6b6560 so
-     they reach >=4.5:1 (WCAG AA) on the base surface #141210 and stay >=3:1
-     on the raised surfaces s1 #1c1a17 / s2 #252220 / s3 #2e2a26, while
-     keeping the warm grey hue and the hierarchy below --text-secondary. */
-  --text-tertiary: #95908b;
-  --text-muted: #8f8a85;
+  --text-secondary: #a19b96;
+  /* Contrast: tertiary/muted are lifted so every tier clears >=4.5:1 (WCAG AA)
+     on all four backgrounds — canvas #141210, s1 #1c1a17, s2 #252220 and
+     s3 #2e2a26 — while keeping the warm grey hue and the hierarchy below
+     --text-secondary. */
+  --text-tertiary: #9c9691;
+  --text-muted: #97918c;
   --text-disabled: #5a5550;
   --text-inverse: var(--color-surface-0);
 

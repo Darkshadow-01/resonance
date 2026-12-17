@@ -365,7 +365,7 @@ test.describe('a11y — signed in', () => {
       await expect(play).toBeVisible({ timeout: SETTLE_TIMEOUT });
       await play.click();
 
-      const expand = page.locator('[aria-label="Open full player"]').first();
+      const expand = page.locator('[aria-label^="Open full player"]').first();
       await expect(expand).toBeVisible({ timeout: SETTLE_TIMEOUT });
       await expand.click();
 

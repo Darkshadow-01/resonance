@@ -207,7 +207,7 @@ describe('NowPlaying', () => {
 
   it('exposes exactly one dedicated expand control, distinct from transport', () => {
     render(NowPlaying, { props: { onExpand: vi.fn() } });
-    const expanders = screen.getAllByRole('button', { name: 'Open full player' });
+    const expanders = screen.getAllByRole('button', { name: /Open full player/ });
     expect(expanders).toHaveLength(1);
     // Transport controls keep their own labels and are separate elements.
     expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
@@ -222,7 +222,7 @@ describe('NowPlaying', () => {
   it('expand control calls onExpand with itself as the focus anchor', async () => {
     const onExpand = vi.fn();
     render(NowPlaying, { props: { onExpand } });
-    const expander = screen.getByRole('button', { name: 'Open full player' });
+    const expander = screen.getByRole('button', { name: /Open full player/ });
     await fireEvent.click(expander);
     expect(onExpand).toHaveBeenCalledTimes(1);
     expect(onExpand).toHaveBeenCalledWith(expander);
@@ -242,6 +242,6 @@ describe('NowPlaying', () => {
     expect(screen.queryByRole('button', { name: 'Acoustic Comfort' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sleep Timer' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Toggle companion panel' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open full player' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Open full player/ })).toBeInTheDocument();
   });
 });

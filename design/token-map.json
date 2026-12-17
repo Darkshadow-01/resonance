@@ -35,17 +35,17 @@
   },
 
   "colors": {
-    "#6E6860": { "to": "#9A9490", "token": "--text-secondary" },
+    "#6E6860": { "to": "#A19B96", "token": "--text-secondary" },
     "#F7F4EF": { "to": "#F0EDE8", "token": "--text-primary" },
-    "#A29B92": { "to": "#95908B", "token": "--text-tertiary" },
+    "#A29B92": { "to": "#9C9691", "token": "--text-tertiary" },
     "#F4F1EB": { "to": "#F0EDE8", "token": "--text-primary" },
-    "#7E7870": { "to": "#8F8A85", "token": "--text-muted" },
-    "#857E75": { "to": "#8F8A85", "token": "--text-muted" },
-    "#A8A29A": { "to": "#95908B", "token": "--text-tertiary" },
-    "#6E6760": { "to": "#8F8A85", "token": "--text-muted" },
+    "#7E7870": { "to": "#97918C", "token": "--text-muted" },
+    "#857E75": { "to": "#97918C", "token": "--text-muted" },
+    "#A8A29A": { "to": "#9C9691", "token": "--text-tertiary" },
+    "#6E6760": { "to": "#97918C", "token": "--text-muted" },
     "#C9C3B9": { "to": "#F0EDE8", "token": "--text-primary" },
-    "#8A827A": { "to": "#8F8A85", "token": "--text-muted" },
-    "#55504A": { "to": "#8F8A85", "token": "--text-muted" },
+    "#8A827A": { "to": "#97918C", "token": "--text-muted" },
+    "#55504A": { "to": "#97918C", "token": "--text-muted" },
     "#E8E3D9": { "to": "#F0EDE8", "token": "--text-primary" },
     "#FFF8EE": { "to": "#F0EDE8", "token": "--text-primary" },
     "#F6F2EC": { "to": "#F0EDE8", "token": "--text-primary" },
@@ -103,9 +103,9 @@
     "#2E2A26",
     "#373229",
     "#F0EDE8",
-    "#9A9490",
-    "#95908B",
-    "#8F8A85"
+    "#A19B96",
+    "#9C9691",
+    "#97918C"
   ],
   "$keep_reason": [
     "The canonical palette, plus white for the marks and icons that sit on amber.",

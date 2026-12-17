@@ -47,6 +47,11 @@
    * a local Rust command. `null` = not read yet or unavailable (off Linux).
    */
   let rssMb: number | null = $state(null);
+  /**
+   * Realtime CPU of the 10-band EQ stage at 48 kHz stereo, % of one core,
+   * read once on mount via a local Rust command. `null` = not read yet.
+   */
+  let eqCpuPct: number | null = $state(null);
   let exported = $state(false);
 
   onMount(() => {
@@ -69,6 +74,11 @@
         rssMb = await invoke<number | null>('get_process_rss_mb');
       } catch {
         rssMb = null;
+      }
+      try {
+        eqCpuPct = await invoke<number | null>('get_eq_cpu_pct');
+      } catch {
+        eqCpuPct = null;
       }
     })();
     return () => {
@@ -96,6 +106,7 @@
         panicCount,
         recentErrors: snapshot ? recentErrors : [],
         rssMb,
+        eqCpuPct,
       }),
     );
     exported = true;
@@ -110,6 +121,11 @@
         'Cold start → interactive',
         snapshot.coldStartMs === null ? '—' : `${Math.round(snapshot.coldStartMs)} ms`,
         'App launch to first interactive shell',
+      ],
+      [
+        'Library first paint',
+        snapshot.firstPaintMs === null ? '—' : `${Math.round(snapshot.firstPaintMs)} ms`,
+        'Bootstrap to first albums page resolved',
       ],
       ['Search (local) p95', ms(searchP95), `${snapshot.searchLocalMs.length} sample(s)`],
       ['IPC p95 (discovery commands)', ms(ipcP95), `${snapshot.ipcMs.length} sample(s)`],
@@ -129,12 +145,17 @@
       [
         'Frame rate (worst 0.5 s)',
         fpsWorst === null ? '—' : `${Math.round(fpsWorst)} fps`,
-        `${snapshot.frameFps.length} window(s) while this panel was open — scroll to exercise it`,
+        `${snapshot.frameFps.length} window(s) while scrolling or while this panel is open`,
       ],
       [
         'Resident memory',
         rssMb === null ? '—' : `${rssMb} MiB`,
         'app process RSS (Linux /proc), read once on open',
+      ],
+      [
+        'EQ CPU (10-band)',
+        eqCpuPct === null ? '—' : `${eqCpuPct.toFixed(2)}%`,
+        'realtime cost at 48 kHz stereo, % of one core, measured here',
       ],
       [
         'Engine start failures',

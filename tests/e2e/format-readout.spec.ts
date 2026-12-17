@@ -24,7 +24,7 @@ const PHONE = { width: 390, height: 844 };
 async function startPlayback(page: import('@playwright/test').Page) {
   await page.goto('/album/al-tidal');
   await page.getByRole('button', { name: 'Play Slow Tide' }).click();
-  await expect(page.locator('[aria-label="Open full player"]')).toBeVisible();
+  await expect(page.locator('[aria-label^="Open full player"]')).toBeVisible();
 }
 
 /** No horizontal page scroll: the readout may ellipsize, never push the layout. */
@@ -76,7 +76,7 @@ test.describe('signal-path readout, in a real layout', () => {
     await expectNoHorizontalOverflow(page);
     await page.screenshot({ path: 'evidence/screenshots/format-readout-desktop-dock.png' });
 
-    await page.locator('[aria-label="Open full player"]').click();
+    await page.locator('[aria-label^="Open full player"]').click();
     const dialog = page.getByRole('dialog', { name: 'Full player' });
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('text=FLAC 24/96 → 44.1 kHz (resampled)')).toBeVisible();
@@ -97,7 +97,7 @@ test.describe('signal-path readout, in a real layout', () => {
     await page.setViewportSize(PHONE);
     await startPlayback(page);
 
-    await page.locator('[aria-label="Open full player"]').click();
+    await page.locator('[aria-label^="Open full player"]').click();
     const dialog = page.getByRole('dialog', { name: 'Full player' });
     await expect(dialog).toBeVisible();
 
@@ -135,7 +135,7 @@ test.describe('signal-path readout, HTML fallback', () => {
     await expectNoHorizontalOverflow(page);
     await page.screenshot({ path: 'evidence/screenshots/format-readout-html-dock.png' });
 
-    await page.locator('[aria-label="Open full player"]').click();
+    await page.locator('[aria-label^="Open full player"]').click();
     const dialog = page.getByRole('dialog', { name: 'Full player' });
     await expect(dialog).toBeVisible();
     await expect(dialog.locator(`text=${line}`)).toBeVisible();

@@ -24,6 +24,10 @@
     "audio.stream_start_ms": {
       "unit": "ms",
       "value": 7.294
+    },
+    "audio.eq_cpu_pct": {
+      "unit": "%",
+      "value": 0.29
     }
   }
 }

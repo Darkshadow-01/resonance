@@ -154,7 +154,7 @@ test.describe('a11y interaction — signed in', () => {
     await expect(play).toBeVisible({ timeout: SETTLE });
     await play.click();
 
-    const expand = page.locator('[aria-label="Open full player"]').first();
+    const expand = page.locator('[aria-label^="Open full player"]').first();
     await expect(expand).toBeVisible({ timeout: SETTLE });
     await expand.click();
 

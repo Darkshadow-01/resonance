@@ -7,8 +7,9 @@ import pkg from '../../../package.json';
  * Every number here is produced and kept **inside this process**: bounded
  * in-memory rings, no storage, no telemetry. This module deliberately has no
  * runtime dependency on the network — there is no `fetch`, no XHR and no
- * `invoke` in this file. The one IPC read the diagnostics surface performs
- * (`get_panic_count`) lives in the diagnostics route, which documents it.
+ * `invoke` in this file. The local IPC reads the diagnostics surface performs
+ * (`get_panic_count`, `get_process_rss_mb`, `get_eq_cpu_pct`) live in the
+ * diagnostics route, which documents them.
  *
  * What is measured, and how (all timestamps come from `performance.now()`):
  *
@@ -32,9 +33,12 @@ import pkg from '../../../package.json';
  * |                         | resolving (bootstrap → content).                                    |
  * | stream start            | {@link recordStreamStart}: armed when a source is set, recorded on  |
  * |                         | the first `onPlay` for that source (press → first audible sample).  |
- * | frame rate              | {@link startFrameSampler}: opt-in rAF sampler the diagnostics panel |
- * |                         | runs while it is open; each sample is a 500 ms window's FPS.        |
+ * | frame rate              | {@link startFrameSampler}/{@link sampleScrollActivity}: rAF sampler |
+ * |                         | while scrolling or while diagnostics is open; each sample is a      |
+ * |                         | 500 ms window's FPS (the in-app half of `library.scroll_fps`).      |
  * | resident memory         | Read (once) by the diagnostics panel via `get_process_rss_mb`; not  |
+ * |                         | stored here — the panel passes it into the report.                  |
+ * | eq CPU                  | Read (once) by the diagnostics panel via `get_eq_cpu_pct`; not      |
  * |                         | stored here — the panel passes it into the report.                  |
  * | panic count             | Read (once) by the diagnostics panel via `get_panic_count`; not     |
  * |                         | stored here — the panel passes it into the report.                  |
@@ -153,47 +157,93 @@ export const FRAME_WINDOW_MS = 500;
 let frameSamplerRaf: number | null = null;
 let frameSamplerFrames = 0;
 let frameSamplerWindowStart = 0;
+let frameSamplerOwners = 0;
 
 /**
  * Start sampling animation frames — the in-app half of `library.scroll_fps`.
  *
- * Opt-in and short-lived: the diagnostics panel starts it while it is open and
- * stops it on destroy, so the sampler never runs during normal use and never
- * costs a frame it is not measuring. Each sample is an instantaneous FPS over a
- * {@link FRAME_WINDOW_MS} window; a 60 Hz display over 500 ms yields ~30 frames,
- * so the number is stable enough to be a floor rather than noise.
+ * Reference-counted because two consumers hold it: the scroll quiet-window
+ * sampler ({@link sampleScrollActivity}) and the diagnostics panel while open.
+ * Each sample is an instantaneous FPS over a {@link FRAME_WINDOW_MS} window; a
+ * 60 Hz display over 500 ms yields ~30 frames, so the number is stable enough
+ * to be a floor rather than noise.
  *
  * No-op (returns an inert stop) where `requestAnimationFrame` is absent — node
  * test runs, old runtimes.
  */
 export function startFrameSampler(): () => void {
-  if (frameSamplerRaf !== null) return stopFrameSampler;
   if (typeof requestAnimationFrame !== 'function' || typeof cancelAnimationFrame !== 'function') {
     return () => {};
   }
-  frameSamplerFrames = 0;
-  frameSamplerWindowStart = now();
-  const tick = () => {
-    const t = now();
-    frameSamplerFrames += 1;
-    const elapsed = t - frameSamplerWindowStart;
-    if (elapsed >= FRAME_WINDOW_MS) {
-      frameRing.push((frameSamplerFrames * 1000) / elapsed);
-      frameSamplerFrames = 0;
-      frameSamplerWindowStart = t;
-    }
+  frameSamplerOwners += 1;
+  if (frameSamplerRaf === null) {
+    frameSamplerFrames = 0;
+    frameSamplerWindowStart = now();
+    const tick = () => {
+      const t = now();
+      frameSamplerFrames += 1;
+      const elapsed = t - frameSamplerWindowStart;
+      if (elapsed >= FRAME_WINDOW_MS) {
+        frameRing.push((frameSamplerFrames * 1000) / elapsed);
+        frameSamplerFrames = 0;
+        frameSamplerWindowStart = t;
+      }
+      frameSamplerRaf = requestAnimationFrame(tick);
+    };
     frameSamplerRaf = requestAnimationFrame(tick);
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    frameSamplerOwners = Math.max(0, frameSamplerOwners - 1);
+    if (frameSamplerOwners === 0) stopFrameSamplerLoop();
   };
-  frameSamplerRaf = requestAnimationFrame(tick);
-  return stopFrameSampler;
 }
 
-/** Stop the frame sampler (idempotent; safe to call on destroy or twice). */
-export function stopFrameSampler(): void {
+function stopFrameSamplerLoop(): void {
   if (frameSamplerRaf === null) return;
   cancelAnimationFrame(frameSamplerRaf);
   frameSamplerRaf = null;
   frameSamplerFrames = 0;
+}
+
+/** Force-stop the frame sampler regardless of owners (reset/destroy). */
+export function stopFrameSampler(): void {
+  frameSamplerOwners = 0;
+  stopFrameSamplerLoop();
+}
+
+/** How long the scroll sampler stays on after the last scroll event. */
+const SCROLL_QUIET_MS = 1000;
+let scrollSamplerStop: (() => void) | null = null;
+let scrollQuietTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Note scroll activity so frame windows are sampled while the user actually
+ * scrolls the library — then released after a quiet second, so the rAF loop
+ * never runs during idle use. Called from the root layout's scroller.
+ */
+export function sampleScrollActivity(): void {
+  if (typeof requestAnimationFrame !== 'function' || typeof cancelAnimationFrame !== 'function') {
+    return;
+  }
+  if (scrollSamplerStop === null) scrollSamplerStop = startFrameSampler();
+  if (scrollQuietTimer !== null) clearTimeout(scrollQuietTimer);
+  scrollQuietTimer = setTimeout(() => {
+    scrollQuietTimer = null;
+    scrollSamplerStop?.();
+    scrollSamplerStop = null;
+  }, SCROLL_QUIET_MS);
+}
+
+function stopScrollSampling(): void {
+  if (scrollQuietTimer !== null) {
+    clearTimeout(scrollQuietTimer);
+    scrollQuietTimer = null;
+  }
+  scrollSamplerStop?.();
+  scrollSamplerStop = null;
 }
 
 export function recordPlaybackError(cause: string): void {
@@ -264,6 +314,7 @@ export function resetMetrics(): void {
   streamStartRing.reset();
   syncAlbumsPerMinRing.reset();
   frameRing.reset();
+  stopScrollSampling();
   stopFrameSampler();
   playbackErrorsByCause.clear();
   playbackErrorsTotal = 0;
@@ -292,6 +343,12 @@ export interface DiagnosticsReport {
    * when not read or unavailable (off Linux). The in-app half of `app.rss_mb`.
    */
   rssMb: number | null;
+  /**
+   * Realtime CPU of the 10-band EQ stage, % of one core (`get_eq_cpu_pct`);
+   * `null` when not read. Same `resonance_core::perf::eq_cpu_pct` probe the
+   * gated `audio.eq_cpu_pct` eval case times, run on the user's machine.
+   */
+  eqCpuPct: number | null;
 }
 
 /**
@@ -304,6 +361,7 @@ export function buildDiagnosticsReport(
     panicCount?: number | null;
     recentErrors?: ErrorLogEntry[];
     rssMb?: number | null;
+    eqCpuPct?: number | null;
   } = {},
 ): DiagnosticsReport {
   const snapshot = metricsSnapshot();
@@ -320,6 +378,7 @@ export function buildDiagnosticsReport(
     recentErrors: input.recentErrors ?? [],
     panicCount: input.panicCount ?? null,
     rssMb: input.rssMb ?? null,
+    eqCpuPct: input.eqCpuPct ?? null,
   };
 }
 

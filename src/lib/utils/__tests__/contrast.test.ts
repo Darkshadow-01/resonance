@@ -4,10 +4,10 @@ import { join, relative, resolve } from 'node:path';
 import { hexChannels, luminanceRGB, ratio, ratioL } from '../contrast';
 
 /**
- * Sub-item F contract: the tertiary/muted text tokens must clear WCAG AA
- * (4.5:1) on the base canvas and the raised surfaces, with the one residual
- * gap (muted on Surface 3) documented as >=3:1. Asserted against the shipped
- * stylesheet, not a copy of the hex values.
+ * Sub-item F contract: the secondary/tertiary/muted text tokens must clear
+ * WCAG AA (4.5:1) on the base canvas and every raised surface, including
+ * Surface 3. Asserted against the shipped stylesheet, not a copy of the hex
+ * values.
  */
 const tokensCss = readFileSync(resolve(process.cwd(), 'src/design-tokens.css'), 'utf8');
 
@@ -34,8 +34,8 @@ const text = {
 describe('text token contrast (WCAG 2.1)', () => {
   it('reads the expected hex values from design-tokens.css', () => {
     // Guards against the test silently passing on a regex that stopped matching.
-    expect(text.tertiary.toLowerCase()).toBe('#95908b');
-    expect(text.muted.toLowerCase()).toBe('#8f8a85');
+    expect(text.tertiary.toLowerCase()).toBe('#9c9691');
+    expect(text.muted.toLowerCase()).toBe('#97918c');
     expect(surfaces.canvas.toLowerCase()).toBe('#141210');
   });
 
@@ -54,13 +54,12 @@ describe('text token contrast (WCAG 2.1)', () => {
     }
   });
 
-  it('muted reaches >=4.5:1 on surfaces 1-2 and the documented >=3:1 on surface 3', () => {
-    expect(ratio(text.muted, surfaces.s1)).toBeGreaterThanOrEqual(4.5);
-    expect(ratio(text.muted, surfaces.s2)).toBeGreaterThanOrEqual(4.5);
-    // Documented residual (DESIGN.md §2): muted on Surface 3 sits between
-    // 3:1 and 4.5:1; closing it would collapse the tertiary step.
-    expect(ratio(text.muted, surfaces.s3)).toBeGreaterThanOrEqual(3);
-    expect(ratio(text.muted, surfaces.s3)).toBeLessThan(4.5);
+  it('muted reaches >=4.5:1 on surfaces 1-3', () => {
+    for (const surface of ['s1', 's2', 's3'] as const) {
+      expect(ratio(text.muted, surfaces[surface]), `muted on ${surface}`).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    }
   });
 
   it('keeps the hierarchy: primary > secondary > tertiary > muted on canvas', () => {

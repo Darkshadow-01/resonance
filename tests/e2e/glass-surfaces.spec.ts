@@ -80,7 +80,7 @@ async function startPlayback(page: import('@playwright/test').Page, path = '/alb
   const play = page.getByRole('button', { name: 'Play Slow Tide' });
   await expect(play.first()).toBeVisible({ timeout: 30_000 });
   await play.first().click();
-  await expect(page.locator('[aria-label="Open full player"]').first()).toBeVisible();
+  await expect(page.locator('[aria-label^="Open full player"]').first()).toBeVisible();
 }
 
 test.describe('glass surfaces (slice 18d)', () => {
@@ -126,7 +126,7 @@ test.describe('glass surfaces (slice 18d)', () => {
 
     // --- 2. the full player ---------------------------------------------
     await page.setViewportSize(PHONE_VIEWPORT);
-    await page.locator('[aria-label="Open full player"]').first().click();
+    await page.locator('[aria-label^="Open full player"]').first().click();
     const player = page.getByRole('dialog', { name: 'Full player' });
     await expect(player).toBeVisible();
 
@@ -166,7 +166,7 @@ test.describe('glass surfaces (slice 18d)', () => {
     page,
   }) => {
     await startPlayback(page);
-    await page.locator('[aria-label="Open full player"]').first().click();
+    await page.locator('[aria-label^="Open full player"]').first().click();
     const player = page.getByRole('dialog', { name: 'Full player' });
     await expect(player).toBeVisible();
 

@@ -33,14 +33,19 @@ const THRESHOLDS = {
   // is a hang or an order-of-magnitude regression, not a 25 % wobble from a
   // scheduler hiccup on a shared runner.
   'audio.stream_start_ms': 1.0,
+  // Realtime ratio of a single-threaded arithmetic loop; tighter than the
+  // thread-handoff metric, wider than the library metrics because CPU
+  // frequency scaling moves it between hosts.
+  'audio.eq_cpu_pct': 0.5,
 };
 
 function runRustEval() {
   const result = spawnSync(
     'cargo',
-    // `eval_` matches every eval case in the workspace — the library metrics
-    // in `src-tauri/core/src/eval.rs`, the audio metric in
-    // `src-tauri/src/eval.rs` — so a new metric is added to the baseline by
+    // `eval_` matches every eval case in the workspace — the library and
+    // audio metrics in `src-tauri/core/src/eval.rs` (the only crate with
+    // cases today; the workspace filter still catches any future crate) — so
+    // a new metric is added to the baseline by
     // adding a case there, with no runner edit. `--workspace` because the two
     // halves live in two crates and `cargo test` alone runs only the root one.
     ['test', '--release', '--workspace', 'eval_', '--', '--nocapture'],

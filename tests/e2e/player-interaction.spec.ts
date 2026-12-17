@@ -16,7 +16,7 @@ const FULL_PLAYER = { name: 'Full player' };
 async function startPlayback(page: import('@playwright/test').Page) {
   await page.goto('/album/al-tidal');
   await page.getByRole('button', { name: 'Play Slow Tide' }).click();
-  await expect(page.locator('[aria-label="Open full player"]')).toBeVisible();
+  await expect(page.locator('[aria-label^="Open full player"]')).toBeVisible();
 }
 
 test.describe('Dock interaction traps', () => {
@@ -60,7 +60,7 @@ test.describe('Dock interaction traps', () => {
   test('the dedicated expand control opens the full player', async ({ page }) => {
     await startPlayback(page);
 
-    await page.locator('[aria-label="Open full player"]').click();
+    await page.locator('[aria-label^="Open full player"]').click();
 
     const player = page.getByRole('dialog', { name: FULL_PLAYER.name });
     await expect(player).toBeVisible();
@@ -70,7 +70,7 @@ test.describe('Dock interaction traps', () => {
   test('focus returns to the expand control after the full player closes', async ({ page }) => {
     await startPlayback(page);
 
-    const expand = page.locator('[aria-label="Open full player"]');
+    const expand = page.locator('[aria-label^="Open full player"]');
     await expand.focus();
     await page.keyboard.press('Enter');
 
@@ -90,7 +90,7 @@ test.describe('Full player dismissal', () => {
 
   test('Escape still dismisses the full player', async ({ page }) => {
     await startPlayback(page);
-    await page.locator('[aria-label="Open full player"]').click();
+    await page.locator('[aria-label^="Open full player"]').click();
 
     const player = page.getByRole('dialog', { name: FULL_PLAYER.name });
     await expect(player).toBeVisible();
@@ -105,7 +105,7 @@ test.describe('Full player dismissal', () => {
     await page.setViewportSize(VIEWPORTS.phone);
     await startPlayback(page);
 
-    await page.locator('[aria-label="Open full player"]').click();
+    await page.locator('[aria-label^="Open full player"]').click();
 
     const player = page.getByRole('dialog', { name: FULL_PLAYER.name });
     await expect(player).toBeVisible();
@@ -121,7 +121,7 @@ test.describe('Full player dismissal', () => {
   test('the close control is the first thing focused when the player opens', async ({ page }) => {
     await page.setViewportSize(VIEWPORTS.phone);
     await startPlayback(page);
-    await page.locator('[aria-label="Open full player"]').click();
+    await page.locator('[aria-label^="Open full player"]').click();
 
     const player = page.getByRole('dialog', { name: FULL_PLAYER.name });
     await expect(player.locator('[aria-label="Close player"]')).toBeFocused();
@@ -135,7 +135,7 @@ test.describe('Full player dismissal', () => {
     test(`close button dismisses the full player at ${width}px window width`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       await startPlayback(page);
-      const expand = page.locator('[aria-label="Open full player"]');
+      const expand = page.locator('[aria-label^="Open full player"]');
       await expand.click();
 
       const player = page.getByRole('dialog', { name: FULL_PLAYER.name });
@@ -155,7 +155,7 @@ test.describe('Full player dismissal', () => {
   test('reduced motion collapses the full player open animation', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await startPlayback(page);
-    await page.locator('[aria-label="Open full player"]').click();
+    await page.locator('[aria-label^="Open full player"]').click();
 
     const player = page.getByRole('dialog', { name: FULL_PLAYER.name });
     await expect(player).toBeVisible();
@@ -180,7 +180,7 @@ test.describe('Full player dismissal', () => {
     consoleErrors,
   }) => {
     await startPlayback(page);
-    await page.locator('[aria-label="Open full player"]').click();
+    await page.locator('[aria-label^="Open full player"]').click();
     const player = page.getByRole('dialog', { name: FULL_PLAYER.name });
     await expect(player).toBeVisible();
 
@@ -191,7 +191,7 @@ test.describe('Full player dismissal', () => {
     // "Up Next" tab; only the phone layout uses the sheet button.
     await player.getByRole('tab', { name: 'Up Next' }).click();
     await player.getByRole('button', { name: 'Clear queue' }).click();
-    await expect(page.locator('[aria-label="Open full player"]')).toHaveCount(0);
+    await expect(page.locator('[aria-label^="Open full player"]')).toHaveCount(0);
 
     await player.locator('[aria-label="Close player"]').click();
     await expect(player).toHaveCount(0);

@@ -92,9 +92,9 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
       await page.goto('/genres');
 
       await expect(page.getByRole('heading', { name: 'Browse' })).toBeVisible();
-      const genreChips = page.getByRole('group', { name: 'Genre chips' });
+      const genreChips = page.getByRole('group', { name: 'Genre categories' });
       await expect(genreChips).toBeVisible();
-      await expect(genreChips.getByRole('link', { name: 'Jazz' })).toBeVisible();
+      await expect(genreChips.getByRole('link', { name: /Jazz$/ })).toBeVisible();
       // `exact` — the sort control's own group is named "Sort years controls".
       await expect(page.getByRole('group', { name: 'Years', exact: true })).toBeVisible();
 
@@ -284,7 +284,7 @@ for (const [viewportName, size] of VIEWPORT_LIST) {
       // transport and seek controls own their own actions and no longer bubble
       // into an "open the player" wrapper. Expansion is a dedicated, labelled
       // control — the same one a keyboard or screen-reader user reaches.
-      const expandControl = page.locator('[aria-label="Open full player"]').first();
+      const expandControl = page.locator('[aria-label^="Open full player"]').first();
       await expect(expandControl).toBeVisible();
       await expandControl.click();
 

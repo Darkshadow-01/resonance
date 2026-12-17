@@ -93,7 +93,7 @@ test.describe('authenticated evidence', () => {
         await page.goto('/album/al-tidal');
 
         await page.getByRole('button', { name: 'Play Slow Tide' }).click();
-        await page.locator('[aria-label="Open full player"]').first().click();
+        await page.locator('[aria-label^="Open full player"]').first().click();
 
         const player = page.getByRole('dialog', { name: 'Full player' });
         await expect(player).toBeVisible();
@@ -128,7 +128,7 @@ test.describe('authenticated evidence', () => {
         await page.getByRole('button', { name: 'Play Slow Tide' }).click();
 
         // The mini bar owns transport; the full player must not be open yet.
-        const expandControl = page.locator('[aria-label="Open full player"]').first();
+        const expandControl = page.locator('[aria-label^="Open full player"]').first();
         await expect(expandControl).toBeVisible();
         await expect(page.getByRole('dialog', { name: 'Full player' })).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Pause' }).first()).toBeVisible();

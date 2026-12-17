@@ -4,10 +4,12 @@
 //! `cargo test` cases (so they cannot rot), and each prints one machine-readable
 //! `EVAL {json}` line that `npm run eval` parses into a baseline file.
 //!
-//! **Implemented today: library scale** — the hot read paths over a 50,000-track
-//! library. Audio, launch, scroll and memory metrics arrive with ADR-0005 /
-//! ADR-0006; the registry in `docs/eval.md` declares them and marks them pending,
-//! rather than pretending they exist.
+//! **Implemented here:** library scale (the hot read paths over a 50,000-track
+//! library) and the two device-free audio numbers — stream start and the
+//! ten-band equaliser's realtime CPU cost. Launch, first paint, scroll frame
+//! rate and resident memory are environment-bound and measured in-app through
+//! `Diagnostics → Export` (`src/lib/services/metrics.ts`); `docs/eval.md` holds
+//! the full registry.
 //!
 //! Run: `npm run eval` (compare) · `npm run eval:update` (rewrite the baseline).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -232,5 +234,31 @@ fn eval_audio_stream_start() {
     assert!(
         stream_start_ms < 2_000.0,
         "stream start: {stream_start_ms:.1}ms"
+    );
+}
+
+/// Audio: the ten-band equaliser's CPU cost at realtime, as a percentage of
+/// one core — the "CPU with the 10-band EQ engaged" metric.
+///
+/// This is pure arithmetic over a fixed stereo 48 kHz buffer through the same
+/// [`crate::audio::dsp::Eq`] the audio thread owns (no device, no thread, no
+/// I/O), so the median of 21 runs is stable enough to gate with a generous
+/// band; a slower host reads slightly higher, which is why the threshold is
+/// wider than the library metrics'. The in-app Diagnostics panel reports the
+/// same core probe on the user's own machine (`get_eq_cpu_pct`).
+#[test]
+fn eval_audio_eq_cpu() {
+    let mut samples = Vec::with_capacity(RUNS);
+    for _ in 0..RUNS {
+        samples.push(crate::perf::eq_cpu_pct(48_000, 2));
+    }
+    samples.sort_by(|a, b| a.total_cmp(b));
+    let cpu_pct = samples[samples.len() / 2];
+
+    emit("audio.eq_cpu_pct", "%", cpu_pct);
+
+    assert!(
+        cpu_pct.is_finite() && cpu_pct > 0.0 && cpu_pct < 1_000.0,
+        "eq cpu: {cpu_pct:.3}%"
     );
 }

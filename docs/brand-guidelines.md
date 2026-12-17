@@ -62,13 +62,13 @@ solid-pill/text-link pairing on aicss.dev (16/16).
 
 ### Text
 
-| Token          | Value     | Usage                                                          |
-| -------------- | --------- | -------------------------------------------------------------- |
-| Text Primary   | `#f0ede8` | Headings, body, track titles                                   |
-| Text Secondary | `#9a9490` | Artist names, tab labels                                       |
-| Text Tertiary  | `#95908b` | Album titles in rows, subtitles (AA ≥4.5:1 on Canvas–S3)       |
-| Text Muted     | `#8f8a85` | Quiet meta (paired with mono) (AA on Canvas/S1/S2, ≥3:1 on S3) |
-| Text Disabled  | `#5a5550` | Disabled controls only                                         |
+| Token          | Value     | Usage                                                    |
+| -------------- | --------- | -------------------------------------------------------- |
+| Text Primary   | `#f0ede8` | Headings, body, track titles                             |
+| Text Secondary | `#a19b96` | Artist names, tab labels                                 |
+| Text Tertiary  | `#9c9691` | Album titles in rows, subtitles (AA ≥4.5:1 on Canvas–S3) |
+| Text Muted     | `#97918c` | Quiet meta (paired with mono) (AA ≥4.5:1 on Canvas–S3)   |
+| Text Disabled  | `#5a5550` | Disabled controls only                                   |
 
 ### Borders & Focus
 

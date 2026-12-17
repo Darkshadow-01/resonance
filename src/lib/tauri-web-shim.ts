@@ -1958,6 +1958,7 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
     report_playback_state: () => null,
     get_panic_count: () => 0,
     get_process_rss_mb: () => null,
+    get_eq_cpu_pct: () => null,
   };
 
   function secureStorageCommand(command: string, args: Args): unknown {
