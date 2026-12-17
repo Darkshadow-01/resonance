@@ -73,8 +73,6 @@ export interface PlaybackOutput {
   close(options?: { stopServer?: boolean }): void;
   refreshJukebox?(): Promise<void>;
   syncQueueToJukebox?(songIds: readonly string[], currentIndex: number | null): Promise<void>;
-  shuffleJukebox?(): Promise<void>;
-  clearJukebox?(): Promise<void>;
 }
 
 export class LocalOutput implements PlaybackOutput {
@@ -293,7 +291,7 @@ export class JukeboxOutput implements PlaybackOutput {
   }
 
   async clearQueue(): Promise<void> {
-    await this.clearJukebox();
+    await this.runCommand({ action: 'clear' }, { refreshPlaylist: true });
   }
 
   async playTrackInQueue(index: number): Promise<void> {
@@ -329,14 +327,6 @@ export class JukeboxOutput implements PlaybackOutput {
       await this.control({ action: 'skip', index: targetIdx, offset: 0 });
     }
     await this.runCommand({ action: 'get' });
-  }
-
-  async shuffleJukebox(): Promise<void> {
-    await this.runCommand({ action: 'shuffle' }, { refreshPlaylist: true });
-  }
-
-  async clearJukebox(): Promise<void> {
-    await this.runCommand({ action: 'clear' }, { refreshPlaylist: true });
   }
 
   close(options: { stopServer?: boolean } = {}): void {

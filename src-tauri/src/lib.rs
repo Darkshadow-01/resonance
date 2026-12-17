@@ -320,6 +320,7 @@ pub fn run() {
             queue_cmds::replay_gain_decision,
             queue_cmds::classify_playback_failure,
             queue_cmds::load_queue_track_json,
+            crate::commands::scrobble::scrobble_threshold,
             crate::commands::scrobble::now_playing,
             crate::commands::scrobble::submit_scrobble,
             crate::commands::scrobble::flush_scrobbles,

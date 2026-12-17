@@ -248,7 +248,7 @@ describe('JukeboxOutput', () => {
       onTakeOver: () => {},
     });
 
-    await expect(output.shuffleJukebox?.()).resolves.toBeUndefined();
+    await expect(output.toggleShuffle()).resolves.toBeUndefined();
     expect(o.onToast).toHaveBeenCalledWith(
       'Server Jukebox error',
       'This server does not support the Subsonic Jukebox endpoint.',

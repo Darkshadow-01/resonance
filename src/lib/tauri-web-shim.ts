@@ -1952,6 +1952,11 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
       }
     },
 
+    scrobble_threshold: (args) => {
+      const duration = num(args?.duration, 0);
+      if (!Number.isFinite(duration) || duration <= 30) return null;
+      return Math.min(duration * 0.5, 240);
+    },
     now_playing: () => null,
     submit_scrobble: () => null,
     flush_scrobbles: () => null,

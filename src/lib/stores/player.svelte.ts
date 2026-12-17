@@ -47,7 +47,7 @@ import {
   type EngineReplayGain,
 } from '../services/replaygain';
 import {
-  isScrobbleEligible,
+  scrobbleThreshold,
   notifyNowPlaying,
   submitScrobble,
   flushScrobbles,
@@ -388,6 +388,10 @@ export class PlayerStore {
   private _scrobbleTrackId: string | null = null;
   private _scrobbleStartTimeMs = 0;
   private _scrobbleDone = false;
+  /** The core's Last.fm threshold for the current duration, once asked. */
+  private _scrobbleThreshold: number | null = null;
+  private _scrobbleThresholdDuration = Number.NaN;
+  private _scrobbleThresholdSeq = 0;
   /** Ticket 17 — local play recorded once for the current track/session. */
   private _playRecorded = false;
   /**
@@ -516,8 +520,17 @@ export class PlayerStore {
     }
 
     this._mediaSessionCleanup = installMediaSession({
-      play: () => (this.isPlaying ? undefined : this.output.play()),
-      pause: () => (this.isPlaying ? this.output.pause() : undefined),
+      // Only the remote output has a meaningful play/pause state to guard;
+      // the local controller's calls are idempotent and must not be dropped
+      // while `isPlaying` lags its events.
+      play: () => {
+        if (this.output.kind === 'jukebox' && this.isPlaying) return;
+        void this.output.play();
+      },
+      pause: () => {
+        if (this.output.kind === 'jukebox' && !this.isPlaying) return;
+        void this.output.pause();
+      },
       nextTrack: () => this.playNext(),
       previousTrack: () => this.playPrevious(),
       seekTo: (seconds: number) => this.seek(seconds),
@@ -581,6 +594,7 @@ export class PlayerStore {
     on(
       controller.onLoadedMetadata((d) => {
         this.duration = d;
+        this.refreshScrobbleThreshold(d);
         if (this._seekAfterLoad !== null && Number.isFinite(d) && d > 0) {
           const target = Math.min(this._seekAfterLoad, Math.max(0, d - 1));
           this._seekAfterLoad = null;
@@ -1005,11 +1019,11 @@ export class PlayerStore {
   }
 
   async shuffleJukebox(): Promise<void> {
-    await this.output.shuffleJukebox?.();
+    if (this.output.kind === 'jukebox') await this.output.toggleShuffle();
   }
 
   async clearJukebox(): Promise<void> {
-    await this.output.clearJukebox?.();
+    if (this.output.kind === 'jukebox') await this.output.clearQueue();
   }
 
   private createLocalOutput(deviceName?: string | null): LocalOutput {
@@ -2318,6 +2332,11 @@ export class PlayerStore {
     this.nextTrackWarmed = false;
     // New track context: the local play (ticket 17) may be recorded again.
     this._playRecorded = false;
+    // Re-ask for the threshold when metadata arrives, even if the duration
+    // matches the outgoing track.
+    this._scrobbleThreshold = null;
+    this._scrobbleThresholdDuration = Number.NaN;
+    this._scrobbleThresholdSeq++;
     if (trackId === 'local') {
       this._scrobbleTrackId = null;
       return;
@@ -2332,10 +2351,33 @@ export class PlayerStore {
     void notifyNowPlaying(trackId);
   }
 
+  /** Ask the core for the threshold once per duration; the rule is not copied here. */
+  private refreshScrobbleThreshold(durationSec: number) {
+    if (durationSec === this._scrobbleThresholdDuration) return;
+    this._scrobbleThresholdDuration = durationSec;
+    this._scrobbleThreshold = null;
+    const seq = ++this._scrobbleThresholdSeq;
+    if (!Number.isFinite(durationSec) || durationSec <= 0) return;
+    void scrobbleThreshold(durationSec)
+      .then((threshold) => {
+        if (seq !== this._scrobbleThresholdSeq) return;
+        this._scrobbleThreshold = threshold;
+        this.maybeScrobble(this.currentTime);
+      })
+      .catch(() => {
+        if (seq !== this._scrobbleThresholdSeq) return;
+        this._scrobbleThreshold = null;
+      });
+  }
+
+  private pastScrobbleThreshold(positionSec: number): boolean {
+    return this._scrobbleThreshold !== null && positionSec >= this._scrobbleThreshold;
+  }
+
   private maybeScrobble(positionSec: number) {
     this.maybeRecordPlay(positionSec);
     if (!this._scrobbleTrackId || this._scrobbleDone) return;
-    if (isScrobbleEligible(this.duration, positionSec)) {
+    if (this.pastScrobbleThreshold(positionSec)) {
       this._scrobbleDone = true;
       void submitScrobble(this._scrobbleTrackId, this._scrobbleStartTimeMs);
     }
@@ -2345,13 +2387,13 @@ export class PlayerStore {
    * Ticket 17 — record one local play the first time the eligibility
    * threshold crosses this session. Riding `timeupdate` covers natural ends,
    * pause-at-the-end and seek-past alike; `onEnded` calls this as a safety
-   * net. The same threshold scrobbling uses (`isScrobbleEligible`), and
+   * net. The same core threshold scrobbling uses, and
    * deliberately not gated on the last.fm opt-out — see `recordLocalPlay`.
    */
   private maybeRecordPlay(positionSec: number) {
     const id = this._scrobbleTrackId;
     if (!id || this._playRecorded) return;
-    if (!isScrobbleEligible(this.duration, positionSec)) return;
+    if (!this.pastScrobbleThreshold(positionSec)) return;
     this._playRecorded = true;
     void recordLocalPlay(id, this.duration, positionSec);
   }

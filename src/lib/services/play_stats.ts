@@ -1,6 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
 import { sanitizeErrorMessage } from '$lib/utils/redact';
-import { isScrobbleEligible } from './scrobble';
 import { getRecentlyPlayed } from './queries';
 import { getNowPlaying, getTopSongs } from './discovery';
 import type { DiscoverySongs, NowPlayingResult } from './discovery';
@@ -25,9 +24,9 @@ const ARTIST_PROBES = 5;
 const TOP_PER_ARTIST = 10;
 
 /**
- * Record one local play. The threshold mirrors Last.fm/scrobble eligibility
- * (duration > 30s && position ≥ min(half, 240s)) — the same rule the Rust
- * unit tests document — so "played" means the same thing everywhere.
+ * Record one local play. The eligibility threshold (duration > 30s and
+ * position ≥ min(half, 240s)) is the core's; `record_playback` enforces it
+ * and the player only calls this once the core's threshold is crossed.
  *
  * Deliberately NOT gated on `getScrobbleEnabled()`: local history is device
  * truth and keeps working offline; last.fm submission is a separate opt-out.
@@ -39,7 +38,6 @@ export async function recordLocalPlay(
   positionSec: number,
 ): Promise<void> {
   if (trackId === 'local') return; // pseudo-entries have no row to stamp
-  if (!isScrobbleEligible(durationSec, positionSec)) return;
   try {
     await invoke('record_playback', { trackId, duration: durationSec, position: positionSec });
   } catch (e) {

@@ -62,14 +62,7 @@ afterEach(() => {
 });
 
 describe('recordLocalPlay', () => {
-  it('does not record below the eligibility threshold', async () => {
-    await recordLocalPlay('t1', 100, 49); // under min(50, 240)
-    await recordLocalPlay('t1', 30, 30); // duration ≤ 30s is never a play
-    await recordLocalPlay('t1', 100, Number.NaN);
-    expect(mockedInvoke).not.toHaveBeenCalled();
-  });
-
-  it('records at the threshold with the exact invoke contract', async () => {
+  it('records with the exact invoke contract', async () => {
     await recordLocalPlay('t1', 100, 50);
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
     expect(mockedInvoke).toHaveBeenCalledWith('record_playback', {

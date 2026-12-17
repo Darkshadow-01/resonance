@@ -55,11 +55,18 @@ pub(crate) fn ensure_schema(conn: &Connection) -> AppResult<()> {
 /// Delete every rate-limit row. Tolerates a connection whose schema never
 /// created the table (e.g. an in-memory test DB).
 pub fn wipe_state(conn: &Connection) -> AppResult<()> {
-    match conn.execute("DELETE FROM rate_limit_state", []) {
-        Ok(_) => Ok(()),
-        Err(e) if e.to_string().contains("no such table: rate_limit_state") => Ok(()),
-        Err(e) => Err(AppError::Storage(format!("wipe rate_limit_state: {e}"))),
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM sqlite_master
+             WHERE type = 'table' AND name = 'rate_limit_state'
+         )",
+        [],
+        |row| row.get(0),
+    )?;
+    if exists {
+        conn.execute("DELETE FROM rate_limit_state", [])?;
     }
+    Ok(())
 }
 
 /// Exponential backoff for lockout number `lockout_count` (1-based):
@@ -240,21 +247,19 @@ impl RateLimitState {
         }
     }
 
-    /// Current consecutive failure count for a key (0 when no row).
-    pub fn failure_count(&self, server_id: &str, username: &str) -> u32 {
-        let Ok(conn) = self.conn.lock() else {
-            return 0;
-        };
-        conn.query_row(
-            "SELECT failure_count FROM rate_limit_state
-             WHERE server_id = ?1 AND username = ?2",
-            params![server_id, username],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .unwrap_or(0)
+    /// Current consecutive failure count for a key (0 when no row). Exposed
+    /// for tests and diagnostics; propagates a poisoned state lock.
+    pub fn failure_count(&self, server_id: &str, username: &str) -> AppResult<u32> {
+        let conn = self.lock()?;
+        Ok(conn
+            .query_row(
+                "SELECT failure_count FROM rate_limit_state
+                 WHERE server_id = ?1 AND username = ?2",
+                params![server_id, username],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0))
     }
 }
 
@@ -314,7 +319,7 @@ mod tests {
         rl.record_failure(A.0, A.1);
         rl.record_failure(A.0, A.1);
         assert!(rl.check(A.0, A.1).is_ok());
-        assert_eq!(rl.failure_count(A.0, A.1), 2);
+        assert_eq!(rl.failure_count(A.0, A.1).unwrap(), 2);
     }
 
     #[test]
@@ -333,7 +338,7 @@ mod tests {
         let rl = RateLimitState::new();
         rl.record_failure(A.0, A.1);
         rl.reset(A.0, A.1).unwrap();
-        assert_eq!(rl.failure_count(A.0, A.1), 0);
+        assert_eq!(rl.failure_count(A.0, A.1).unwrap(), 0);
     }
 
     #[test]
@@ -356,7 +361,7 @@ mod tests {
         }
         assert!(rl.check(A.0, A.1).is_ok());
         // Attempts should be reset
-        assert_eq!(rl.failure_count(A.0, A.1), 0);
+        assert_eq!(rl.failure_count(A.0, A.1).unwrap(), 0);
     }
 
     #[test]
@@ -416,7 +421,7 @@ mod tests {
                 rl.record_failure(A.0, A.1);
             }
             assert!(rl.check(A.0, A.1).is_err());
-            assert_eq!(rl.failure_count(A.0, A.1), 3);
+            assert_eq!(rl.failure_count(A.0, A.1).unwrap(), 3);
         } // state dropped — simulates process exit
 
         let rl = RateLimitState::open(&path).unwrap(); // fresh state, same db
@@ -425,7 +430,7 @@ mod tests {
             "lockout must survive state re-creation"
         );
         assert_eq!(
-            rl.failure_count(A.0, A.1),
+            rl.failure_count(A.0, A.1).unwrap(),
             3,
             "failure count must survive state re-creation"
         );
@@ -437,7 +442,7 @@ mod tests {
                 .unwrap();
         }
         assert!(rl.check(A.0, A.1).is_ok());
-        assert_eq!(rl.failure_count(A.0, A.1), 0);
+        assert_eq!(rl.failure_count(A.0, A.1).unwrap(), 0);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -513,17 +518,15 @@ mod tests {
         let rl = RateLimitState::new();
         rl.record_failure("srv-a", "alice");
         rl.record_failure("srv-a", "alice");
-        assert_eq!(rl.failure_count("srv-a", "alice"), 2);
-        assert_eq!(rl.failure_count("srv-b", "alice"), 0);
-        assert_eq!(rl.failure_count("srv-a", "bob"), 0);
+        assert_eq!(rl.failure_count("srv-a", "alice").unwrap(), 2);
+        assert_eq!(rl.failure_count("srv-b", "alice").unwrap(), 0);
+        assert_eq!(rl.failure_count("srv-a", "bob").unwrap(), 0);
     }
 
     #[test]
     fn wipe_state_clears_all_keys() {
         let conn = crate::db::in_memory_db();
         ensure_schema(&conn).unwrap();
-        let rl = RateLimitState::new();
-        rl.record_failure(A.0, A.1);
         conn.execute(
             "INSERT INTO rate_limit_state (server_id, username, failure_count, lockout_count, updated_at)
              VALUES ('srv-a', 'alice', 1, 0, 0)",

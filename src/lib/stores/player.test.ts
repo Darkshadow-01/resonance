@@ -91,6 +91,12 @@ import { invoke } from '@tauri-apps/api/core';
 import * as nativeAudio from 'tauri-plugin-native-audio-api';
 import { auth } from './auth.svelte';
 
+/** The core's scrobble threshold, as a fixture — vitest cannot call Rust. */
+function coreScrobbleThreshold(args: unknown): number | null {
+  const duration = (args as { duration?: number } | undefined)?.duration ?? 0;
+  return Number.isFinite(duration) && duration > 30 ? Math.min(duration * 0.5, 240) : null;
+}
+
 function makeTrack(overrides: Partial<TrackRow> = {}): TrackRow {
   return {
     id: 'track-1',
@@ -526,8 +532,9 @@ describe('PlayerStore', () => {
   beforeEach(() => {
     localStorage.clear();
     decision = { cause: 'unknown', action: 'skip', copy: 'Could not play this track' };
-    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === 'classify_playback_failure') return decision;
+      if (cmd === 'scrobble_threshold') return coreScrobbleThreshold(args);
       return null;
     });
     store = new PlayerStore();
@@ -567,6 +574,43 @@ describe('PlayerStore', () => {
 
   it('starts paused', () => {
     expect(store.isPlaying).toBe(false);
+  });
+
+  it('does not drop local media-session play/pause while isPlaying lags', () => {
+    const handlers = new Map<string, (() => void) | null>();
+    const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        mediaSession: {
+          metadata: null,
+          playbackState: 'none',
+          setActionHandler: (action: string, handler: (() => void) | null) => {
+            handlers.set(action, handler);
+          },
+        },
+      },
+    });
+    const s = new PlayerStore();
+    const localAudio = new MockAudioController();
+    s.init(localAudio);
+    try {
+      const play = vi.spyOn(localAudio, 'play');
+      const pause = vi.spyOn(localAudio, 'pause');
+      s.isPlaying = false;
+      handlers.get('play')?.();
+      handlers.get('pause')?.();
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(pause).toHaveBeenCalledTimes(1);
+    } finally {
+      s.destroy();
+      vi.restoreAllMocks();
+      if (originalNavigator) {
+        Object.defineProperty(globalThis, 'navigator', originalNavigator);
+      } else {
+        delete (globalThis as { navigator?: unknown }).navigator;
+      }
+    }
   });
 
   /**
@@ -2011,8 +2055,9 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
     vi.mocked(invoke).mockReset();
     fakeQueueApi.reset();
     decision = { cause: 'unknown', action: 'skip', copy: 'Could not play this track' };
-    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
       if (cmd === 'classify_playback_failure') return decision;
+      if (cmd === 'scrobble_threshold') return coreScrobbleThreshold(args);
       return null;
     });
     // Crossfade is not the subject here — keep it off so track changes are
@@ -2268,6 +2313,25 @@ describe('playback failures, prefetch and local play counts (tickets 17–19)', 
   });
 
   describe('local play recording (ticket 17)', () => {
+    it('uses the threshold the core answers, not one computed in the webview', async () => {
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === 'scrobble_threshold') return 80;
+        return null;
+      });
+      await store.playQueuedTrack(trackA, [trackA, trackB]);
+      audio.emitLoadedMetadata(100);
+      await flush();
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith('scrobble_threshold', { duration: 100 });
+
+      audio.emitTimeUpdate(60); // under the core's 80s answer
+      await flush();
+      expect(recordCalls()).toHaveLength(0);
+
+      audio.emitTimeUpdate(81);
+      await flush();
+      expect(recordCalls()).toHaveLength(1);
+    });
+
     it('records once when the eligibility threshold is crossed', async () => {
       await store.playQueuedTrack(trackA, [trackA, trackB]);
       audio.emitLoadedMetadata(100);
@@ -2470,6 +2534,7 @@ describe('engine controller hand-off (19f-d-3)', () => {
         const fixture = trackId === 't2' ? SECOND_TRACK_GAIN : FIRST_TRACK_GAIN;
         return fixture;
       }
+      if (cmd === 'scrobble_threshold') return coreScrobbleThreshold(args);
       return null;
     });
     localStorage.clear();

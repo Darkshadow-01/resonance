@@ -3,13 +3,14 @@ import { getScrobbleEnabled } from './prefs';
 import { sanitizeErrorMessage } from '$lib/utils/redact';
 
 /**
- * Last.fm rule: track > 30s, played ≥ half duration OR 4 minutes (whichever first).
- * threshold = min(half, 240s).
+ * The Last.fm eligibility threshold (seconds) for a track duration, or null
+ * when it is too short to ever count.
+ *
+ * **The rule is the core's** — the webview asks for it once per duration
+ * instead of copying `min(half, 240s)` here.
  */
-export function isScrobbleEligible(durationSec: number, positionSec: number): boolean {
-  if (!Number.isFinite(durationSec) || durationSec <= 30) return false;
-  const threshold = Math.min(durationSec * 0.5, 240);
-  return positionSec >= threshold;
+export async function scrobbleThreshold(durationSec: number): Promise<number | null> {
+  return await invoke<number | null>('scrobble_threshold', { duration: durationSec });
 }
 
 /** Now Playing notification (submission=false). Fire-and-forget; never retried. */

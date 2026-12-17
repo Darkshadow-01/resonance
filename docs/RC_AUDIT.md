@@ -44,11 +44,11 @@ Labels: **Verified in code** = read source · **Verified by test** = automated t
 | ------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------- |
 | No `{@html}` / `innerHTML` / `insertAdjacentHTML` | **Verified in code** | grep `src/` → 0 hits                                                                              |
 | Credentials in OS keychain only                   | **Verified in code** | `auth.ts` → `secureStorage` only; no `localStorage` password/token                                |
-| Queue persisted without stream URLs               | **Verified by test** | `commands/queue.rs` tests assert no `u`/`t`/`s` in JSON                                           |
+| Queue persisted without stream URLs               | **Verified by test** | `core/src/queue.rs` tests assert no `u`/`t`/`s` in JSON                                           |
 | Error messages strip URLs/tokens                  | **Verified in code** | `error.rs` strips `u=`/`t=`/`s=` query params                                                     |
 | SSRF: 3-hop same-host redirects                   | **Verified in code** | `subsonic_client.rs`, `download_manager.rs`, `cover_cache.rs`                                     |
 | Cover art credential-free in Tauri                | **Verified in code** | `coverart.ts` → `cover://localhost/...` when `__TAURI_INTERNALS__`                                |
-| Login rate limit (3 fail → 30s)                   | **Verified by test** | `rate_limit.rs` 8 tests green                                                                     |
+| Login rate limit (3 fail → 30s)                   | **Verified by test** | `core/src/rate_limit.rs` tests green                                                              |
 | Require HTTPS pref blocks HTTP login              | **Verified by test** | `login/__tests__/page.test.ts`                                                                    |
 | CSP present                                       | **Verified in code** | `tauri.conf.json` `app.security.csp`                                                              |
 | Capabilities minimal                              | **Verified in code** | `capabilities/default.json`: core/opener/secure-storage/native-audio only                         |

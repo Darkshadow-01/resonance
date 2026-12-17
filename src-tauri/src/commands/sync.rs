@@ -428,7 +428,10 @@ mod tests {
         }
 
         assert!(rl.check(&auth.server_id(), &auth.username).is_ok());
-        assert_eq!(rl.failure_count(&auth.server_id(), &auth.username), 0);
+        assert_eq!(
+            rl.failure_count(&auth.server_id(), &auth.username).unwrap(),
+            0
+        );
     }
 
     #[tokio::test]
@@ -447,7 +450,10 @@ mod tests {
             Err(_) => {}
         }
 
-        assert_eq!(rl.failure_count(&auth.server_id(), &auth.username), 1);
+        assert_eq!(
+            rl.failure_count(&auth.server_id(), &auth.username).unwrap(),
+            1
+        );
     }
 
     #[tokio::test]

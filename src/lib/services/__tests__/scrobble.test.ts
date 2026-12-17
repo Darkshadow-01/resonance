@@ -18,28 +18,14 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { isScrobbleEligible, notifyNowPlaying, submitScrobble } from '../scrobble';
+import { scrobbleThreshold, notifyNowPlaying, submitScrobble } from '../scrobble';
 import { invoke } from '@tauri-apps/api/core';
 
-describe('isScrobbleEligible', () => {
-  it('rejects tracks ≤ 30s', () => {
-    expect(isScrobbleEligible(30, 25)).toBe(false);
-    expect(isScrobbleEligible(20, 15)).toBe(false);
-  });
-
-  it('accepts half of a short track', () => {
-    expect(isScrobbleEligible(100, 50)).toBe(true);
-    expect(isScrobbleEligible(100, 49)).toBe(false);
-  });
-
-  it('caps threshold at 4 minutes for long tracks', () => {
-    expect(isScrobbleEligible(600, 240)).toBe(true);
-    expect(isScrobbleEligible(600, 239)).toBe(false);
-  });
-
-  it('rejects non-finite duration', () => {
-    expect(isScrobbleEligible(NaN, 100)).toBe(false);
-    expect(isScrobbleEligible(Infinity, 100)).toBe(false);
+describe('scrobbleThreshold', () => {
+  it('asks the core for the threshold — the rule is not copied here', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(50);
+    await expect(scrobbleThreshold(100)).resolves.toBe(50);
+    expect(invoke).toHaveBeenCalledWith('scrobble_threshold', { duration: 100 });
   });
 });
 

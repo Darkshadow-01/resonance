@@ -123,6 +123,10 @@ root-level workspace becomes worth it. That migration is cheap (a path plus seve
 `refresh_song_count` (playlist writes, from `commands/playlists.rs`), plus `QueuedTrackDto`
 (the persisted queue's shape).
 
+**Later core moves (architecture review, 2026-12):** `listening_history.rs` (scrobble
+eligibility, retry queue, play-stat reconciliation), `rate_limit.rs` (the persisted brake),
+and queue persistence in `queue.rs`; the command modules are thin adapters over them.
+
 **Stayed, as adapters:** `lib.rs` and `commands/**` (the `#[tauri::command]` signatures _are_
 the adapter's), `stream_protocol.rs` (a webview HTTP bridge — the core will expose
 | `stream_bytes(track_id, range)` | **3a-2b** | **done** — the core owns the fetching; the `stream://` bridge is an adapter now |

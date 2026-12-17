@@ -4,10 +4,11 @@ import { sanitizeErrorMessage } from '$lib/utils/redact';
 /**
  * Online-first / offline-fallback shell policy for user mutations.
  *
- * `online` runs the server command. If it rejects (offline / unreachable),
- * `onOffline` persists the mutation to the durable outbox while callers keep
- * whatever optimistic state they already applied. Durable rows and local
- * writes stay in the Rust core (ADR-0004).
+ * `online` runs the server command. Any rejection — currently the same shape
+ * for transport and server-side errors — takes the offline path: `onOffline`
+ * persists the mutation to the durable outbox while callers keep whatever
+ * optimistic state they already applied. Durable rows and local writes stay
+ * in the Rust core (ADR-0004).
  *
  * `onOnline` runs only after the server confirmed, so its failure can never
  * re-queue a mutation the server already applied. `announce` opts into the

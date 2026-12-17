@@ -244,7 +244,7 @@ music_streaming/
 │   │   ├── subsonic_client.rs      # (in resonance-core) SubsonicApi / JukeboxApiClient traits + SubsonicClient impl + typed structs
 │   │   ├── sync_engine.rs          # (in resonance-core) SyncEngine<'a, C: SubsonicApi> — batched, resumable, cancellable
 │   │   ├── queries/                # albums, artists, tracks, playlists, search, sort (+ row mappers)
-│   │   ├── commands/               # sync, queue, playlists, download, scrobble, jukebox, rate_limit, privacy, lyrics, discovery, token, …
+│   │   ├── commands/               # sync, queue, playlists, download, scrobble, play_stats, jukebox, privacy, lyrics, discovery, token, …
 │   │   ├── stream_protocol.rs      # stream:// + SSRF-hardened remote artist-image fetch
 │   │   ├── cover_cache.rs          # 100 MB LRU cover cache
 │   │   ├── download_manager.rs     # resume, parallel, TTL sweep, size cap

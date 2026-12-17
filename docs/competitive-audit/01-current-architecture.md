@@ -82,7 +82,7 @@ separate and pure (`QueueManager`, CONTEXT.md §QueueManager).
   `capabilities.svelte.ts:1-34`.
 - **Rate limiting:** a persisted local brute-force lockout
   (3 failures → exponential backoff 30 s…15 min), documented in-code as _not_ a
-  security boundary. OBSERVED `commands/rate_limit.rs:1-24`.
+  security boundary. OBSERVED `core/src/rate_limit.rs:1-24`.
 - **Sync:** delta sync is the default (`getScanStatus` + `getIndexes`, fallback
   to full when no baseline); playlists refreshed outside getIndexes.
   OBSERVED `core/src/sync_engine.rs:475-797`.

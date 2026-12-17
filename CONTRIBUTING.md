@@ -131,8 +131,10 @@ type, never pushes, owns behaviour rather than presentation, and never resolves 
 
 **What is in the core.** The Subsonic client, the local store, the sync engine, the queries,
 the credential contract, the byte path, the cover cache, **the audio engine** (`audio/`:
-decode, dsp, engine, output, resample, mix, source), **the queue's rules** (`queue.rs`) and
-**the player** (`player.rs`). The engine takes a `TrackHandle` — an id, a bitrate cap and the
+decode, dsp, engine, output, resample, mix, source), **the queue's rules and persistence**
+(`queue.rs`), **the player** (`player.rs`), **listening history** (`listening_history.rs`:
+scrobble eligibility/retry queue and play-stat reconciliation), and **the rate-limit brake**
+(`rate_limit.rs`). The engine takes a `TrackHandle` — an id, a bitrate cap and the
 transcode flag — never a `stream://` URL: the URL is the webview's credential-free handle, and
 the shell turns it into a track. The cover cache takes a _directory_; `paths::covers_dir`
 resolves it, and it is the system's **cache** directory (covers are re-fetchable), unlike the

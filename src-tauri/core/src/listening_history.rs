@@ -7,9 +7,10 @@
 //! (`YYYY-MM-DD HH:MM:SS`, UTC).
 //!
 //! Scrobble delivery is a durable queue: enqueue on playback, flush due rows
-//! with 1m/5m/30m retries, drop after three attempts. The frontend decides
-//! when a play crosses the Last.fm threshold; `is_scrobble_eligible` keeps
-//! the rule in one place for backend tests and callers.
+//! with 1m/5m/30m retries, drop after three attempts. The Last.fm eligibility
+//! threshold lives here (`scrobble_threshold` / `is_scrobble_eligible`); the
+//! webview asks the core for the threshold and the backend enforces it on
+//! `record_playback`.
 
 use crate::error::{AppError, AppResult};
 use crate::subsonic_client::{AuthConfig, ScrobbleApiClient};
@@ -37,13 +38,19 @@ fn now_sec() -> i64 {
         .unwrap_or(0)
 }
 
+/// Last.fm eligibility threshold in seconds: track > 30s, played ≥
+/// min(half duration, 240s). `None` when the track is too short or the
+/// duration is not finite.
+pub fn scrobble_threshold(duration_sec: f64) -> Option<f64> {
+    if !duration_sec.is_finite() || duration_sec <= 30.0 {
+        return None;
+    }
+    Some((duration_sec * 0.5).min(240.0))
+}
+
 /// Last.fm eligibility: track > 30s, position ≥ min(half, 240s).
 pub fn is_scrobble_eligible(duration_sec: f64, position_sec: f64) -> bool {
-    if !duration_sec.is_finite() || duration_sec <= 30.0 {
-        return false;
-    }
-    let threshold = (duration_sec * 0.5).min(240.0);
-    position_sec >= threshold
+    scrobble_threshold(duration_sec).is_some_and(|threshold| position_sec >= threshold)
 }
 
 /// Enqueue a scrobble for reliable delivery (survives offline / network failure).
@@ -61,7 +68,7 @@ pub fn enqueue_scrobble(
     Ok(())
 }
 
-pub struct DueScrobble {
+struct DueScrobble {
     pub row_id: i64,
     pub track_id: String,
     pub time_ms: i64,
@@ -88,7 +95,7 @@ fn load_due(conn: &Connection, server_id: &str, now: i64) -> AppResult<Vec<DueSc
 }
 
 /// Apply send result: delete on success/max attempts, else schedule retry.
-pub fn apply_result(conn: &Connection, item: &DueScrobble, ok: bool, now: i64) -> AppResult<()> {
+fn apply_result(conn: &Connection, item: &DueScrobble, ok: bool, now: i64) -> AppResult<()> {
     if ok {
         conn.execute(
             "DELETE FROM scrobble_queue WHERE id = ?1",
@@ -221,11 +228,10 @@ pub fn merge_play_stats(local: Option<&PlayStat>, incoming: Option<&PlayStat>) -
 
 /// Record one local play of `track_id`.
 ///
-/// The play-count threshold is the FRONTEND's decision (mirroring
-/// `is_scrobble_eligible`: duration > 30s && position >= min(50%, 240s)) —
-/// the backend increments on command and only logs `duration`/`position` for
-/// diagnosis. Returns false when the track is not in this server's local
-/// library (nothing to stamp).
+/// The play-count threshold is the core's (`is_scrobble_eligible`: duration
+/// over 30s and position at least min(50%, 240s)); a report below it is
+/// refused without touching the row. Returns false when the threshold is not
+/// met or the track is not in this server's local library (nothing to stamp).
 pub fn record_playback(
     conn: &Connection,
     server_id: &str,
@@ -233,6 +239,17 @@ pub fn record_playback(
     duration: f64,
     position: f64,
 ) -> AppResult<bool> {
+    let eligible = is_scrobble_eligible(duration, position);
+    if !eligible {
+        tracing::debug!(
+            target: "play_stats",
+            track_id,
+            duration,
+            position,
+            "local play below eligibility threshold"
+        );
+        return Ok(false);
+    }
     let changed = conn.execute(
         "UPDATE tracks
          SET play_count = play_count + 1, last_played_at = datetime('now')
@@ -564,10 +581,30 @@ mod tests {
         assert_eq!(count, 2);
         assert!(last.is_some(), "last_played_at must be stamped");
 
+        // Below the eligibility threshold → false, row unchanged.
+        assert!(!record_playback(&conn, "srv-a", "t1", 180.0, 89.0).unwrap());
+        let count: i64 = conn
+            .query_row(
+                "SELECT play_count FROM tracks WHERE server_id = 'srv-a' AND id = 't1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 2);
+
         // Unknown track → false, no rows touched.
         assert!(!record_playback(&conn, "srv-a", "nope", 180.0, 1.0).unwrap());
         // Wrong server partition → false (stats are per-server).
         assert!(!record_playback(&conn, "srv-b", "t1", 180.0, 1.0).unwrap());
+    }
+
+    #[test]
+    fn scrobble_threshold_is_none_for_short_or_non_finite_duration() {
+        assert_eq!(scrobble_threshold(30.0), None);
+        assert_eq!(scrobble_threshold(f64::NAN), None);
+        assert_eq!(scrobble_threshold(f64::INFINITY), None);
+        assert_eq!(scrobble_threshold(100.0), Some(50.0));
+        assert_eq!(scrobble_threshold(600.0), Some(240.0));
     }
 
     #[test]

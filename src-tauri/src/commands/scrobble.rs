@@ -8,6 +8,13 @@ use crate::subsonic_client::SubsonicClient;
 use resonance_core::listening_history;
 use tauri::State;
 
+/// The Last.fm eligibility threshold (seconds) for a track duration, or
+/// `None` when it is too short to ever count. Pure: the rule lives in core.
+#[tauri::command]
+pub fn scrobble_threshold(duration: f64) -> Option<f64> {
+    listening_history::scrobble_threshold(duration)
+}
+
 /// Now Playing notification (submission=false). Not queued — non-critical.
 #[tauri::command]
 pub async fn now_playing(
