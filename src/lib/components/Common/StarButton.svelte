@@ -2,6 +2,7 @@
   import { auth } from '$lib/stores/auth.svelte';
   import { starEntity, unstarEntity } from '$lib/services/star';
   import { enqueueStar } from '$lib/services/star-queue';
+  import { runMutation } from '$lib/services/mutation-policy';
   import { Heart } from '@lucide/svelte';
 
   let {
@@ -38,16 +39,13 @@
 
     try {
       localOverride = !isStarred;
-      if (previous) {
-        await unstarEntity(id, type);
-      } else {
-        await starEntity(id, type);
-      }
-    } catch {
-      // Offline / server unreachable: keep the optimistic state and persist
-      // the toggle to the durable outbox (survives restart, replayed on
-      // flush). If persisting fails, refreshStarred() reconciles the flag.
-      await enqueueStar({ id, type, star: !previous });
+      await runMutation({
+        online: () => (previous ? unstarEntity(id, type) : starEntity(id, type)),
+        // Offline / server unreachable: keep the optimistic state and persist
+        // the toggle to the durable outbox (survives restart, replayed on
+        // flush). If persisting fails, refreshStarred() reconciles the flag.
+        onOffline: () => enqueueStar({ id, type, star: !previous }),
+      });
     } finally {
       isUpdating = false;
       setTimeout(() => (justToggled = false), 300);

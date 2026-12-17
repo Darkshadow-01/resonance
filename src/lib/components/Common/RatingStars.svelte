@@ -1,6 +1,7 @@
 <script lang="ts">
   import { auth } from '$lib/stores/auth.svelte';
   import { setRating, enqueueRating, type RatingEntityType } from '$lib/services/rating';
+  import { runMutation } from '$lib/services/mutation-policy';
   import { isRatingUnsupported, markRatingUnsupported } from '$lib/services/prefs';
   import { Star } from '@lucide/svelte';
 
@@ -39,8 +40,15 @@
     pending = true;
     localOverride = next;
     try {
-      const outcome = await setRating(id, type, next);
-      if (outcome.source === 'unsupported') {
+      const outcome = await runMutation({
+        online: () => setRating(id, type, next),
+        // Network/transport failure: the Rust command propagates the error on
+        // purpose (it does NOT enqueue), so the outbox takes over here — the
+        // local rating and the queued mutation land in one transaction.
+        onOffline: () => enqueueRating({ id, type, rating: next }),
+      });
+      if (outcome.status === 'offline') return;
+      if (outcome.value.source === 'unsupported') {
         // The server never accepted the write, so a local star would be a
         // lie the next sync would keep. Revert, remember, and disappear.
         localOverride = null;
@@ -48,12 +56,7 @@
         unsupported = true;
         return;
       }
-      localOverride = outcome.rating ?? next;
-    } catch {
-      // Network/transport failure: the Rust command propagates the error on
-      // purpose (it does NOT enqueue), so the outbox takes over here — the
-      // local rating and the queued mutation land in one transaction.
-      await enqueueRating({ id, type, rating: next });
+      localOverride = outcome.value.rating ?? next;
     } finally {
       pending = false;
     }
