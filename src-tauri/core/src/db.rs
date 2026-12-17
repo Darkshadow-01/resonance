@@ -290,22 +290,6 @@ pub const SCHEMA: &str = "
     );
 ";
 
-/// DDL for the persistent brute-force brake (`commands::rate_limit`).
-/// Kept here (not inlined in the rate limiter) so the table definition lives
-/// with the rest of the schema; executed on every connection the rate limiter
-/// opens (its own pooled connection, or an in-memory one in tests).
-pub const RATE_LIMIT_DDL: &str = "
-    CREATE TABLE IF NOT EXISTS rate_limit_state (
-        server_id TEXT NOT NULL,
-        username TEXT NOT NULL,
-        failure_count INTEGER NOT NULL DEFAULT 0,
-        lockout_count INTEGER NOT NULL DEFAULT 0,
-        lockout_until INTEGER,
-        updated_at INTEGER NOT NULL,
-        PRIMARY KEY (server_id, username)
-    );
-";
-
 pub const FTS_SCHEMA: &str = "
     CREATE VIRTUAL TABLE IF NOT EXISTS artists_fts USING fts5(
         server_id UNINDEXED, id UNINDEXED, name
@@ -1004,10 +988,9 @@ pub fn init_db_at(db_path: PathBuf) -> AppResult<DbState> {
         tracing::error!(target: "db", "fts rowid trigger migration failed: {}", e);
         return Err(e);
     }
-    // Rate-limiter table (commands::rate_limit) — also created by the
-    // limiter's own connection; creating it here lets the main connection
-    // (e.g. wipe_all_data) see and clear it.
-    conn.execute_batch(RATE_LIMIT_DDL)?;
+    // Rate-limiter table — also created by the limiter's own connection;
+    // creating it here lets the main connection (e.g. wipe_all_data) see it.
+    crate::rate_limit::ensure_schema(&conn)?;
 
     // P0: strip legacy credential-bearing queue URLs on open (one-shot, idempotent).
     if let Err(e) = migrate_strip_queue_urls(&conn) {
@@ -2417,22 +2400,6 @@ mod tests {
         assert_eq!(secure, 1, "secure_delete must be ON on file connections");
         drop(file);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The rate-limiter table ships with the schema module.
-    #[test]
-    fn rate_limit_ddl_creates_scoped_table() {
-        let conn = in_memory_db();
-        conn.execute_batch(RATE_LIMIT_DDL).unwrap();
-        conn.execute_batch(
-            "INSERT INTO rate_limit_state (server_id, username, failure_count, lockout_count, updated_at)
-             VALUES ('srv-a', 'alice', 3, 1, 0)",
-        )
-        .unwrap();
-        let rows: i64 = conn
-            .query_row("SELECT COUNT(*) FROM rate_limit_state", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(rows, 1);
     }
 }
 

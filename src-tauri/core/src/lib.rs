@@ -38,6 +38,7 @@ pub mod playback_error;
 pub mod player;
 pub mod queries;
 pub mod queue;
+pub mod rate_limit;
 pub mod rating;
 pub mod redact;
 pub mod star;

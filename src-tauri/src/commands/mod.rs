@@ -13,7 +13,6 @@ pub mod play_stats;
 pub mod playlists;
 pub mod privacy;
 pub mod queue;
-pub mod rate_limit;
 pub mod rating;
 pub mod scrobble;
 pub mod search;

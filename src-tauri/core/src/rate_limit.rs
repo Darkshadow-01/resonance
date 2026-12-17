@@ -31,6 +31,37 @@ const BASE_BACKOFF_SECS: u64 = 30;
 /// Backoff cap (~15 minutes).
 const MAX_BACKOFF_SECS: u64 = 900;
 
+/// DDL for the persistent brute-force brake. The table is created by the
+/// rate limiter's own connection and by `db::init_db_at`, so the main
+/// connection (e.g. Delete All Data) sees it.
+const RATE_LIMIT_DDL: &str = "
+    CREATE TABLE IF NOT EXISTS rate_limit_state (
+        server_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        failure_count INTEGER NOT NULL DEFAULT 0,
+        lockout_count INTEGER NOT NULL DEFAULT 0,
+        lockout_until INTEGER,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (server_id, username)
+    );
+";
+
+/// Ensure the rate-limit table exists on `conn` (used by DB init).
+pub(crate) fn ensure_schema(conn: &Connection) -> AppResult<()> {
+    conn.execute_batch(RATE_LIMIT_DDL)?;
+    Ok(())
+}
+
+/// Delete every rate-limit row. Tolerates a connection whose schema never
+/// created the table (e.g. an in-memory test DB).
+pub fn wipe_state(conn: &Connection) -> AppResult<()> {
+    match conn.execute("DELETE FROM rate_limit_state", []) {
+        Ok(_) => Ok(()),
+        Err(e) if e.to_string().contains("no such table: rate_limit_state") => Ok(()),
+        Err(e) => Err(AppError::Storage(format!("wipe rate_limit_state: {e}"))),
+    }
+}
+
 /// Exponential backoff for lockout number `lockout_count` (1-based):
 /// 30s, 60s, 120s, 240s, 480s, then capped at 900s (15 min).
 pub fn backoff_secs(lockout_count: u32) -> u64 {
@@ -51,7 +82,7 @@ fn now_secs() -> i64 {
 }
 
 /// Keyed failure counter + lockout schedule, persisted in SQLite table
-/// `rate_limit_state` (see `db::RATE_LIMIT_DDL`).
+/// `rate_limit_state`.
 pub struct RateLimitState {
     conn: Mutex<Connection>,
 }
@@ -73,13 +104,11 @@ impl RateLimitState {
         Ok(Self::open_conn(conn))
     }
 
-    /// Production constructor (used by `lib.rs`): open the app DB file at
-    /// `db::default_db_path`. Falls back to in-memory (with a warning) rather
-    /// than failing app startup — a brake that cannot open its table must not
-    /// brick login.
-    pub fn from_app(app: &tauri::AppHandle) -> Self {
-        let path = crate::paths::default_db_path(app);
-        match Self::open(&path) {
+    /// Production constructor: open the app DB file at `path`, falling back
+    /// to in-memory (with a warning) rather than failing app startup — a
+    /// brake that cannot open its table must not brick login.
+    pub fn open_or_memory(path: &Path) -> Self {
+        match Self::open(path) {
             Ok(state) => state,
             Err(e) => {
                 tracing::warn!(
@@ -97,7 +126,7 @@ impl RateLimitState {
             "PRAGMA foreign_keys = ON;
              PRAGMA secure_delete = ON;",
         );
-        if let Err(e) = conn.execute_batch(crate::db::RATE_LIMIT_DDL) {
+        if let Err(e) = conn.execute_batch(RATE_LIMIT_DDL) {
             // The limiter degrades to a per-process brake without the table;
             // say so once rather than failing `check()` with no explanation.
             tracing::warn!(target: "rate_limit", "rate-limit DDL failed: {e}");
@@ -192,28 +221,30 @@ impl RateLimitState {
         }
     }
 
+    /// Drop the key's row: failure counter, lockout and escalation schedule.
+    pub fn reset(&self, server_id: &str, username: &str) -> AppResult<()> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM rate_limit_state
+             WHERE server_id = ?1 AND username = ?2",
+            params![server_id, username],
+        )?;
+        Ok(())
+    }
+
     /// Successful authenticated attempt: full reset (counter, lockout, and
     /// escalation schedule) for `(server_id, username)`.
     pub fn record_success(&self, server_id: &str, username: &str) {
-        let result: AppResult<()> = (|| {
-            let conn = self.lock()?;
-            conn.execute(
-                "DELETE FROM rate_limit_state
-                 WHERE server_id = ?1 AND username = ?2",
-                params![server_id, username],
-            )?;
-            Ok(())
-        })();
-        if let Err(e) = result {
+        if let Err(e) = self.reset(server_id, username) {
             tracing::warn!(target: "rate_limit", "record_success failed: {e}");
         }
     }
 
     /// Current consecutive failure count for a key (0 when no row).
-    #[cfg(test)]
-    #[allow(clippy::unwrap_used)]
-    pub(crate) fn failure_count(&self, server_id: &str, username: &str) -> u32 {
-        let conn = self.lock().unwrap();
+    pub fn failure_count(&self, server_id: &str, username: &str) -> u32 {
+        let Ok(conn) = self.conn.lock() else {
+            return 0;
+        };
         conn.query_row(
             "SELECT failure_count FROM rate_limit_state
              WHERE server_id = ?1 AND username = ?2",
@@ -221,7 +252,8 @@ impl RateLimitState {
             |row| row.get(0),
         )
         .optional()
-        .unwrap()
+        .ok()
+        .flatten()
         .unwrap_or(0)
     }
 }
@@ -294,6 +326,14 @@ mod tests {
         assert!(rl.check(A.0, A.1).is_err());
         rl.record_success(A.0, A.1);
         assert!(rl.check(A.0, A.1).is_ok());
+    }
+
+    #[test]
+    fn reset_clears_failures() {
+        let rl = RateLimitState::new();
+        rl.record_failure(A.0, A.1);
+        rl.reset(A.0, A.1).unwrap();
+        assert_eq!(rl.failure_count(A.0, A.1), 0);
     }
 
     #[test]
@@ -476,5 +516,30 @@ mod tests {
         assert_eq!(rl.failure_count("srv-a", "alice"), 2);
         assert_eq!(rl.failure_count("srv-b", "alice"), 0);
         assert_eq!(rl.failure_count("srv-a", "bob"), 0);
+    }
+
+    #[test]
+    fn wipe_state_clears_all_keys() {
+        let conn = crate::db::in_memory_db();
+        ensure_schema(&conn).unwrap();
+        let rl = RateLimitState::new();
+        rl.record_failure(A.0, A.1);
+        conn.execute(
+            "INSERT INTO rate_limit_state (server_id, username, failure_count, lockout_count, updated_at)
+             VALUES ('srv-a', 'alice', 1, 0, 0)",
+            [],
+        )
+        .unwrap();
+        wipe_state(&conn).unwrap();
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM rate_limit_state", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    #[test]
+    fn wipe_state_tolerates_missing_table() {
+        let conn = crate::db::in_memory_db();
+        wipe_state(&conn).unwrap();
     }
 }

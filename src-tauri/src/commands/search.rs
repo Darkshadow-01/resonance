@@ -79,7 +79,7 @@ pub async fn search_remote(
     query: String,
     auth_state: State<'_, AuthState>,
     client: State<'_, SubsonicClient>,
-    rate_limit: State<'_, crate::commands::rate_limit::RateLimitState>,
+    rate_limit: State<'_, crate::rate_limit::RateLimitState>,
 ) -> AppResult<EntityResults> {
     let auth = auth_state.get()?;
     rate_limit.check(&auth.server_id(), &auth.username)?;
@@ -108,7 +108,7 @@ pub async fn get_album_list_remote(
     size: u32,
     auth_state: State<'_, AuthState>,
     client: State<'_, SubsonicClient>,
-    rate_limit: State<'_, crate::commands::rate_limit::RateLimitState>,
+    rate_limit: State<'_, crate::rate_limit::RateLimitState>,
     db_state: State<'_, crate::db::DbState>,
 ) -> AppResult<Vec<AlbumRow>> {
     let auth = auth_state.get()?;
@@ -147,7 +147,7 @@ pub async fn get_artist_info(
     artist_id: String,
     auth_state: State<'_, AuthState>,
     client: State<'_, SubsonicClient>,
-    rate_limit: State<'_, crate::commands::rate_limit::RateLimitState>,
+    rate_limit: State<'_, crate::rate_limit::RateLimitState>,
 ) -> AppResult<ArtistInfoPayload> {
     let auth = auth_state.get()?;
     rate_limit.check(&auth.server_id(), &auth.username)?;
@@ -176,7 +176,7 @@ pub async fn get_album_fallback(
     album_id: String,
     auth_state: State<'_, AuthState>,
     client: State<'_, SubsonicClient>,
-    rate_limit: State<'_, crate::commands::rate_limit::RateLimitState>,
+    rate_limit: State<'_, crate::rate_limit::RateLimitState>,
 ) -> AppResult<AlbumFallbackPayload> {
     let auth = auth_state.get()?;
     rate_limit.check(&auth.server_id(), &auth.username)?;

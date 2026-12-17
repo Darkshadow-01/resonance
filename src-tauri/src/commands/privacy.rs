@@ -21,22 +21,15 @@ const WIPE_TABLES: &[&str] = &[
     "albums",
     "artists",
     "sync_state",
-    "rate_limit_state",
 ];
 
 /// Delete every library row. Pure so tests can drive it directly.
 pub fn wipe_library_rows(conn: &rusqlite::Connection) -> AppResult<()> {
     for table in WIPE_TABLES {
-        // rate_limit_state only exists when the rate limiter opened its own
-        // connection first — tolerate its absence on main connections that
-        // never ran RATE_LIMIT_DDL.
-        let result = conn.execute(&format!("DELETE FROM {table}"), []);
-        match result {
-            Ok(_) => {}
-            Err(e) if *table == "rate_limit_state" && e.to_string().contains("no such table") => {}
-            Err(e) => return Err(AppError::Storage(format!("wipe {table}: {e}"))),
-        }
+        conn.execute(&format!("DELETE FROM {table}"), [])
+            .map_err(|e| AppError::Storage(format!("wipe {table}: {e}")))?;
     }
+    resonance_core::rate_limit::wipe_state(conn)?;
     // FTS delete triggers clean artists_fts/albums_fts/tracks_fts.
     Ok(())
 }
@@ -155,9 +148,6 @@ mod tests {
 
     fn assert_library_empty(conn: &rusqlite::Connection) {
         for table in WIPE_TABLES {
-            if *table == "rate_limit_state" {
-                continue; // optional table, covered by its own existence
-            }
             let count: i64 = conn
                 .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
                 .unwrap();

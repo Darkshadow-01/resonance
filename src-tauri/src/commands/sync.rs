@@ -1,7 +1,7 @@
 use crate::auth::AuthState;
-use crate::commands::rate_limit::RateLimitState;
 use crate::db::DbState;
 use crate::error::AppResult;
+use crate::rate_limit::RateLimitState;
 use crate::subsonic_client::{AuthConfig, SubsonicClient, SyncApiClient};
 use crate::sync_engine::{
     begin_active_sync, request_active_cancel, DeltaSyncResult, SyncEngine, SyncProgressEvent,
@@ -186,7 +186,7 @@ pub async fn refresh_starred(
 ///
 /// This is the login/credential-guessing entry point: the persistent
 /// per-(server, user) brute-force brake is checked before the network call
-/// and auth failures feed its counters (see `commands::rate_limit` for the
+/// and auth failures feed its counters (see `resonance_core::rate_limit` for the
 /// honest scope of that brake).
 #[tauri::command]
 pub async fn ping_server(
@@ -302,8 +302,8 @@ pub(crate) fn set_music_folder_inner(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::{set_music_folder_inner, MusicFoldersResponse};
-    use crate::commands::rate_limit::RateLimitState;
     use crate::error::AppError;
+    use crate::rate_limit::RateLimitState;
     use crate::subsonic_client::{AuthConfig, SyncApiClient};
 
     struct PingMockClient {

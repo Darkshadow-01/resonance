@@ -15,12 +15,12 @@
 //! be reconstructed locally.
 
 use crate::auth::AuthState;
-use crate::commands::rate_limit::RateLimitState;
 use crate::commands::search::map_remote_song;
 use crate::commands::sync::read_music_folder;
 use crate::db::DbState;
 use crate::error::AppResult;
 use crate::queries::TrackRow;
+use crate::rate_limit::RateLimitState;
 use crate::subsonic_client::{AuthConfig, Directory, Indexes, SubsonicClient, SyncApiClient};
 use std::collections::HashSet;
 use tauri::State;

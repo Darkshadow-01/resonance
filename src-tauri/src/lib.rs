@@ -9,8 +9,8 @@
 // crate resolving, so the adapter is a thin layer over the core rather
 // than a fork of it.
 pub use resonance_core::{
-    audio, auth, cover_cache, db, download_manager, error, rating, star, subsonic_client,
-    subsonic_source, sync_engine, test_helpers,
+    audio, auth, cover_cache, db, download_manager, error, rate_limit, rating, star,
+    subsonic_client, subsonic_source, sync_engine, test_helpers,
 };
 
 pub mod commands;
@@ -74,8 +74,8 @@ pub fn run() {
                 init_db_at(default_db_path(app.handle())).expect("Failed to initialize database");
             app.manage(db_state);
             app.manage(AuthState::new());
-            app.manage(crate::commands::rate_limit::RateLimitState::from_app(
-                app.handle(),
+            app.manage(crate::rate_limit::RateLimitState::open_or_memory(
+                &default_db_path(app.handle()),
             ));
             app.manage(SubsonicClient::new());
             // The live queue: the core's rules, held by the shell (ADR-0011).
