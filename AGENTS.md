@@ -1,5 +1,7 @@
 # Agents
 
+Packages are deep modules: see [src/packages/README.md](./src/packages/README.md) before adding or importing one.
+
 ## Agent roster (brief §3)
 
 44 subagents in `.opencode/agents/`, sourced from
