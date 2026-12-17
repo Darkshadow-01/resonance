@@ -1,25 +1,16 @@
 use crate::db::DbState;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
+use resonance_core::queue;
+use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+use tauri::State;
 
-// The persisted queue's shape lives in the core, beside the migration that
-// parses it; the queue state machine itself arrives with 3a-3.
 pub use resonance_core::db::QueuedTrackDto;
+pub use resonance_core::queue::QueueStateDto;
 // The migration lives in the core, beside the other migrations; this crate's
 // queue tests exercise it.
 #[cfg(test)]
 use resonance_core::db::migrate_strip_queue_urls;
-use rusqlite::params;
-use serde::{Deserialize, Serialize};
-use tauri::State;
-
-#[derive(Serialize, Deserialize, Debug)]
-pub struct QueueStateDto {
-    pub tracks: Vec<QueuedTrackDto>,
-    pub index: i32,
-    pub shuffle: bool,
-    pub repeat_mode: String,
-}
 
 /// Persist queue state. Write → writer connection. Async (ticket 13): queue
 /// autosave runs on every track change and used to block the main thread
@@ -47,37 +38,9 @@ pub async fn save_queue_state_async(
     let conn = db
         .conn
         .lock()
-        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+        .map_err(|e| AppError::System(e.to_string()))?;
     let sid = db.active_server_id()?;
-    save_queue_state_inner(&conn, &sid, track_json, queue_index, shuffle, repeat_mode)
-}
-
-/// Pure function: persist queue state for one server. Extracted for direct
-/// testability. `server_id` is the isolation key (PK of `queue_state`):
-/// saving one server's queue can never touch another's.
-pub fn save_queue_state_inner(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    track_json: &str,
-    queue_index: i32,
-    shuffle: bool,
-    repeat_mode: &str,
-) -> AppResult<()> {
-    let shuffle_int: i32 = if shuffle { 1 } else { 0 };
-
-    conn.execute(
-        "INSERT INTO queue_state (server_id, track_json, queue_index, shuffle, repeat_mode, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))
-         ON CONFLICT(server_id) DO UPDATE SET
-            track_json = excluded.track_json,
-            queue_index = excluded.queue_index,
-            shuffle = excluded.shuffle,
-            repeat_mode = excluded.repeat_mode,
-            updated_at = excluded.updated_at",
-        params![server_id, track_json, queue_index, shuffle_int, repeat_mode],
-    )?;
-
-    Ok(())
+    queue::save_queue_state(&conn, &sid, track_json, queue_index, shuffle, repeat_mode)
 }
 
 /// Restore queue state. Read → the read-only reader connection (WAL), so a
@@ -93,104 +56,9 @@ pub async fn load_queue_state_async(db: &DbState) -> AppResult<Option<QueueState
     let conn = db
         .reader
         .lock()
-        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+        .map_err(|e| AppError::System(e.to_string()))?;
     let sid = db.active_server_id()?;
-    load_queue_state_inner(&conn, &sid)
-}
-
-/// Pure function: load queue state from DB. Extracted for direct testability.
-///
-/// Reads are keyed purely by `server_id` (the PK). A server with no row of
-/// its own may fall back to the legacy un-scoped row (`server_id = ''`)
-/// left by pre-multi-server databases — but only for its own read, never
-/// for another server's row. `backfill_legacy_server_id` adopts `''` rows
-/// for the first authenticated server, so the fallback normally only
-/// matters before that first auth.
-pub fn load_queue_state_inner(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-) -> AppResult<Option<QueueStateDto>> {
-    let (track_json_opt, queue_index, shuffle_int, repeat_mode) =
-        match select_queue_row(conn, server_id)? {
-            Some(tuple) => tuple,
-            None => return Ok(None),
-        };
-
-    let tracks = track_json_opt
-        .map(|json| {
-            serde_json::from_str::<Vec<QueuedTrackDto>>(&json).map_err(|e| {
-                crate::error::AppError::Database(format!("Malformed queue JSON: {}", e))
-            })
-        })
-        .transpose()?
-        .unwrap_or_default();
-
-    Ok(Some(QueueStateDto {
-        tracks,
-        index: queue_index,
-        shuffle: shuffle_int != 0,
-        repeat_mode,
-    }))
-}
-
-/// One queue_state row: (track_json, queue_index, shuffle, repeat_mode).
-type QueueRow = (Option<String>, i32, i32, String);
-
-/// One queue_state row, as `QueueRow`.
-/// Falls back to the legacy `server_id = ''` row when this server has no
-/// row of its own (see `load_queue_state_inner`).
-fn select_queue_row(conn: &rusqlite::Connection, server_id: &str) -> AppResult<Option<QueueRow>> {
-    const SQL: &str = "SELECT track_json, queue_index, shuffle, repeat_mode FROM queue_state WHERE server_id = ?1";
-    let map = |row: &rusqlite::Row| {
-        Ok((
-            row.get::<_, Option<String>>(0)?,
-            row.get::<_, i32>(1)?,
-            row.get::<_, i32>(2)?,
-            row.get::<_, String>(3)?,
-        ))
-    };
-    match conn.query_row(SQL, [server_id], map) {
-        Ok(tuple) => Ok(Some(tuple)),
-        Err(rusqlite::Error::QueryReturnedNoRows) if !server_id.is_empty() => {
-            match conn.query_row(SQL, [""], map) {
-                Ok(tuple) => Ok(Some(tuple)),
-                Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-                Err(e) => Err(crate::error::AppError::Database(e.to_string())),
-            }
-        }
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(e) => Err(crate::error::AppError::Database(e.to_string())),
-    }
-}
-
-/// Removes tracks from queue JSON whose IDs no longer exist in the tracks table.
-/// Returns the pruned JSON. Returns an error if the input is not valid JSON.
-pub fn prune_stale_tracks(
-    conn: &rusqlite::Connection,
-    server_id: &str,
-    track_json: &str,
-) -> AppResult<String> {
-    let tracks: Vec<QueuedTrackDto> = serde_json::from_str(track_json)
-        .map_err(|e| crate::error::AppError::Database(format!("Malformed queue JSON: {}", e)))?;
-
-    if tracks.is_empty() {
-        return Ok("[]".into());
-    }
-
-    let mut stmt = conn.prepare("SELECT id FROM tracks WHERE server_id = ?1 AND id = ?2")?;
-
-    let pruned: Vec<QueuedTrackDto> = tracks
-        .into_iter()
-        .filter(|t| {
-            stmt.query_row(params![server_id, t.id], |row| {
-                let _: String = row.get(0)?;
-                Ok(())
-            })
-            .is_ok()
-        })
-        .collect();
-
-    Ok(serde_json::to_string(&pruned).unwrap_or_else(|_| "[]".into()))
+    queue::load_queue_state(&conn, &sid)
 }
 
 /// Prune queue JSON of track ids no longer in the library. Reads only →
@@ -208,15 +76,12 @@ pub async fn prune_stale_queue_state_async(db: &DbState, track_json: &str) -> Ap
     let conn = db
         .reader
         .lock()
-        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+        .map_err(|e| AppError::System(e.to_string()))?;
     let sid = db.active_server_id()?;
-    prune_stale_tracks(&conn, &sid, track_json)
+    queue::prune_stale_tracks(&conn, &sid, track_json)
 }
 
 /// Returns the raw track_json string from queue_state, or None if no queue is saved.
-/// Legacy `server_id = ''` rows are a fallback for the active server only —
-/// same read path as `load_queue_state_inner`, same reader connection as the
-/// other queue restores (WAL).
 #[tauri::command]
 pub async fn load_queue_track_json(db: State<'_, DbState>) -> AppResult<Option<String>> {
     load_queue_track_json_async(db.inner()).await
@@ -227,9 +92,9 @@ pub async fn load_queue_track_json_async(db: &DbState) -> AppResult<Option<Strin
     let conn = db
         .reader
         .lock()
-        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+        .map_err(|e| AppError::System(e.to_string()))?;
     let sid = db.active_server_id()?;
-    Ok(select_queue_row(&conn, &sid)?.and_then(|(track_json, ..)| track_json))
+    queue::load_queue_track_json(&conn, &sid)
 }
 
 #[cfg(test)]
@@ -265,8 +130,8 @@ mod tests {
         ];
         let json = serde_json::to_string(&tracks).unwrap();
 
-        save_queue_state_inner(&conn, "", &json, 1, true, "all").unwrap();
-        let loaded = load_queue_state_inner(&conn, "").unwrap().unwrap();
+        queue::save_queue_state(&conn, "", &json, 1, true, "all").unwrap();
+        let loaded = queue::load_queue_state(&conn, "").unwrap().unwrap();
 
         assert_eq!(loaded.index, 1);
         assert!(loaded.shuffle);
@@ -295,7 +160,7 @@ mod tests {
     #[test]
     fn load_returns_none_when_empty() {
         let conn = test_conn();
-        let result = load_queue_state_inner(&conn, "").unwrap();
+        let result = queue::load_queue_state(&conn, "").unwrap();
         assert!(result.is_none());
     }
 
@@ -304,16 +169,16 @@ mod tests {
         let conn = test_conn();
         let tracks_json = r#"[{"id":"t1","title":"T","artist":"A","duration":1.0,"cover_art":null,"starred":null}]"#;
 
-        save_queue_state_inner(&conn, "", tracks_json, 0, false, "off").unwrap();
+        queue::save_queue_state(&conn, "", tracks_json, 0, false, "off").unwrap();
         let new_json = r#"[{"id":"t2","title":"T","artist":"A","duration":1.0,"cover_art":null,"starred":null}]"#;
-        save_queue_state_inner(&conn, "", new_json, 2, true, "one").unwrap();
+        queue::save_queue_state(&conn, "", new_json, 2, true, "one").unwrap();
 
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM queue_state", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 1);
 
-        let loaded = load_queue_state_inner(&conn, "").unwrap().unwrap();
+        let loaded = queue::load_queue_state(&conn, "").unwrap().unwrap();
         assert_eq!(loaded.index, 2);
         assert!(loaded.shuffle);
         assert_eq!(loaded.repeat_mode, "one");
@@ -323,8 +188,8 @@ mod tests {
     #[test]
     fn malformed_json_returns_error() {
         let conn = test_conn();
-        save_queue_state_inner(&conn, "", "{invalid json", 0, false, "off").unwrap();
-        let result = load_queue_state_inner(&conn, "");
+        queue::save_queue_state(&conn, "", "{invalid json", 0, false, "off").unwrap();
+        let result = queue::load_queue_state(&conn, "");
         assert!(result.is_err());
     }
 
@@ -347,7 +212,7 @@ mod tests {
     fn prune_keeps_valid_tracks() {
         let conn = test_conn_with_tracks();
         let json = r#"[{"id":"t1","title":"A","artist":"X","duration":1.0,"cover_art":null,"starred":null}]"#;
-        let result = prune_stale_tracks(&conn, "", json).unwrap();
+        let result = queue::prune_stale_tracks(&conn, "", json).unwrap();
         let parsed: Vec<QueuedTrackDto> = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].id, "t1");
@@ -357,7 +222,7 @@ mod tests {
     fn prune_removes_stale_tracks() {
         let conn = test_conn_with_tracks();
         let json = r#"[{"id":"t1","title":"A","artist":"X","duration":1.0,"cover_art":null,"starred":null},{"id":"t2","title":"B","artist":"Y","duration":2.0,"cover_art":null,"starred":null},{"id":"t3","title":"C","artist":"Z","duration":3.0,"cover_art":null,"starred":null}]"#;
-        let result = prune_stale_tracks(&conn, "", json).unwrap();
+        let result = queue::prune_stale_tracks(&conn, "", json).unwrap();
         let parsed: Vec<QueuedTrackDto> = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].id, "t1");
@@ -367,7 +232,7 @@ mod tests {
     #[test]
     fn prune_empty_queue_returns_empty_array() {
         let conn = test_conn_with_tracks();
-        let result = prune_stale_tracks(&conn, "", "[]").unwrap();
+        let result = queue::prune_stale_tracks(&conn, "", "[]").unwrap();
         assert_eq!(result, "[]");
     }
 
@@ -375,14 +240,14 @@ mod tests {
     fn prune_all_stale_returns_empty_array() {
         let conn = test_conn_with_tracks();
         let json = r#"[{"id":"t99","title":"X","artist":"Y","duration":1.0,"cover_art":null,"starred":null}]"#;
-        let result = prune_stale_tracks(&conn, "", json).unwrap();
+        let result = queue::prune_stale_tracks(&conn, "", json).unwrap();
         assert_eq!(result, "[]");
     }
 
     #[test]
     fn prune_malformed_json_returns_error() {
         let conn = test_conn_with_tracks();
-        let result = prune_stale_tracks(&conn, "", "{bad json");
+        let result = queue::prune_stale_tracks(&conn, "", "{bad json");
         assert!(result.is_err());
     }
 
@@ -460,7 +325,7 @@ mod tests {
             "cover_art": null,
             "starred": null
         }]"#;
-        save_queue_state_inner(&conn, "", legacy, 0, false, "off").unwrap();
+        queue::save_queue_state(&conn, "", legacy, 0, false, "off").unwrap();
 
         migrate_strip_queue_urls(&conn).unwrap();
 
@@ -479,7 +344,7 @@ mod tests {
             "metadata must remain: {raw}"
         );
 
-        let loaded = load_queue_state_inner(&conn, "").unwrap().unwrap();
+        let loaded = queue::load_queue_state(&conn, "").unwrap().unwrap();
         assert_eq!(loaded.tracks[0].id, "t1");
         assert_eq!(loaded.tracks[0].title, "Paranoid Android");
     }
@@ -511,11 +376,11 @@ mod tests {
     #[test]
     fn queue_state_scoped_per_server() {
         let conn = test_conn();
-        save_queue_state_inner(&conn, "srv-a", "[]", 0, false, "off").unwrap();
+        queue::save_queue_state(&conn, "srv-a", "[]", 0, false, "off").unwrap();
         // Another server must not see srv-a's queue
-        assert!(load_queue_state_inner(&conn, "srv-b").unwrap().is_none());
+        assert!(queue::load_queue_state(&conn, "srv-b").unwrap().is_none());
         // Owner does
-        let loaded = load_queue_state_inner(&conn, "srv-a").unwrap().unwrap();
+        let loaded = queue::load_queue_state(&conn, "srv-a").unwrap().unwrap();
         assert_eq!(loaded.index, 0);
     }
 
@@ -528,11 +393,11 @@ mod tests {
         let a_json = r#"[{"id":"a1","title":"A1","artist":"X","duration":1.0,"cover_art":null,"starred":null},{"id":"a2","title":"A2","artist":"X","duration":2.0,"cover_art":null,"starred":null}]"#;
         let b_json = r#"[{"id":"b1","title":"B1","artist":"Y","duration":3.0,"cover_art":null,"starred":null}]"#;
 
-        save_queue_state_inner(&conn, "srv-a", a_json, 1, true, "all").unwrap();
-        save_queue_state_inner(&conn, "srv-b", b_json, 0, false, "one").unwrap();
+        queue::save_queue_state(&conn, "srv-a", a_json, 1, true, "all").unwrap();
+        queue::save_queue_state(&conn, "srv-b", b_json, 0, false, "one").unwrap();
 
         // Restore A == what A saved (not B's queue).
-        let a = load_queue_state_inner(&conn, "srv-a").unwrap().unwrap();
+        let a = queue::load_queue_state(&conn, "srv-a").unwrap().unwrap();
         assert_eq!(a.tracks.len(), 2);
         assert_eq!(a.tracks[0].id, "a1");
         assert_eq!(a.tracks[1].id, "a2");
@@ -541,7 +406,7 @@ mod tests {
         assert_eq!(a.repeat_mode, "all");
 
         // Restore B == what B saved.
-        let b = load_queue_state_inner(&conn, "srv-b").unwrap().unwrap();
+        let b = queue::load_queue_state(&conn, "srv-b").unwrap().unwrap();
         assert_eq!(b.tracks.len(), 1);
         assert_eq!(b.tracks[0].id, "b1");
         assert_eq!(b.index, 0);
@@ -549,8 +414,8 @@ mod tests {
         assert_eq!(b.repeat_mode, "one");
 
         // Saving B again must not disturb A either.
-        save_queue_state_inner(&conn, "srv-b", "[]", 5, true, "off").unwrap();
-        let a = load_queue_state_inner(&conn, "srv-a").unwrap().unwrap();
+        queue::save_queue_state(&conn, "srv-b", "[]", 5, true, "off").unwrap();
+        let a = queue::load_queue_state(&conn, "srv-a").unwrap().unwrap();
         assert_eq!(a.tracks.len(), 2);
         assert_eq!(a.index, 1);
 
@@ -566,22 +431,22 @@ mod tests {
     #[test]
     fn restore_reads_only_the_active_server() {
         let conn = test_conn();
-        save_queue_state_inner(&conn, "srv-a", r#"[{"id":"a1","title":"A","artist":"X","duration":1.0,"cover_art":null,"starred":null}]"#, 0, false, "off").unwrap();
-        save_queue_state_inner(&conn, "srv-b", r#"[{"id":"b1","title":"B","artist":"Y","duration":1.0,"cover_art":null,"starred":null}]"#, 0, false, "off").unwrap();
+        queue::save_queue_state(&conn, "srv-a", r#"[{"id":"a1","title":"A","artist":"X","duration":1.0,"cover_art":null,"starred":null}]"#, 0, false, "off").unwrap();
+        queue::save_queue_state(&conn, "srv-b", r#"[{"id":"b1","title":"B","artist":"Y","duration":1.0,"cover_art":null,"starred":null}]"#, 0, false, "off").unwrap();
 
         // Active server = A.
         let active = "srv-a";
-        let restored = load_queue_state_inner(&conn, active).unwrap().unwrap();
+        let restored = queue::load_queue_state(&conn, active).unwrap().unwrap();
         assert_eq!(restored.tracks[0].id, "a1");
 
         // Switch to B: only B's queue is visible.
         let active = "srv-b";
-        let restored = load_queue_state_inner(&conn, active).unwrap().unwrap();
+        let restored = queue::load_queue_state(&conn, active).unwrap().unwrap();
         assert_eq!(restored.tracks[0].id, "b1");
 
         // Switch back to A: original intact.
         let active = "srv-a";
-        let restored = load_queue_state_inner(&conn, active).unwrap().unwrap();
+        let restored = queue::load_queue_state(&conn, active).unwrap().unwrap();
         assert_eq!(restored.tracks[0].id, "a1");
     }
 
@@ -599,14 +464,14 @@ mod tests {
         .unwrap();
 
         // No row for srv-a yet → legacy '' row is the fallback.
-        let loaded = load_queue_state_inner(&conn, "srv-a").unwrap().unwrap();
+        let loaded = queue::load_queue_state(&conn, "srv-a").unwrap().unwrap();
         assert_eq!(loaded.tracks[0].id, "old");
         assert_eq!(loaded.index, 4);
         assert_eq!(loaded.repeat_mode, "one");
 
         // Once srv-a saves its own queue, its row wins over the fallback.
-        save_queue_state_inner(&conn, "srv-a", "[]", 0, false, "off").unwrap();
-        let loaded = load_queue_state_inner(&conn, "srv-a").unwrap().unwrap();
+        queue::save_queue_state(&conn, "srv-a", "[]", 0, false, "off").unwrap();
+        let loaded = queue::load_queue_state(&conn, "srv-a").unwrap().unwrap();
         assert!(loaded.tracks.is_empty());
         assert_eq!(loaded.index, 0);
     }
@@ -679,7 +544,7 @@ mod tests {
             starred: None,
         }];
         let json = serde_json::to_string(&tracks).unwrap();
-        save_queue_state_inner(&writer, "srv-a", &json, 0, false, "off").unwrap();
+        queue::save_queue_state(&writer, "srv-a", &json, 0, false, "off").unwrap();
 
         // Hold an OPEN write transaction (uncommitted) on the writer.
         writer.execute_batch("BEGIN IMMEDIATE").unwrap();
@@ -698,11 +563,11 @@ mod tests {
         )
         .unwrap();
         // …and must see the last committed state.
-        let loaded = load_queue_state_inner(&reader, "srv-a").unwrap().unwrap();
+        let loaded = queue::load_queue_state(&reader, "srv-a").unwrap().unwrap();
         assert_eq!(loaded.tracks.len(), 1);
         assert_eq!(loaded.tracks[0].id, "t1");
         // The uncommitted write is invisible.
-        assert!(load_queue_state_inner(&reader, "srv-b").unwrap().is_none());
+        assert!(queue::load_queue_state(&reader, "srv-b").unwrap().is_none());
 
         writer.execute_batch("COMMIT").unwrap();
         drop(reader);

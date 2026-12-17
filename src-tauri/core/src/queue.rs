@@ -21,7 +21,139 @@
 //! credential. **ReplayGain tags** either: the player reads them from the
 //! track row when it plays.
 
+use crate::db::QueuedTrackDto;
+use crate::error::{AppError, AppResult};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+
+/// The persisted queue row as the shell exchanges it with the webview.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct QueueStateDto {
+    pub tracks: Vec<QueuedTrackDto>,
+    pub index: i32,
+    pub shuffle: bool,
+    pub repeat_mode: String,
+}
+
+/// Persist queue state for one server. `server_id` is the isolation key
+/// (PK of `queue_state`): saving one server's queue can never touch another's.
+pub fn save_queue_state(
+    conn: &Connection,
+    server_id: &str,
+    track_json: &str,
+    queue_index: i32,
+    shuffle: bool,
+    repeat_mode: &str,
+) -> AppResult<()> {
+    let shuffle_int: i32 = if shuffle { 1 } else { 0 };
+
+    conn.execute(
+        "INSERT INTO queue_state (server_id, track_json, queue_index, shuffle, repeat_mode, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, datetime('now'))
+         ON CONFLICT(server_id) DO UPDATE SET
+            track_json = excluded.track_json,
+            queue_index = excluded.queue_index,
+            shuffle = excluded.shuffle,
+            repeat_mode = excluded.repeat_mode,
+            updated_at = excluded.updated_at",
+        params![server_id, track_json, queue_index, shuffle_int, repeat_mode],
+    )?;
+
+    Ok(())
+}
+
+/// Restore queue state for one server.
+///
+/// Reads are keyed purely by `server_id` (the PK). A server with no row of
+/// its own may fall back to the legacy un-scoped row (`server_id = ''`)
+/// left by pre-multi-server databases — but only for its own read, never
+/// for another server's row. `backfill_legacy_server_id` adopts `''` rows
+/// for the first authenticated server, so the fallback normally only
+/// matters before that first auth.
+pub fn load_queue_state(conn: &Connection, server_id: &str) -> AppResult<Option<QueueStateDto>> {
+    let (track_json_opt, queue_index, shuffle_int, repeat_mode) =
+        match select_queue_row(conn, server_id)? {
+            Some(tuple) => tuple,
+            None => return Ok(None),
+        };
+
+    let tracks = track_json_opt
+        .map(|json| {
+            serde_json::from_str::<Vec<QueuedTrackDto>>(&json)
+                .map_err(|e| AppError::Database(format!("Malformed queue JSON: {}", e)))
+        })
+        .transpose()?
+        .unwrap_or_default();
+
+    Ok(Some(QueueStateDto {
+        tracks,
+        index: queue_index,
+        shuffle: shuffle_int != 0,
+        repeat_mode,
+    }))
+}
+
+/// One queue_state row: (track_json, queue_index, shuffle, repeat_mode).
+type QueueRow = (Option<String>, i32, i32, String);
+
+fn select_queue_row(conn: &Connection, server_id: &str) -> AppResult<Option<QueueRow>> {
+    const SQL: &str = "SELECT track_json, queue_index, shuffle, repeat_mode FROM queue_state WHERE server_id = ?1";
+    let map = |row: &rusqlite::Row| {
+        Ok((
+            row.get::<_, Option<String>>(0)?,
+            row.get::<_, i32>(1)?,
+            row.get::<_, i32>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    };
+    match conn.query_row(SQL, [server_id], map) {
+        Ok(tuple) => Ok(Some(tuple)),
+        Err(rusqlite::Error::QueryReturnedNoRows) if !server_id.is_empty() => {
+            match conn.query_row(SQL, [""], map) {
+                Ok(tuple) => Ok(Some(tuple)),
+                Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+                Err(e) => Err(AppError::Database(e.to_string())),
+            }
+        }
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(AppError::Database(e.to_string())),
+    }
+}
+
+/// Raw persisted track JSON for one server (same fallback as [`load_queue_state`]).
+pub fn load_queue_track_json(conn: &Connection, server_id: &str) -> AppResult<Option<String>> {
+    Ok(select_queue_row(conn, server_id)?.and_then(|(track_json, ..)| track_json))
+}
+
+/// Removes tracks from queue JSON whose IDs no longer exist in the tracks table.
+/// Returns the pruned JSON. Returns an error if the input is not valid JSON.
+pub fn prune_stale_tracks(
+    conn: &Connection,
+    server_id: &str,
+    track_json: &str,
+) -> AppResult<String> {
+    let tracks: Vec<QueuedTrackDto> = serde_json::from_str(track_json)
+        .map_err(|e| AppError::Database(format!("Malformed queue JSON: {}", e)))?;
+
+    if tracks.is_empty() {
+        return Ok("[]".into());
+    }
+
+    let mut stmt = conn.prepare("SELECT id FROM tracks WHERE server_id = ?1 AND id = ?2")?;
+
+    let pruned: Vec<QueuedTrackDto> = tracks
+        .into_iter()
+        .filter(|t| {
+            stmt.query_row(params![server_id, t.id], |row| {
+                let _: String = row.get(0)?;
+                Ok(())
+            })
+            .is_ok()
+        })
+        .collect();
+
+    Ok(serde_json::to_string(&pruned).unwrap_or_else(|_| "[]".into()))
+}
 
 /// One track in the queue.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -897,5 +1029,26 @@ mod tests {
         let mut expected: Vec<&str> = ids(&tracks);
         expected.sort();
         assert_eq!(sorted, expected);
+    }
+
+    #[test]
+    fn persistence_round_trips_queue_state() {
+        let conn = crate::db::in_memory_db();
+        let tracks = vec![crate::db::QueuedTrackDto {
+            id: "t1".into(),
+            title: "A".into(),
+            artist: "X".into(),
+            duration: 180.0,
+            cover_art: None,
+            starred: None,
+        }];
+        let json = serde_json::to_string(&tracks).unwrap();
+        save_queue_state(&conn, "srv-a", &json, 1, true, "all").unwrap();
+        let loaded = load_queue_state(&conn, "srv-a").unwrap().unwrap();
+        assert_eq!(loaded.index, 1);
+        assert!(loaded.shuffle);
+        assert_eq!(loaded.repeat_mode, "all");
+        assert_eq!(loaded.tracks.len(), 1);
+        assert_eq!(load_queue_track_json(&conn, "srv-a").unwrap(), Some(json));
     }
 }
