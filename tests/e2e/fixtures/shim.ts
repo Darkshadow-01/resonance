@@ -509,6 +509,13 @@ export function tauriShimMain(cfg: ShimConfig): void {
     // saved server queue, and publishing one is a no-op.
     get_server_play_queue: () => null,
     save_server_play_queue: () => null,
+    // The threshold is the core's rule; the fixture answers with the same
+    // arithmetic so playback wiring reaches scrobble/record_playback.
+    scrobble_threshold: (args) => {
+      const duration = num(args?.duration, 0);
+      if (!Number.isFinite(duration) || duration <= 30) return null;
+      return Math.min(duration * 0.5, 240);
+    },
     now_playing: () => null,
     submit_scrobble: () => null,
     flush_scrobbles: () => null,
