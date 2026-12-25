@@ -1,6 +1,0 @@
-{
-  "summary":  "Phase 3 implementation plan covering Android persistent encrypted credentials (Ticket 49), Media3 foreground playback session and home-screen widget (ADR-0006), AAudio/engine underrun telemetry and buffer stability (Ticket 51), per-output-device EQ profiles, mobile touch ergonomics, and strict ADR-0009/Matt Pocock TypeScript discipline.",
-  "updatedAt":  "2026-12-15T15:38:29.891116551Z",
-  "requestFeedback":  true,
-  "userFacing":  true
-}

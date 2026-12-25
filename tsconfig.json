@@ -10,8 +10,7 @@
     "noUncheckedIndexedAccess": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true,
-    "moduleResolution": "bundler",
-    "types": ["@testing-library/jest-dom"]
+    "moduleResolution": "bundler"
   },
   "exclude": ["node_modules/**", "src/**/*.test.ts", "src/**/*.spec.ts"]
 }
