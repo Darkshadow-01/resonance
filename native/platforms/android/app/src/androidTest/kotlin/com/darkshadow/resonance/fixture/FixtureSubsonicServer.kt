@@ -9,6 +9,7 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -32,6 +33,8 @@ class FixtureSubsonicServer(
     private val socket = ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
     private val running = AtomicBoolean(true)
     private val streamFailure = AtomicBoolean(false)
+    private val transcodeOffsetSupported = AtomicBoolean(true)
+    private val streamChunkDelayMs = AtomicLong(0)
     private val offline = AtomicBoolean(false)
     private val conflict = AtomicBoolean(false)
     private val applyThenFailOnce = AtomicBoolean(false)
@@ -39,6 +42,8 @@ class FixtureSubsonicServer(
     private val nextPlaylist = AtomicInteger(1)
     private val streamBytes: ByteArray =
         InstrumentationRegistry.getInstrumentation().context.assets.open("tone.flac").use { it.readBytes() }
+    private val transcodeBytes: ByteArray =
+        InstrumentationRegistry.getInstrumentation().context.assets.open("tone.mp3").use { it.readBytes() }
     private val worker = thread(start = true, name = "fixture-subsonic") {
         while (running.get()) {
             val client = try {
@@ -65,6 +70,14 @@ class FixtureSubsonicServer(
 
     fun setStreamFailure(failing: Boolean) {
         streamFailure.set(failing)
+    }
+
+    fun setTranscodeOffsetSupported(supported: Boolean) {
+        transcodeOffsetSupported.set(supported)
+    }
+
+    fun setStreamChunkDelayMs(delayMs: Long) {
+        streamChunkDelayMs.set(delayMs)
     }
 
     fun setOffline(offlineMode: Boolean) {
@@ -133,6 +146,10 @@ class FixtureSubsonicServer(
                     .put("status", "ok")
                     .put("version", "1.16.1")
                     .put("openSubsonic", true),
+            )
+            "/rest/getOpenSubsonicExtensions" -> respondJson(
+                client,
+                getOpenSubsonicExtensionsJson(),
             )
             "/rest/getArtists" -> respondJson(client, getArtistsJson())
             "/rest/getAlbumList2" -> {
@@ -210,6 +227,22 @@ class FixtureSubsonicServer(
         respondJson(client, response)
     }
 
+    private fun getOpenSubsonicExtensionsJson(): JSONObject {
+        val extensions = JSONArray()
+        if (transcodeOffsetSupported.get()) {
+            extensions.put(
+                JSONObject()
+                    .put("name", "transcodeOffset")
+                    .put("versions", JSONArray().put(1)),
+            )
+        }
+        return JSONObject()
+            .put("status", "ok")
+            .put("version", "1.16.1")
+            .put("openSubsonic", true)
+            .put("openSubsonicExtensions", extensions)
+    }
+
     private fun handleStream(
         client: Socket,
         method: String,
@@ -219,12 +252,25 @@ class FixtureSubsonicServer(
         val id = params["id"] ?: ""
         val format = params["format"] ?: ""
         val range = headers["range"]
-        streamRequestLog += "$method /rest/stream id=$id format=$format range=${range ?: ""}"
+        val timeOffset = params["timeOffset"]?.toIntOrNull()
+        val offsetSuffix = timeOffset?.let { " timeOffset=$it" } ?: ""
+        streamRequestLog += "$method /rest/stream id=$id format=$format range=${range ?: ""}$offsetSuffix"
+        val isTranscode = format == "mp3"
+        val contentType = if (isTranscode) "audio/mpeg" else "audio/flac"
         if (streamFailure.get()) {
-            respond(client, 503, "audio/flac", ByteArray(0), method)
+            respond(client, 503, contentType, ByteArray(0), method)
             return
         }
-        val total = streamBytes.size
+        val bytes = if (isTranscode) {
+            if ((timeOffset ?: 0) > 0) {
+                sliceMp3FromSeconds(transcodeBytes, timeOffset!!)
+            } else {
+                transcodeBytes
+            }
+        } else {
+            streamBytes
+        }
+        val total = bytes.size
         val rangeHeader = range
         if (rangeHeader != null) {
             val spec = rangeHeader.removePrefix("bytes=")
@@ -240,11 +286,11 @@ class FixtureSubsonicServer(
                 respond(client, 416, "text/plain", ByteArray(0), method)
                 return
             }
-            val body = streamBytes.copyOfRange(start, end + 1)
+            val body = bytes.copyOfRange(start, end + 1)
             respond(
                 client,
                 206,
-                "audio/flac",
+                contentType,
                 body,
                 method,
                 listOf(
@@ -254,7 +300,48 @@ class FixtureSubsonicServer(
             )
             return
         }
-        respond(client, 200, "audio/flac", streamBytes, method, listOf("Accept-Ranges: bytes"))
+        respond(client, 200, contentType, bytes, method, listOf("Accept-Ranges: bytes"))
+    }
+
+    private fun sliceMp3FromSeconds(bytes: ByteArray, offsetSec: Int): ByteArray {
+        if (offsetSec <= 0) return bytes
+        val targetMs = offsetSec.toLong() * 1_000L
+        var pos = 0
+        var elapsedMs = 0L
+        while (pos + 4 <= bytes.size) {
+            val b0 = bytes[pos].toInt() and 0xFF
+            val b1 = bytes[pos + 1].toInt() and 0xFF
+            if (b0 != 0xFF || (b1 and 0xE0) != 0xE0) {
+                pos += 1
+                continue
+            }
+            val version = (b1 shr 3) and 0x03
+            val layer = (b1 shr 1) and 0x03
+            val b2 = bytes[pos + 2].toInt() and 0xFF
+            val bitrateIdx = (b2 shr 4) and 0x0F
+            val sampleRateIdx = (b2 shr 2) and 0x03
+            val padding = (b2 shr 1) and 0x01
+            val bitrateKbps = when (bitrateIdx) {
+                1 -> 32; 2 -> 40; 3 -> 48; 4 -> 56; 5 -> 64; 6 -> 80
+                7 -> 96; 8 -> 112; 9 -> 128; 10 -> 160; 11 -> 192
+                12 -> 224; 13 -> 256; 14 -> 320
+                else -> 0
+            }
+            val sampleRate = when (sampleRateIdx) {
+                0 -> 44_100; 1 -> 48_000; 2 -> 32_000
+                else -> 0
+            }
+            if (version != 3 || layer != 1 || bitrateKbps == 0 || sampleRate == 0) {
+                pos += 1
+                continue
+            }
+            val frameLen = 144 * bitrateKbps * 1_000 / sampleRate + padding
+            if (frameLen <= 0 || pos + frameLen > bytes.size) break
+            if (elapsedMs >= targetMs) return bytes.copyOfRange(pos, bytes.size)
+            elapsedMs += 1_152L * 1_000L / sampleRate
+            pos += frameLen
+        }
+        return ByteArray(0)
     }
 
     private fun readHeaders(input: BufferedInputStream): String {
@@ -297,7 +384,21 @@ class FixtureSubsonicServer(
             extra +
             "Connection: close\r\n\r\n"
         out.write(header.toByteArray())
-        if (method != "HEAD") out.write(body)
+        if (method != "HEAD") {
+            val delayMs = streamChunkDelayMs.get()
+            if (delayMs <= 0L) {
+                out.write(body)
+            } else {
+                var offset = 0
+                while (offset < body.size) {
+                    val end = minOf(offset + 4096, body.size)
+                    out.write(body, offset, end - offset)
+                    out.flush()
+                    if (end < body.size) Thread.sleep(delayMs)
+                    offset = end
+                }
+            }
+        }
         out.flush()
     }
 

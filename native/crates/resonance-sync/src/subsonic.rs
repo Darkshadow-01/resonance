@@ -124,6 +124,43 @@ impl SubsonicClient {
         self.build_endpoint_url(creds, "stream", &borrowed)
     }
 
+    /// Detects OpenSubsonic extension support (notably `transcodeOffset`).
+    /// Missing/failed extension discovery degrades to safe defaults instead of failing connect.
+    pub async fn detect_capabilities(
+        &self,
+        creds: &AuthCredentials,
+        open_subsonic: bool,
+    ) -> DetectedCapabilities {
+        let mut caps = DetectedCapabilities {
+            open_subsonic,
+            ..Default::default()
+        };
+        if !open_subsonic {
+            return caps;
+        }
+        let Ok(response) = self
+            .get_json(creds, "getOpenSubsonicExtensions", &[])
+            .await
+        else {
+            return caps;
+        };
+        if let Some(extensions) = response
+            .get("openSubsonicExtensions")
+            .and_then(Value::as_array)
+        {
+            for extension in extensions {
+                match extension.get("name").and_then(Value::as_str) {
+                    Some("transcodeOffset") => caps.transcode_offset = true,
+                    Some("songLyrics") => caps.song_lyrics = true,
+                    Some("formPost") => caps.form_post = true,
+                    Some("playQueueByIndex") => caps.play_queue_by_index = true,
+                    _ => {}
+                }
+            }
+        }
+        caps
+    }
+
     pub fn resolve_seek_capability(
         is_local: bool,
         quality: StreamQualityMode,

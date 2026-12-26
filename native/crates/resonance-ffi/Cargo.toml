@@ -15,10 +15,10 @@ resonance-store.workspace = true
 resonance-sync.workspace = true
 uniffi.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 md-5.workspace = true
 
 # C ABI audio render entrypoint requires isolated unsafe pointer conversion.

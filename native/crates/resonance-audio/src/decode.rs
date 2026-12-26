@@ -1,5 +1,5 @@
 use crate::source::ByteSource;
-use resonance_domain::{AppError, AppResult, ErrorCode};
+use resonance_domain::{AppError, AppResult, ErrorCode, SeekCapability};
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{CodecRegistry, Decoder, DecoderOptions, CODEC_TYPE_OPUS};
 use symphonia::core::errors::Error as SymphoniaError;
@@ -25,6 +25,7 @@ pub struct TrackDecoder {
     decoder: Box<dyn Decoder>,
     track_id: u32,
     pub info: DecodedStreamInfo,
+    seek_capability: SeekCapability,
     sample_buf: Option<SampleBuffer<f32>>,
     position_frames: u64,
     start_trim_remaining: u64,
@@ -33,6 +34,7 @@ pub struct TrackDecoder {
 
 impl TrackDecoder {
     pub fn open(source: Box<dyn ByteSource>, hint_ext: Option<&str>) -> AppResult<Self> {
+        let seek_capability = source.seek_capability();
         let mss = MediaSourceStream::new(Box::new(ByteSourceAdapter(source)), Default::default());
         let mut hint = Hint::new();
         if let Some(ext) = hint_ext {
@@ -88,11 +90,18 @@ impl TrackDecoder {
                 encoder_delay_frames,
                 encoder_padding_frames,
             },
+            seek_capability,
             sample_buf: None,
             position_frames: 0,
             start_trim_remaining: encoder_delay_frames,
             trim_to_duration: params.codec == CODEC_TYPE_OPUS || encoder_padding_frames > 0,
         })
+    }
+
+    /// `TranscodeOffset` streams are restarted at `timeOffset` by the control plane;
+    /// their sliced decoder timeline is not seeked directly.
+    pub fn can_decoder_seek(&self) -> bool {
+        !matches!(self.seek_capability, SeekCapability::TranscodeOffset)
     }
 
     /// Decodes the next packet into interleaved `f32` samples appended to `out`.
@@ -194,7 +203,7 @@ impl symphonia::core::io::MediaSource for ByteSourceAdapter {
     fn is_seekable(&self) -> bool {
         !matches!(
             self.0.seek_capability(),
-            resonance_domain::SeekCapability::BufferedOnly { .. }
+            resonance_domain::SeekCapability::TranscodeOffset
         )
     }
 
