@@ -1,6 +1,6 @@
 use crate::db::map_db_err;
 use resonance_domain::{Album, AppResult, AudioCodec, Page, PageCursor, ReplayGainMetadata, Track};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 
 fn codec_from_store_name(name: &str) -> AudioCodec {
     match name {
@@ -13,6 +13,46 @@ fn codec_from_store_name(name: &str) -> AudioCodec {
         "opus" => AudioCodec::Opus,
         _ => AudioCodec::Unknown,
     }
+}
+
+const TRACK_SELECT: &str = "SELECT id, server_id, title, artist, artist_id, album, album_id,
+        track_number, disc_number, year, genre, duration_ms, cover_art_id,
+        codec, bitrate_kbps, sample_rate_hz, bit_depth, channels,
+        file_size_bytes, starred_at_ms, rating,
+        rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak
+ FROM tracks";
+
+fn row_to_track(r: &Row<'_>) -> rusqlite::Result<Track> {
+    let codec_name: String = r.get(13)?;
+    Ok(Track {
+        id: r.get(0)?,
+        server_id: r.get(1)?,
+        title: r.get(2)?,
+        artist: r.get(3)?,
+        artist_id: r.get(4)?,
+        album: r.get(5)?,
+        album_id: r.get(6)?,
+        track_number: r.get::<_, Option<i64>>(7)?.map(|v| v as u32),
+        disc_number: r.get::<_, Option<i64>>(8)?.map(|v| v as u32),
+        year: r.get(9)?,
+        genre: r.get(10)?,
+        duration_ms: r.get::<_, i64>(11)?.max(0) as u64,
+        cover_art_id: r.get(12)?,
+        codec: codec_from_store_name(&codec_name),
+        bitrate_kbps: r.get::<_, Option<i64>>(14)?.map(|v| v as u32),
+        sample_rate_hz: r.get::<_, Option<i64>>(15)?.map(|v| v as u32),
+        bit_depth: r.get::<_, Option<i64>>(16)?.map(|v| v as u8),
+        channels: r.get::<_, Option<i64>>(17)?.map(|v| v as u8),
+        file_size_bytes: r.get::<_, Option<i64>>(18)?.map(|v| v as u64),
+        starred_at_ms: r.get(19)?,
+        rating: r.get::<_, Option<i64>>(20)?.map(|v| v as u8),
+        replay_gain: ReplayGainMetadata {
+            track_gain_db: r.get(21)?,
+            track_peak: r.get(22)?,
+            album_gain_db: r.get(23)?,
+            album_peak: r.get(24)?,
+        },
+    })
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -59,53 +99,27 @@ impl<'a> LibraryReader<'a> {
     }
 
     pub fn track(&self, server_id: &str, track_id: &str) -> AppResult<Option<Track>> {
+        let sql = format!("{TRACK_SELECT} WHERE server_id = ?1 AND id = ?2");
         let row = self
             .conn
-            .query_row(
-                "SELECT id, server_id, title, artist, artist_id, album, album_id,
-                        track_number, disc_number, year, genre, duration_ms, cover_art_id,
-                        codec, bitrate_kbps, sample_rate_hz, bit_depth, channels,
-                        file_size_bytes, starred_at_ms, rating,
-                        rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak
-                 FROM tracks
-                 WHERE server_id = ?1 AND id = ?2",
-                params![server_id, track_id],
-                |r| {
-                    let codec_name: String = r.get(13)?;
-                    Ok(Track {
-                        id: r.get(0)?,
-                        server_id: r.get(1)?,
-                        title: r.get(2)?,
-                        artist: r.get(3)?,
-                        artist_id: r.get(4)?,
-                        album: r.get(5)?,
-                        album_id: r.get(6)?,
-                        track_number: r.get::<_, Option<i64>>(7)?.map(|v| v as u32),
-                        disc_number: r.get::<_, Option<i64>>(8)?.map(|v| v as u32),
-                        year: r.get(9)?,
-                        genre: r.get(10)?,
-                        duration_ms: r.get::<_, i64>(11)?.max(0) as u64,
-                        cover_art_id: r.get(12)?,
-                        codec: codec_from_store_name(&codec_name),
-                        bitrate_kbps: r.get::<_, Option<i64>>(14)?.map(|v| v as u32),
-                        sample_rate_hz: r.get::<_, Option<i64>>(15)?.map(|v| v as u32),
-                        bit_depth: r.get::<_, Option<i64>>(16)?.map(|v| v as u8),
-                        channels: r.get::<_, Option<i64>>(17)?.map(|v| v as u8),
-                        file_size_bytes: r.get::<_, Option<i64>>(18)?.map(|v| v as u64),
-                        starred_at_ms: r.get(19)?,
-                        rating: r.get::<_, Option<i64>>(20)?.map(|v| v as u8),
-                        replay_gain: ReplayGainMetadata {
-                            track_gain_db: r.get(21)?,
-                            track_peak: r.get(22)?,
-                            album_gain_db: r.get(23)?,
-                            album_peak: r.get(24)?,
-                        },
-                    })
-                },
-            )
+            .query_row(&sql, params![server_id, track_id], row_to_track)
             .optional()
             .map_err(map_db_err)?;
         Ok(row)
+    }
+
+    pub fn album_tracks(&self, server_id: &str, album_id: &str) -> AppResult<Vec<Track>> {
+        let sql = format!(
+            "{TRACK_SELECT} WHERE server_id = ?1 AND album_id = ?2
+             ORDER BY COALESCE(disc_number, 0), COALESCE(track_number, 0), id"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql).map_err(map_db_err)?;
+        let rows = stmt
+            .query_map(params![server_id, album_id], row_to_track)
+            .map_err(map_db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_db_err)?;
+        Ok(rows)
     }
 
     /// Keyset-paginated albums query. Never loads giant catalogs into memory.

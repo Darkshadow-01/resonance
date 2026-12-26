@@ -4,6 +4,7 @@ import java.io.BufferedInputStream
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
+import androidx.test.platform.app.InstrumentationRegistry
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -22,6 +23,9 @@ class FixtureSubsonicServer(
 ) {
     private val socket = ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
     private val running = AtomicBoolean(true)
+    private val streamFailure = AtomicBoolean(false)
+    private val streamBytes: ByteArray =
+        InstrumentationRegistry.getInstrumentation().context.assets.open("tone.flac").use { it.readBytes() }
     private val worker = thread(start = true, name = "fixture-subsonic") {
         while (running.get()) {
             val client = try {
@@ -42,6 +46,11 @@ class FixtureSubsonicServer(
     val baseUrl: String = "http://127.0.0.1:${socket.localPort}"
     val expectedToken: String = md5Hex(password + salt)
     val requestLog = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val streamRequestLog = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+    fun setStreamFailure(failing: Boolean) {
+        streamFailure.set(failing)
+    }
 
     fun stop() {
         running.set(false)
@@ -53,13 +62,21 @@ class FixtureSubsonicServer(
         client.soTimeout = 3_000
         val input = BufferedInputStream(client.getInputStream())
         val request = readHeaders(input)
-        val requestLine = request.lineSequence().firstOrNull() ?: return
+        val lines = request.split("\r\n", "\n")
+        val requestLine = lines.firstOrNull() ?: return
         val parts = requestLine.split(' ')
-        if (parts.size < 2 || parts[0] != "GET") {
+        val method = parts.getOrNull(0) ?: ""
+        if (parts.size < 2 || (method != "GET" && method != "HEAD")) {
             val body = JSONObject().put("subsonic-response", errorJson(0)).toString()
-            respond(client, 405, "application/json", body.toByteArray(Charsets.UTF_8))
+            respond(client, 405, "application/json", body.toByteArray(Charsets.UTF_8), method)
             return
         }
+        val headers = lines.drop(1)
+            .mapNotNull { line ->
+                val idx = line.indexOf(':')
+                if (idx <= 0) null else line.substring(0, idx).trim().lowercase() to line.substring(idx + 1).trim()
+            }
+            .toMap()
         val target = parts[1]
         val path = target.substringBefore('?')
         val query = target.substringAfter('?', "")
@@ -98,10 +115,58 @@ class FixtureSubsonicServer(
             }
             "/rest/getCoverArt" -> {
                 val bytes = android.util.Base64.decode(ONE_PIXEL_PNG, android.util.Base64.DEFAULT)
-                respond(client, 200, "image/png", bytes)
+                respond(client, 200, "image/png", bytes, method)
             }
+            "/rest/stream" -> handleStream(client, method, params, headers)
             else -> respondJson(client, errorJson(0))
         }
+    }
+
+    private fun handleStream(
+        client: Socket,
+        method: String,
+        params: Map<String, String>,
+        headers: Map<String, String>,
+    ) {
+        val id = params["id"] ?: ""
+        val format = params["format"] ?: ""
+        val range = headers["range"]
+        streamRequestLog += "$method /rest/stream id=$id format=$format range=${range ?: ""}"
+        if (streamFailure.get()) {
+            respond(client, 503, "audio/flac", ByteArray(0), method)
+            return
+        }
+        val total = streamBytes.size
+        val rangeHeader = range
+        if (rangeHeader != null) {
+            val spec = rangeHeader.removePrefix("bytes=")
+            val startText = spec.substringBefore('-')
+            val endText = spec.substringAfter('-', "")
+            val start = startText.toIntOrNull()
+            if (!rangeHeader.startsWith("bytes=") || start == null || start >= total) {
+                respond(client, 416, "text/plain", ByteArray(0), method)
+                return
+            }
+            val end = (endText.toIntOrNull() ?: (total - 1)).coerceAtMost(total - 1)
+            if (start > end) {
+                respond(client, 416, "text/plain", ByteArray(0), method)
+                return
+            }
+            val body = streamBytes.copyOfRange(start, end + 1)
+            respond(
+                client,
+                206,
+                "audio/flac",
+                body,
+                method,
+                listOf(
+                    "Accept-Ranges: bytes",
+                    "Content-Range: bytes $start-$end/$total",
+                ),
+            )
+            return
+        }
+        respond(client, 200, "audio/flac", streamBytes, method, listOf("Accept-Ranges: bytes"))
     }
 
     private fun readHeaders(input: BufferedInputStream): String {
@@ -120,14 +185,31 @@ class FixtureSubsonicServer(
         respond(client, 200, "application/json", body)
     }
 
-    private fun respond(client: Socket, status: Int, contentType: String, body: ByteArray) {
+    private fun respond(
+        client: Socket,
+        status: Int,
+        contentType: String,
+        body: ByteArray,
+        method: String = "GET",
+        extraHeaders: List<String> = emptyList(),
+    ) {
         val out: OutputStream = client.getOutputStream()
-        val header = "HTTP/1.1 $status OK\r\n" +
+        val reason = when (status) {
+            200 -> "OK"
+            206 -> "Partial Content"
+            405 -> "Method Not Allowed"
+            416 -> "Range Not Satisfiable"
+            503 -> "Service Unavailable"
+            else -> "Error"
+        }
+        val extra = if (extraHeaders.isEmpty()) "" else extraHeaders.joinToString("\r\n") + "\r\n"
+        val header = "HTTP/1.1 $status $reason\r\n" +
             "Content-Type: $contentType\r\n" +
             "Content-Length: ${body.size}\r\n" +
+            extra +
             "Connection: close\r\n\r\n"
         out.write(header.toByteArray())
-        out.write(body)
+        if (method != "HEAD") out.write(body)
         out.flush()
     }
 
@@ -204,7 +286,7 @@ class FixtureSubsonicServer(
                     .put("samplingRate", 44100)
                     .put("bitDepth", 16)
                     .put("channelCount", 2)
-                    .put("size", 1024)
+                    .put("size", streamBytes.size)
                     .put(
                         "replayGain",
                         JSONObject()

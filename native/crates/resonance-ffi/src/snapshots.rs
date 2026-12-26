@@ -38,6 +38,35 @@ pub struct LibrarySnapshot {
     pub active_server_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum StreamQuality {
+    /// Default: stream the original file untouched over range HTTP.
+    #[default]
+    Original,
+    /// Optional bandwidth saver (MP3 transcode at the requested bitrate).
+    Mp3Transcode { max_bitrate_kbps: u16 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum SnapshotSourceKind {
+    LocalFile,
+    LocalDownload,
+    RemoteOriginal,
+    RemoteTranscode,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
+pub struct TrackDto {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub track_number: Option<u32>,
+    pub duration_ms: u64,
+    pub cover_art_id: Option<String>,
+    pub codec: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum SnapshotSeekKind {
     ExactLocal,
@@ -109,6 +138,8 @@ pub struct PlaybackSnapshot {
     pub queue_index: u32,
     pub active_eq_profile_id: String,
     pub signal_summary: Option<String>,
+    pub source_kind: Option<SnapshotSourceKind>,
+    pub source_summary: Option<String>,
     pub error_message: Option<String>,
 }
 
@@ -133,6 +164,8 @@ impl Default for PlaybackSnapshot {
             queue_index: 0,
             active_eq_profile_id: "flat".into(),
             signal_summary: None,
+            source_kind: None,
+            source_summary: None,
             error_message: None,
         }
     }

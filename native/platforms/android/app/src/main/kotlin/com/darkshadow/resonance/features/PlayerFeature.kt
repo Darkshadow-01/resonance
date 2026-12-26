@@ -15,11 +15,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.darkshadow.resonance.core.CoreClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.resonance.SnapshotPlaybackPhase
 
 internal fun formatPlaybackTime(ms: Long): String {
@@ -41,6 +45,7 @@ internal fun phaseLabel(phase: SnapshotPlaybackPhase): String = when (phase) {
 fun PlayerFeatureScreen(core: CoreClient) {
     val playbackState by core.playback.collectAsState()
     val meters by core.meters.collectAsState()
+    val scope = rememberCoroutineScope()
     var draggingMs by remember { mutableStateOf<Float?>(null) }
 
     val playback = playbackState
@@ -76,6 +81,9 @@ fun PlayerFeatureScreen(core: CoreClient) {
             text = "${formatPlaybackTime(positionMs)} / ${formatPlaybackTime(durationMs)} · ${phaseLabel(playback.phase)}",
             style = MaterialTheme.typography.labelLarge,
         )
+        playback.sourceSummary?.let { source ->
+            Text(text = source, style = MaterialTheme.typography.labelMedium)
+        }
         playback.signalSummary?.let { summary ->
             Text(text = summary, style = MaterialTheme.typography.labelSmall)
         }
@@ -85,6 +93,15 @@ fun PlayerFeatureScreen(core: CoreClient) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error,
             )
+            if (playback.phase == SnapshotPlaybackPhase.ENDED) {
+                Button(onClick = {
+                    scope.launch {
+                        runCatching { withContext(Dispatchers.IO) { core.retryPlayback() } }
+                    }
+                }) {
+                    Text("Retry")
+                }
+            }
         }
 
         // Debounced scrub: animates smoothly locally, commits only on finger release.

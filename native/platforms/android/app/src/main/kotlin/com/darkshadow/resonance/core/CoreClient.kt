@@ -17,6 +17,8 @@ import uniffi.resonance.PlaybackSnapshot
 import uniffi.resonance.ResonanceCore
 import uniffi.resonance.ServerCredentials
 import uniffi.resonance.StateVersions
+import uniffi.resonance.StreamQuality
+import uniffi.resonance.TrackDto
 import uniffi.resonance.WakeObserver
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -171,6 +173,30 @@ class CoreClient(
         check(!closed) { "CoreClient is closed" }
         val opened = checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
         block(opened)
+    }
+
+    fun albumTracks(serverId: String, albumId: String): List<TrackDto> =
+        withCore { it.albumTracks(serverId, albumId) }
+
+    fun playTrack(
+        serverId: String,
+        trackId: String,
+        quality: StreamQuality = StreamQuality.Original,
+        replayGainLinear: Float = 1.0f,
+    ) {
+        val opened = synchronized(stateLock) {
+            check(!closed) { "CoreClient is closed" }
+            checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
+        }
+        opened.playTrack(serverId, trackId, quality, replayGainLinear)
+    }
+
+    fun retryPlayback() {
+        val opened = synchronized(stateLock) {
+            check(!closed) { "CoreClient is closed" }
+            checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
+        }
+        opened.retryPlayback()
     }
 
     fun loadLocalQueue(tracks: List<LocalTrackInput>, startIndex: UInt = 0u) {
