@@ -45,9 +45,12 @@ impl<'a> DownloadWorker<'a> {
     where
         F: FnMut(u64),
     {
+        let url = self
+            .client
+            .build_stream_url(creds, &req.track_id, StreamQualityMode::Original, None)?;
         let _permit = self
             .client
-            .stream_semaphore()
+            .stream_semaphore_for(&url)
             .acquire_owned()
             .await
             .map_err(|_| AppError::new(ErrorCode::Cancelled, "download gate closed", false))?;
@@ -63,10 +66,6 @@ impl<'a> DownloadWorker<'a> {
             }
         }
         on_progress(existing_bytes);
-
-        let url = self
-            .client
-            .build_stream_url(creds, &req.track_id, StreamQualityMode::Original, None)?;
 
         let mut attempt = 0;
         loop {

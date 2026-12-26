@@ -107,6 +107,16 @@ fn fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tone.flac")
 }
 
+fn fixture_len(name: &str) -> usize {
+    std::fs::metadata(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name),
+    )
+    .expect("fixture metadata")
+    .len() as usize
+}
+
 fn connect_and_sync(core: &ResonanceCore, server: &FixtureServer) -> resonance_ffi::snapshots::ServerCredentials {
     let creds = core
         .connect_server(
@@ -197,6 +207,121 @@ fn synced_track_streams_original_quality_range_http_through_core_and_metrics_adv
 
     drop(core);
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn original_quality_default_streams_flac_aac_and_mp3_originals_without_transcoding() {
+    let server = FixtureServer::start();
+    let flac_len = fixture_len("tone.flac");
+    let aac_len = fixture_len("tone.m4a");
+    let mp3_len = fixture_len("tone.mp3");
+    let cases = [
+        ("al-01", "tr-01-1", "Album 01", "FLAC", flac_len),
+        ("al-31", "tr-31-1", "Album 31", "AAC", aac_len),
+        ("al-32", "tr-32-1", "Album 32", "MP3", mp3_len),
+    ];
+
+    for (album_id, track_id, album_title, codec, bytes_len) in cases {
+        let root = temp_root(&format!("original_format_{codec}"));
+        let core = open_core(&root);
+        let creds = connect_and_sync(&core, &server);
+
+        let tracks = core
+            .album_tracks(creds.server_id.clone(), album_id.into())
+            .expect("album tracks");
+        let first = tracks.first().expect("first album track");
+        assert_eq!(first.id, track_id);
+        assert_eq!(first.codec, codec);
+        assert_eq!(first.title, "Track 1");
+
+        core.play_track(
+            creds.server_id.clone(),
+            track_id.into(),
+            StreamQuality::default(),
+            1.0,
+        )
+        .expect("default original play");
+
+        let initial = core.playback_snapshot();
+        assert_eq!(initial.current_track_id.as_deref(), Some(track_id));
+        assert_eq!(initial.title.as_deref(), Some("Track 1"));
+        assert_eq!(initial.artist.as_deref(), Some("Fixture Artist"));
+        assert_eq!(initial.album.as_deref(), Some(album_title));
+        assert_eq!(initial.seek_kind, SnapshotSeekKind::RangeHttp);
+        assert_eq!(initial.source_kind, Some(SnapshotSourceKind::RemoteOriginal));
+        assert_eq!(
+            initial.source_summary.as_deref(),
+            Some(format!("Remote original · {codec}").as_str())
+        );
+
+        wait_until(
+            || {
+                let snap = core.playback_snapshot();
+                snap.current_track_id.as_deref() == Some(track_id)
+                    && snap.phase == SnapshotPlaybackPhase::Playing
+                    && !snap.is_buffering
+                    && snap.error_message.is_none()
+            },
+            "remote original playing",
+        );
+        let playing = core.playback_snapshot();
+        assert_eq!(playing.source_kind, Some(SnapshotSourceKind::RemoteOriginal));
+        assert_eq!(
+            playing.source_summary.as_deref(),
+            Some(format!("Remote original · {codec}").as_str())
+        );
+        let signal = playing.signal_summary.expect("signal summary");
+        assert!(
+            signal.contains("48.0 kHz"),
+            "unexpected {codec} signal summary: {signal}"
+        );
+        assert!(
+            (4_900..=5_600).contains(&playing.duration_ms),
+            "unexpected decoded {codec} duration: {} ms",
+            playing.duration_ms
+        );
+
+        let meters = pull_until_position(&core, 220);
+        assert_ne!(meters.is_playing, 0);
+        assert!(
+            meters.peak_left != 0.0 || meters.peak_right != 0.0,
+            "expected decoded peaks from streamed {codec}"
+        );
+
+        let stream_requests = server
+            .stream_request_log
+            .lock()
+            .expect("stream log")
+            .clone();
+        assert!(
+            stream_requests
+                .iter()
+                .any(|r| r == &format!("HEAD /rest/stream id={track_id} format=raw range=")),
+            "expected {codec} raw HEAD: {stream_requests:?}"
+        );
+        assert!(
+            stream_requests.iter().any(|r| {
+                r == &format!(
+                    "GET /rest/stream id={track_id} format=raw range=bytes=0-{}",
+                    bytes_len - 1
+                )
+            }),
+            "expected bounded raw range GET for {codec}: {stream_requests:?}"
+        );
+
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    let stream_requests = server
+        .stream_request_log
+        .lock()
+        .expect("stream log")
+        .clone();
+    assert!(
+        stream_requests.iter().all(|r| !r.contains("format=mp3")),
+        "default original playback must not request transcode: {stream_requests:?}"
+    );
 }
 
 #[test]

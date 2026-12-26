@@ -7,8 +7,8 @@ use resonance_sync::{AuthCredentials, RangeHttpByteSource, SubsonicClient};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use url::Url;
@@ -23,24 +23,47 @@ struct LoggedRequest {
 struct RangeFixture {
     addr: SocketAddr,
     requests: Arc<Mutex<Vec<LoggedRequest>>>,
+    max_active: Arc<AtomicUsize>,
     shutdown: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl RangeFixture {
     fn start(data: Arc<Vec<u8>>, honor_range: bool) -> Self {
+        Self::start_with_delay(data, honor_range, Duration::ZERO)
+    }
+
+    fn start_with_delay(data: Arc<Vec<u8>>, honor_range: bool, chunk_delay: Duration) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture");
         listener.set_nonblocking(true).expect("nonblocking fixture");
         let addr = listener.local_addr().expect("fixture addr");
         let shutdown = Arc::new(AtomicBool::new(false));
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let log_for_thread = Arc::clone(&requests);
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let requests_for_thread = Arc::clone(&requests);
+        let active_for_thread = Arc::clone(&active);
+        let max_active_for_thread = Arc::clone(&max_active);
         let shutdown_for_thread = Arc::clone(&shutdown);
         let handle = thread::spawn(move || {
             while !shutdown_for_thread.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let _ = handle_connection(stream, &data, honor_range, &log_for_thread);
+                        let data = Arc::clone(&data);
+                        let requests = Arc::clone(&requests_for_thread);
+                        let active = Arc::clone(&active_for_thread);
+                        let max_active = Arc::clone(&max_active_for_thread);
+                        thread::spawn(move || {
+                            let _ = handle_connection(
+                                stream,
+                                data.as_slice(),
+                                honor_range,
+                                chunk_delay,
+                                &requests,
+                                &active,
+                                &max_active,
+                            );
+                        });
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(2));
@@ -52,6 +75,7 @@ impl RangeFixture {
         Self {
             addr,
             requests,
+            max_active,
             shutdown,
             handle: Some(handle),
         }
@@ -64,6 +88,10 @@ impl RangeFixture {
     fn requests(&self) -> Vec<LoggedRequest> {
         self.requests.lock().expect("requests lock").clone()
     }
+
+    fn max_active(&self) -> usize {
+        self.max_active.load(Ordering::Acquire)
+    }
 }
 
 impl Drop for RangeFixture {
@@ -75,11 +103,49 @@ impl Drop for RangeFixture {
     }
 }
 
+struct ActiveGuard<'a>(&'a AtomicUsize);
+
+impl Drop for ActiveGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn write_body(
+    stream: &mut TcpStream,
+    body: &[u8],
+    chunk_delay: Duration,
+    mut active_guard: Option<ActiveGuard<'_>>,
+) -> std::io::Result<()> {
+    if chunk_delay.is_zero() {
+        drop(active_guard.take());
+        stream.write_all(body)?;
+    } else {
+        let chunk_count = body.chunks(4096).count();
+        for (index, chunk) in body.chunks(4096).enumerate() {
+            if index + 1 == chunk_count {
+                // Release before the final chunk so the client cannot drop its
+                // semaphore permit before this fixture's active count catches up.
+                drop(active_guard.take());
+            }
+            stream.write_all(chunk)?;
+            stream.flush()?;
+            if index + 1 < chunk_count {
+                thread::sleep(chunk_delay);
+            }
+        }
+    }
+    stream.flush()
+}
+
 fn handle_connection(
     mut stream: TcpStream,
     data: &[u8],
     honor_range: bool,
+    chunk_delay: Duration,
     requests: &Arc<Mutex<Vec<LoggedRequest>>>,
+    active: &Arc<AtomicUsize>,
+    max_active: &Arc<AtomicUsize>,
 ) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -125,6 +191,10 @@ fn handle_connection(
         return write_headers_only(&mut stream, 405, "Method Not Allowed", &[]);
     }
 
+    let current = active.fetch_add(1, Ordering::AcqRel) + 1;
+    max_active.fetch_max(current, Ordering::AcqRel);
+    let active_guard = ActiveGuard(active);
+
     if let Some(range) = range.filter(|_| honor_range) {
         let Some(spec) = range.strip_prefix("bytes=") else {
             return write_headers_only(&mut stream, 416, "Range Not Satisfiable", &[]);
@@ -153,8 +223,7 @@ fn handle_connection(
             body.len()
         );
         stream.write_all(header.as_bytes())?;
-        stream.write_all(body)?;
-        return stream.flush();
+        return write_body(&mut stream, body, chunk_delay, Some(active_guard));
     }
 
     let header = format!(
@@ -162,8 +231,7 @@ fn handle_connection(
         data.len()
     );
     stream.write_all(header.as_bytes())?;
-    stream.write_all(data)?;
-    stream.flush()
+    write_body(&mut stream, data, chunk_delay, Some(active_guard))
 }
 
 fn write_headers_only(
@@ -245,6 +313,59 @@ fn range_http_source_streams_bounded_windows_and_seeks() {
 
     let mut eof = [0u8; 16];
     assert_eq!(source.read(&mut eof).expect("read eof"), 0);
+}
+
+#[test]
+fn subsonic_client_bounds_stream_concurrency_per_host() {
+    let data = Arc::new(deterministic_bytes(128 * 1024));
+    let server = RangeFixture::start_with_delay(
+        Arc::clone(&data),
+        true,
+        Duration::from_millis(15),
+    );
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let client = SubsonicClient::new().expect("client");
+    let url = Url::parse(&format!("{}/file", server.base_url())).expect("url");
+    let same_host_url = Url::parse(&format!("{}/other", server.base_url())).expect("same host url");
+    let other_host_url = Url::parse("https://other.example.test/file").expect("other host url");
+    let slots = client.stream_semaphore_for(&url);
+    assert!(Arc::ptr_eq(&slots, &client.stream_semaphore_for(&same_host_url)));
+    assert!(!Arc::ptr_eq(&slots, &client.stream_semaphore_for(&other_host_url)));
+
+    let barrier = Arc::new(Barrier::new(5));
+    let mut threads = Vec::new();
+    for _ in 0..4 {
+        let http = client.http().clone();
+        let handle = runtime.handle().clone();
+        let url = url.clone();
+        let slots = client.stream_semaphore_for(&url);
+        let data = Arc::clone(&data);
+        let barrier = Arc::clone(&barrier);
+        threads.push(std::thread::spawn(move || {
+            barrier.wait();
+            let mut source =
+                RangeHttpByteSource::open(http, handle, url, slots).expect("open source");
+            let mut buf = vec![0u8; data.len()];
+            source.read_exact(&mut buf).expect("read full window");
+            assert_eq!(buf.as_slice(), data.as_slice());
+        }));
+    }
+    barrier.wait();
+    for thread in threads {
+        thread.join().expect("join stream reader");
+    }
+
+    assert_eq!(
+        server.max_active(),
+        2,
+        "per-host stream concurrency must be capped at 2 and still overlap: {}",
+        server.requests().len()
+    );
+    assert_eq!(server.requests().len(), 8, "expected 4 HEAD + 4 range GET");
 }
 
 #[test]

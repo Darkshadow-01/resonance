@@ -13,9 +13,52 @@ use std::time::Duration;
 pub const USERNAME: &str = "fixture-user";
 pub const PASSWORD: &str = "fixture password";
 pub const SALT: &str = "fixture-salt";
-pub const ALBUM_COUNT: usize = 30;
-const STREAM_BYTES: &[u8] = include_bytes!("../fixtures/tone.flac");
-const TRANSCODE_BYTES: &[u8] = include_bytes!("../fixtures/tone.mp3");
+pub const ALBUM_COUNT: usize = 32;
+const FLAC_BYTES: &[u8] = include_bytes!("../fixtures/tone.flac");
+const AAC_BYTES: &[u8] = include_bytes!("../fixtures/tone.m4a");
+const MP3_BYTES: &[u8] = include_bytes!("../fixtures/tone.mp3");
+
+#[derive(Debug, Clone, Copy)]
+struct OriginalMedia {
+    suffix: &'static str,
+    content_type: &'static str,
+    bytes: &'static [u8],
+    bit_rate_kbps: u32,
+    sampling_rate_hz: u32,
+}
+
+fn original_media(album_number: usize) -> OriginalMedia {
+    match album_number {
+        31 => OriginalMedia {
+            suffix: "m4a",
+            content_type: "audio/mp4",
+            bytes: AAC_BYTES,
+            bit_rate_kbps: 128,
+            sampling_rate_hz: 48_000,
+        },
+        32 => OriginalMedia {
+            suffix: "mp3",
+            content_type: "audio/mpeg",
+            bytes: MP3_BYTES,
+            bit_rate_kbps: 128,
+            sampling_rate_hz: 48_000,
+        },
+        _ => OriginalMedia {
+            suffix: "flac",
+            content_type: "audio/flac",
+            bytes: FLAC_BYTES,
+            bit_rate_kbps: 900,
+            sampling_rate_hz: 44_100,
+        },
+    }
+}
+
+fn album_number_for_track_id(id: &str) -> usize {
+    id.split('-')
+        .nth(1)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1)
+}
 
 pub fn expected_token() -> String {
     let mut hasher = Md5::new();
@@ -374,7 +417,12 @@ fn handle_stream(
         ));
     }
     let is_transcode = format == "mp3";
-    let content_type = if is_transcode { "audio/mpeg" } else { "audio/flac" };
+    let original = original_media(album_number_for_track_id(id));
+    let content_type = if is_transcode {
+        "audio/mpeg"
+    } else {
+        original.content_type
+    };
     if stream_failure.load(Ordering::Acquire) {
         return write_response(stream, 503, content_type, b"", method);
     }
@@ -386,13 +434,13 @@ fn handle_stream(
     let sliced;
     let stream_bytes: &[u8] = if is_transcode {
         if transcode_offset > 0 {
-            sliced = slice_mp3_from_seconds(TRANSCODE_BYTES, transcode_offset);
+            sliced = slice_mp3_from_seconds(MP3_BYTES, transcode_offset);
             &sliced
         } else {
-            TRANSCODE_BYTES
+            MP3_BYTES
         }
     } else {
-        STREAM_BYTES
+        original.bytes
     };
 
     let total = stream_bytes.len();
@@ -648,6 +696,7 @@ fn album_payload(album_id: &str) -> Value {
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(1);
     let mut songs = Vec::new();
+    let media = original_media(number);
     for track in 1..=2 {
         songs.push(json!({
             "id": format!("tr-{number:02}-{track}"),
@@ -662,12 +711,12 @@ fn album_payload(album_id: &str) -> Value {
             "genre": "Test",
             "duration": 120,
             "coverArt": album_id,
-            "suffix": "flac",
-            "bitRate": 900,
-            "samplingRate": 44100,
+            "suffix": media.suffix,
+            "bitRate": media.bit_rate_kbps,
+            "samplingRate": media.sampling_rate_hz,
             "bitDepth": 16,
             "channelCount": 2,
-            "size": STREAM_BYTES.len(),
+            "size": media.bytes.len(),
             "replayGain": {
                 "trackGain": -3.0,
                 "trackPeak": 0.95,
