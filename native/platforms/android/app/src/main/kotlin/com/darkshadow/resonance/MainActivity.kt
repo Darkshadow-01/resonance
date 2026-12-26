@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +13,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +25,7 @@ import com.darkshadow.resonance.audio.FastMeterPoller
 import com.darkshadow.resonance.features.ContinuityFeatureScreen
 import com.darkshadow.resonance.features.EqFeatureScreen
 import com.darkshadow.resonance.features.LibraryFeatureScreen
+import com.darkshadow.resonance.features.MiniPlayerBar
 import com.darkshadow.resonance.features.PlayerFeatureScreen
 
 class MainActivity : ComponentActivity() {
@@ -44,10 +47,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 var selectedTab by remember { mutableIntStateOf(0) }
+                val playback by app.coreClient.playback.collectAsState()
+                val hasTrack = playback?.currentTrackId != null
 
-                // Poll Lane 3 atomic meters ONLY while the Player tab is visible and STARTED.
-                LifecycleStartEffect(selectedTab) {
-                    if (selectedTab == 1) {
+                // Poll Lane 3 atomic meters only while player UI (full screen or mini) is visible.
+                LifecycleStartEffect(selectedTab, hasTrack) {
+                    if (selectedTab == 1 || hasTrack) {
                         meterPoller.start()
                         onStopOrDispose { meterPoller.stop() }
                     } else {
@@ -57,31 +62,34 @@ class MainActivity : ComponentActivity() {
 
                 Scaffold(
                     bottomBar = {
-                        NavigationBar {
-                            NavigationBarItem(
-                                selected = selectedTab == 0,
-                                onClick = { selectedTab = 0 },
-                                icon = { Text("L") },
-                                label = { Text("Library") },
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 1,
-                                onClick = { selectedTab = 1 },
-                                icon = { Text("P") },
-                                label = { Text("Player") },
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 2,
-                                onClick = { selectedTab = 2 },
-                                icon = { Text("EQ") },
-                                label = { Text("EQ") },
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 3,
-                                onClick = { selectedTab = 3 },
-                                icon = { Text("D") },
-                                label = { Text("Devices") },
-                            )
+                        Column {
+                            MiniPlayerBar(app.coreClient)
+                            NavigationBar {
+                                NavigationBarItem(
+                                    selected = selectedTab == 0,
+                                    onClick = { selectedTab = 0 },
+                                    icon = { Text("L") },
+                                    label = { Text("Library") },
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 1,
+                                    onClick = { selectedTab = 1 },
+                                    icon = { Text("P") },
+                                    label = { Text("Player") },
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 2,
+                                    onClick = { selectedTab = 2 },
+                                    icon = { Text("EQ") },
+                                    label = { Text("EQ") },
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 3,
+                                    onClick = { selectedTab = 3 },
+                                    icon = { Text("D") },
+                                    label = { Text("Devices") },
+                                )
+                            }
                         }
                     },
                 ) { padding ->

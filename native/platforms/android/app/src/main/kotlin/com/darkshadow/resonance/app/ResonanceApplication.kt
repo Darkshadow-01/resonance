@@ -27,4 +27,10 @@ class ResonanceApplication : Application() {
         audioHost.startObservingRoutes()
         platformServices.startNetworkMonitor()
     }
+
+    override fun onTerminate() {
+        audioHost.shutdown()
+        coreClient.close()
+        super.onTerminate()
+    }
 }

@@ -11,9 +11,6 @@ if(NOT EXISTS "${RUST_LIB_PATH}")
 endif()
 set(RUST_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../crates/resonance-ffi/include")
 
-add_library(resonance_ffi SHARED IMPORTED)
-set_target_properties(resonance_ffi PROPERTIES IMPORTED_LOCATION "${RUST_LIB_PATH}")
-
 add_library(resonance_audio_bridge SHARED
     oboe_bridge.cpp
 )
@@ -26,8 +23,14 @@ target_compile_definitions(resonance_audio_bridge PRIVATE
     RESONANCE_WITH_OBOE=1
 )
 
+# Link by soname (`-l:`), not by absolute host path, so Android's linker resolves
+# libresonance_ffi.so from the APK lib directory at runtime.
+target_link_directories(resonance_audio_bridge PRIVATE
+    "${RESONANCE_FFI_LIBS_DIR}/${ANDROID_ABI}"
+)
+
 target_link_libraries(resonance_audio_bridge
     oboe::oboe
-    resonance_ffi
+    "-l:libresonance_ffi.so"
     log
 )

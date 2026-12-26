@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.resonance.LibrarySnapshot
+import uniffi.resonance.LocalTrackInput
 import uniffi.resonance.OutputRoute
 import uniffi.resonance.PlaybackSnapshot
 import uniffi.resonance.ResonanceCore
@@ -168,6 +169,14 @@ class CoreClient(
         block(opened)
     }
 
+    fun loadLocalQueue(tracks: List<LocalTrackInput>, startIndex: UInt = 0u) {
+        withCore { it.loadLocalQueue(tracks, startIndex) }
+    }
+
+    fun playQueueIndex(index: UInt) {
+        withCore { it.playQueueIndex(index) }
+    }
+
     fun play() {
         withCore { it.play() }
     }
@@ -175,6 +184,16 @@ class CoreClient(
     fun pause() {
         withCore { it.pause() }
     }
+
+    fun nextTrack() {
+        withCore { it.nextTrack() }
+    }
+
+    fun previousTrack() {
+        withCore { it.previousTrack() }
+    }
+
+    fun audioEngineHandlePtr(): Long = withCore { it.audioEngineHandlePtr().toLong() }
 
     fun commitSeek(targetMs: Long) {
         withCore { it.seekMs(targetMs.coerceAtLeast(0L).toULong()) }

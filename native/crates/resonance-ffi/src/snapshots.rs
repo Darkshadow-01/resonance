@@ -36,6 +36,39 @@ pub enum SnapshotRepeatMode {
     One,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum SnapshotPlaybackPhase {
+    #[default]
+    Idle,
+    Buffering,
+    Playing,
+    Paused,
+    Ended,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct LocalTrackInput {
+    pub track_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub cover_art_id: Option<String>,
+    pub duration_ms: u64,
+    pub path: String,
+    pub hint_ext: Option<String>,
+    pub replay_gain_linear: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct QueueTrackSnapshot {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub cover_art_id: Option<String>,
+    pub duration_ms: u64,
+}
+
 /// Lane 2: Immutable playback control snapshot (0-10 Hz).
 /// Never carries 60 Hz playhead ticks — those live in `AtomicAudioMetrics` (Lane 3).
 #[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
@@ -43,6 +76,7 @@ pub struct PlaybackSnapshot {
     pub version: u64,
     pub is_playing: bool,
     pub is_buffering: bool,
+    pub phase: SnapshotPlaybackPhase,
     pub current_track_id: Option<String>,
     pub title: Option<String>,
     pub artist: Option<String>,
@@ -53,6 +87,8 @@ pub struct PlaybackSnapshot {
     pub max_seekable_ms: u64,
     pub shuffle_enabled: bool,
     pub repeat_mode: SnapshotRepeatMode,
+    pub queue: Vec<QueueTrackSnapshot>,
+    pub queue_index: u32,
     pub active_eq_profile_id: String,
     pub signal_summary: Option<String>,
     pub error_message: Option<String>,
@@ -64,6 +100,7 @@ impl Default for PlaybackSnapshot {
             version: 0,
             is_playing: false,
             is_buffering: false,
+            phase: SnapshotPlaybackPhase::Idle,
             current_track_id: None,
             title: None,
             artist: None,
@@ -74,6 +111,8 @@ impl Default for PlaybackSnapshot {
             max_seekable_ms: 0,
             shuffle_enabled: false,
             repeat_mode: SnapshotRepeatMode::Off,
+            queue: Vec::new(),
+            queue_index: 0,
             active_eq_profile_id: "flat".into(),
             signal_summary: None,
             error_message: None,

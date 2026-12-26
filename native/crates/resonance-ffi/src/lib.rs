@@ -10,19 +10,20 @@ pub mod snapshots;
 
 use crate::c_abi::ResonanceAudioHandle;
 use crate::snapshots::{
-    AlbumCardDto, LibrarySnapshot, OutputRoute, PlaybackSnapshot, SnapshotRepeatMode,
-    SnapshotSeekKind, StateVersions,
+    AlbumCardDto, LibrarySnapshot, LocalTrackInput, OutputRoute, PlaybackSnapshot,
+    QueueTrackSnapshot, SnapshotPlaybackPhase, SnapshotRepeatMode, SnapshotSeekKind, StateVersions,
 };
 use resonance_audio::{
     AudioCommand, AudioConfig, AudioEvent, AudioWorker, LocalFileSource, SharedRenderState,
 };
 use resonance_domain::{
-    resolve_output_rule, AppError, AppResult, EqProfile, OutputRouteSignature, OutputRule,
-    PageCursor, QueueState, RepeatMode, SeekAction, SeekCapability,
+    resolve_output_rule, AppError, AppResult, EqProfile, ErrorCode, OutputRouteSignature,
+    OutputRule, PageCursor, QueueState, RepeatMode, SeekAction, SeekCapability,
 };
 use resonance_store::{
     open_read_conn, DownloadsRepo, LibraryReader, StorePaths, StoreWriter, WriteCommand,
 };
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -120,13 +121,46 @@ impl SharedState {
     }
 }
 
+#[derive(Default)]
+struct PlayerQueue {
+    state: QueueState,
+    tracks: HashMap<String, LocalTrackInput>,
+}
+
+impl PlayerQueue {
+    fn snapshot_items(&self) -> Vec<QueueTrackSnapshot> {
+        self.state
+            .effective_order()
+            .into_iter()
+            .filter_map(|base_idx| self.state.base_ids.get(base_idx))
+            .filter_map(|id| self.tracks.get(id))
+            .map(|t| QueueTrackSnapshot {
+                id: t.track_id.clone(),
+                title: t.title.clone(),
+                artist: t.artist.clone(),
+                album: t.album.clone(),
+                cover_art_id: t.cover_art_id.clone(),
+                duration_ms: t.duration_ms,
+            })
+            .collect()
+    }
+
+    fn snapshot_index(&self, item_count: usize) -> u32 {
+        if item_count == 0 {
+            0
+        } else {
+            (self.state.cursor.min(item_count - 1)) as u32
+        }
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct ResonanceCore {
     paths: StorePaths,
     writer: StoreWriter,
     audio_worker: AudioWorker,
     state: Arc<SharedState>,
-    queue: Mutex<QueueState>,
+    queue: Mutex<PlayerQueue>,
     eq_profiles: Mutex<Vec<EqProfile>>,
     output_rules: Mutex<Vec<OutputRule>>,
     active_seek_cap: Mutex<SeekCapability>,
@@ -199,12 +233,34 @@ impl ResonanceCore {
             .map_err(FfiError::from)
     }
 
+    pub fn load_local_queue(
+        &self,
+        tracks: Vec<LocalTrackInput>,
+        start_index: u32,
+    ) -> Result<(), FfiError> {
+        self.load_local_queue_inner(tracks, start_index as usize)
+            .map_err(FfiError::from)
+    }
+
+    pub fn play_queue_index(&self, index: u32) -> Result<(), FfiError> {
+        self.play_queue_index_inner(index as usize)
+            .map_err(FfiError::from)
+    }
+
     pub fn play(&self) {
         self.play_inner();
     }
 
     pub fn pause(&self) {
         self.pause_inner();
+    }
+
+    pub fn next_track(&self) {
+        self.next_track_inner();
+    }
+
+    pub fn previous_track(&self) {
+        self.previous_track_inner();
     }
 
     pub fn seek_ms(&self, requested_ms: u64) {
@@ -293,21 +349,33 @@ impl ResonanceCore {
                             );
                             event_state.bump_playback(|s| {
                                 s.is_buffering = false;
-                                s.duration_ms = duration_ms;
+                                if duration_ms > 0 {
+                                    s.duration_ms = duration_ms;
+                                }
                                 s.signal_summary = Some(summary);
                                 s.error_message = None;
+                                s.phase = if s.is_playing {
+                                    SnapshotPlaybackPhase::Playing
+                                } else {
+                                    SnapshotPlaybackPhase::Paused
+                                };
                             });
                         }
                         AudioEvent::NeedGaplessNext => {
                             // TODO: Resolve next track in queue (preferring local download) and dispatch PreloadNext.
                         }
                         AudioEvent::Ended => {
-                            event_state.bump_playback(|s| s.is_playing = false);
+                            event_state.bump_playback(|s| {
+                                s.is_playing = false;
+                                s.is_buffering = false;
+                                s.phase = SnapshotPlaybackPhase::Ended;
+                            });
                         }
                         AudioEvent::Error(err) => {
                             event_state.bump_playback(|s| {
                                 s.is_playing = false;
                                 s.is_buffering = false;
+                                s.phase = SnapshotPlaybackPhase::Ended;
                                 s.error_message = Some(err.message);
                             });
                         }
@@ -322,7 +390,7 @@ impl ResonanceCore {
             writer,
             audio_worker,
             state,
-            queue: Mutex::new(QueueState::default()),
+            queue: Mutex::new(PlayerQueue::default()),
             eq_profiles: Mutex::new(vec![EqProfile::flat()]),
             output_rules: Mutex::new(Vec::new()),
             active_seek_cap: Mutex::new(SeekCapability::ExactLocal),
@@ -374,33 +442,226 @@ impl ResonanceCore {
         let Some(local_path) = repo.completed_local_path(server_id, track_id)? else {
             return Ok(false);
         };
-        let source = LocalFileSource::open(Path::new(&local_path))?;
+        let reader = LibraryReader::new(&conn);
+        let Some(track) = reader.track(server_id, track_id)? else {
+            return Err(AppError::new(
+                ErrorCode::NotFound,
+                "local track metadata is missing from the library store",
+                false,
+            ));
+        };
+        let input = LocalTrackInput {
+            track_id: track.id,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            cover_art_id: track.cover_art_id,
+            duration_ms: track.duration_ms,
+            path: local_path,
+            hint_ext,
+            replay_gain_linear,
+        };
+        self.load_local_queue_inner(vec![input], 0)?;
+        Ok(true)
+    }
+
+    fn load_local_queue_inner(
+        &self,
+        tracks: Vec<LocalTrackInput>,
+        start_index: usize,
+    ) -> AppResult<()> {
+        if tracks.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "local queue cannot be empty",
+                false,
+            ));
+        }
+        if start_index >= tracks.len() {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "local queue start index is out of range",
+                false,
+            ));
+        }
+        let mut ids = Vec::with_capacity(tracks.len());
+        let mut by_id = HashMap::with_capacity(tracks.len());
+        for track in tracks {
+            if track.track_id.trim().is_empty() || track.path.trim().is_empty() {
+                return Err(AppError::new(
+                    ErrorCode::InvalidState,
+                    "local queue track requires an id and path",
+                    false,
+                ));
+            }
+            if by_id.contains_key(&track.track_id) {
+                return Err(AppError::new(
+                    ErrorCode::InvalidState,
+                    "local queue contains duplicate track id",
+                    false,
+                ));
+            }
+            ids.push(track.track_id.clone());
+            by_id.insert(track.track_id.clone(), track);
+        }
+        let start_id = ids.get(start_index).cloned().ok_or_else(|| {
+            AppError::new(ErrorCode::InvalidState, "local queue start index is out of range", false)
+        })?;
+        let start_track = by_id.get(&start_id).ok_or_else(|| {
+            AppError::new(ErrorCode::InvalidState, "local queue start track is missing", false)
+        })?;
+        // Validate the start file before replacing the active queue.
+        let _ = LocalFileSource::open(Path::new(&start_track.path))?;
+
+        {
+            let mut queue = self.queue.lock().map_err(|_| {
+                AppError::new(ErrorCode::InvalidState, "player queue lock poisoned", false)
+            })?;
+            queue.tracks = by_id;
+            queue.state = QueueState::default();
+            queue.state.set_queue(ids, start_index);
+        }
+        if !self.dispatch_current_track()? {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "local queue has no current track",
+                false,
+            ));
+        }
+        Ok(())
+    }
+
+    fn dispatch_current_track(&self) -> AppResult<bool> {
+        let (track, items, queue_index, shuffle_enabled) = {
+            let queue = self.queue.lock().map_err(|_| {
+                AppError::new(ErrorCode::InvalidState, "player queue lock poisoned", false)
+            })?;
+            let Some(current_id) = queue.state.current_track_id().map(str::to_owned) else {
+                return Ok(false);
+            };
+            let Some(track) = queue.tracks.get(&current_id).cloned() else {
+                return Ok(false);
+            };
+            let items = queue.snapshot_items();
+            let queue_index = queue.snapshot_index(items.len());
+            (track, items, queue_index, queue.state.shuffle_enabled)
+        };
+        let source = LocalFileSource::open(Path::new(&track.path))?;
+        let hint_ext = track.hint_ext.clone().or_else(|| {
+            Path::new(&track.path)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(str::to_owned)
+        });
         if let Ok(mut cap) = self.active_seek_cap.lock() {
             *cap = SeekCapability::ExactLocal;
         }
         self.audio_worker.send(AudioCommand::LoadActive {
             source: Box::new(source),
             hint_ext,
-            replay_gain_linear,
+            replay_gain_linear: track.replay_gain_linear,
             autoplay: true,
         })?;
         self.state.bump_playback(|s| {
-            s.current_track_id = Some(track_id.to_string());
+            s.current_track_id = Some(track.track_id.clone());
+            s.title = Some(track.title.clone());
+            s.artist = Some(track.artist.clone());
+            s.album = Some(track.album.clone());
+            s.cover_art_id = track.cover_art_id.clone();
+            s.duration_ms = track.duration_ms;
+            s.max_seekable_ms = track.duration_ms;
             s.is_playing = true;
             s.is_buffering = true;
+            s.phase = SnapshotPlaybackPhase::Buffering;
             s.seek_kind = SnapshotSeekKind::ExactLocal;
+            s.shuffle_enabled = shuffle_enabled;
+            s.queue = items;
+            s.queue_index = queue_index;
+            s.signal_summary = None;
+            s.error_message = None;
         });
         Ok(true)
     }
 
+    fn dispatch_current_track_or_error(&self) {
+        if let Err(err) = self.dispatch_current_track() {
+            self.state.bump_playback(|s| {
+                s.is_playing = false;
+                s.is_buffering = false;
+                s.phase = SnapshotPlaybackPhase::Ended;
+                s.error_message = Some(err.message);
+            });
+        }
+    }
+
+    fn next_track_inner(&self) {
+        let moved = match self.queue.lock() {
+            Ok(mut queue) => queue.state.advance_next().is_some(),
+            Err(_) => false,
+        };
+        if moved {
+            self.dispatch_current_track_or_error();
+        }
+    }
+
+    fn previous_track_inner(&self) {
+        let moved = match self.queue.lock() {
+            Ok(mut queue) => queue.state.step_previous().is_some(),
+            Err(_) => false,
+        };
+        if moved {
+            self.dispatch_current_track_or_error();
+        }
+    }
+
+    fn play_queue_index_inner(&self, index: usize) -> AppResult<()> {
+        {
+            let mut queue = self.queue.lock().map_err(|_| {
+                AppError::new(ErrorCode::InvalidState, "player queue lock poisoned", false)
+            })?;
+            let len = queue.state.effective_order().len();
+            if index >= len {
+                return Err(AppError::new(
+                    ErrorCode::InvalidState,
+                    "queue index is out of range",
+                    false,
+                ));
+            }
+            queue.state.cursor = index;
+            queue.state.version += 1;
+        }
+        if !self.dispatch_current_track()? {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "queue has no current track",
+                false,
+            ));
+        }
+        Ok(())
+    }
+
     fn play_inner(&self) {
         let _ = self.audio_worker.send(AudioCommand::Play);
-        self.state.bump_playback(|s| s.is_playing = true);
+        self.state.bump_playback(|s| {
+            s.is_playing = true;
+            s.phase = if s.is_buffering {
+                SnapshotPlaybackPhase::Buffering
+            } else {
+                SnapshotPlaybackPhase::Playing
+            };
+        });
     }
 
     fn pause_inner(&self) {
         let _ = self.audio_worker.send(AudioCommand::Pause);
-        self.state.bump_playback(|s| s.is_playing = false);
+        self.state.bump_playback(|s| {
+            s.is_playing = false;
+            s.phase = if s.current_track_id.is_some() {
+                SnapshotPlaybackPhase::Paused
+            } else {
+                SnapshotPlaybackPhase::Idle
+            };
+        });
     }
 
     /// Plans seek through explicit `SeekCapability` state machine before dispatching.
@@ -437,30 +698,34 @@ impl ResonanceCore {
     }
 
     fn toggle_shuffle_inner(&self, seed: u64) {
-        let enabled = self
-            .queue
-            .lock()
-            .map(|mut q| {
-                q.toggle_shuffle(seed);
-                q.shuffle_enabled
-            })
-            .unwrap_or(false);
-        self.state.bump_playback(|s| s.shuffle_enabled = enabled);
+        let (enabled, items, index) = match self.queue.lock() {
+            Ok(mut queue) => {
+                queue.state.toggle_shuffle(seed);
+                let items = queue.snapshot_items();
+                let index = queue.snapshot_index(items.len());
+                (queue.state.shuffle_enabled, items, index)
+            }
+            Err(_) => (false, Vec::new(), 0),
+        };
+        self.state.bump_playback(|s| {
+            s.shuffle_enabled = enabled;
+            s.queue = items;
+            s.queue_index = index;
+        });
     }
 
     fn cycle_repeat_inner(&self) {
-        let mode = self
-            .queue
-            .lock()
-            .map(|mut q| {
-                q.cycle_repeat();
-                match q.repeat_mode {
+        let mode = match self.queue.lock() {
+            Ok(mut queue) => {
+                queue.state.cycle_repeat();
+                match queue.state.repeat_mode {
                     RepeatMode::Off => SnapshotRepeatMode::Off,
                     RepeatMode::All => SnapshotRepeatMode::All,
                     RepeatMode::One => SnapshotRepeatMode::One,
                 }
-            })
-            .unwrap_or(SnapshotRepeatMode::Off);
+            }
+            Err(_) => SnapshotRepeatMode::Off,
+        };
         self.state.bump_playback(|s| s.repeat_mode = mode);
     }
 
