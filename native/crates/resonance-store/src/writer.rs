@@ -1,5 +1,6 @@
 use crate::db::{map_db_err, open_write_conn};
 use crate::downloads::{remove_download_files, DownloadsRepo, EvictionSummary};
+use crate::eq::{save_eq_profile, save_output_rule};
 use crate::outbox::{MutationReceipt, OutboxRepo, StoreMutation};
 use crate::queue::{write_player_queue, write_player_queue_state, QueueTrackRecord};
 use resonance_domain::{
@@ -44,8 +45,14 @@ pub enum WriteCommand {
         track_id: String,
         played_at_ms: i64,
     },
-    SaveEqProfile(EqProfile),
-    SaveOutputRule(OutputRule),
+    SaveEqProfile {
+        profile: EqProfile,
+        reply: Sender<AppResult<()>>,
+    },
+    SaveOutputRule {
+        rule: OutputRule,
+        reply: Sender<AppResult<()>>,
+    },
     SavePlayerQueue {
         state: QueueState,
         tracks: Vec<QueueTrackRecord>,
@@ -282,55 +289,11 @@ fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
                     params![server_id, track_id, played_at_ms],
                 );
             }
-            WriteCommand::SaveEqProfile(profile) => {
-                let bands_json = serde_json::to_string(&profile.bands).unwrap_or_default();
-                let mode = match profile.mode {
-                    resonance_domain::EqMode::Simple => "simple",
-                    resonance_domain::EqMode::Parametric => "parametric",
-                };
-                let _ = conn.execute(
-                    "INSERT INTO eq_profiles (id, name, mode, enabled, auto_preamp, preamp_db, bands_json, updated_hlc)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                     ON CONFLICT(id) DO UPDATE SET
-                       name=excluded.name, mode=excluded.mode, enabled=excluded.enabled,
-                       auto_preamp=excluded.auto_preamp, preamp_db=excluded.preamp_db,
-                       bands_json=excluded.bands_json, updated_hlc=excluded.updated_hlc",
-                    params![
-                        profile.id,
-                        profile.name,
-                        mode,
-                        i32::from(profile.enabled),
-                        i32::from(profile.auto_preamp),
-                        profile.preamp_db,
-                        bands_json,
-                        profile.updated_hlc as i64
-                    ],
-                );
+            WriteCommand::SaveEqProfile { profile, reply } => {
+                let _ = reply.send(save_eq_profile(&conn, &profile));
             }
-            WriteCommand::SaveOutputRule(rule) => {
-                let rg = rule.replay_gain_mode.map(|m| match m {
-                    resonance_domain::ReplayGainMode::Off => "off",
-                    resonance_domain::ReplayGainMode::Track => "track",
-                    resonance_domain::ReplayGainMode::Album => "album",
-                });
-                let _ = conn.execute(
-                    "INSERT INTO output_rules (id, transport_pattern, device_pattern, eq_profile_id, replay_gain_mode, updated_hlc)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                     ON CONFLICT(id) DO UPDATE SET
-                       transport_pattern=excluded.transport_pattern,
-                       device_pattern=excluded.device_pattern,
-                       eq_profile_id=excluded.eq_profile_id,
-                       replay_gain_mode=excluded.replay_gain_mode,
-                       updated_hlc=excluded.updated_hlc",
-                    params![
-                        rule.id,
-                        rule.transport_pattern,
-                        rule.device_pattern,
-                        rule.eq_profile_id,
-                        rg,
-                        rule.updated_hlc as i64
-                    ],
-                );
+            WriteCommand::SaveOutputRule { rule, reply } => {
+                let _ = reply.send(save_output_rule(&conn, &rule));
             }
             WriteCommand::SavePlayerQueue {
                 state,

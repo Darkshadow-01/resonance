@@ -111,29 +111,112 @@ class AudioHost(
     private fun pushCurrentRouteSignature() {
         val output = audioManager
             ?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            ?.firstOrNull { it.isSink }
+            ?.filter { it.isSink }
+            ?.minByOrNull { outputRoutePriority(it.type) }
 
-        val transport = when (output?.type) {
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            AudioDeviceInfo.TYPE_BLE_HEADSET,
-            AudioDeviceInfo.TYPE_BLE_SPEAKER -> "bt"
-            AudioDeviceInfo.TYPE_USB_DEVICE,
-            AudioDeviceInfo.TYPE_USB_HEADSET -> "usb"
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-            AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired"
-            else -> "speaker"
+        val route = if (output != null) {
+            normalizeOutputRoute(
+                deviceType = output.type,
+                address = output.address,
+                productName = output.productName?.toString(),
+                sampleRates = output.sampleRates,
+            )
+        } else {
+            normalizeOutputRoute(
+                deviceType = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+                address = null,
+                productName = null,
+                sampleRates = null,
+            )
         }
 
         core.updateOutputRoute(
-            transport = transport,
-            deviceKey = output?.address?.ifBlank { output.productName?.toString() } ?: "default",
-            displayName = output?.productName?.toString() ?: "Speaker",
-            maxRateHz = output?.sampleRates?.maxOrNull() ?: OUTPUT_SAMPLE_RATE_HZ,
+            transport = route.transport,
+            deviceKey = route.deviceKey,
+            displayName = route.displayName,
+            maxRateHz = route.maxSampleRateHz,
         )
+    }
+
+    private fun outputRoutePriority(type: Int): Int = when (type) {
+        AudioDeviceInfo.TYPE_USB_DEVICE,
+        AudioDeviceInfo.TYPE_USB_HEADSET -> 0
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> 1
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLE_SPEAKER -> 2
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 4
+        else -> 3
     }
 
     private companion object {
         const val TAG = "ResonanceAudioHost"
         const val OUTPUT_SAMPLE_RATE_HZ = 48_000
     }
+}
+
+internal data class NormalizedOutputRoute(
+    val transport: String,
+    val deviceKey: String,
+    val displayName: String,
+    val maxSampleRateHz: Int,
+)
+
+internal fun normalizeOutputRoute(
+    deviceType: Int,
+    address: String?,
+    productName: String?,
+    sampleRates: IntArray?,
+): NormalizedOutputRoute {
+    val transport = when (deviceType) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLE_SPEAKER -> "bt"
+        AudioDeviceInfo.TYPE_USB_DEVICE,
+        AudioDeviceInfo.TYPE_USB_HEADSET -> "usb"
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired"
+        else -> "speaker"
+    }
+    val fallbackName = when (transport) {
+        "bt" -> "Bluetooth"
+        "usb" -> "USB Audio"
+        "wired" -> "Wired Headphones"
+        else -> "Speaker"
+    }
+    val displayName = productName?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackName
+    val rawAddress = address?.trim().orEmpty()
+    val deviceKey = when {
+        rawAddress.isNotEmpty() -> rawAddress.uppercase().replace('-', ':')
+        !productName.isNullOrBlank() -> slugifyDeviceName(productName)
+        else -> "$transport-default"
+    }
+    val maxSampleRateHz = sampleRates
+        ?.maxOrNull()
+        ?.takeIf { it > 0 }
+        ?: 48_000
+    return NormalizedOutputRoute(
+        transport = transport,
+        deviceKey = deviceKey,
+        displayName = displayName,
+        maxSampleRateHz = maxSampleRateHz,
+    )
+}
+
+private fun slugifyDeviceName(name: String): String {
+    val out = StringBuilder()
+    for (ch in name.trim().lowercase()) {
+        if (ch.isLetterOrDigit()) {
+            out.append(ch)
+        } else if (out.isNotEmpty() && out.last() != '-') {
+            out.append('-')
+        }
+    }
+    while (out.isNotEmpty() && out.last() == '-') {
+        out.deleteCharAt(out.length - 1)
+    }
+    return out.toString().ifEmpty { "device" }
 }

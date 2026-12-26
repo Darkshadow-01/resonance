@@ -1,11 +1,15 @@
 package com.darkshadow.resonance.features
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -13,7 +17,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -21,31 +24,102 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.darkshadow.resonance.core.CoreClient
+import uniffi.resonance.EqProfileSnapshot
+import uniffi.resonance.OutputRuleSnapshot
+import java.util.Locale
 
+/**
+ * EQ screen reads/writes the real core singleton: band edits persist to SQLite
+ * through `saveEqProfile`, and route rules are resolved by core on route change.
+ */
 @Composable
 fun EqFeatureScreen(core: CoreClient) {
     val playback by core.playback.collectAsState()
-    var enabled by remember { mutableStateOf(false) }
-    var autoPreamp by remember { mutableStateOf(true) }
-    val band60 = remember { mutableFloatStateOf(0f) }
+    val library by core.library.collectAsState()
+    val profiles = library?.eqProfiles.orEmpty()
+    val rules = library?.outputRules.orEmpty()
+    val activeId = playback?.activeEqProfileId ?: "flat"
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    val selected = profiles.firstOrNull { it.id == (selectedId ?: activeId) }
+        ?: profiles.firstOrNull { it.id == activeId }
+        ?: profiles.firstOrNull()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            "Equalizer · Route: ${playback?.activeEqProfileId ?: "…"}",
+            text = "5-Band Graphic EQ",
+            style = MaterialTheme.typography.titleLarge,
+        )
+        val activeName = profiles.firstOrNull { it.id == activeId }?.name ?: activeId
+        Text(
+            text = "Active profile: $activeName",
             style = MaterialTheme.typography.titleMedium,
         )
+        playback?.signalSummary?.let { summary ->
+            Text(text = summary, style = MaterialTheme.typography.labelMedium)
+        }
+        playback?.activeOutputRoute?.let { route ->
+            Text(
+                text = "Route: ${route.transport.uppercase(Locale.US)} · ${route.displayName} " +
+                    "(${route.deviceKey}) · ${route.maxSampleRateHz.toInt() / 1_000} kHz",
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+
+        if (selected == null) {
+            Text("No EQ profiles loaded yet.", style = MaterialTheme.typography.bodyMedium)
+            return@Column
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            profiles.forEach { profile ->
+                Button(onClick = { selectedId = profile.id }) {
+                    val marker = when {
+                        profile.id == activeId -> "● "
+                        profile.id == selected.id -> "▸ "
+                        else -> ""
+                    }
+                    Text("$marker${profile.name}")
+                }
+            }
+        }
+
+        Text(
+            text = if (selected.id == activeId) {
+                "Editing active profile: ${selected.name}"
+            } else {
+                "Editing ${selected.name} (not active on this route)"
+            },
+            style = MaterialTheme.typography.labelLarge,
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Enable EQ")
-            Switch(checked = enabled, onCheckedChange = { enabled = it })
+            Switch(
+                checked = selected.enabled,
+                onCheckedChange = { enabled ->
+                    core.saveEqProfile(
+                        selected.copy(
+                            enabled = enabled,
+                            updatedHlc = System.currentTimeMillis().toULong(),
+                        ),
+                    )
+                },
+            )
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -53,14 +127,89 @@ fun EqFeatureScreen(core: CoreClient) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Auto-headroom preamp")
-            Switch(checked = autoPreamp, onCheckedChange = { autoPreamp = it })
+            Switch(
+                checked = selected.autoPreamp,
+                onCheckedChange = { autoPreamp ->
+                    core.saveEqProfile(
+                        selected.copy(
+                            autoPreamp = autoPreamp,
+                            updatedHlc = System.currentTimeMillis().toULong(),
+                        ),
+                    )
+                },
+            )
         }
-        Text("60 Hz: ${"%.1f".format(band60.floatValue)} dB")
-        Slider(
-            value = band60.floatValue,
-            onValueChange = { band60.floatValue = it },
-            valueRange = -12f..12f,
-        )
-        // TODO: Add 16-band parametric Compose Canvas curve editor + AutoEQ preset import/export.
+
+        var draftGains by remember(selected.id, selected.updatedHlc) {
+            mutableStateOf(selected.bands.map { it.gainDb })
+        }
+        selected.bands.forEachIndexed { index, band ->
+            val gain = draftGains.getOrElse(index) { band.gainDb }
+            Text(
+                text = "${bandLabel(band.freqHz)}: ${String.format(Locale.US, "%.1f", gain)} dB",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Slider(
+                value = gain,
+                onValueChange = { next ->
+                    draftGains = draftGains.toMutableList().also { it[index] = next }
+                },
+                onValueChangeFinished = {
+                    val updatedBands = selected.bands.mapIndexed { bandIndex, existing ->
+                        existing.copy(
+                            gainDb = draftGains.getOrElse(bandIndex) { existing.gainDb },
+                        )
+                    }
+                    core.saveEqProfile(
+                        selected.copy(
+                            bands = updatedBands,
+                            updatedHlc = System.currentTimeMillis().toULong(),
+                        ),
+                    )
+                },
+                valueRange = -12f..12f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        playback?.activeOutputRoute?.let { route ->
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    core.saveOutputRule(
+                        OutputRuleSnapshot(
+                            id = "transport-${route.transport}",
+                            transportPattern = route.transport,
+                            devicePattern = "*",
+                            eqProfileId = selected.id,
+                            replayGainMode = null,
+                            updatedHlc = System.currentTimeMillis().toULong(),
+                        ),
+                    )
+                    selectedId = selected.id
+                },
+            ) {
+                Text("Use ${selected.name} for ${route.transport.uppercase(Locale.US)} outputs")
+            }
+        }
+
+        if (rules.isNotEmpty()) {
+            Text("Route rules", style = MaterialTheme.typography.titleSmall)
+            rules.forEach { rule ->
+                val profileName = profiles.firstOrNull { it.id == rule.eqProfileId }?.name
+                    ?: rule.eqProfileId
+                Text(
+                    text = "${rule.transportPattern.uppercase(Locale.US)}/${rule.devicePattern} → $profileName",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
     }
 }
+
+private fun bandLabel(freqHz: Float): String =
+    if (freqHz >= 1_000f) {
+        "${String.format(Locale.US, "%.1f", freqHz / 1_000f)} kHz"
+    } else {
+        "${freqHz.toInt()} Hz"
+    }
