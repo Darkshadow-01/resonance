@@ -1,7 +1,7 @@
 use crate::source::ByteSource;
 use resonance_domain::{AppError, AppResult, ErrorCode};
 use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{Decoder, DecoderOptions};
+use symphonia::core::codecs::{CodecRegistry, Decoder, DecoderOptions, CODEC_TYPE_OPUS};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
@@ -26,7 +26,9 @@ pub struct TrackDecoder {
     track_id: u32,
     pub info: DecodedStreamInfo,
     sample_buf: Option<SampleBuffer<f32>>,
-    frames_emitted: u64,
+    position_frames: u64,
+    start_trim_remaining: u64,
+    trim_to_duration: bool,
 }
 
 impl TrackDecoder {
@@ -37,7 +39,6 @@ impl TrackDecoder {
             hint.with_extension(ext);
         }
 
-        // TODO: Dispatch `.opus` streams to dedicated libopus decoder adapter when enabled.
         let probed = symphonia::default::get_probe()
             .format(
                 &hint,
@@ -59,11 +60,20 @@ impl TrackDecoder {
         let params = track.codec_params.clone();
         let sample_rate_hz = params.sample_rate.unwrap_or(44_100);
         let channels = params.channels.map(|c| c.count() as u16).unwrap_or(2);
-        let duration_frames = params.n_frames;
         let encoder_delay_frames = params.delay.unwrap_or(0) as u64;
         let encoder_padding_frames = params.padding.unwrap_or(0) as u64;
+        let duration_frames = params.n_frames.map(|frames| {
+            if params.codec == CODEC_TYPE_OPUS {
+                frames.saturating_sub(encoder_delay_frames)
+            } else {
+                frames
+            }
+        });
 
-        let decoder = symphonia::default::get_codecs()
+        let mut codecs = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut codecs);
+        codecs.register_all::<crate::opus::OpusDecoder>();
+        let decoder = codecs
             .make(&params, &DecoderOptions::default())
             .map_err(|e| AppError::new(ErrorCode::UnsupportedCodec, format!("decoder failed: {e}"), false))?;
 
@@ -79,7 +89,9 @@ impl TrackDecoder {
                 encoder_padding_frames,
             },
             sample_buf: None,
-            frames_emitted: 0,
+            position_frames: 0,
+            start_trim_remaining: encoder_delay_frames,
+            trim_to_duration: params.codec == CODEC_TYPE_OPUS || encoder_padding_frames > 0,
         })
     }
 
@@ -121,17 +133,25 @@ impl TrackDecoder {
             let ch = self.info.channels.max(1) as usize;
             let frames = samples.len() / ch;
 
-            // Trim encoder delay at track start for exact gapless playback.
+            // Trim encoder delay at track start and trailing padding at EOF for exact gapless playback.
             let mut start_frame = 0usize;
-            if self.frames_emitted < self.info.encoder_delay_frames {
-                let remaining_delay = (self.info.encoder_delay_frames - self.frames_emitted) as usize;
+            if self.start_trim_remaining > 0 {
+                let remaining_delay = self.start_trim_remaining as usize;
                 start_frame = remaining_delay.min(frames);
-                self.frames_emitted += start_frame as u64;
+                self.start_trim_remaining -= start_frame as u64;
             }
-
-            if start_frame < frames {
-                out.extend_from_slice(&samples[start_frame * ch..]);
-                self.frames_emitted += (frames - start_frame) as u64;
+            let available = frames - start_frame;
+            let mut take = available;
+            if self.trim_to_duration {
+                if let Some(total) = self.info.duration_frames {
+                    let remaining_total = total.saturating_sub(self.position_frames) as usize;
+                    take = take.min(remaining_total);
+                }
+            }
+            if take > 0 {
+                let start_sample = start_frame * ch;
+                out.extend_from_slice(&samples[start_sample..start_sample + take * ch]);
+                self.position_frames += take as u64;
             }
             return Ok(true);
         }
@@ -150,7 +170,8 @@ impl TrackDecoder {
             )
             .map_err(|e| AppError::new(ErrorCode::AudioOutput, format!("seek failed: {e}"), true))?;
         self.decoder.reset();
-        self.frames_emitted = (target_ms * self.info.sample_rate_hz as u64) / 1_000;
+        self.start_trim_remaining = 0;
+        self.position_frames = (target_ms * self.info.sample_rate_hz as u64) / 1_000;
         Ok(())
     }
 }

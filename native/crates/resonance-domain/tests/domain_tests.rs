@@ -72,6 +72,100 @@ fn replay_gain_prevents_peak_clipping() {
     let decision = select_replay_gain(ReplayGainMode::Track, &meta, 0.0, true);
     assert!(decision.clipped_prevented);
     assert!(decision.linear_gain * 0.95 <= 1.0001);
+    assert!((decision.applied_gain_db - 20.0 * decision.linear_gain.log10()).abs() < 0.01);
+}
+
+#[test]
+fn replay_gain_track_album_off_and_album_fallback() {
+    let meta = ReplayGainMetadata {
+        track_gain_db: Some(-6.020_6),
+        track_peak: Some(0.8),
+        album_gain_db: Some(-3.0),
+        album_peak: Some(0.95),
+    };
+    let off = select_replay_gain(ReplayGainMode::Off, &meta, 9.0, true);
+    assert!(!off.clipped_prevented);
+    assert_eq!(off.linear_gain, 1.0);
+    assert_eq!(off.applied_gain_db, 0.0);
+
+    let track = select_replay_gain(ReplayGainMode::Track, &meta, 0.0, true);
+    assert!(!track.clipped_prevented);
+    assert!((track.linear_gain - 0.5).abs() < 0.001);
+    assert!((track.applied_gain_db - -6.020_6).abs() < 0.01);
+
+    let album = select_replay_gain(ReplayGainMode::Album, &meta, 0.0, true);
+    assert!(!album.clipped_prevented);
+    assert!((album.linear_gain - 10.0_f32.powf(-3.0 / 20.0)).abs() < 0.001);
+    assert!((album.applied_gain_db - -3.0).abs() < 0.01);
+
+    let album_fallback = ReplayGainMetadata {
+        track_gain_db: Some(-6.020_6),
+        track_peak: Some(0.7),
+        album_gain_db: None,
+        album_peak: None,
+    };
+    let fallback = select_replay_gain(ReplayGainMode::Album, &album_fallback, 0.0, true);
+    assert!((fallback.linear_gain - 0.5).abs() < 0.001);
+    assert!((fallback.applied_gain_db - -6.020_6).abs() < 0.01);
+
+    let missing = ReplayGainMetadata {
+        track_gain_db: None,
+        track_peak: None,
+        album_gain_db: None,
+        album_peak: None,
+    };
+    let identity = select_replay_gain(ReplayGainMode::Track, &missing, 0.0, true);
+    assert_eq!(identity.linear_gain, 1.0);
+    assert_eq!(identity.applied_gain_db, 0.0);
+}
+
+#[test]
+fn replay_gain_applies_preamp_and_ignores_invalid_tags() {
+    let meta = ReplayGainMetadata {
+        track_gain_db: Some(-6.020_6),
+        track_peak: None,
+        album_gain_db: Some(-3.0),
+        album_peak: None,
+    };
+    let preamped = select_replay_gain(ReplayGainMode::Track, &meta, 3.0, true);
+    let expected_db = meta.track_gain_db.expect("track gain") + 3.0;
+    assert!((preamped.linear_gain - 10.0_f32.powf(expected_db / 20.0)).abs() < 0.001);
+    assert!((preamped.applied_gain_db - expected_db).abs() < 0.01);
+
+    for bad_gain in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let invalid = ReplayGainMetadata {
+            track_gain_db: Some(bad_gain),
+            track_peak: Some(0.5),
+            album_gain_db: Some(bad_gain),
+            album_peak: Some(0.5),
+        };
+        let decision = select_replay_gain(ReplayGainMode::Track, &invalid, bad_gain, true);
+        assert!(decision.linear_gain.is_finite());
+        assert!(decision.applied_gain_db.is_finite());
+        assert!((0.0..=4.0).contains(&decision.linear_gain));
+    }
+
+    for bad_peak in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        let invalid_peak = ReplayGainMetadata {
+            track_gain_db: Some(6.0),
+            track_peak: Some(bad_peak),
+            album_gain_db: None,
+            album_peak: None,
+        };
+        let decision = select_replay_gain(ReplayGainMode::Track, &invalid_peak, 0.0, true);
+        assert!(!decision.clipped_prevented);
+        assert!((decision.linear_gain - 10.0_f32.powf(6.0 / 20.0)).abs() < 0.001);
+    }
+
+    let extreme = ReplayGainMetadata {
+        track_gain_db: Some(60.0),
+        track_peak: None,
+        album_gain_db: None,
+        album_peak: None,
+    };
+    let clamped = select_replay_gain(ReplayGainMode::Track, &extreme, 0.0, true);
+    assert_eq!(clamped.linear_gain, 4.0);
+    assert!((clamped.applied_gain_db - 20.0 * 4.0_f32.log10()).abs() < 0.01);
 }
 
 fn effective_ids(queue: &QueueState) -> Vec<String> {

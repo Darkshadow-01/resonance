@@ -67,7 +67,6 @@ pub enum AudioCommand {
     SeekMs(u64),
     ApplyEq {
         profile: EqProfile,
-        replay_gain_linear: f32,
     },
     Clear,
 }
