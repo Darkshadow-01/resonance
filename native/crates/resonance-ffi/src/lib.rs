@@ -1205,11 +1205,12 @@ impl ResonanceCore {
                 )
             }
             ResolvedPlaybackSource::RemoteOriginal { url } => {
+                let stream_slots = self.client.stream_semaphore_for(&url);
                 let source = match RangeHttpByteSource::open(
                     self.client.http().clone(),
                     self.runtime.handle().clone(),
                     url,
-                    self.client.stream_semaphore(),
+                    stream_slots,
                 ) {
                     Ok(source) => source,
                     Err(err) => {
@@ -1243,11 +1244,12 @@ impl ResonanceCore {
                 max_bitrate_kbps,
             } => {
                 let supports_offset = server_caps.transcode_offset;
+                let stream_slots = self.client.stream_semaphore_for(&url);
                 let source = match TranscodeHttpByteSource::open(
                     self.client.http().clone(),
                     self.runtime.handle().clone(),
                     url,
-                    self.client.stream_semaphore(),
+                    stream_slots,
                     supports_offset,
                     max_bitrate_kbps,
                 ) {
@@ -2135,7 +2137,7 @@ impl ResonanceCore {
         let generation_counter = Arc::clone(&self.transcode_seek_generation);
         let audio_tx = self.audio_worker.command_sender();
         let http = self.client.http().clone();
-        let stream_slots = self.client.stream_semaphore();
+        let stream_slots = self.client.stream_semaphore_for(&url);
         let runtime = self.runtime.handle().clone();
         let track_id = request.track_id;
         let replay_gain_linear = request.replay_gain_linear;

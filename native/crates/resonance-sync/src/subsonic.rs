@@ -4,9 +4,12 @@ use resonance_domain::{
     AppError, AppResult, DetectedCapabilities, ErrorCode, SeekCapability, StreamQualityMode,
 };
 use serde_json::Value;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
 use url::Url;
+
+const STREAM_SLOTS_PER_HOST: usize = 2;
 
 /// Credentials kept in memory only for the active session; persisted solely by
 /// Apple Keychain / Android Keystore in the native shell.
@@ -48,7 +51,7 @@ impl AuthCredentials {
 pub struct SubsonicClient {
     http: Client,
     metadata_slots: Arc<Semaphore>,
-    stream_slots: Arc<Semaphore>,
+    stream_slots: Mutex<HashMap<String, Arc<Semaphore>>>,
     cover_slots: Arc<Semaphore>,
 }
 
@@ -63,7 +66,7 @@ impl SubsonicClient {
         Ok(Self {
             http,
             metadata_slots: Arc::new(Semaphore::new(4)),
-            stream_slots: Arc::new(Semaphore::new(2)),
+            stream_slots: Mutex::new(HashMap::new()),
             cover_slots: Arc::new(Semaphore::new(4)),
         })
     }
@@ -307,8 +310,15 @@ impl SubsonicClient {
         &self.http
     }
 
-    pub fn stream_semaphore(&self) -> Arc<Semaphore> {
-        Arc::clone(&self.stream_slots)
+    pub fn stream_semaphore_for(&self, url: &Url) -> Arc<Semaphore> {
+        let host = url.origin().ascii_serialization();
+        let mut slots = self
+            .stream_slots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(slots.entry(host).or_insert_with(|| {
+            Arc::new(Semaphore::new(STREAM_SLOTS_PER_HOST))
+        }))
     }
 
     pub fn cover_semaphore(&self) -> Arc<Semaphore> {

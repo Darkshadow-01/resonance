@@ -40,10 +40,32 @@ class FixtureSubsonicServer(
     private val applyThenFailOnce = AtomicBoolean(false)
     private val seenMutations = ConcurrentHashMap<String, JSONObject>()
     private val nextPlaylist = AtomicInteger(1)
-    private val streamBytes: ByteArray =
+    private val flacBytes: ByteArray =
         InstrumentationRegistry.getInstrumentation().context.assets.open("tone.flac").use { it.readBytes() }
-    private val transcodeBytes: ByteArray =
+    private val aacBytes: ByteArray =
+        InstrumentationRegistry.getInstrumentation().context.assets.open("tone.m4a").use { it.readBytes() }
+    private val mp3Bytes: ByteArray =
         InstrumentationRegistry.getInstrumentation().context.assets.open("tone.mp3").use { it.readBytes() }
+    private val flacMedia = OriginalMedia("flac", "audio/flac", flacBytes, 900, 44_100)
+    private val aacMedia = OriginalMedia("m4a", "audio/mp4", aacBytes, 128, 48_000)
+    private val mp3Media = OriginalMedia("mp3", "audio/mpeg", mp3Bytes, 128, 48_000)
+
+    private data class OriginalMedia(
+        val suffix: String,
+        val contentType: String,
+        val bytes: ByteArray,
+        val bitRateKbps: Int,
+        val samplingRateHz: Int,
+    )
+
+    private fun originalMedia(albumNumber: Int): OriginalMedia = when (albumNumber) {
+        31 -> aacMedia
+        32 -> mp3Media
+        else -> flacMedia
+    }
+
+    private fun albumNumberForTrackId(id: String): Int =
+        id.split('-').getOrNull(1)?.toIntOrNull() ?: 1
     private val worker = thread(start = true, name = "fixture-subsonic") {
         while (running.get()) {
             val client = try {
@@ -256,19 +278,20 @@ class FixtureSubsonicServer(
         val offsetSuffix = timeOffset?.let { " timeOffset=$it" } ?: ""
         streamRequestLog += "$method /rest/stream id=$id format=$format range=${range ?: ""}$offsetSuffix"
         val isTranscode = format == "mp3"
-        val contentType = if (isTranscode) "audio/mpeg" else "audio/flac"
+        val original = originalMedia(albumNumberForTrackId(id))
+        val contentType = if (isTranscode) "audio/mpeg" else original.contentType
         if (streamFailure.get()) {
             respond(client, 503, contentType, ByteArray(0), method)
             return
         }
         val bytes = if (isTranscode) {
             if ((timeOffset ?: 0) > 0) {
-                sliceMp3FromSeconds(transcodeBytes, timeOffset!!)
+                sliceMp3FromSeconds(mp3Bytes, timeOffset!!)
             } else {
-                transcodeBytes
+                mp3Bytes
             }
         } else {
-            streamBytes
+            original.bytes
         }
         val total = bytes.size
         val rangeHeader = range
@@ -454,6 +477,7 @@ class FixtureSubsonicServer(
 
     private fun getAlbumJson(albumId: String): JSONObject {
         val number = albumId.removePrefix("al-").toIntOrNull() ?: 1
+        val media = originalMedia(number)
         val songs = JSONArray()
         for (track in 1..2) {
             songs.put(
@@ -470,12 +494,12 @@ class FixtureSubsonicServer(
                     .put("genre", "Test")
                     .put("duration", 120)
                     .put("coverArt", albumId)
-                    .put("suffix", "flac")
-                    .put("bitRate", 900)
-                    .put("samplingRate", 44100)
+                    .put("suffix", media.suffix)
+                    .put("bitRate", media.bitRateKbps)
+                    .put("samplingRate", media.samplingRateHz)
                     .put("bitDepth", 16)
                     .put("channelCount", 2)
-                    .put("size", streamBytes.size)
+                    .put("size", media.bytes.size)
                     .put(
                         "replayGain",
                         JSONObject()
@@ -506,7 +530,7 @@ class FixtureSubsonicServer(
         const val USERNAME = "resonance-user"
         const val PASSWORD = "correct horse battery staple"
         const val SALT = "fixture-salt"
-        const val ALBUM_COUNT = 30
+        const val ALBUM_COUNT = 32
 
         private const val ONE_PIXEL_PNG =
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="

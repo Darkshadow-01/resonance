@@ -18,6 +18,14 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class RemoteStreamingInstrumentationTest {
+    private data class OriginalCase(
+        val albumId: String,
+        val trackId: String,
+        val albumTitle: String,
+        val codec: String,
+        val assetName: String,
+    )
+
     @Test
     fun streamsOriginalQualityTrackFromFixtureThroughCoreAndOboe() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -118,6 +126,117 @@ class RemoteStreamingInstrumentationTest {
                 ResonanceAudioNative.readMeters(meterLongs, meterFloats)
                 meterLongs[1] >= 2_700L
             }
+        } finally {
+            if (oboeStarted) ResonanceAudioNative.stop()
+            runCatching { client.close() }
+            fixture.stop()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun streamsOriginalFlacAacAndMp3ByDefaultThroughCoreAndOboe() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val fixture = FixtureSubsonicServer()
+        val root = File(context.cacheDir, "original-formats-${System.nanoTime()}").apply { mkdirs() }
+        val client = CoreClient(
+            dbFile = File(root, "resonance.sqlite"),
+            downloadsDir = File(root, "downloads"),
+            coversDir = File(root, "covers"),
+        )
+        val meterLongs = LongArray(4)
+        val meterFloats = FloatArray(2)
+        var oboeStarted = false
+        try {
+            client.bootstrap()
+            val creds = client.connectServer(
+                fixture.baseUrl,
+                FixtureSubsonicServer.USERNAME,
+                FixtureSubsonicServer.PASSWORD,
+                FixtureSubsonicServer.SALT,
+            )
+            client.startLibrarySync(creds)
+            waitUntil("library sync complete") {
+                val library = client.library.value
+                library != null && !library.syncing && library.syncPhase == SnapshotSyncPhase.COMPLETE
+            }
+            assertTrue(
+                "Oboe stream failed to start",
+                ResonanceAudioNative.start(client.audioEngineHandlePtr(), 48_000),
+            )
+            oboeStarted = true
+
+            val cases = listOf(
+                OriginalCase("al-01", "tr-01-1", "Album 01", "FLAC", "tone.flac"),
+                OriginalCase("al-31", "tr-31-1", "Album 31", "AAC", "tone.m4a"),
+                OriginalCase("al-32", "tr-32-1", "Album 32", "MP3", "tone.mp3"),
+            )
+            val sizes = cases.associate { case ->
+                case.trackId to instrumentation.context.assets.open(case.assetName)
+                    .use { it.readBytes() }.size
+            }
+            for (case in cases) {
+                val tracks = client.albumTracks(creds.serverId, case.albumId)
+                assertEquals(2, tracks.size)
+                assertEquals(case.trackId, tracks.first().id)
+                assertEquals("Track 1", tracks.first().title)
+                assertEquals(case.codec, tracks.first().codec)
+            }
+
+            for (case in cases) {
+                // Default arguments select StreamQuality.Original.
+                client.playTrack(creds.serverId, case.trackId)
+                waitUntil("${case.codec} original playing snapshot", diagnostic = {
+                    val snap = client.playback.value
+                    "track=${snap?.currentTrackId} phase=${snap?.phase} buffering=${snap?.isBuffering} " +
+                        "title=${snap?.title} source=${snap?.sourceKind}/${snap?.sourceSummary} " +
+                        "seek=${snap?.seekKind} signal=${snap?.signalSummary} dur=${snap?.durationMs} " +
+                        "err=${snap?.errorMessage}"
+                }) {
+                    val snap = client.playback.value
+                    snap != null &&
+                        snap.currentTrackId == case.trackId &&
+                        snap.phase == SnapshotPlaybackPhase.PLAYING &&
+                        !snap.isBuffering &&
+                        snap.title == "Track 1" &&
+                        snap.artist == "Fixture Artist" &&
+                        snap.album == case.albumTitle &&
+                        snap.sourceKind == SnapshotSourceKind.REMOTE_ORIGINAL &&
+                        snap.sourceSummary == "Remote original · ${case.codec}" &&
+                        snap.seekKind == SnapshotSeekKind.RANGE_HTTP &&
+                        snap.signalSummary?.contains("48.0 kHz") == true &&
+                        snap.durationMs >= 4_900UL &&
+                        snap.durationMs <= 5_600UL &&
+                        snap.errorMessage == null
+                }
+                waitUntil("${case.codec} Oboe meters advance") {
+                    ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+                    meterLongs[1] >= 200L && (meterFloats[0] != 0f || meterFloats[1] != 0f)
+                }
+                assertTrue(
+                    "duration should reflect decoded ${case.codec}",
+                    meterLongs[3] >= 4_900L,
+                )
+                val bytes = sizes.getValue(case.trackId)
+                val expectedGet = "GET /rest/stream id=${case.trackId} format=raw range=bytes=0-${bytes - 1}"
+                waitUntil("${case.codec} original raw stream requests") {
+                    val requests = fixture.streamRequestLog.toList()
+                    requests.any {
+                        it == "HEAD /rest/stream id=${case.trackId} format=raw range="
+                    } && requests.any { it == expectedGet }
+                }
+                assertTrue(
+                    "original ${case.codec} playback must not transcode: ${fixture.streamRequestLog}",
+                    fixture.streamRequestLog.none {
+                        it.contains("id=${case.trackId}") && it.contains("format=mp3")
+                    },
+                )
+            }
+            assertTrue(
+                "default original playback must not request transcode: ${fixture.streamRequestLog}",
+                fixture.streamRequestLog.none { it.contains("format=mp3") },
+            )
         } finally {
             if (oboeStarted) ResonanceAudioNative.stop()
             runCatching { client.close() }
