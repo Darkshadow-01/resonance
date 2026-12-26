@@ -3,59 +3,442 @@ package com.darkshadow.resonance.features
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.size.Precision
+import com.darkshadow.resonance.core.AlbumPager
 import com.darkshadow.resonance.core.CoreClient
+import com.darkshadow.resonance.core.safeCoreErrorMessage
+import com.darkshadow.resonance.platform.ServerCredentialStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.resonance.AlbumCardDto
+import uniffi.resonance.SnapshotSyncPhase
+import java.security.SecureRandom
 
 /**
- * LibraryFeature: Virtualized LazyVerticalGrid backed by keyset-paged SQLite slices.
- * Never loads full catalog lists into JVM heap.
+ * LibraryFeature: server setup + keyset-paged SQLite album grid with Coil 3
+ * exact-size hardware cover decoding. Never loads full catalog lists into heap.
  */
 @Composable
-fun LibraryFeatureScreen(core: CoreClient) {
+fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStore) {
     val library by core.library.collectAsState()
+    val scope = rememberCoroutineScope()
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            text = "Library · ${library?.albumCount ?: 0UL} albums",
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        )
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 156.dp),
-            contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
-            // TODO: Wire Coil 3 with exact pixel sizing + hardware bitmaps to keyset-paged rows.
-            items(count = 12, key = { "placeholder-$it" }) { idx ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                    )
-                    Text(text = "Album ${idx + 1}", style = MaterialTheme.typography.bodyMedium)
-                    Text(text = "Paged row", style = MaterialTheme.typography.labelSmall)
+    var showSetup by remember { mutableStateOf(false) }
+    var serverUrl by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val activeServerId = library?.activeServerId
+    val syncing = library?.syncing == true
+
+    val connectAndSync: () -> Unit = {
+        if (!busy) {
+            val url = serverUrl.trim()
+            val user = username.trim()
+            val secret = password
+            if (url.isEmpty() || user.isEmpty() || secret.isEmpty()) {
+                errorMessage = "Enter server URL, username, and password."
+            } else {
+                busy = true
+                errorMessage = null
+                scope.launch {
+                    val outcome = runCatching {
+                        withContext(Dispatchers.IO) {
+                            val credentials = core.connectServer(url, user, secret, randomSalt())
+                            credentialStore.save(credentials)
+                            core.startLibrarySync(credentials)
+                        }
+                    }
+                    busy = false
+                    outcome.onSuccess {
+                        password = ""
+                        showSetup = false
+                        errorMessage = null
+                    }.onFailure { error ->
+                        errorMessage = safeCoreErrorMessage(
+                            error,
+                            "Unable to connect. Check the server URL and credentials.",
+                        )
+                    }
                 }
             }
         }
     }
+
+    val retrySync: () -> Unit = {
+        if (!busy) {
+            busy = true
+            errorMessage = null
+            scope.launch {
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) {
+                        val credentials = credentialStore.load()
+                            ?: throw IllegalStateException("No stored server credentials")
+                        core.startLibrarySync(credentials)
+                    }
+                }
+                busy = false
+                outcome.onFailure { error ->
+                    errorMessage = safeCoreErrorMessage(error, "Unable to start library sync.")
+                }
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Library",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    text = "${library?.albumCount ?: 0UL} albums · ${library?.trackCount ?: 0UL} tracks",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (activeServerId != null && !showSetup) {
+                TextButton(
+                    onClick = {
+                        showSetup = true
+                        errorMessage = null
+                    },
+                    enabled = !syncing,
+                ) {
+                    Text("Server")
+                }
+            }
+        }
+
+        if (showSetup || activeServerId == null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Connect OpenSubsonic server",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                OutlinedTextField(
+                    value = serverUrl,
+                    onValueChange = { serverUrl = it },
+                    label = { Text("Server URL") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Username") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    enabled = !busy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "Credentials are stored only in Android Keystore-encrypted storage.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                errorMessage?.let { message ->
+                    Text(
+                        text = message,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = connectAndSync, enabled = !busy) {
+                        Text(if (busy) "Connecting…" else "Connect & sync")
+                    }
+                    if (activeServerId != null) {
+                        TextButton(
+                            onClick = {
+                                showSetup = false
+                                password = ""
+                                errorMessage = null
+                            },
+                            enabled = !busy,
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+            }
+        } else {
+            errorMessage?.let { message ->
+                Text(
+                    text = message,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+            if (syncing) {
+                SyncProgress(
+                    library?.syncPhase ?: SnapshotSyncPhase.IDLE,
+                    library?.syncCompleted ?: 0UL,
+                    library?.syncTotal ?: 0UL,
+                )
+            } else if (library?.syncPhase == SnapshotSyncPhase.FAILED) {
+                SyncFailure(library?.syncError, busy, onRetry = retrySync)
+            }
+
+            val serverId = activeServerId
+            val pager = remember(serverId) {
+                AlbumPager(core, serverId, AlbumPager.DEFAULT_PAGE_SIZE)
+            }
+            val pagerState by pager.state.collectAsState()
+            val albumCount = library?.albumCount ?: 0UL
+
+            LaunchedEffect(pager, albumCount, syncing) {
+                if (!syncing && albumCount > 0UL) {
+                    pager.refresh()
+                }
+            }
+
+            val gridState = rememberLazyGridState()
+            LaunchedEffect(pager, gridState) {
+                snapshotFlow {
+                    val info = gridState.layoutInfo
+                    val total = info.totalItemsCount
+                    val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    total > 0 && lastVisible >= total - 6
+                }
+                    .distinctUntilChanged()
+                    .collect { nearEnd ->
+                        if (nearEnd) pager.loadNextPage()
+                    }
+            }
+
+            when {
+                albumCount == 0UL && !syncing -> {
+                    Text(
+                        text = "No albums synced yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+                pagerState.initialLoading && pagerState.items.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+                else -> {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Adaptive(minSize = 156.dp),
+                        contentPadding = PaddingValues(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) {
+                        items(
+                            count = pagerState.items.size,
+                            key = { index -> pagerState.items[index].id },
+                        ) { index ->
+                            AlbumCard(core, pagerState.items[index])
+                        }
+                        if (pagerState.loading && pagerState.items.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        }
+                        pagerState.error?.let { message ->
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Text(
+                                    text = message,
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(8.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncProgress(phase: SnapshotSyncPhase, completed: ULong, total: ULong) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val label = when (phase) {
+            SnapshotSyncPhase.CONNECTING -> "Connecting"
+            SnapshotSyncPhase.ARTISTS -> "Syncing artists"
+            SnapshotSyncPhase.ALBUMS -> "Syncing albums"
+            SnapshotSyncPhase.TRACKS -> "Syncing tracks"
+            SnapshotSyncPhase.COMPLETE -> "Finishing sync"
+            else -> "Syncing"
+        }
+        val progress = if (total > 0UL) " · $completed/$total" else if (completed > 0UL) " · $completed" else ""
+        Text(
+            text = "$label$progress",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun SyncFailure(message: String?, busy: Boolean, onRetry: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = message ?: "Library sync failed.",
+            color = MaterialTheme.colorScheme.error,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onRetry, enabled = !busy) {
+            Text("Retry")
+        }
+    }
+}
+
+@Composable
+private fun AlbumCard(core: CoreClient, album: AlbumCardDto) {
+    val density = LocalDensity.current
+    val context = LocalContext.current
+    val coverArtId = album.coverArtId
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            if (coverArtId != null) {
+                val sizePx = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
+                val url = remember(coverArtId, sizePx) { core.coverArtUrl(coverArtId, sizePx) }
+                if (url != null) {
+                    val request = remember(url, coverArtId, sizePx) {
+                        ImageRequest.Builder(context)
+                            .data(url)
+                            .size(sizePx, sizePx)
+                            .precision(Precision.EXACT)
+                            .allowHardware(true)
+                            .memoryCacheKey("cover-art:$coverArtId:$sizePx")
+                            .diskCacheKey("cover-art:$coverArtId:$sizePx")
+                            .build()
+                    }
+                    AsyncImage(
+                        model = request,
+                        contentDescription = album.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+        Text(
+            text = album.name,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = album.artist,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private fun randomSalt(): String {
+    val bytes = ByteArray(16)
+    SecureRandom().nextBytes(bytes)
+    return bytes.joinToString("") { "%02x".format(it) }
 }

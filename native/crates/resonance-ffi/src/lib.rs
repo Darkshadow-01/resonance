@@ -10,23 +10,26 @@ pub mod snapshots;
 
 use crate::c_abi::ResonanceAudioHandle;
 use crate::snapshots::{
-    AlbumCardDto, LibrarySnapshot, OutputRoute, PlaybackSnapshot, SnapshotRepeatMode,
-    SnapshotSeekKind, StateVersions,
+    AlbumCardDto, AlbumPage, AlbumPageCursor, LibrarySnapshot, OutputRoute, PlaybackSnapshot,
+    ServerCredentials, SnapshotRepeatMode, SnapshotSeekKind, SnapshotSyncPhase, StateVersions,
 };
 use resonance_audio::{
     AudioCommand, AudioConfig, AudioEvent, AudioWorker, LocalFileSource, SharedRenderState,
 };
 use resonance_domain::{
-    resolve_output_rule, AppError, AppResult, EqProfile, OutputRouteSignature, OutputRule,
-    PageCursor, QueueState, RepeatMode, SeekAction, SeekCapability,
+    resolve_output_rule, AppError, AppResult, EqProfile, ErrorCode, OutputRouteSignature,
+    OutputRule, PageCursor, QueueState, RepeatMode, SeekAction, SeekCapability,
 };
 use resonance_store::{
-    open_read_conn, DownloadsRepo, LibraryReader, StorePaths, StoreWriter, WriteCommand,
+    open_read_conn, DownloadsRepo, LibraryCounts, LibraryReader, StorePaths, StoreWriter,
+    WriteCommand,
 };
+use resonance_sync::{AuthCredentials, DeltaSyncEngine, SubsonicClient, SyncPhase};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 uniffi::setup_scaffolding!("resonance");
 
@@ -70,6 +73,7 @@ struct SharedState {
     library_snap: Mutex<LibrarySnapshot>,
     playback_snap: Mutex<PlaybackSnapshot>,
     wake: Mutex<Option<Arc<dyn WakeObserver>>>,
+    sync_in_flight: AtomicBool,
 }
 
 impl SharedState {
@@ -123,9 +127,11 @@ impl SharedState {
 #[derive(uniffi::Object)]
 pub struct ResonanceCore {
     paths: StorePaths,
-    writer: StoreWriter,
+    writer: Arc<StoreWriter>,
+    client: Arc<SubsonicClient>,
     audio_worker: AudioWorker,
     state: Arc<SharedState>,
+    credentials: Mutex<Option<AuthCredentials>>,
     queue: Mutex<QueueState>,
     eq_profiles: Mutex<Vec<EqProfile>>,
     output_rules: Mutex<Vec<OutputRule>>,
@@ -183,8 +189,44 @@ impl ResonanceCore {
         limit: u32,
         after_sort: Option<String>,
         after_id: Option<String>,
-    ) -> Result<Vec<AlbumCardDto>, FfiError> {
+    ) -> Result<AlbumPage, FfiError> {
         self.albums_page_inner(&server_id, limit as usize, after_sort, after_id)
+            .map_err(FfiError::from)
+    }
+
+    /// Verifies OpenSubsonic credentials, registers server metadata (never secrets),
+    /// and returns the salt/token pair for the shell's Keystore vault.
+    pub fn connect_server(
+        &self,
+        server_url: String,
+        username: String,
+        password: String,
+        salt: String,
+    ) -> Result<ServerCredentials, FfiError> {
+        self.connect_server_inner(server_url, username, password, salt)
+            .map_err(FfiError::from)
+    }
+
+    /// Restores a Keystore-vaulted server session without network IO.
+    pub fn restore_server(&self, credentials: ServerCredentials) -> Result<(), FfiError> {
+        self.restore_server_inner(credentials)
+            .map_err(FfiError::from)
+    }
+
+    /// Starts OpenSubsonic delta sync on a background worker; progress is published
+    /// through the Lane 1 library snapshot and wake observer.
+    pub fn start_library_sync(&self, credentials: ServerCredentials) -> Result<(), FfiError> {
+        self.start_library_sync_inner(credentials)
+            .map_err(FfiError::from)
+    }
+
+    /// Builds an authenticated cover-art URL from active in-memory credentials.
+    pub fn cover_art_url(
+        &self,
+        cover_art_id: String,
+        size_px: u32,
+    ) -> Result<Option<String>, FfiError> {
+        self.cover_art_url_inner(cover_art_id, size_px)
             .map_err(FfiError::from)
     }
 
@@ -245,7 +287,8 @@ impl ResonanceCore {
             downloads_dir: PathBuf::from(downloads_dir),
             covers_dir: PathBuf::from(covers_dir),
         };
-        let writer = StoreWriter::spawn(paths.db_path.clone())?;
+        let writer = Arc::new(StoreWriter::spawn(paths.db_path.clone())?);
+        let client = Arc::new(SubsonicClient::new()?);
         let config = AudioConfig::default();
         let render = Arc::new(SharedRenderState::new(&config));
         let (event_tx, event_rx) = mpsc::channel();
@@ -263,6 +306,7 @@ impl ResonanceCore {
                 ..Default::default()
             }),
             wake: Mutex::new(None),
+            sync_in_flight: AtomicBool::new(false),
         });
 
         // Bridge non-RT AudioEvent notifications into immutable Lane 2 snapshots.
@@ -320,8 +364,10 @@ impl ResonanceCore {
         Ok(Self {
             paths,
             writer,
+            client,
             audio_worker,
             state,
+            credentials: Mutex::new(None),
             queue: Mutex::new(QueueState::default()),
             eq_profiles: Mutex::new(vec![EqProfile::flat()]),
             output_rules: Mutex::new(Vec::new()),
@@ -336,7 +382,7 @@ impl ResonanceCore {
         limit: usize,
         after_sort: Option<String>,
         after_id: Option<String>,
-    ) -> AppResult<Vec<AlbumCardDto>> {
+    ) -> AppResult<AlbumPage> {
         let conn = open_read_conn(&self.paths.db_path)?;
         let reader = LibraryReader::new(&conn);
         let cursor = match (after_sort, after_id) {
@@ -347,18 +393,248 @@ impl ResonanceCore {
             _ => None,
         };
         let page = reader.albums_page(server_id, limit, cursor.as_ref())?;
-        Ok(page
-            .items
-            .into_iter()
-            .map(|a| AlbumCardDto {
-                id: a.id,
-                name: a.name,
-                artist: a.artist,
-                year: a.year.map(|y| y as u32),
-                cover_art_id: a.cover_art_id,
-                track_count: a.track_count,
-            })
-            .collect())
+        let next_cursor = page.next_cursor.map(|cursor| AlbumPageCursor {
+            sort_value: cursor.sort_value,
+            tie_breaker_id: cursor.tie_breaker_id,
+        });
+        Ok(AlbumPage {
+            items: page
+                .items
+                .into_iter()
+                .map(|a| AlbumCardDto {
+                    id: a.id,
+                    name: a.name,
+                    artist: a.artist,
+                    year: a.year.map(|y| y as u32),
+                    cover_art_id: a.cover_art_id,
+                    track_count: a.track_count,
+                })
+                .collect(),
+            next_cursor,
+        })
+    }
+
+    fn connect_server_inner(
+        &self,
+        server_url: String,
+        username: String,
+        password: String,
+        salt: String,
+    ) -> AppResult<ServerCredentials> {
+        if server_url.trim().is_empty() || username.trim().is_empty() || salt.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "server URL, username, and salt are required",
+                false,
+            ));
+        }
+        if self.state.sync_in_flight.load(Ordering::Acquire) {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "library sync already in progress",
+                false,
+            ));
+        }
+        let creds = AuthCredentials::from_password(server_url, username, password.as_str(), salt);
+        let runtime = build_runtime()?;
+        let response = runtime.block_on(self.client.ping(&creds))?;
+        let open_subsonic = response
+            .get("openSubsonic")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let server_id = creds.server_id();
+        self.upsert_server_metadata(&creds, open_subsonic, now_ms())?;
+        let counts = self.current_counts(&server_id)?;
+        set_active_credentials(&self.credentials, creds.clone())?;
+        self.state.bump_library(|s| {
+            apply_counts(s, counts);
+            s.syncing = false;
+            s.sync_phase = SnapshotSyncPhase::Idle;
+            s.sync_completed = 0;
+            s.sync_total = 0;
+            s.sync_error = None;
+            s.active_server_id = Some(server_id.clone());
+        });
+        Ok(ServerCredentials {
+            server_id,
+            server_url: creds.server_url,
+            username: creds.username,
+            token_hex: creds.token_hex,
+            salt: creds.salt,
+        })
+    }
+
+    fn restore_server_inner(&self, credentials: ServerCredentials) -> AppResult<()> {
+        if credentials.server_url.trim().is_empty()
+            || credentials.username.trim().is_empty()
+            || credentials.token_hex.is_empty()
+            || credentials.salt.is_empty()
+        {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "stored server credentials are incomplete",
+                false,
+            ));
+        }
+        if self.state.sync_in_flight.load(Ordering::Acquire) {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "library sync already in progress",
+                false,
+            ));
+        }
+        let creds = AuthCredentials {
+            server_url: credentials.server_url,
+            username: credentials.username,
+            token_hex: credentials.token_hex,
+            salt: credentials.salt,
+        };
+        let server_id = creds.server_id();
+        self.upsert_server_metadata(&creds, true, now_ms())?;
+        let counts = self.current_counts(&server_id)?;
+        set_active_credentials(&self.credentials, creds)?;
+        self.state.bump_library(|s| {
+            apply_counts(s, counts);
+            s.syncing = false;
+            s.sync_phase = SnapshotSyncPhase::Idle;
+            s.sync_completed = 0;
+            s.sync_total = 0;
+            s.sync_error = None;
+            s.active_server_id = Some(server_id);
+        });
+        Ok(())
+    }
+
+    fn start_library_sync_inner(&self, credentials: ServerCredentials) -> AppResult<()> {
+        if self
+            .state
+            .sync_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "library sync already in progress",
+                false,
+            ));
+        }
+        let result = self.launch_library_sync(credentials);
+        if result.is_err() {
+            self.state.sync_in_flight.store(false, Ordering::Release);
+        }
+        result
+    }
+
+    fn launch_library_sync(&self, credentials: ServerCredentials) -> AppResult<()> {
+        if credentials.server_url.trim().is_empty()
+            || credentials.username.trim().is_empty()
+            || credentials.token_hex.is_empty()
+            || credentials.salt.is_empty()
+        {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "stored server credentials are incomplete",
+                false,
+            ));
+        }
+        let creds = AuthCredentials {
+            server_url: credentials.server_url,
+            username: credentials.username,
+            token_hex: credentials.token_hex,
+            salt: credentials.salt,
+        };
+        let server_id = creds.server_id();
+        self.upsert_server_metadata(&creds, true, now_ms())?;
+        let counts = self.current_counts(&server_id)?;
+        set_active_credentials(&self.credentials, creds.clone())?;
+        self.state.bump_library(|s| {
+            apply_counts(s, counts);
+            s.syncing = true;
+            s.sync_phase = SnapshotSyncPhase::Artists;
+            s.sync_completed = 0;
+            s.sync_total = 0;
+            s.sync_error = None;
+            s.active_server_id = Some(server_id.clone());
+        });
+
+        let state = Arc::clone(&self.state);
+        let writer = Arc::clone(&self.writer);
+        let client = Arc::clone(&self.client);
+        let db_path = self.paths.db_path.clone();
+        let spawned = thread::Builder::new()
+            .name("resonance-library-sync".into())
+            .spawn(move || {
+                run_library_sync(&state, &writer, &client, &db_path, &server_id, &creds);
+                state.sync_in_flight.store(false, Ordering::Release);
+            });
+        if spawned.is_err() {
+            self.state.bump_library(|s| {
+                s.syncing = false;
+                s.sync_phase = SnapshotSyncPhase::Failed;
+                s.sync_error = Some("unable to start library sync".into());
+            });
+            return Err(AppError::new(
+                ErrorCode::Unknown,
+                "unable to start library sync worker",
+                true,
+            ));
+        }
+        Ok(())
+    }
+
+    fn cover_art_url_inner(
+        &self,
+        cover_art_id: String,
+        size_px: u32,
+    ) -> AppResult<Option<String>> {
+        if cover_art_id.trim().is_empty() {
+            return Ok(None);
+        }
+        let creds = match self.credentials.lock() {
+            Ok(guard) => guard.clone(),
+            Err(_) => None,
+        };
+        let Some(creds) = creds else {
+            return Ok(None);
+        };
+        let size = size_px.clamp(16, 2048).to_string();
+        let url = self.client.build_endpoint_url(
+            &creds,
+            "getCoverArt",
+            &[("id", &cover_art_id), ("size", &size)],
+        )?;
+        Ok(Some(url.to_string()))
+    }
+
+    fn upsert_server_metadata(
+        &self,
+        creds: &AuthCredentials,
+        open_subsonic: bool,
+        last_active_at: i64,
+    ) -> AppResult<()> {
+        let (reply, rx) = mpsc::channel();
+        self.writer.send(WriteCommand::UpsertServer {
+            server_id: creds.server_id(),
+            url: creds.server_url.clone(),
+            username: creds.username.clone(),
+            open_subsonic,
+            capabilities_json: "{}".into(),
+            last_active_at,
+            reply,
+        })?;
+        match rx.recv() {
+            Ok(result) => result,
+            Err(_) => Err(AppError::new(
+                ErrorCode::Storage,
+                "writer channel closed",
+                true,
+            )),
+        }
+    }
+
+    fn current_counts(&self, server_id: &str) -> AppResult<LibraryCounts> {
+        let conn = open_read_conn(&self.paths.db_path)?;
+        LibraryReader::new(&conn).counts(server_id)
     }
 
     /// Plays a local completed download if available (always preferred over remote streaming).
@@ -514,5 +790,110 @@ impl Drop for ResonanceCore {
                 drop(Box::from_raw(self.audio_handle));
             }
         }
+    }
+}
+
+fn build_runtime() -> AppResult<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| AppError::new(ErrorCode::Unknown, format!("async runtime init failed: {e}"), false))
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn set_active_credentials(
+    slot: &Mutex<Option<AuthCredentials>>,
+    creds: AuthCredentials,
+) -> AppResult<()> {
+    match slot.lock() {
+        Ok(mut guard) => {
+            *guard = Some(creds);
+            Ok(())
+        }
+        Err(_) => Err(AppError::new(
+            ErrorCode::Storage,
+            "credential state unavailable",
+            true,
+        )),
+    }
+}
+
+fn apply_counts(snapshot: &mut LibrarySnapshot, counts: LibraryCounts) {
+    snapshot.album_count = counts.albums;
+    snapshot.artist_count = counts.artists;
+    snapshot.track_count = counts.tracks;
+    snapshot.download_count = counts.downloads;
+}
+
+fn map_sync_phase(phase: SyncPhase) -> SnapshotSyncPhase {
+    match phase {
+        SyncPhase::Connecting => SnapshotSyncPhase::Connecting,
+        SyncPhase::Artists => SnapshotSyncPhase::Artists,
+        SyncPhase::Albums => SnapshotSyncPhase::Albums,
+        SyncPhase::Tracks => SnapshotSyncPhase::Tracks,
+        SyncPhase::Complete => SnapshotSyncPhase::Complete,
+    }
+}
+
+fn mark_sync_complete(writer: &StoreWriter, server_id: &str) -> AppResult<()> {
+    let (reply, rx) = mpsc::channel();
+    writer.send(WriteCommand::MarkSyncComplete {
+        server_id: server_id.to_string(),
+        synced_at_ms: now_ms(),
+        reply,
+    })?;
+    match rx.recv() {
+        Ok(result) => result,
+        Err(_) => Err(AppError::new(
+            ErrorCode::Storage,
+            "writer channel closed",
+            true,
+        )),
+    }
+}
+
+fn run_library_sync(
+    state: &Arc<SharedState>,
+    writer: &Arc<StoreWriter>,
+    client: &Arc<SubsonicClient>,
+    db_path: &Path,
+    server_id: &str,
+    creds: &AuthCredentials,
+) {
+    let progress_state = Arc::clone(state);
+    let outcome: AppResult<LibraryCounts> = (|| {
+        let runtime = build_runtime()?;
+        let engine = DeltaSyncEngine::new(client.as_ref(), writer.as_ref());
+        runtime.block_on(engine.sync_library(server_id, creds, |progress| {
+            let phase = map_sync_phase(progress.phase);
+            progress_state.bump_library(|s| {
+                s.syncing = true;
+                s.sync_phase = phase;
+                s.sync_completed = progress.completed;
+                s.sync_total = progress.total;
+            });
+        }))?;
+        mark_sync_complete(writer.as_ref(), server_id)?;
+        let conn = open_read_conn(db_path)?;
+        LibraryReader::new(&conn).counts(server_id)
+    })();
+    match outcome {
+        Ok(counts) => state.bump_library(|s| {
+            apply_counts(s, counts);
+            s.syncing = false;
+            s.sync_phase = SnapshotSyncPhase::Complete;
+            s.sync_error = None;
+        }),
+        Err(err) => state.bump_library(|s| {
+            s.syncing = false;
+            s.sync_phase = SnapshotSyncPhase::Failed;
+            s.sync_error = Some(err.message);
+        }),
     }
 }

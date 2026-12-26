@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
                             .padding(padding),
                     ) {
                         when (selectedTab) {
-                            0 -> LibraryFeatureScreen(app.coreClient)
+                            0 -> LibraryFeatureScreen(app.coreClient, app.credentialStore)
                             1 -> PlayerFeatureScreen(app.coreClient)
                             2 -> EqFeatureScreen(app.coreClient)
                             else -> ContinuityFeatureScreen()

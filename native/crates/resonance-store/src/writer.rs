@@ -18,6 +18,20 @@ pub enum WriteCommand {
         tracks: Vec<Track>,
         reply: Sender<AppResult<()>>,
     },
+    UpsertServer {
+        server_id: String,
+        url: String,
+        username: String,
+        open_subsonic: bool,
+        capabilities_json: String,
+        last_active_at: i64,
+        reply: Sender<AppResult<()>>,
+    },
+    MarkSyncComplete {
+        server_id: String,
+        synced_at_ms: i64,
+        reply: Sender<AppResult<()>>,
+    },
     RecordPlay {
         server_id: String,
         track_id: String,
@@ -93,6 +107,55 @@ fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
             }
             WriteCommand::UpsertTracksBatch { tracks, reply } => {
                 let _ = reply.send(upsert_tracks(&mut conn, &tracks));
+            }
+            WriteCommand::UpsertServer {
+                server_id,
+                url,
+                username,
+                open_subsonic,
+                capabilities_json,
+                last_active_at,
+                reply,
+            } => {
+                let result = conn
+                    .execute(
+                        "INSERT INTO servers (id, url, username, open_subsonic, capabilities_json, last_active_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                         ON CONFLICT(id) DO UPDATE SET
+                           url = excluded.url,
+                           username = excluded.username,
+                           open_subsonic = excluded.open_subsonic,
+                           capabilities_json = excluded.capabilities_json,
+                           last_active_at = excluded.last_active_at",
+                        params![
+                            server_id,
+                            url,
+                            username,
+                            i32::from(open_subsonic),
+                            capabilities_json,
+                            last_active_at
+                        ],
+                    )
+                    .map(|_| ())
+                    .map_err(map_db_err);
+                let _ = reply.send(result);
+            }
+            WriteCommand::MarkSyncComplete {
+                server_id,
+                synced_at_ms,
+                reply,
+            } => {
+                let result = conn
+                    .execute(
+                        "INSERT INTO sync_state (server_id, last_full_sync_ms)
+                         VALUES (?1, ?2)
+                         ON CONFLICT(server_id) DO UPDATE SET
+                           last_full_sync_ms = excluded.last_full_sync_ms",
+                        params![server_id, synced_at_ms],
+                    )
+                    .map(|_| ())
+                    .map_err(map_db_err);
+                let _ = reply.send(result);
             }
             WriteCommand::RecordPlay {
                 server_id,
