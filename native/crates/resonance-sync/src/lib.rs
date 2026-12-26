@@ -9,7 +9,7 @@ pub mod remote_source;
 pub mod subsonic;
 
 pub use continuity::{ContinuitySnapshot, DeviceHeartbeat, RelayClient};
-pub use delta_sync::{DeltaSyncEngine, SyncProgress};
+pub use delta_sync::{DeltaSyncEngine, SyncPhase, SyncProgress, SyncSummary};
 pub use download_worker::{DownloadRequest, DownloadWorker};
 pub use hlc::{HlcClock, HlcTimestamp};
 pub use remote_source::{RangeHttpByteSource, TranscodeHttpByteSource};

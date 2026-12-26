@@ -7,11 +7,15 @@ import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import uniffi.resonance.AlbumPage
+import uniffi.resonance.AlbumPageCursor
+import uniffi.resonance.FfiException
 import uniffi.resonance.LibrarySnapshot
 import uniffi.resonance.LocalTrackInput
 import uniffi.resonance.OutputRoute
 import uniffi.resonance.PlaybackSnapshot
 import uniffi.resonance.ResonanceCore
+import uniffi.resonance.ServerCredentials
 import uniffi.resonance.StateVersions
 import uniffi.resonance.WakeObserver
 import java.io.File
@@ -195,6 +199,66 @@ class CoreClient(
 
     fun audioEngineHandlePtr(): Long = withCore { it.audioEngineHandlePtr().toLong() }
 
+    fun connectServer(serverUrl: String, username: String, password: String, salt: String): ServerCredentials {
+        val opened = synchronized(stateLock) {
+            check(!closed) { "CoreClient is closed" }
+            checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
+        }
+        val credentials = opened.connectServer(serverUrl, username, password, salt)
+        publishLibrarySnapshot(opened)
+        return credentials
+    }
+
+    fun restoreServer(credentials: ServerCredentials) {
+        val snapshot = withCore {
+            it.restoreServer(credentials)
+            it.librarySnapshot()
+        }
+        synchronized(stateLock) {
+            if (!closed) {
+                lastLibraryVersion = maxOf(lastLibraryVersion, snapshot.version.toLong())
+                _library.value = snapshot
+            }
+        }
+    }
+
+    fun startLibrarySync(credentials: ServerCredentials) {
+        val snapshot = withCore {
+            it.startLibrarySync(credentials)
+            it.librarySnapshot()
+        }
+        synchronized(stateLock) {
+            if (!closed) {
+                lastLibraryVersion = maxOf(lastLibraryVersion, snapshot.version.toLong())
+                _library.value = snapshot
+            }
+        }
+    }
+
+    fun albumsPage(serverId: String, limit: Int, cursor: AlbumPageCursor?): AlbumPage =
+        withCore {
+            it.albumsPage(
+                serverId,
+                limit.coerceIn(1, 200).toUInt(),
+                cursor?.sortValue,
+                cursor?.tieBreakerId,
+            )
+        }
+
+    fun coverArtUrl(coverArtId: String, sizePx: Int): String? = withCore {
+        it.coverArtUrl(coverArtId, sizePx.coerceIn(16, 2048).toUInt())
+    }
+
+    private fun publishLibrarySnapshot(opened: ResonanceCore) {
+        val snapshot = opened.librarySnapshot()
+        synchronized(stateLock) {
+            if (!closed) {
+                lastLibraryVersion = maxOf(lastLibraryVersion, snapshot.version.toLong())
+                _library.value = snapshot
+            }
+        }
+    }
+
     fun commitSeek(targetMs: Long) {
         withCore { it.seekMs(targetMs.coerceAtLeast(0L).toULong()) }
     }
@@ -241,3 +305,9 @@ class CoreClient(
         const val UNSET_VERSION = -1L
     }
 }
+
+internal fun safeCoreErrorMessage(error: Throwable, fallback: String): String =
+    when (error) {
+        is FfiException.Failure -> error.detail
+        else -> fallback
+    }

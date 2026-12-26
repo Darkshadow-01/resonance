@@ -9,6 +9,19 @@ pub struct StateVersions {
     pub playback_version: u64,
 }
 
+/// Lane 1: progress phase of the OpenSubsonic library sync.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum SnapshotSyncPhase {
+    #[default]
+    Idle,
+    Connecting,
+    Artists,
+    Albums,
+    Tracks,
+    Complete,
+    Failed,
+}
+
 /// Lane 1: Immutable library/settings summary snapshot (0-2 Hz).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, uniffi::Record)]
 pub struct LibrarySnapshot {
@@ -18,6 +31,11 @@ pub struct LibrarySnapshot {
     pub track_count: u64,
     pub download_count: u64,
     pub syncing: bool,
+    pub sync_phase: SnapshotSyncPhase,
+    pub sync_completed: u64,
+    pub sync_total: u64,
+    pub sync_error: Option<String>,
+    pub active_server_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -128,6 +146,29 @@ pub struct AlbumCardDto {
     pub year: Option<u32>,
     pub cover_art_id: Option<String>,
     pub track_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct AlbumPageCursor {
+    pub sort_value: String,
+    pub tie_breaker_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
+pub struct AlbumPage {
+    pub items: Vec<AlbumCardDto>,
+    pub next_cursor: Option<AlbumPageCursor>,
+}
+
+/// Server credentials returned to the Android Keystore vault after password
+/// exchange. Persisted encrypted by the shell; never written to SQLite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ServerCredentials {
+    pub server_id: String,
+    pub server_url: String,
+    pub username: String,
+    pub token_hex: String,
+    pub salt: String,
 }
 
 /// OS audio-route description supplied by the native shell for EQ rule resolution.
