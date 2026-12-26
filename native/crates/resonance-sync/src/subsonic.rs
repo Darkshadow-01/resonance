@@ -31,9 +31,19 @@ impl AuthCredentials {
             salt,
         }
     }
+
+    /// Stable per-server identity used to scope all local DB rows.
+    /// Matches the legacy reference: strip one trailing slash, join with `::`, lowercase.
+    pub fn server_id(&self) -> String {
+        let url = self
+            .server_url
+            .strip_suffix('/')
+            .unwrap_or(&self.server_url);
+        format!("{}::{}", url, self.username).to_lowercase()
+    }
 }
 
-/// OpenSubsonic HTTP/2 client with strict per-host concurrency limits.
+/// OpenSubsonic HTTP client with strict per-host concurrency limits.
 /// Prevents cover fetches or library sync from starving audio streams.
 pub struct SubsonicClient {
     http: Client,
@@ -46,7 +56,6 @@ impl SubsonicClient {
     pub fn new() -> AppResult<Self> {
         let http = Client::builder()
             .use_rustls_tls()
-            .http2_prior_knowledge()
             .pool_max_idle_per_host(6)
             .build()
             .map_err(|e| AppError::new(ErrorCode::Network, format!("http client init: {e}"), false))?;
@@ -68,6 +77,13 @@ impl SubsonicClient {
         let base = creds.server_url.trim_end_matches('/');
         let mut url = Url::parse(&format!("{base}/rest/{endpoint}"))
             .map_err(|_| AppError::new(ErrorCode::InvalidState, "invalid server URL", false))?;
+        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "invalid server URL",
+                false,
+            ));
+        }
         {
             let mut q = url.query_pairs_mut();
             q.append_pair("u", &creds.username);
@@ -169,9 +185,18 @@ impl SubsonicClient {
             if code == 40 || code == 41 {
                 return Err(AppError::new(ErrorCode::Auth, "invalid credentials", false));
             }
-            return Err(AppError::new(ErrorCode::Network, "server rejected request", false));
+            return Err(AppError::new(
+                ErrorCode::Network,
+                "server rejected request",
+                false,
+            ));
         }
         Ok(sr.clone())
+    }
+
+    /// Verifies connectivity and credentials without leaking auth parameters.
+    pub async fn ping(&self, creds: &AuthCredentials) -> AppResult<Value> {
+        self.get_json(creds, "ping", &[]).await
     }
 
     pub fn http(&self) -> &Client {
