@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -40,6 +41,7 @@ fun EqFeatureScreen(core: CoreClient) {
     val rules = library?.outputRules.orEmpty()
     val activeId = playback?.activeEqProfileId ?: "flat"
     var selectedId by remember { mutableStateOf<String?>(null) }
+    var newProfileName by remember { mutableStateOf("") }
     val selected = profiles.firstOrNull { it.id == (selectedId ?: activeId) }
         ?: profiles.firstOrNull { it.id == activeId }
         ?: profiles.firstOrNull()
@@ -102,6 +104,39 @@ fun EqFeatureScreen(core: CoreClient) {
             },
             style = MaterialTheme.typography.labelLarge,
         )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = newProfileName,
+                onValueChange = { if (it.length <= 64) newProfileName = it },
+                label = { Text("New profile name") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                enabled = newProfileName.isNotBlank(),
+                onClick = {
+                    val name = newProfileName.trim().take(64)
+                    val id = uniqueProfileId(name, profiles.map { it.id }.toSet())
+                    core.saveEqProfile(
+                        selected.copy(
+                            id = id,
+                            name = name,
+                            enabled = true,
+                            updatedHlc = System.currentTimeMillis().toULong(),
+                        ),
+                    )
+                    selectedId = id
+                    newProfileName = ""
+                },
+            ) {
+                Text("Create")
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -213,3 +248,22 @@ private fun bandLabel(freqHz: Float): String =
     } else {
         "${freqHz.toInt()} Hz"
     }
+
+private fun uniqueProfileId(name: String, existing: Set<String>): String {
+    val base = buildString {
+        for (ch in name.lowercase(Locale.US)) {
+            if (ch.isLetterOrDigit()) {
+                append(ch)
+            } else if (isNotEmpty() && last() != '-') {
+                append('-')
+            }
+        }
+    }.trim('-').ifEmpty { "profile" }
+    var candidate = base
+    var suffix = 2
+    while (candidate in existing) {
+        candidate = "$base-$suffix"
+        suffix++
+    }
+    return candidate
+}

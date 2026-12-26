@@ -677,7 +677,12 @@ impl ResonanceCore {
             )
         };
         if !restored_profiles.iter().any(|p| p.id == "flat") {
-            restored_profiles.insert(0, EqProfile::flat());
+            let flat = EqProfile::flat();
+            write_call(&writer, |reply| WriteCommand::SaveEqProfile {
+                profile: flat.clone(),
+                reply,
+            })?;
+            restored_profiles.insert(0, flat);
         }
         if let Some(persisted) = restored {
             restored_queue.state = persisted.state;

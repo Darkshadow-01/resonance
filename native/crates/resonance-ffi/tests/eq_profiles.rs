@@ -184,6 +184,33 @@ fn eq_profiles_and_rules_persist_reload_and_switch_live_on_route_change() {
 }
 
 #[test]
+fn default_flat_profile_can_back_an_output_rule_before_any_edit() {
+    let root = temp_root("flat_rule");
+    let core = open_core(&root);
+    core.save_output_rule(OutputRuleSnapshot {
+        id: "speaker-flat".into(),
+        transport_pattern: "speaker".into(),
+        device_pattern: "*".into(),
+        eq_profile_id: "flat".into(),
+        replay_gain_mode: None,
+        updated_hlc: 10,
+    })
+    .expect("flat profile must exist for rule FK");
+    core.update_output_route(route("speaker", "speaker-default"));
+    assert_eq!(core.playback_snapshot().active_eq_profile_id, "flat");
+
+    drop(core);
+    let reopened = open_core(&root);
+    assert!(reopened
+        .library_snapshot()
+        .output_rules
+        .iter()
+        .any(|rule| rule.id == "speaker-flat"));
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn save_eq_profile_rejects_invalid_input() {
     let root = temp_root("invalid");
     let core = open_core(&root);
