@@ -4,6 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val generatedJniLibsDir = layout.buildDirectory.dir("generated/jniLibs")
+val generatedUniffiKotlinDir = layout.buildDirectory.dir("generated/uniffi")
+
 android {
     namespace = "com.darkshadow.resonance"
     compileSdk = 35
@@ -15,6 +18,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -23,7 +27,10 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++20", "-O3", "-fvisibility=hidden")
-                arguments += listOf("-DANDROID_STL=c++_shared")
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DRESONANCE_FFI_LIBS_DIR=${generatedJniLibsDir.get().asFile.absolutePath}",
+                )
             }
         }
     }
@@ -65,6 +72,35 @@ android {
             useLegacyPackaging = false
         }
     }
+
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(generatedJniLibsDir)
+            java.srcDir(generatedUniffiKotlinDir)
+        }
+    }
+}
+
+val nativeRoot = rootProject.projectDir.parentFile.parentFile
+val buildNativeCore by tasks.registering(Exec::class) {
+    group = "build"
+    description = "Build resonance-ffi Android shared libraries and Kotlin UniFFI bindings"
+    workingDir = nativeRoot
+    commandLine("bash", "scripts/build_android.sh")
+    inputs.files(
+        fileTree(nativeRoot.resolve("crates")) {
+            include("**/Cargo.toml", "**/*.rs", "**/*.udl")
+            exclude("**/target/**")
+        },
+        nativeRoot.resolve("Cargo.toml"),
+        nativeRoot.resolve("Cargo.lock"),
+        nativeRoot.resolve("scripts/build_android.sh"),
+        nativeRoot.resolve("scripts/verify_uniffi_symbols.sh"),
+    )
+    outputs.dirs(generatedJniLibsDir, generatedUniffiKotlinDir)
+}
+tasks.named("preBuild") {
+    dependsOn(buildNativeCore)
 }
 
 dependencies {
@@ -89,4 +125,8 @@ dependencies {
 
     // UniFFI runtime dependency (JNA AAR)
     implementation("net.java.dev.jna:jna:5.15.0@aar")
+
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
 }

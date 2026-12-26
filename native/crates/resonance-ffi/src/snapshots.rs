@@ -1,14 +1,16 @@
 use serde::{Deserialize, Serialize};
 
 /// Coalesced version counters telling native shells *which* slice changed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, uniffi::Record,
+)]
 pub struct StateVersions {
     pub library_version: u64,
     pub playback_version: u64,
 }
 
 /// Lane 1: Immutable library/settings summary snapshot (0-2 Hz).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, uniffi::Record)]
 pub struct LibrarySnapshot {
     pub version: u64,
     pub album_count: u64,
@@ -18,7 +20,7 @@ pub struct LibrarySnapshot {
     pub syncing: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum SnapshotSeekKind {
     ExactLocal,
     RangeHttp,
@@ -28,7 +30,7 @@ pub enum SnapshotSeekKind {
 
 /// Lane 2: Immutable playback control snapshot (0-10 Hz).
 /// Never carries 60 Hz playhead ticks — those live in `AtomicAudioMetrics` (Lane 3).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
 pub struct PlaybackSnapshot {
     pub version: u64,
     pub is_playing: bool,
@@ -71,7 +73,7 @@ impl Default for PlaybackSnapshot {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
 pub struct AlbumCardDto {
     pub id: String,
     pub name: String,
@@ -79,4 +81,13 @@ pub struct AlbumCardDto {
     pub year: Option<u32>,
     pub cover_art_id: Option<String>,
     pub track_count: u32,
+}
+
+/// OS audio-route description supplied by the native shell for EQ rule resolution.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OutputRoute {
+    pub transport: String,
+    pub device_key: String,
+    pub display_name: String,
+    pub max_sample_rate_hz: u32,
 }
