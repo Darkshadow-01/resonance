@@ -29,6 +29,11 @@ import com.darkshadow.resonance.features.MiniPlayerBar
 import com.darkshadow.resonance.features.PlayerFeatureScreen
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        (application as? ResonanceApplication)?.requestOutboxFlush()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

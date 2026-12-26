@@ -37,6 +37,20 @@ pub struct LibrarySnapshot {
     pub sync_total: u64,
     pub sync_error: Option<String>,
     pub active_server_id: Option<String>,
+    pub outbox_pending: u64,
+    pub outbox_failed: u64,
+    pub outbox_flushing: bool,
+    pub outbox_last_error: Option<String>,
+}
+
+/// Result of one core outbox flush pass.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct OutboxFlushSummary {
+    pub applied: u64,
+    pub retried: u64,
+    pub failed: u64,
+    pub pending: u64,
+    pub failed_total: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -90,6 +104,8 @@ pub struct TrackDto {
     pub duration_ms: u64,
     pub cover_art_id: Option<String>,
     pub codec: String,
+    pub starred: bool,
+    pub rating: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]

@@ -13,6 +13,7 @@ import uniffi.resonance.DownloadPinKind
 import uniffi.resonance.FfiException
 import uniffi.resonance.LibrarySnapshot
 import uniffi.resonance.LocalTrackInput
+import uniffi.resonance.OutboxFlushSummary
 import uniffi.resonance.OutputRoute
 import uniffi.resonance.PlaybackSnapshot
 import uniffi.resonance.ResonanceCore
@@ -317,6 +318,63 @@ class CoreClient(
     }
 
     fun downloadStorageUsedBytes(): ULong = withCore { it.downloadStorageUsedBytes() }
+
+    fun setTrackStarred(serverId: String, trackId: String, starred: Boolean) {
+        withCore { opened ->
+            opened.setTrackStarred(serverId, trackId, starred)
+            publishLibrarySnapshot(opened)
+        }
+    }
+
+    fun setTrackRating(serverId: String, trackId: String, rating: Int) {
+        withCore { opened ->
+            opened.setTrackRating(serverId, trackId, rating.coerceIn(0, 5).toUByte())
+            publishLibrarySnapshot(opened)
+        }
+    }
+
+    fun scrobbleTrack(serverId: String, trackId: String, playedAtMs: Long) {
+        withCore { opened ->
+            opened.scrobbleTrack(serverId, trackId, playedAtMs)
+            publishLibrarySnapshot(opened)
+        }
+    }
+
+    fun createPlaylist(serverId: String, name: String, trackIds: List<String>): String =
+        withCore { opened ->
+            opened.createPlaylist(serverId, name, trackIds).also {
+                publishLibrarySnapshot(opened)
+            }
+        }
+
+    fun addPlaylistTrack(serverId: String, playlistId: String, trackId: String) {
+        withCore { opened ->
+            opened.addPlaylistTrack(serverId, playlistId, trackId)
+            publishLibrarySnapshot(opened)
+        }
+    }
+
+    fun removePlaylistTrack(serverId: String, playlistId: String, index: Int) {
+        withCore { opened ->
+            opened.removePlaylistTrack(serverId, playlistId, index.coerceAtLeast(0).toUInt())
+            publishLibrarySnapshot(opened)
+        }
+    }
+
+    fun retryFailedMutations(serverId: String): ULong =
+        withCore { opened ->
+            opened.retryFailedMutations(serverId).also { publishLibrarySnapshot(opened) }
+        }
+
+    fun flushOutbox(serverId: String, ignoreBackoff: Boolean = true): OutboxFlushSummary {
+        val opened = synchronized(stateLock) {
+            check(!closed) { "CoreClient is closed" }
+            checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
+        }
+        return opened.flushOutbox(serverId, ignoreBackoff).also {
+            publishLibrarySnapshot(opened)
+        }
+    }
 
     private fun publishLibrarySnapshot(opened: ResonanceCore) {
         val snapshot = opened.librarySnapshot()
