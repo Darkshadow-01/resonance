@@ -84,6 +84,73 @@ fn wal_keyset_pagination_and_pin_protected_lru() {
 }
 
 #[test]
+fn lru_eviction_respects_pin_refcounts_and_storage_cap() {
+    let root = match temp_db_path("evict").parent() {
+        Some(parent) => parent.join(format!("evict_{}", std::process::id())),
+        None => std::env::temp_dir(),
+    };
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("temp dir");
+    let path = temp_db_path("evict");
+    let conn = open_write_conn(&path).expect("open write");
+    conn.execute(
+        "INSERT INTO servers (id, url, username, last_active_at) VALUES ('s1', 'https://example.test', 'u', 1)",
+        [],
+    )
+    .unwrap();
+    let files = ["t1", "t2", "t3", "t4"].map(|id| root.join(format!("{id}.flac")));
+    for file in &files {
+        std::fs::write(file, b"audio").expect("write file");
+    }
+    for (idx, id) in ["t1", "t2", "t3", "t4"].iter().enumerate() {
+        let file = files[idx].to_string_lossy().into_owned();
+        conn.execute(
+            "INSERT INTO downloads (server_id, track_id, state, part_path, final_path, downloaded_bytes, last_accessed_ms)
+             VALUES ('s1', ?1, 'complete', ?2, ?2, 1000, ?3)",
+            params![id, file, (idx as i64 + 1) * 10],
+        )
+        .unwrap();
+    }
+    let dl = DownloadsRepo::new(&conn);
+    dl.add_pin("s1", "t1", PinKind::Album, "a1", 1).unwrap();
+    dl.add_pin("s1", "t1", PinKind::Playlist, "p1", 1).unwrap();
+    dl.add_pin("s1", "t2", PinKind::Album, "a1", 1).unwrap();
+    dl.add_pin("s1", "t2", PinKind::Playlist, "p2", 1).unwrap();
+    assert_eq!(dl.pin_count("s1", "t1").unwrap(), 2);
+    assert_eq!(dl.remove_pin("s1", "t1", PinKind::Album, "a1").unwrap(), 1);
+    assert_eq!(dl.pin_count("s1", "t1").unwrap(), 1);
+
+    let candidates = dl.unpinned_lru_candidates(10).unwrap();
+    let candidate_ids: Vec<&str> = candidates.iter().map(|c| c.1.as_str()).collect();
+    assert_eq!(candidate_ids, vec!["t3", "t4"]);
+
+    let summary = dl.evict_unpinned_to_cap(2500).unwrap();
+    assert_eq!(summary.removed_tracks, 2);
+    assert_eq!(summary.freed_bytes, 2000);
+    assert!(!files[2].exists() && !files[3].exists());
+    assert!(files[0].exists() && files[1].exists());
+    assert_eq!(dl.list_for_server("s1").unwrap().len(), 2);
+
+    // Releasing the album pin must not delete tracks still pinned by playlists.
+    let removed = dl.release_entity_pins("s1", PinKind::Album, "a1").unwrap();
+    assert_eq!(removed, 0);
+    assert_eq!(dl.pin_count("s1", "t1").unwrap(), 1);
+    assert_eq!(dl.pin_count("s1", "t2").unwrap(), 1);
+    assert!(files[0].exists() && files[1].exists());
+
+    // Removing the last pin for t1 deletes only t1; t2 stays pinned by p2.
+    let removed = dl.release_entity_pins("s1", PinKind::Playlist, "p1").unwrap();
+    assert_eq!(removed, 1);
+    assert!(!files[0].exists());
+    assert!(files[1].exists());
+    assert_eq!(dl.pin_count("s1", "t2").unwrap(), 1);
+    drop(conn);
+
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn player_queue_state_and_tracks_persist_across_writer_reopen() {
     let path = temp_db_path("queue");
     let mut state = QueueState::default();

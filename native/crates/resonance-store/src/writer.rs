@@ -1,7 +1,8 @@
 use crate::db::{map_db_err, open_write_conn};
+use crate::downloads::{remove_download_files, DownloadsRepo, EvictionSummary};
 use crate::queue::{write_player_queue, write_player_queue_state, QueueTrackRecord};
 use resonance_domain::{
-    Album, AppError, AppResult, Artist, EqProfile, ErrorCode, OutputRule, QueueState, Track,
+    Album, AppError, AppResult, Artist, EqProfile, ErrorCode, OutputRule, PinKind, QueueState, Track,
 };
 use rusqlite::{params, Connection};
 use std::path::PathBuf;
@@ -50,6 +51,68 @@ pub enum WriteCommand {
     SavePlayerQueueState {
         state: QueueState,
         reply: Sender<AppResult<()>>,
+    },
+    DownloadQueued {
+        server_id: String,
+        track_id: String,
+        part_path: String,
+        expected_bytes: Option<u64>,
+        downloaded_bytes: u64,
+        now_ms: i64,
+        reply: Sender<AppResult<()>>,
+    },
+    DownloadDownloading {
+        server_id: String,
+        track_id: String,
+        reply: Sender<AppResult<()>>,
+    },
+    DownloadProgress {
+        server_id: String,
+        track_id: String,
+        downloaded_bytes: u64,
+    },
+    DownloadComplete {
+        server_id: String,
+        track_id: String,
+        final_path: String,
+        bytes: u64,
+        sha256_hex: String,
+        now_ms: i64,
+        reply: Sender<AppResult<()>>,
+    },
+    DownloadFailed {
+        server_id: String,
+        track_id: String,
+        downloaded_bytes: Option<u64>,
+        reply: Sender<AppResult<()>>,
+    },
+    AddDownloadPin {
+        server_id: String,
+        track_id: String,
+        kind: PinKind,
+        entity_id: String,
+        now_ms: i64,
+        reply: Sender<AppResult<()>>,
+    },
+    DeleteDownload {
+        server_id: String,
+        track_id: String,
+        reply: Sender<AppResult<()>>,
+    },
+    DeleteDownloadEntity {
+        server_id: String,
+        kind: PinKind,
+        entity_id: String,
+        reply: Sender<AppResult<u64>>,
+    },
+    EvictDownloadsToCap {
+        cap_bytes: u64,
+        reply: Sender<AppResult<EvictionSummary>>,
+    },
+    TouchDownload {
+        server_id: String,
+        track_id: String,
+        now_ms: i64,
     },
     Shutdown,
 }
@@ -242,6 +305,138 @@ fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
             }
             WriteCommand::SavePlayerQueueState { state, reply } => {
                 let _ = reply.send(write_player_queue_state(&conn, &state));
+            }
+            WriteCommand::DownloadQueued {
+                server_id,
+                track_id,
+                part_path,
+                expected_bytes,
+                downloaded_bytes,
+                now_ms,
+                reply,
+            } => {
+                let result = DownloadsRepo::new(&conn).upsert_pending(
+                    &server_id,
+                    &track_id,
+                    &part_path,
+                    expected_bytes,
+                    downloaded_bytes,
+                    now_ms,
+                );
+                let _ = reply.send(result);
+            }
+            WriteCommand::DownloadDownloading {
+                server_id,
+                track_id,
+                reply,
+            } => {
+                let result = DownloadsRepo::new(&conn).mark_downloading(&server_id, &track_id);
+                let _ = reply.send(result);
+            }
+            WriteCommand::DownloadProgress {
+                server_id,
+                track_id,
+                downloaded_bytes,
+            } => {
+                let _ = DownloadsRepo::new(&conn).update_progress(
+                    &server_id,
+                    &track_id,
+                    downloaded_bytes,
+                );
+            }
+            WriteCommand::DownloadComplete {
+                server_id,
+                track_id,
+                final_path,
+                bytes,
+                sha256_hex,
+                now_ms,
+                reply,
+            } => {
+                let result = DownloadsRepo::new(&conn).mark_complete(
+                    &server_id,
+                    &track_id,
+                    &final_path,
+                    bytes,
+                    &sha256_hex,
+                    now_ms,
+                );
+                let _ = reply.send(result);
+            }
+            WriteCommand::DownloadFailed {
+                server_id,
+                track_id,
+                downloaded_bytes,
+                reply,
+            } => {
+                let result = DownloadsRepo::new(&conn).mark_failed(
+                    &server_id,
+                    &track_id,
+                    downloaded_bytes,
+                );
+                let _ = reply.send(result);
+            }
+            WriteCommand::AddDownloadPin {
+                server_id,
+                track_id,
+                kind,
+                entity_id,
+                now_ms,
+                reply,
+            } => {
+                let result = DownloadsRepo::new(&conn).add_pin(
+                    &server_id,
+                    &track_id,
+                    kind,
+                    &entity_id,
+                    now_ms,
+                );
+                let _ = reply.send(result);
+            }
+            WriteCommand::DeleteDownload {
+                server_id,
+                track_id,
+                reply,
+            } => {
+                let repo = DownloadsRepo::new(&conn);
+                let result = (|| {
+                    if repo.pin_count(&server_id, &track_id)? > 0 {
+                        return Err(AppError::new(
+                            ErrorCode::InvalidState,
+                            "download is pinned by an album or playlist",
+                            false,
+                        ));
+                    }
+                    if let Some(entry) = repo.remove_entry(&server_id, &track_id)? {
+                        remove_download_files(&entry);
+                    }
+                    Ok(())
+                })();
+                let _ = reply.send(result);
+            }
+            WriteCommand::DeleteDownloadEntity {
+                server_id,
+                kind,
+                entity_id,
+                reply,
+            } => {
+                let result = DownloadsRepo::new(&conn).release_entity_pins(
+                    &server_id,
+                    kind,
+                    &entity_id,
+                );
+                let _ = reply.send(result);
+            }
+            WriteCommand::EvictDownloadsToCap { cap_bytes, reply } => {
+                let result = DownloadsRepo::new(&conn).evict_unpinned_to_cap(cap_bytes);
+                let _ = reply.send(result);
+            }
+            WriteCommand::TouchDownload {
+                server_id,
+                track_id,
+                now_ms,
+            } => {
+                let _ = DownloadsRepo::new(&conn).touch_download(&server_id, &track_id, now_ms);
             }
             WriteCommand::Shutdown => break,
         }

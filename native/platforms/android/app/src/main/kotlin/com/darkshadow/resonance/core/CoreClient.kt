@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.resonance.AlbumPage
 import uniffi.resonance.AlbumPageCursor
+import uniffi.resonance.DownloadPinKind
 import uniffi.resonance.FfiException
 import uniffi.resonance.LibrarySnapshot
 import uniffi.resonance.LocalTrackInput
@@ -290,6 +291,32 @@ class CoreClient(
     fun coverArtUrl(coverArtId: String, sizePx: Int): String? = withCore {
         it.coverArtUrl(coverArtId, sizePx.coerceIn(16, 2048).toUInt())
     }
+
+    fun downloadTrack(
+        serverId: String,
+        trackId: String,
+        pinKind: DownloadPinKind? = null,
+        pinEntityId: String? = null,
+    ) {
+        val opened = synchronized(stateLock) {
+            check(!closed) { "CoreClient is closed" }
+            checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
+        }
+        opened.downloadTrack(serverId, trackId, pinKind, pinEntityId)
+    }
+
+    fun deleteDownload(serverId: String, trackId: String) {
+        withCore { it.deleteDownload(serverId, trackId) }
+    }
+
+    fun deleteDownloadEntity(serverId: String, pinKind: DownloadPinKind, pinEntityId: String): ULong =
+        withCore { it.deleteDownloadEntity(serverId, pinKind, pinEntityId) }
+
+    fun setDownloadStorageCapBytes(capBytes: ULong) {
+        withCore { it.setDownloadStorageCapBytes(capBytes) }
+    }
+
+    fun downloadStorageUsedBytes(): ULong = withCore { it.downloadStorageUsedBytes() }
 
     private fun publishLibrarySnapshot(opened: ResonanceCore) {
         val snapshot = opened.librarySnapshot()
