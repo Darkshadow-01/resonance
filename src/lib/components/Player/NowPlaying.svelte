@@ -23,9 +23,11 @@
 
   let {
     isMobile = false,
+    dockPosition = 'bottom',
     onExpand,
   }: {
     isMobile?: boolean;
+    dockPosition?: 'bottom' | 'top';
     /** Opens the full player with the expand control as the focus-restoration
      *  anchor. Receives the element directly rather than the event, because a
      *  dispatched event's `currentTarget` is reset to null once dispatch ends. */
@@ -94,9 +96,9 @@
 
 {#if player.currentTrack}
   <div
-    class="glass {isMobile
+    class="glass transition-[transform,box-shadow,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] {isMobile
       ? 'glass-liquid-pill fixed left-3 right-3 z-50 rounded-full overflow-hidden'
-      : '@container pointer-events-auto relative w-full max-w-[58rem] mx-auto rounded-2xl shadow-2xl overflow-visible border border-[var(--glass-border)]'}"
+      : 'lg-dock @container pointer-events-auto relative w-full max-w-[60rem] mx-auto rounded-2xl overflow-visible'}"
     style={isMobile ? 'bottom: calc(3.875rem + env(safe-area-inset-bottom, 0));' : undefined}
   >
     <!-- Progress bar (top on desktop pill, tucked cleanly inside bottom curve on mobile capsule) -->
@@ -374,7 +376,9 @@
               <SignalPathPopover
                 triggerEl={outputBtn}
                 onClose={() => (showOutputPopover = false)}
-                className="absolute bottom-full right-0 mb-3"
+                className={dockPosition === 'top'
+                  ? 'absolute top-full right-0 mt-3'
+                  : 'absolute bottom-full right-0 mb-3'}
               />
             {/if}
           </div>

@@ -1,0 +1,14 @@
+//! SQLite WAL persistence, single-writer mutation lane, keyset pagination,
+//! reference-counted offline downloads, and durable outbox.
+
+pub mod db;
+pub mod downloads;
+pub mod outbox;
+pub mod queries;
+pub mod writer;
+
+pub use db::{open_read_conn, open_write_conn, StorePaths};
+pub use downloads::{DownloadEntry, DownloadState, DownloadsRepo};
+pub use outbox::{OutboxOp, OutboxRepo};
+pub use queries::{LibraryCounts, LibraryReader};
+pub use writer::{StoreWriter, WriteCommand};

@@ -1,0 +1,20 @@
+[package]
+name = "resonance-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+resonance-domain.workspace = true
+symphonia.workspace = true
+rubato.workspace = true
+
+# Optional: isolate minimal unsafe exclusively to the lock-free SPSC ring buffer
+# so the real-time audio pull callback performs zero allocation, zero locks, zero syscalls.
+[lints.rust]
+unsafe_code = "warn"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

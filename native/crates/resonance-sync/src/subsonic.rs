@@ -1,0 +1,188 @@
+use md5::{Digest, Md5};
+use reqwest::Client;
+use resonance_domain::{
+    AppError, AppResult, DetectedCapabilities, ErrorCode, SeekCapability, StreamQualityMode,
+};
+use serde_json::Value;
+use std::sync::Arc;
+use tokio::sync::Semaphore;
+use url::Url;
+
+/// Credentials kept in memory only for the active session; persisted solely by
+/// Apple Keychain / Android Keystore in the native shell.
+#[derive(Clone)]
+pub struct AuthCredentials {
+    pub server_url: String,
+    pub username: String,
+    pub token_hex: String,
+    pub salt: String,
+}
+
+impl AuthCredentials {
+    pub fn from_password(server_url: String, username: String, password: &str, salt: String) -> Self {
+        let mut hasher = Md5::new();
+        hasher.update(password.as_bytes());
+        hasher.update(salt.as_bytes());
+        let token_hex = hex::encode(hasher.finalize());
+        Self {
+            server_url,
+            username,
+            token_hex,
+            salt,
+        }
+    }
+}
+
+/// OpenSubsonic HTTP/2 client with strict per-host concurrency limits.
+/// Prevents cover fetches or library sync from starving audio streams.
+pub struct SubsonicClient {
+    http: Client,
+    metadata_slots: Arc<Semaphore>,
+    stream_slots: Arc<Semaphore>,
+    cover_slots: Arc<Semaphore>,
+}
+
+impl SubsonicClient {
+    pub fn new() -> AppResult<Self> {
+        let http = Client::builder()
+            .use_rustls_tls()
+            .http2_prior_knowledge()
+            .pool_max_idle_per_host(6)
+            .build()
+            .map_err(|e| AppError::new(ErrorCode::Network, format!("http client init: {e}"), false))?;
+
+        Ok(Self {
+            http,
+            metadata_slots: Arc::new(Semaphore::new(4)),
+            stream_slots: Arc::new(Semaphore::new(2)),
+            cover_slots: Arc::new(Semaphore::new(4)),
+        })
+    }
+
+    pub fn build_endpoint_url(
+        &self,
+        creds: &AuthCredentials,
+        endpoint: &str,
+        extra: &[(&str, &str)],
+    ) -> AppResult<Url> {
+        let base = creds.server_url.trim_end_matches('/');
+        let mut url = Url::parse(&format!("{base}/rest/{endpoint}"))
+            .map_err(|_| AppError::new(ErrorCode::InvalidState, "invalid server URL", false))?;
+        {
+            let mut q = url.query_pairs_mut();
+            q.append_pair("u", &creds.username);
+            q.append_pair("t", &creds.token_hex);
+            q.append_pair("s", &creds.salt);
+            q.append_pair("v", "1.16.1");
+            q.append_pair("c", "resonance");
+            q.append_pair("f", "json");
+            for (k, v) in extra {
+                q.append_pair(k, v);
+            }
+        }
+        Ok(url)
+    }
+
+    /// Builds a stream URL respecting original-quality default vs. MP3 bandwidth-saver.
+    pub fn build_stream_url(
+        &self,
+        creds: &AuthCredentials,
+        track_id: &str,
+        quality: StreamQualityMode,
+        time_offset_sec: Option<u32>,
+    ) -> AppResult<Url> {
+        let mut params: Vec<(&str, String)> = vec![("id", track_id.to_string())];
+        match quality {
+            StreamQualityMode::Original => {
+                params.push(("format", "raw".into()));
+            }
+            StreamQualityMode::Mp3Transcode { max_bitrate_kbps } => {
+                params.push(("format", "mp3".into()));
+                params.push(("maxBitRate", max_bitrate_kbps.to_string()));
+                if let Some(offset) = time_offset_sec {
+                    params.push(("timeOffset", offset.to_string()));
+                }
+            }
+        }
+        let borrowed: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        self.build_endpoint_url(creds, "stream", &borrowed)
+    }
+
+    pub fn resolve_seek_capability(
+        is_local: bool,
+        quality: StreamQualityMode,
+        caps: &DetectedCapabilities,
+        buffered_frontier_ms: u64,
+    ) -> SeekCapability {
+        if is_local {
+            return SeekCapability::ExactLocal;
+        }
+        match quality {
+            StreamQualityMode::Original => SeekCapability::RangeHttp,
+            StreamQualityMode::Mp3Transcode { .. } if caps.transcode_offset => {
+                SeekCapability::TranscodeOffset
+            }
+            StreamQualityMode::Mp3Transcode { .. } => SeekCapability::BufferedOnly {
+                max_seekable_ms: buffered_frontier_ms,
+            },
+        }
+    }
+
+    pub async fn get_json(
+        &self,
+        creds: &AuthCredentials,
+        endpoint: &str,
+        extra: &[(&str, &str)],
+    ) -> AppResult<Value> {
+        let _permit = self
+            .metadata_slots
+            .acquire()
+            .await
+            .map_err(|_| AppError::new(ErrorCode::Cancelled, "metadata gate closed", false))?;
+        let url = self.build_endpoint_url(creds, endpoint, extra)?;
+        let resp = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| AppError::new(ErrorCode::Network, "server unreachable", true))?;
+        if !resp.status().is_success() {
+            return Err(AppError::new(
+                ErrorCode::Network,
+                format!("HTTP {}", resp.status().as_u16()),
+                resp.status().is_server_error(),
+            ));
+        }
+        let json: Value = resp
+            .json()
+            .await
+            .map_err(|_| AppError::new(ErrorCode::Network, "invalid JSON payload", true))?;
+        let sr = json
+            .get("subsonic-response")
+            .ok_or_else(|| AppError::new(ErrorCode::Network, "missing subsonic-response", true))?;
+        if sr.get("status").and_then(Value::as_str) != Some("ok") {
+            let code = sr
+                .get("error")
+                .and_then(|e| e.get("code"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            if code == 40 || code == 41 {
+                return Err(AppError::new(ErrorCode::Auth, "invalid credentials", false));
+            }
+            return Err(AppError::new(ErrorCode::Network, "server rejected request", false));
+        }
+        Ok(sr.clone())
+    }
+
+    pub fn http(&self) -> &Client {
+        &self.http
+    }
+
+    pub fn stream_semaphore(&self) -> Arc<Semaphore> {
+        Arc::clone(&self.stream_slots)
+    }
+
+    pub fn cover_semaphore(&self) -> Arc<Semaphore> {
+        Arc::clone(&self.cover_slots)
+    }
+}

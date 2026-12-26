@@ -1,0 +1,21 @@
+<script lang="ts">
+  import { cn } from '$lib/utils/cn';
+
+  let {
+    orientation = 'horizontal',
+    class: className = '',
+  }: {
+    orientation?: 'horizontal' | 'vertical';
+    class?: string;
+  } = $props();
+</script>
+
+<div
+  role="separator"
+  aria-orientation={orientation}
+  class={cn(
+    'shrink-0 bg-[rgba(255,255,255,0.08)]',
+    orientation === 'horizontal' ? 'h-px w-full' : 'h-full w-px',
+    className,
+  )}
+></div>

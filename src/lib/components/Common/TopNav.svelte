@@ -9,7 +9,7 @@
 </script>
 
 <header
-  class="sticky top-0 z-40 flex items-center justify-between gap-4 min-h-[64px] py-2.5 px-5 lg:px-8 bg-[var(--color-surface-0)] border-b border-[var(--border)]"
+  class="sticky top-0 z-40 mx-3 mt-3 rounded-2xl lg-panel flex items-center justify-between gap-4 min-h-[56px] py-2 px-5 lg:px-6"
 >
   <a href="/" class="no-underline btn-tactile shrink-0 whitespace-nowrap">
     <span

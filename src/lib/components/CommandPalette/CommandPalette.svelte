@@ -635,7 +635,9 @@
     align-items: flex-start;
     padding: 8vh 1rem 1rem;
     padding-top: calc(8vh + env(safe-area-inset-top, 0));
-    background: rgba(20, 18, 16, 0.72);
+    background: rgba(12, 10, 9, 0.56);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
   }
 
   .cp-backdrop {
@@ -649,15 +651,25 @@
 
   .cp-panel {
     position: relative;
-    width: min(40rem, 100%);
+    width: min(42rem, 100%);
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    background: var(--color-surface-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-2xl);
-    box-shadow: var(--shadow-xl);
-    animation: cp-in 160ms ease-out;
+    background: rgba(24, 21, 18, 0.78);
+    background-image: linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.02) 45%,
+      rgba(255, 255, 255, 0.05) 100%
+    );
+    -webkit-backdrop-filter: blur(28px) saturate(195%);
+    backdrop-filter: blur(28px) saturate(195%);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 1.25rem;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      0 24px 64px -16px rgba(0, 0, 0, 0.72);
+    animation: cp-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   .cp-scopes {

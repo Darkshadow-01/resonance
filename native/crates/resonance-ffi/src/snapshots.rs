@@ -1,0 +1,82 @@
+use serde::{Deserialize, Serialize};
+
+/// Coalesced version counters telling native shells *which* slice changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct StateVersions {
+    pub library_version: u64,
+    pub playback_version: u64,
+}
+
+/// Lane 1: Immutable library/settings summary snapshot (0-2 Hz).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LibrarySnapshot {
+    pub version: u64,
+    pub album_count: u64,
+    pub artist_count: u64,
+    pub track_count: u64,
+    pub download_count: u64,
+    pub syncing: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SnapshotSeekKind {
+    ExactLocal,
+    RangeHttp,
+    TranscodeOffset,
+    BufferedOnly,
+}
+
+/// Lane 2: Immutable playback control snapshot (0-10 Hz).
+/// Never carries 60 Hz playhead ticks — those live in `AtomicAudioMetrics` (Lane 3).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaybackSnapshot {
+    pub version: u64,
+    pub is_playing: bool,
+    pub is_buffering: bool,
+    pub current_track_id: Option<String>,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub cover_art_id: Option<String>,
+    pub duration_ms: u64,
+    pub seek_kind: SnapshotSeekKind,
+    pub max_seekable_ms: u64,
+    pub shuffle_enabled: bool,
+    pub repeat_mode: u8,
+    pub active_eq_profile_id: String,
+    pub signal_summary: Option<String>,
+    pub error_message: Option<String>,
+}
+
+impl Default for PlaybackSnapshot {
+    fn default() -> Self {
+        Self {
+            version: 0,
+            is_playing: false,
+            is_buffering: false,
+            current_track_id: None,
+            title: None,
+            artist: None,
+            album: None,
+            cover_art_id: None,
+            duration_ms: 0,
+            seek_kind: SnapshotSeekKind::ExactLocal,
+            max_seekable_ms: 0,
+            shuffle_enabled: false,
+            repeat_mode: 0,
+            active_eq_profile_id: "flat".into(),
+            signal_summary: None,
+            error_message: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlbumCardDto {
+    pub id: String,
+    pub name: String,
+    pub artist: String,
+    pub year: Option<u32>,
+    pub cover_art_id: Option<String>,
+    pub track_count: u32,
+}

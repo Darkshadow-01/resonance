@@ -16,6 +16,7 @@
   import { goto } from '$app/navigation';
   import { toast } from '$lib/stores/toast.svelte';
   import BrandMark from '$lib/components/Common/BrandMark.svelte';
+  import { Button, Card, Input } from '$lib/components/ui';
 
   let serverUrl = $state('');
   let username = $state('');
@@ -278,30 +279,31 @@
 </script>
 
 <div
-  class="min-h-screen flex items-center justify-center p-4"
+  class="relative min-h-screen flex items-center justify-center p-4 overflow-hidden"
   style="background: var(--bg); color: var(--text-primary);"
 >
-  <div
-    class="max-w-md w-full rounded-xl p-8 shadow-2xl"
-    style="background: var(--bg-surface); border: var(--border-w) solid var(--border);"
-  >
-    <div class="text-center mb-8">
-      <h1 class="heading heading-1 heading-serif mb-2 flex items-center justify-center gap-2.5">
+  <div aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden">
+    <div
+      class="lg-ambient-orb-a absolute -top-28 -left-24 h-[38rem] w-[38rem] rounded-full opacity-25 blur-[120px]"
+      style="background: radial-gradient(circle, rgba(232,164,58,0.8) 0%, transparent 70%);"
+    ></div>
+    <div
+      class="lg-ambient-orb-b absolute -bottom-28 -right-24 h-[40rem] w-[40rem] rounded-full opacity-20 blur-[120px]"
+      style="background: radial-gradient(circle, rgba(91,154,139,0.75) 0%, transparent 70%);"
+    ></div>
+  </div>
+
+  <Card class="relative z-10 max-w-md w-full p-8 rounded-[1.75rem] animate-lg-pop">
+    <div class="text-center mb-7">
+      <div class="flex items-center justify-center gap-2.5 mb-2">
         <BrandMark size={26} />
-        Resonance
-        <span
-          class="ml-2 px-2 py-0.5 meta rounded-full"
-          style="background: var(--accent-muted); color: var(--accent-light); border: var(--border-w) solid var(--accent-muted);"
-        >
-          Beta
-        </span>
-      </h1>
-      <p class="text-sm" style="color: var(--text-secondary);">Connect to your Navidrome server</p>
-      <!-- Honest onboarding (review item 4 / the "unsigned binary vs a
-           distrust-driven audience" finding): tucked into a calm disclosure so
-           the login card stays serene while keeping the checksum guide accessible. -->
-      <details class="mt-2 text-xs" style="color: var(--text-tertiary);">
-        <summary class="cursor-pointer select-none hover:opacity-80">
+        <h1 class="heading heading-1 heading-serif">Resonance</h1>
+      </div>
+      <p class="text-sm text-[var(--text-secondary)]">
+        Connect to your Navidrome or Subsonic server
+      </p>
+      <details class="mt-2.5 text-xs text-[var(--text-tertiary)]">
+        <summary class="cursor-pointer select-none hover:text-[var(--text-primary)] transition-colors">
           Verify build integrity
         </summary>
         <p class="mt-1.5">
@@ -413,52 +415,48 @@
     {#if httpStep !== 1 && httpStep !== 2}
       <form onsubmit={handleLogin} class="space-y-4">
         <div>
-          <label for="serverUrl" class="block eyebrow mb-1" style="color: var(--text-secondary);">
+          <label for="serverUrl" class="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
             Server URL
           </label>
-          <input
+          <Input
             id="serverUrl"
             type="url"
             bind:value={serverUrl}
             placeholder="https://music.yourdomain.com"
-            class="w-full rounded-lg px-4 py-3 transition-colors"
-            style="background: var(--input-bg); border: var(--border-w) solid var(--input-border); color: var(--input-text);"
             required
           />
         </div>
 
         <div>
-          <label for="username" class="block eyebrow mb-1" style="color: var(--text-secondary);">
+          <label for="username" class="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
             Username
           </label>
-          <input
+          <Input
             id="username"
             type="text"
             bind:value={username}
-            class="w-full rounded-lg px-4 py-3 transition-colors"
-            style="background: var(--input-bg); border: var(--border-w) solid var(--input-border); color: var(--input-text);"
+            placeholder="you"
             required
           />
         </div>
 
         <div>
-          <label for="password" class="block eyebrow mb-1" style="color: var(--text-secondary);">
+          <label for="password" class="block text-xs font-medium mb-1.5 text-[var(--text-secondary)]">
             Password
           </label>
-          <input
+          <Input
             id="password"
             type="password"
             bind:value={password}
-            class="w-full rounded-lg px-4 py-3 transition-colors"
-            style="background: var(--input-bg); border: var(--border-w) solid var(--input-border); color: var(--input-text);"
+            placeholder="••••••••"
             required
           />
         </div>
 
-        <button
+        <Button
           type="submit"
           disabled={isLoading}
-          class="w-full font-medium py-2.5 rounded-full mt-6 disabled:opacity-50 disabled:cursor-not-allowed flex justify-center btn btn-primary touch-44"
+          class="w-full h-11 mt-3"
           aria-label={isLoading ? 'Connecting...' : undefined}
         >
           {#if isLoading}
@@ -466,19 +464,19 @@
           {:else}
             Connect
           {/if}
-        </button>
+        </Button>
 
         {#if isWebPreview}
-          <button
-            type="button"
+          <Button
+            variant="glass"
             onclick={openDemoLibrary}
             disabled={isLoading}
-            class="w-full font-medium py-2.5 rounded-full mt-3 disabled:opacity-50 disabled:cursor-not-allowed flex justify-center btn btn-secondary touch-44"
+            class="w-full h-11"
           >
             Open demo library
-          </button>
+          </Button>
         {/if}
       </form>
     {/if}
-  </div>
+  </Card>
 </div>

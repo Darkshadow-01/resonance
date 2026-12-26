@@ -1,0 +1,306 @@
+use crate::db::{map_db_err, open_write_conn};
+use resonance_domain::{Album, AppError, AppResult, Artist, EqProfile, ErrorCode, OutputRule, Track};
+use rusqlite::{params, Connection};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::{self, JoinHandle};
+
+pub enum WriteCommand {
+    UpsertArtistsBatch {
+        artists: Vec<Artist>,
+        reply: Sender<AppResult<()>>,
+    },
+    UpsertAlbumsBatch {
+        albums: Vec<Album>,
+        reply: Sender<AppResult<()>>,
+    },
+    UpsertTracksBatch {
+        tracks: Vec<Track>,
+        reply: Sender<AppResult<()>>,
+    },
+    RecordPlay {
+        server_id: String,
+        track_id: String,
+        played_at_ms: i64,
+    },
+    SaveEqProfile(EqProfile),
+    SaveOutputRule(OutputRule),
+    Shutdown,
+}
+
+/// Single-writer actor thread. All SQLite mutations funnel through this lane so
+/// concurrent WAL readers never experience write contention or `SQLITE_BUSY`.
+pub struct StoreWriter {
+    tx: Sender<WriteCommand>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl StoreWriter {
+    pub fn spawn(db_path: PathBuf) -> AppResult<Self> {
+        let (tx, rx) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let handle = thread::Builder::new()
+            .name("resonance-db-writer".into())
+            .spawn(move || {
+                let conn = match open_write_conn(&db_path) {
+                    Ok(c) => {
+                        let _ = ready_tx.send(Ok(()));
+                        c
+                    }
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+                run_writer_loop(conn, rx);
+            })
+            .map_err(|e| AppError::new(ErrorCode::Storage, format!("spawn writer: {e}"), false))?;
+
+        ready_rx
+            .recv()
+            .map_err(|_| AppError::new(ErrorCode::Storage, "writer exited during boot", false))??;
+
+        Ok(Self {
+            tx,
+            handle: Some(handle),
+        })
+    }
+
+    pub fn send(&self, cmd: WriteCommand) -> AppResult<()> {
+        self.tx
+            .send(cmd)
+            .map_err(|_| AppError::new(ErrorCode::Storage, "writer channel closed", false))
+    }
+}
+
+impl Drop for StoreWriter {
+    fn drop(&mut self) {
+        let _ = self.tx.send(WriteCommand::Shutdown);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
+    while let Ok(cmd) = rx.recv() {
+        match cmd {
+            WriteCommand::UpsertArtistsBatch { artists, reply } => {
+                let _ = reply.send(upsert_artists(&mut conn, &artists));
+            }
+            WriteCommand::UpsertAlbumsBatch { albums, reply } => {
+                let _ = reply.send(upsert_albums(&mut conn, &albums));
+            }
+            WriteCommand::UpsertTracksBatch { tracks, reply } => {
+                let _ = reply.send(upsert_tracks(&mut conn, &tracks));
+            }
+            WriteCommand::RecordPlay {
+                server_id,
+                track_id,
+                played_at_ms,
+            } => {
+                let _ = conn.execute(
+                    "INSERT INTO play_history (server_id, track_id, play_count, last_played_ms)
+                     VALUES (?1, ?2, 1, ?3)
+                     ON CONFLICT(server_id, track_id) DO UPDATE SET
+                       play_count = play_count + 1,
+                       last_played_ms = excluded.last_played_ms",
+                    params![server_id, track_id, played_at_ms],
+                );
+            }
+            WriteCommand::SaveEqProfile(profile) => {
+                let bands_json = serde_json::to_string(&profile.bands).unwrap_or_default();
+                let mode = match profile.mode {
+                    resonance_domain::EqMode::Simple => "simple",
+                    resonance_domain::EqMode::Parametric => "parametric",
+                };
+                let _ = conn.execute(
+                    "INSERT INTO eq_profiles (id, name, mode, enabled, auto_preamp, preamp_db, bands_json, updated_hlc)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(id) DO UPDATE SET
+                       name=excluded.name, mode=excluded.mode, enabled=excluded.enabled,
+                       auto_preamp=excluded.auto_preamp, preamp_db=excluded.preamp_db,
+                       bands_json=excluded.bands_json, updated_hlc=excluded.updated_hlc",
+                    params![
+                        profile.id,
+                        profile.name,
+                        mode,
+                        i32::from(profile.enabled),
+                        i32::from(profile.auto_preamp),
+                        profile.preamp_db,
+                        bands_json,
+                        profile.updated_hlc as i64
+                    ],
+                );
+            }
+            WriteCommand::SaveOutputRule(rule) => {
+                let rg = rule.replay_gain_mode.map(|m| match m {
+                    resonance_domain::ReplayGainMode::Off => "off",
+                    resonance_domain::ReplayGainMode::Track => "track",
+                    resonance_domain::ReplayGainMode::Album => "album",
+                });
+                let _ = conn.execute(
+                    "INSERT INTO output_rules (id, transport_pattern, device_pattern, eq_profile_id, replay_gain_mode, updated_hlc)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(id) DO UPDATE SET
+                       transport_pattern=excluded.transport_pattern,
+                       device_pattern=excluded.device_pattern,
+                       eq_profile_id=excluded.eq_profile_id,
+                       replay_gain_mode=excluded.replay_gain_mode,
+                       updated_hlc=excluded.updated_hlc",
+                    params![
+                        rule.id,
+                        rule.transport_pattern,
+                        rule.device_pattern,
+                        rule.eq_profile_id,
+                        rg,
+                        rule.updated_hlc as i64
+                    ],
+                );
+            }
+            WriteCommand::Shutdown => break,
+        }
+    }
+}
+
+fn upsert_fts_row(
+    tx: &rusqlite::Transaction<'_>,
+    server_id: &str,
+    entity_kind: &str,
+    entity_id: &str,
+    title: &str,
+    subtitle: &str,
+) -> AppResult<()> {
+    tx.execute(
+        "DELETE FROM fts_library WHERE server_id = ?1 AND entity_kind = ?2 AND entity_id = ?3",
+        params![server_id, entity_kind, entity_id],
+    )
+    .map_err(map_db_err)?;
+    tx.execute(
+        "INSERT INTO fts_library (server_id, entity_kind, entity_id, title, subtitle)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![server_id, entity_kind, entity_id, title, subtitle],
+    )
+    .map_err(map_db_err)?;
+    Ok(())
+}
+
+fn upsert_artists(conn: &mut Connection, artists: &[Artist]) -> AppResult<()> {
+    let tx = conn.transaction().map_err(map_db_err)?;
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO artists (id, server_id, name, sort_name, album_count, cover_art_id, starred_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(server_id, id) DO UPDATE SET
+                   name=excluded.name, sort_name=excluded.sort_name, album_count=excluded.album_count,
+                   cover_art_id=excluded.cover_art_id, starred_at_ms=excluded.starred_at_ms",
+            )
+            .map_err(map_db_err)?;
+        for a in artists {
+            stmt.execute(params![
+                a.id,
+                a.server_id,
+                a.name,
+                a.name.to_lowercase(),
+                a.album_count,
+                a.cover_art_id,
+                a.starred_at_ms
+            ])
+            .map_err(map_db_err)?;
+            upsert_fts_row(&tx, &a.server_id, "artist", &a.id, &a.name, "")?;
+        }
+    }
+    tx.commit().map_err(map_db_err)
+}
+
+fn upsert_albums(conn: &mut Connection, albums: &[Album]) -> AppResult<()> {
+    let tx = conn.transaction().map_err(map_db_err)?;
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO albums (id, server_id, name, sort_name, artist, artist_id, year, genre, track_count, duration_ms, cover_art_id, starred_at_ms, created_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 ON CONFLICT(server_id, id) DO UPDATE SET
+                   name=excluded.name, sort_name=excluded.sort_name, artist=excluded.artist,
+                   artist_id=excluded.artist_id, year=excluded.year, genre=excluded.genre,
+                   track_count=excluded.track_count, duration_ms=excluded.duration_ms,
+                   cover_art_id=excluded.cover_art_id, starred_at_ms=excluded.starred_at_ms",
+            )
+            .map_err(map_db_err)?;
+        for al in albums {
+            stmt.execute(params![
+                al.id,
+                al.server_id,
+                al.name,
+                al.name.to_lowercase(),
+                al.artist,
+                al.artist_id,
+                al.year,
+                al.genre,
+                al.track_count,
+                al.duration_ms as i64,
+                al.cover_art_id,
+                al.starred_at_ms,
+                al.created_at_ms
+            ])
+            .map_err(map_db_err)?;
+            upsert_fts_row(&tx, &al.server_id, "album", &al.id, &al.name, &al.artist)?;
+        }
+    }
+    tx.commit().map_err(map_db_err)
+}
+
+fn upsert_tracks(conn: &mut Connection, tracks: &[Track]) -> AppResult<()> {
+    let tx = conn.transaction().map_err(map_db_err)?;
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO tracks (
+                    id, server_id, title, artist, artist_id, album, album_id, track_number, disc_number,
+                    year, genre, duration_ms, cover_art_id, codec, bitrate_kbps, sample_rate_hz, bit_depth,
+                    channels, file_size_bytes, starred_at_ms, rating, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)
+                 ON CONFLICT(server_id, id) DO UPDATE SET
+                   title=excluded.title, artist=excluded.artist, album=excluded.album,
+                   duration_ms=excluded.duration_ms, codec=excluded.codec,
+                   starred_at_ms=excluded.starred_at_ms, rating=excluded.rating,
+                   rg_track_gain=excluded.rg_track_gain, rg_album_gain=excluded.rg_album_gain",
+            )
+            .map_err(map_db_err)?;
+        for t in tracks {
+            let codec = format!("{:?}", t.codec).to_lowercase();
+            stmt.execute(params![
+                t.id,
+                t.server_id,
+                t.title,
+                t.artist,
+                t.artist_id,
+                t.album,
+                t.album_id,
+                t.track_number,
+                t.disc_number,
+                t.year,
+                t.genre,
+                t.duration_ms as i64,
+                t.cover_art_id,
+                codec,
+                t.bitrate_kbps,
+                t.sample_rate_hz,
+                t.bit_depth.map(u32::from),
+                t.channels.map(u32::from),
+                t.file_size_bytes.map(|v| v as i64),
+                t.starred_at_ms,
+                t.rating.map(u32::from),
+                t.replay_gain.track_gain_db,
+                t.replay_gain.track_peak,
+                t.replay_gain.album_gain_db,
+                t.replay_gain.album_peak
+            ])
+            .map_err(map_db_err)?;
+            let sub = format!("{} {}", t.artist, t.album);
+            upsert_fts_row(&tx, &t.server_id, "track", &t.id, &t.title, &sub)?;
+        }
+    }
+    tx.commit().map_err(map_db_err)
+}

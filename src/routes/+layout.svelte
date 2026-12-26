@@ -24,6 +24,8 @@
   import ToastContainer from '$lib/components/Common/ToastContainer.svelte';
   import AppFooter from '$lib/components/Common/AppFooter.svelte';
   import SyncProgressBar from '$lib/components/Common/SyncProgressBar.svelte';
+  import AmbientBackdrop from '$lib/components/Common/AmbientBackdrop.svelte';
+  import { layoutPrefs } from '$lib/stores/layout.svelte';
   import { initKeyboardShortcuts } from '$lib/services/keyboardShortcuts';
   import { installGlobalErrorHandlers } from '$lib/services/errorLog';
   import { applyTransparencyPreference, migrateLegacyKeys } from '$lib/services/prefs';
@@ -44,6 +46,7 @@
 
   installWebTauriShim();
   migrateLegacyKeys();
+  layoutPrefs.hydrate();
   // ADR-0008 — reflect the "Reduce transparency" opt-out onto
   // `<html data-transparency>` before first paint of any glass surface, so the
   // tier never flashes frosted on a reload where the user opted out.
@@ -259,16 +262,30 @@
 </a>
 
 <div
-  class="flex h-screen overflow-hidden"
+  class="relative flex h-screen overflow-hidden"
   style="background: var(--bg); color: var(--text-primary);"
 >
+  <AmbientBackdrop />
+
   {#if auth.isAuthenticated && !isLoginPage && isDesktop}
     <Sidebar />
   {/if}
 
-  <div class="flex-1 min-w-0 min-h-0 flex flex-col relative">
+  <div class="relative z-10 flex-1 min-w-0 min-h-0 flex flex-col">
     {#if auth.isAuthenticated && !isLoginPage && isTablet}
       <TopNav />
+    {/if}
+
+    {#if auth.isAuthenticated && !isLoginPage && !isMobile && layoutPrefs.dockPosition === 'top'}
+      <div
+        class="pointer-events-none absolute top-3 left-0 right-0 z-40 px-4 sm:px-8 flex justify-center animate-lg-pop"
+      >
+        <NowPlaying
+          {isMobile}
+          dockPosition="top"
+          onExpand={(trigger) => openNowPlaying(trigger)}
+        />
+      </div>
     {/if}
 
     <main
@@ -278,7 +295,9 @@
       style={player.currentTrack
         ? isMobile
           ? 'padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0));'
-          : 'padding-bottom: 6.5rem;'
+          : layoutPrefs.dockPosition === 'top'
+            ? 'padding-top: 5.5rem; padding-bottom: 2rem;'
+            : 'padding-bottom: 6.75rem;'
         : isMobile && auth.isAuthenticated && !isLoginPage
           ? 'padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0));'
           : ''}
@@ -296,11 +315,15 @@
       {/if}
     </main>
 
-    {#if auth.isAuthenticated && !isLoginPage && !isMobile}
+    {#if auth.isAuthenticated && !isLoginPage && !isMobile && layoutPrefs.dockPosition === 'bottom'}
       <div
         class="pointer-events-none absolute bottom-4 left-0 right-0 z-40 px-4 sm:px-8 flex justify-center"
       >
-        <NowPlaying {isMobile} onExpand={(trigger) => openNowPlaying(trigger)} />
+        <NowPlaying
+          {isMobile}
+          dockPosition="bottom"
+          onExpand={(trigger) => openNowPlaying(trigger)}
+        />
       </div>
     {/if}
   </div>

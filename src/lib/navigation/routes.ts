@@ -5,6 +5,7 @@ export interface NavItem {
 
 export const PRIMARY_NAV_ITEMS: readonly NavItem[] = [
   { href: '/', label: 'Home' },
+  { href: '/shelf', label: 'Shelf' },
   { href: '/library', label: 'Library' },
   { href: '/?tab=albums', label: 'Albums' },
   { href: '/?tab=artists', label: 'Artists' },
@@ -21,6 +22,7 @@ export const SECONDARY_NAV_ITEMS: readonly NavItem[] = [
 
 export const TOP_BAR_NAV_ITEMS: readonly NavItem[] = [
   { href: '/', label: 'Home' },
+  { href: '/shelf', label: 'Shelf' },
   { href: '/library', label: 'Library' },
   { href: '/?tab=albums', label: 'Albums' },
   { href: '/?tab=artists', label: 'Artists' },

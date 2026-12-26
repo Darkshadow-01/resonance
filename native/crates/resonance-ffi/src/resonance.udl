@@ -1,0 +1,88 @@
+namespace resonance {};
+
+enum FfiRepeatMode { "Off", "All", "One" };
+enum FfiSeekKind { "ExactLocal", "RangeHttp", "TranscodeOffset", "BufferedOnly" };
+enum FfiPlaybackPhase { "Idle", "Buffering", "Playing", "Paused", "Stalled", "Ended" };
+
+dictionary FfiVersions {
+    u64 library_version;
+    u64 playback_version;
+};
+
+dictionary FfiAlbumCard {
+    string id;
+    string name;
+    string artist;
+    u32? year;
+    string? cover_art_id;
+    u32 track_count;
+};
+
+dictionary FfiLibrarySnapshot {
+    u64 version;
+    u64 album_count;
+    u64 artist_count;
+    u64 track_count;
+    u64 download_count;
+    boolean syncing;
+};
+
+dictionary FfiPlaybackSnapshot {
+    u64 version;
+    FfiPlaybackPhase phase;
+    string? current_track_id;
+    string? title;
+    string? artist;
+    string? album;
+    string? cover_art_id;
+    u64 duration_ms;
+    FfiSeekKind seek_kind;
+    u64 max_seekable_ms;
+    FfiRepeatMode repeat_mode;
+    boolean shuffle_enabled;
+    string active_eq_profile_id;
+    string? signal_summary;
+    string? error_message;
+};
+
+dictionary FfiOutputRoute {
+    string transport;
+    string device_key;
+    string display_name;
+    u32 max_sample_rate_hz;
+};
+
+callback interface WakeListener {
+    void on_versions_changed(FfiVersions versions);
+};
+
+[Error]
+interface FfiError {
+    Failure(string code, string message, boolean retryable);
+};
+
+interface ResonanceCore {
+    [Throws=FfiError]
+    constructor(string db_path, string downloads_dir, string covers_dir);
+
+    void set_wake_listener(WakeListener listener);
+
+    FfiVersions versions();
+    FfiLibrarySnapshot library_snapshot();
+    FfiPlaybackSnapshot playback_snapshot();
+
+    [Throws=FfiError]
+    sequence<FfiAlbumCard> albums_page(string server_id, u32 limit, string? after_sort, string? after_id);
+
+    void play();
+    void pause();
+    void seek_ms(u64 target_ms);
+    void next_track();
+    void previous_track();
+    void toggle_shuffle();
+    void cycle_repeat();
+    void update_output_route(FfiOutputRoute route);
+
+    /// Raw opaque pointer passed straight to Swift/C++ real-time audio render host.
+    u64 audio_engine_handle_ptr();
+};

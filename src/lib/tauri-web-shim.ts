@@ -15,6 +15,24 @@ import { computeLocalMixes } from './services/localMixes';
 import { browseFacets } from './services/libraryFacets';
 import { adoptQueueState } from './services/queueAdoption';
 import { createDemoQueue, type QueueTrack, type RepeatMode } from './services/demoQueue';
+import coverTidal from '../assets/images/album_tidal_rooms_1798263710871.jpg';
+import coverGlass from '../assets/images/album_glass_hours_1798263711161.jpg';
+import coverHarbor from '../assets/images/album_harbor_lights_1798263711603.jpg';
+import coverMidnight from '../assets/images/album_midnight_ferry_1798263711796.jpg';
+import coverLantern from '../assets/images/album_lantern_street_1798263711844.jpg';
+import coverStatic from '../assets/images/album_static_bloom_1798263712227.jpg';
+
+const GENERATED_COVERS: Record<string, string> = {
+  'cov-tidal': coverTidal,
+  'cov-artist-aurora': coverTidal,
+  'cov-glass': coverGlass,
+  'cov-harbor': coverHarbor,
+  'cov-artist-neon': coverHarbor,
+  'cov-midnight': coverMidnight,
+  'cov-lantern': coverLantern,
+  'cov-artist-paper': coverLantern,
+  'cov-static': coverStatic,
+};
 
 type Args = Record<string, unknown> | undefined;
 type Handler = (args: Args) => unknown | Promise<unknown>;
@@ -114,7 +132,7 @@ function md5Hex(input: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Deterministic SVG artwork & synthesized WAV audio for demo mode
+// High-res artwork & synthesized WAV audio for demo mode (SVG fallback)
 // ---------------------------------------------------------------------------
 const coverCache = new Map<string, string>();
 const COVER_PALETTES: Array<[string, string, string, string]> = [
@@ -127,6 +145,8 @@ const COVER_PALETTES: Array<[string, string, string, string]> = [
 ];
 
 function demoCoverDataUrl(coverId: string): string {
+  const realAsset = GENERATED_COVERS[coverId];
+  if (realAsset) return realAsset;
   const cached = coverCache.get(coverId);
   if (cached) return cached;
   let hash = 0;

@@ -50,56 +50,47 @@
 </script>
 
 <article
-  class="group relative flex flex-col w-full min-w-0 rounded-[var(--album-card-radius)] border border-[color:var(--album-card-border)] hover:border-[color:var(--album-card-border-hover)] transition-colors duration-base ease-out hover:bg-[var(--album-card-bg-hover)]"
+  class="group relative flex flex-col w-full min-w-0 rounded-2xl p-2 border border-[rgba(255,255,255,0.08)] bg-[rgba(28,25,22,0.44)] hover:bg-[rgba(38,34,30,0.62)] hover:border-[rgba(255,255,255,0.18)] hover:-translate-y-0.5 transition-[transform,border-color,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
 >
-  <!-- No `aria-label` here on purpose. The link's name comes from its content
-       (album, artist, year, and the date line when the card shows one), which
-       is the only form that satisfies WCAG 2.5.3: the accessible name must
-       *contain* the visible label, and the visible label varies by shelf. A
-       fixed "Open album X by Y" broke the rule twice over — it omitted the
-       year/date the card renders, and axe's check compares the two as token
-       subsequences, so the "by" also split "Tidal Rooms" from "Aurora Vale".
-       `a11y.spec.ts` fails if a label is reintroduced here. -->
-  <a href="/album/{album.id}" class="block rounded-[var(--album-card-radius)]">
-    <!-- Doc card (design/resonance-design-system.figcraft, Library frame):
-         the sleeve IS the card — serif title over the top-left, mono artist
-         meta over the bottom-left, caption repeated below the card. -->
-    <div class="relative mb-2.5 overflow-hidden rounded-[var(--artwork-radius)]">
-      <Artwork
-        src={coverUrl}
-        alt=""
-        fallbackIcon={Disc3}
-        className="aspect-square rounded-[var(--artwork-radius)] transition-transform duration-slow group-hover:scale-[1.04]"
-        showGradient
-      />
-      <!-- Legibility scrims for the overlaid title / meta -->
-      <div
-        aria-hidden="true"
-        class="absolute inset-x-0 top-0 h-16 pointer-events-none bg-gradient-to-b from-[rgba(13,11,9,0.55)] to-transparent"
-      ></div>
-      <div
-        aria-hidden="true"
-        class="absolute inset-x-0 bottom-0 h-14 pointer-events-none bg-gradient-to-t from-[rgba(13,11,9,0.65)] to-transparent"
-      ></div>
-      <!-- Top hairline accent -->
-      <div
-        aria-hidden="true"
-        class="absolute inset-x-0 top-0 h-0.5 pointer-events-none"
-        style:background={accent}
-      ></div>
-      <h3
-        class="absolute top-2.5 left-3 right-10 truncate text-lg leading-tight text-[var(--text-primary)]"
-        title={album.name}
-        style:font-family="var(--font-display)"
-      >
-        {album.name}
-      </h3>
-      <p
-        class="absolute bottom-2.5 left-3 right-3 truncate meta uppercase tracking-wider text-[var(--text-secondary)]"
-        title={album.year ? `${album.artist} · ${album.year}` : album.artist}
-      >
-        {album.artist}{album.year ? ` · ${album.year}` : ''}
-      </p>
+  <a href="/album/{album.id}" class="block rounded-xl no-underline">
+    <div class="lg-jewel relative mb-2.5 overflow-hidden rounded-xl flex">
+      <div class="lg-jewel-spine w-1.5 shrink-0 border-r border-[rgba(255,255,255,0.12)]" aria-hidden="true"></div>
+      <div class="relative flex-1 overflow-hidden">
+        <Artwork
+          src={coverUrl}
+          alt=""
+          fallbackIcon={Disc3}
+          className="aspect-square scale-[1.03] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.08]"
+          showGradient
+        />
+        <!-- Legibility scrims for the overlaid title / meta -->
+        <div
+          aria-hidden="true"
+          class="absolute inset-x-0 top-0 h-14 pointer-events-none bg-gradient-to-b from-[rgba(13,11,9,0.5)] to-transparent"
+        ></div>
+        <div
+          aria-hidden="true"
+          class="absolute inset-x-0 bottom-0 h-12 pointer-events-none bg-gradient-to-t from-[rgba(13,11,9,0.62)] to-transparent"
+        ></div>
+        <div
+          aria-hidden="true"
+          class="absolute inset-x-0 top-0 h-0.5 pointer-events-none"
+          style:background={accent}
+        ></div>
+        <h3
+          class="absolute top-2 left-2.5 right-9 truncate text-base leading-tight text-[var(--text-primary)]"
+          title={album.name}
+          style:font-family="var(--font-display)"
+        >
+          {album.name}
+        </h3>
+        <p
+          class="absolute bottom-2 left-2.5 right-2.5 truncate text-[11px] text-[var(--text-secondary)]"
+          title={album.year ? `${album.artist} · ${album.year}` : album.artist}
+        >
+          {album.artist}{album.year ? ` · ${album.year}` : ''}
+        </p>
+      </div>
     </div>
 
     <div class="min-w-0 px-0.5 pr-12">

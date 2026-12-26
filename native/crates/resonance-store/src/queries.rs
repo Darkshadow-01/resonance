@@ -1,0 +1,149 @@
+use crate::db::map_db_err;
+use resonance_domain::{Album, AppResult, Page, PageCursor};
+use rusqlite::{params, Connection};
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LibraryCounts {
+    pub artists: u64,
+    pub albums: u64,
+    pub tracks: u64,
+    pub playlists: u64,
+    pub downloads: u64,
+}
+
+pub struct LibraryReader<'a> {
+    conn: &'a Connection,
+}
+
+impl<'a> LibraryReader<'a> {
+    pub fn new(conn: &'a Connection) -> Self {
+        Self { conn }
+    }
+
+    pub fn counts(&self, server_id: &str) -> AppResult<LibraryCounts> {
+        let count = |table: &str| -> AppResult<u64> {
+            let sql = format!("SELECT COUNT(*) FROM {table} WHERE server_id = ?1");
+            self.conn
+                .query_row(&sql, [server_id], |r| r.get::<_, i64>(0))
+                .map(|v| v.max(0) as u64)
+                .map_err(map_db_err)
+        };
+        Ok(LibraryCounts {
+            artists: count("artists")?,
+            albums: count("albums")?,
+            tracks: count("tracks")?,
+            playlists: count("playlists")?,
+            downloads: self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM downloads WHERE server_id = ?1 AND state = 'complete'",
+                    [server_id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map(|v| v.max(0) as u64)
+                .map_err(map_db_err)?,
+        })
+    }
+
+    /// Keyset-paginated albums query. Never loads giant catalogs into memory.
+    pub fn albums_page(
+        &self,
+        server_id: &str,
+        limit: usize,
+        cursor: Option<&PageCursor>,
+    ) -> AppResult<Page<Album>> {
+        let fetch = limit.clamp(1, 200) + 1;
+        let (after_name, after_id) = match cursor {
+            Some(c) => (c.sort_value.as_str(), c.tie_breaker_id.as_str()),
+            None => ("", ""),
+        };
+
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT id, server_id, name, sort_name, artist, artist_id, year, genre,
+                        track_count, duration_ms, cover_art_id, starred_at_ms, created_at_ms
+                 FROM albums
+                 WHERE server_id = ?1
+                   AND (sort_name > ?2 OR (sort_name = ?2 AND id > ?3))
+                 ORDER BY sort_name ASC, id ASC
+                 LIMIT ?4",
+            )
+            .map_err(map_db_err)?;
+
+        let mut rows = stmt
+            .query_map(
+                params![server_id, after_name, after_id, fetch as i64],
+                |r| {
+                    let sort_name: String = r.get(3)?;
+                    Ok((
+                        sort_name,
+                        Album {
+                            id: r.get(0)?,
+                            server_id: r.get(1)?,
+                            name: r.get(2)?,
+                            artist: r.get(4)?,
+                            artist_id: r.get(5)?,
+                            year: r.get(6)?,
+                            genre: r.get(7)?,
+                            track_count: r.get::<_, i64>(8)? as u32,
+                            duration_ms: r.get::<_, i64>(9)? as u64,
+                            cover_art_id: r.get(10)?,
+                            starred_at_ms: r.get(11)?,
+                            created_at_ms: r.get(12)?,
+                        },
+                    ))
+                },
+            )
+            .map_err(map_db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_db_err)?;
+
+        let has_more = rows.len() > limit.clamp(1, 200);
+        if has_more {
+            rows.pop();
+        }
+        let next_cursor = if has_more {
+            rows.last().map(|(sort_name, al)| PageCursor {
+                sort_value: sort_name.clone(),
+                tie_breaker_id: al.id.clone(),
+            })
+        } else {
+            None
+        };
+
+        Ok(Page {
+            items: rows.into_iter().map(|(_, al)| al).collect(),
+            next_cursor,
+            total_estimate: None,
+        })
+    }
+
+    /// FTS5 prefix search across artists, albums, tracks, and playlists.
+    pub fn search_ids(&self, server_id: &str, query: &str, limit: usize) -> AppResult<Vec<(String, String)>> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Safe FTS5 prefix query: strip quotes to prevent syntax injection.
+        let escaped = trimmed.replace('"', "");
+        let fts_query = format!("\"{escaped}\"*");
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT entity_kind, entity_id FROM fts_library
+                 WHERE server_id = ?1 AND fts_library MATCH ?2
+                 ORDER BY rank
+                 LIMIT ?3",
+            )
+            .map_err(map_db_err)?;
+        let rows = stmt
+            .query_map(params![server_id, fts_query, limit.clamp(1, 100) as i64], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(map_db_err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(map_db_err)?;
+        Ok(rows)
+    }
+}

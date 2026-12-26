@@ -38,6 +38,7 @@
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import SectionHeader from '$lib/components/Common/SectionHeader.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
+  import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
 
   let loading = $state(true);
   let syncing = $state(false);
@@ -382,3 +383,5 @@
     </section>
   {/if}
 </div>
+
+<CommandPalette />

@@ -35,6 +35,7 @@
     PinOff,
   } from '@lucide/svelte';
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
+  import CommandPalette from '$lib/components/CommandPalette/CommandPalette.svelte';
   import SmartBadge from '$lib/components/Common/SmartBadge.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import MobileGlassTopBar from '$lib/components/Common/MobileGlassTopBar.svelte';
@@ -733,3 +734,5 @@
     {/if}
   </div>
 </div>
+
+<CommandPalette />

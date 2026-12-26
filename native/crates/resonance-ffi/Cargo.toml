@@ -1,0 +1,30 @@
+[package]
+name = "resonance-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "resonance_ffi"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+resonance-domain.workspace = true
+resonance-audio.workspace = true
+resonance-store.workspace = true
+resonance-sync.workspace = true
+uniffi.workspace = true
+serde.workspace = true
+tokio.workspace = true
+
+[build-dependencies]
+uniffi = { version = "0.28", features = ["build"] }
+
+# C ABI audio render entrypoint requires isolated unsafe pointer conversion.
+[lints.rust]
+unsafe_code = "warn"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

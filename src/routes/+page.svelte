@@ -19,6 +19,8 @@
   import EmptyState from '$lib/components/Common/EmptyState.svelte';
   import ContinueListeningCard from '$lib/components/Home/ContinueListeningCard.svelte';
   import LocalDiscovery from '$lib/components/Home/LocalDiscovery.svelte';
+  import CdShelfDeck from '$lib/components/Home/CdShelfDeck.svelte';
+  import { Tabs, Button } from '$lib/components/ui';
   import Landing from '$lib/views/Landing.svelte';
   import Artwork from '$lib/components/Common/Artwork.svelte';
   import Skeleton from '$lib/components/Common/Skeleton.svelte';
@@ -540,92 +542,41 @@
             </h1>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <a
-              href="/library"
-              class="hidden md:inline-flex btn btn-secondary px-3 py-1.5 text-xs no-underline touch-44 items-center"
-              title="All collections: Playlists, Browse, Folders, Downloads, Queue"
-            >
-              Library
-            </a>
-            <button
-              type="button"
+            <Button variant="glass" size="sm" href="/shelf" class="hidden md:inline-flex">
+              Shelf
+            </Button>
+            <Button
+              variant="glass"
+              size="sm"
               onclick={sync}
               disabled={isSyncing}
               aria-label="Sync library"
-              class="btn btn-secondary px-3 py-1.5 text-xs touch-44 inline-flex items-center gap-1.5 rounded-full"
             >
-              <RefreshCw size={14} class={isSyncing ? 'animate-spin' : ''} />
+              <RefreshCw size={13} class={isSyncing ? 'animate-spin' : ''} />
               <span class="hidden sm:inline">{isSyncing ? 'Syncing…' : 'Sync'}</span>
-            </button>
+            </Button>
             <a
               href="/settings"
               aria-label="Settings"
-              class="md:hidden w-11 h-11 min-w-11 min-h-11 rounded-full bg-[var(--color-surface-2)] border border-[var(--border)] flex items-center justify-center text-[var(--text-primary)] no-underline btn-tactile"
+              class="md:hidden w-10 h-10 rounded-full lg-pill flex items-center justify-center text-[var(--text-primary)] no-underline btn-tactile"
             >
               <Settings size={17} aria-hidden="true" />
             </a>
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]">
-          <div
-            class="flex items-center gap-1 overflow-x-auto"
-            role="tablist"
-            aria-label="Home sections"
-          >
-            <button
-              id="tab-discover"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'discover'}
-              onclick={() => switchTab('discover')}
-              class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
-              'discover'
-                ? 'border-[var(--accent)] text-[var(--text-primary)]'
-                : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
-            >
-              Discover
-            </button>
-            <button
-              id="tab-albums"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'albums'}
-              onclick={() => switchTab('albums')}
-              class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
-              'albums'
-                ? 'border-[var(--accent)] text-[var(--text-primary)]'
-                : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
-            >
-              Albums
-            </button>
-            <button
-              id="tab-artists"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'artists'}
-              onclick={() => switchTab('artists')}
-              class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
-              'artists'
-                ? 'border-[var(--accent)] text-[var(--text-primary)]'
-                : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
-            >
-              Artists
-            </button>
-            <button
-              id="tab-starred"
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'starred'}
-              onclick={() => switchTab('starred')}
-              class="px-3.5 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap touch-44 {activeTab ===
-              'starred'
-                ? 'border-[var(--accent)] text-[var(--text-primary)]'
-                : 'border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
-            >
-              Favorites
-            </button>
-          </div>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <Tabs
+            ariaLabel="Home sections"
+            value={activeTab}
+            items={[
+              { value: 'discover', label: 'Discover' },
+              { value: 'albums', label: 'Albums' },
+              { value: 'artists', label: 'Artists' },
+              { value: 'starred', label: 'Favorites' },
+            ]}
+            onchange={(val) => switchTab(val as typeof activeTab)}
+          />
 
           <nav
             aria-label="Library collections"
@@ -749,6 +700,8 @@
             />
           {:else}
             <ContinueListeningCard {playHistory} />
+
+            <CdShelfDeck {albums} compact />
 
             <LocalDiscovery {albums} {starredTracks} {playHistory} />
 

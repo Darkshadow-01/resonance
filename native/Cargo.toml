@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/resonance-domain",
+    "crates/resonance-audio",
+    "crates/resonance-store",
+    "crates/resonance-sync",
+    "crates/resonance-ffi",
+    "crates/uniffi-bindgen",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.80"
+
+[workspace.dependencies]
+resonance-domain = { path = "crates/resonance-domain" }
+resonance-audio = { path = "crates/resonance-audio" }
+resonance-store = { path = "crates/resonance-store" }
+resonance-sync = { path = "crates/resonance-sync" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json", "stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "io-util", "net"] }
+futures-util = "0.3"
+symphonia = { version = "0.5", default-features = false, features = ["flac", "alac", "aac", "mp3", "wav", "ogg", "vorbis", "isomp4"] }
+rubato = { version = "0.16", default-features = false }
+uniffi = "0.28"
+sha2 = "0.10"
+md-5 = "0.10"
+hex = "0.4"
+url = "2"
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+overflow-checks = true
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"

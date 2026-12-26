@@ -115,6 +115,7 @@ export function shortcutBindings(): Array<{ keys: string; description: string }>
   return [
     ...shortcuts.map((s) => ({ keys: keyLabel(s), description: s.description })),
     ...CHORDS.map((c) => ({ keys: c.keys, description: c.description })),
+    { keys: ':', description: 'Open command bar' },
     { keys: '?', description: 'Show keyboard shortcuts' },
   ];
 }
@@ -243,6 +244,13 @@ function handleKeydown(event: KeyboardEvent) {
   }
 
   if (shouldIgnoreGlobalShortcut()) return;
+
+  // Chilpa-inspired ":" quick command line trigger
+  if (event.key === ':') {
+    event.preventDefault();
+    commandPalette.open();
+    return;
+  }
 
   // "?" — the shortcut-help overlay. Matched on `event.key` so it follows the
   // layout the user actually types on, and deliberately *behind* the ignore
