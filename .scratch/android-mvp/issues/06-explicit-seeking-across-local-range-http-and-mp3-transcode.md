@@ -4,10 +4,10 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
 
-- [ ] Local files seek exactly; remote original streams seek via range HTTP; MP3 bandwidth-saver streams restart at server-supported time offsets when available.
-- [ ] When transcode time offsets are unsupported, seeking clamps to the buffered frontier and the UI clearly communicates that limit.
-- [ ] Superseded HTTP requests/streams are cancelled promptly; seek rate limiting/debouncing avoids server thrashing.
-- [ ] Tests cover the seek capability planner and transcode restart; emulator verification covers local, range, and transcode seek behavior.
+- [x] Local files seek exactly; remote original streams seek via range HTTP; MP3 bandwidth-saver streams restart at server-supported time offsets when available.
+- [x] When transcode time offsets are unsupported, seeking clamps to the buffered frontier and the UI clearly communicates that limit.
+- [x] Superseded HTTP requests/streams are cancelled promptly; seek rate limiting/debouncing avoids server thrashing.
+- [x] Tests cover the seek capability planner and transcode restart; emulator verification covers local, range, and transcode seek behavior.

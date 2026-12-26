@@ -16,6 +16,7 @@ import org.junit.runner.RunWith
 import uniffi.resonance.LocalTrackInput
 import uniffi.resonance.SnapshotPlaybackPhase
 import uniffi.resonance.SnapshotRepeatMode
+import uniffi.resonance.SnapshotSeekKind
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -83,6 +84,25 @@ class LocalPlaybackInstrumentationTest {
             waitUntil("Oboe playback position to advance") {
                 ResonanceAudioNative.readMeters(meterLongs, meterFloats)
                 meterLongs[1] >= 150L
+            }
+            assertTrue("expected non-zero peak level", meterFloats[0] != 0f || meterFloats[1] != 0f)
+
+            app.coreClient.commitSeek(2_500L)
+            waitUntil("local seek jumps playhead", diagnostic = {
+                val snap = app.coreClient.playback.value
+                "pos=${meterLongs[1]} seek=${snap?.seekKind} phase=${snap?.phase} " +
+                    "buffering=${snap?.isBuffering} err=${snap?.errorMessage}"
+            }) {
+                ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+                val snap = app.coreClient.playback.value
+                meterLongs[1] >= 2_400L && meterLongs[1] < 4_000L &&
+                    snap?.seekKind == SnapshotSeekKind.EXACT_LOCAL &&
+                    snap.phase == SnapshotPlaybackPhase.PLAYING &&
+                    snap.errorMessage == null
+            }
+            waitUntil("local position advances after seek") {
+                ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+                meterLongs[1] >= 2_700L
             }
             val beforePause = meterLongs[1]
             assertTrue("expected non-zero peak level", meterFloats[0] != 0f || meterFloats[1] != 0f)

@@ -98,6 +98,219 @@ class RemoteStreamingInstrumentationTest {
                     it == "GET /rest/stream id=tr-01-1 format=raw range=bytes=0-74073"
                 },
             )
+
+            client.commitSeek(2_500L)
+            waitUntil("range stream seek jumps playhead", diagnostic = {
+                val snap = client.playback.value
+                "pos=${meterLongs[1]} phase=${snap?.phase} buffering=${snap?.isBuffering} " +
+                    "seek=${snap?.seekKind} err=${snap?.errorMessage}"
+            }) {
+                ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+                val snap = client.playback.value
+                meterLongs[1] >= 2_400L && meterLongs[1] < 4_000L &&
+                    snap != null &&
+                    snap.phase == SnapshotPlaybackPhase.PLAYING &&
+                    !snap.isBuffering &&
+                    snap.seekKind == SnapshotSeekKind.RANGE_HTTP &&
+                    snap.errorMessage == null
+            }
+            waitUntil("range stream position advances after seek") {
+                ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+                meterLongs[1] >= 2_700L
+            }
+        } finally {
+            if (oboeStarted) ResonanceAudioNative.stop()
+            runCatching { client.close() }
+            fixture.stop()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mp3TranscodeSeeksByRestartingAtServerTimeOffset() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val fixture = FixtureSubsonicServer()
+        val root = File(context.cacheDir, "transcode-seek-${System.nanoTime()}").apply { mkdirs() }
+        val client = CoreClient(
+            dbFile = File(root, "resonance.sqlite"),
+            downloadsDir = File(root, "downloads"),
+            coversDir = File(root, "covers"),
+        )
+        val meterLongs = LongArray(4)
+        val meterFloats = FloatArray(2)
+        var oboeStarted = false
+        try {
+            client.bootstrap()
+            val creds = client.connectServer(
+                fixture.baseUrl,
+                FixtureSubsonicServer.USERNAME,
+                FixtureSubsonicServer.PASSWORD,
+                FixtureSubsonicServer.SALT,
+            )
+            client.startLibrarySync(creds)
+            waitUntil("library sync complete") {
+                val library = client.library.value
+                library != null && !library.syncing && library.syncPhase == SnapshotSyncPhase.COMPLETE
+            }
+            assertTrue(
+                "Oboe stream failed to start",
+                ResonanceAudioNative.start(client.audioEngineHandlePtr(), 48_000),
+            )
+            oboeStarted = true
+
+            client.playTrack(
+                creds.serverId,
+                "tr-01-1",
+                StreamQuality.Mp3Transcode(128u),
+                1.0f,
+            )
+            waitUntil("transcode playing snapshot", diagnostic = {
+                val snap = client.playback.value
+                "phase=${snap?.phase} buffering=${snap?.isBuffering} source=${snap?.sourceKind} " +
+                    "seek=${snap?.seekKind} err=${snap?.errorMessage}"
+            }) {
+                val snap = client.playback.value
+                snap != null &&
+                    snap.phase == SnapshotPlaybackPhase.PLAYING &&
+                    !snap.isBuffering &&
+                    snap.sourceKind == SnapshotSourceKind.REMOTE_TRANSCODE &&
+                    snap.seekKind == SnapshotSeekKind.TRANSCODE_OFFSET &&
+                    snap.errorMessage == null
+            }
+            waitUntil("transcode meters advance") {
+                ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+                meterLongs[1] >= 150L && (meterFloats[0] != 0f || meterFloats[1] != 0f)
+            }
+            val beforeSeek = fixture.streamRequestLog.toList()
+            assertTrue(
+                "expected initial MP3 transcode GET: $beforeSeek",
+                beforeSeek.any { it == "GET /rest/stream id=tr-01-1 format=mp3 range=" },
+            )
+            assertTrue(
+                "initial transcode must not use timeOffset: $beforeSeek",
+                beforeSeek.none { it.contains("timeOffset=") },
+            )
+
+            client.commitSeek(2_000L)
+            waitUntil("transcode timeOffset restart request") {
+                fixture.streamRequestLog.toList().any {
+                    it == "GET /rest/stream id=tr-01-1 format=mp3 range= timeOffset=2"
+                }
+            }
+            waitUntil("transcode restarted at offset", diagnostic = {
+                val snap = client.playback.value
+                "pos=${meterLongs[1]} phase=${snap?.phase} buffering=${snap?.isBuffering} " +
+                    "seek=${snap?.seekKind} err=${snap?.errorMessage}"
+            }) {
+                ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+                val snap = client.playback.value
+                snap != null &&
+                    snap.phase == SnapshotPlaybackPhase.PLAYING &&
+                    !snap.isBuffering &&
+                    snap.sourceKind == SnapshotSourceKind.REMOTE_TRANSCODE &&
+                    snap.seekKind == SnapshotSeekKind.TRANSCODE_OFFSET &&
+                    snap.errorMessage == null &&
+                    meterLongs[1] >= 1_900L && meterLongs[1] < 3_500L
+            }
+            waitUntil("transcode position advances after restart") {
+                ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+                meterLongs[1] >= 2_200L
+            }
+            assertEquals(
+                SnapshotSeekKind.TRANSCODE_OFFSET,
+                client.playback.value?.seekKind,
+            )
+            assertNull(client.playback.value?.errorMessage)
+        } finally {
+            if (oboeStarted) ResonanceAudioNative.stop()
+            runCatching { client.close() }
+            fixture.stop()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun transcodeWithoutTimeOffsetClampsSeekToBufferedFrontier() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val fixture = FixtureSubsonicServer()
+        fixture.setTranscodeOffsetSupported(false)
+        fixture.setStreamChunkDelayMs(200L)
+        val root = File(context.cacheDir, "transcode-clamp-${System.nanoTime()}").apply { mkdirs() }
+        val client = CoreClient(
+            dbFile = File(root, "resonance.sqlite"),
+            downloadsDir = File(root, "downloads"),
+            coversDir = File(root, "covers"),
+        )
+        val meterLongs = LongArray(4)
+        val meterFloats = FloatArray(2)
+        var oboeStarted = false
+        try {
+            client.bootstrap()
+            val creds = client.connectServer(
+                fixture.baseUrl,
+                FixtureSubsonicServer.USERNAME,
+                FixtureSubsonicServer.PASSWORD,
+                FixtureSubsonicServer.SALT,
+            )
+            client.startLibrarySync(creds)
+            waitUntil("library sync complete") {
+                val library = client.library.value
+                library != null && !library.syncing && library.syncPhase == SnapshotSyncPhase.COMPLETE
+            }
+            assertTrue(
+                "Oboe stream failed to start",
+                ResonanceAudioNative.start(client.audioEngineHandlePtr(), 48_000),
+            )
+            oboeStarted = true
+
+            client.playTrack(
+                creds.serverId,
+                "tr-01-1",
+                StreamQuality.Mp3Transcode(128u),
+                1.0f,
+            )
+            waitUntil("buffered-only transcode playing", diagnostic = {
+                val snap = client.playback.value
+                "phase=${snap?.phase} buffering=${snap?.isBuffering} seek=${snap?.seekKind} " +
+                    "err=${snap?.errorMessage}"
+            }) {
+                val snap = client.playback.value
+                snap != null &&
+                    snap.phase == SnapshotPlaybackPhase.PLAYING &&
+                    !snap.isBuffering &&
+                    snap.seekKind == SnapshotSeekKind.BUFFERED_ONLY &&
+                    snap.errorMessage == null
+            }
+
+            client.commitSeek(4_000L)
+            waitUntil("buffered-only seek clamps to frontier", diagnostic = {
+                val snap = client.playback.value
+                "pos=${meterLongs[1]} seek=${snap?.seekKind} max=${snap?.maxSeekableMs} " +
+                    "buffering=${snap?.isBuffering} err=${snap?.errorMessage}"
+            }) {
+                ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+                val snap = client.playback.value
+                snap != null &&
+                    snap.seekKind == SnapshotSeekKind.BUFFERED_ONLY &&
+                    snap.maxSeekableMs > 0UL &&
+                    snap.maxSeekableMs < 4_000UL &&
+                    meterLongs[1] >= 100L
+            }
+            val snap = requireNotNull(client.playback.value)
+            assertEquals(SnapshotSeekKind.BUFFERED_ONLY, snap.seekKind)
+            assertNull(snap.errorMessage)
+            val limit = snap.maxSeekableMs.toLong()
+            assertTrue("expected non-zero buffered frontier: $limit", limit > 0L && limit < 4_000L)
+            assertTrue(
+                "position ${meterLongs[1]} exceeded buffered frontier $limit",
+                meterLongs[1] <= limit + 150L,
+            )
+            assertTrue(
+                "unsupported server must not receive timeOffset: ${fixture.streamRequestLog}",
+                fixture.streamRequestLog.none { it.contains("timeOffset=") },
+            )
         } finally {
             if (oboeStarted) ResonanceAudioNative.stop()
             runCatching { client.close() }

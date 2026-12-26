@@ -315,3 +315,270 @@ fn remote_stream_failure_surfaces_error_state_and_retry_plays_without_fake_progr
     drop(core);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn remote_original_seek_jumps_playhead_and_keeps_playing() {
+    let server = FixtureServer::start();
+    let root = temp_root("range_seek");
+    let core = open_core(&root);
+    let creds = connect_and_sync(&core, &server);
+
+    core.play_track(
+        creds.server_id.clone(),
+        "tr-01-1".into(),
+        StreamQuality::Original,
+        1.0,
+    )
+    .expect("play synced track");
+    wait_until(
+        || {
+            let snap = core.playback_snapshot();
+            snap.phase == SnapshotPlaybackPhase::Playing && !snap.is_buffering
+        },
+        "remote original playing",
+    );
+    let before = pull_until_position(&core, 150);
+    assert!(before.position_ms < 1_000);
+
+    core.seek_ms(2_500);
+    wait_until(
+        || {
+            let meters = read_meters(&core);
+            meters.position_ms >= 2_400 && meters.position_ms < 4_000
+        },
+        "range seek playhead reset",
+    );
+    let advanced = pull_until_position(&core, 2_700);
+    assert!(advanced.position_ms >= 2_700);
+    let snap = core.playback_snapshot();
+    assert_eq!(snap.seek_kind, SnapshotSeekKind::RangeHttp);
+    assert_eq!(snap.phase, SnapshotPlaybackPhase::Playing);
+    assert_eq!(snap.error_message, None);
+
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn mp3_transcode_plays_and_seeks_by_restarting_at_time_offset() {
+    let server = FixtureServer::start();
+    let root = temp_root("transcode_seek");
+    let core = open_core(&root);
+    let creds = connect_and_sync(&core, &server);
+
+    core.play_track(
+        creds.server_id.clone(),
+        "tr-01-1".into(),
+        StreamQuality::Mp3Transcode {
+            max_bitrate_kbps: 128,
+        },
+        1.0,
+    )
+    .expect("play transcode track");
+
+    let initial = core.playback_snapshot();
+    assert_eq!(initial.current_track_id.as_deref(), Some("tr-01-1"));
+    assert_eq!(initial.source_kind, Some(SnapshotSourceKind::RemoteTranscode));
+    assert_eq!(initial.seek_kind, SnapshotSeekKind::TranscodeOffset);
+    assert_eq!(initial.phase, SnapshotPlaybackPhase::Buffering);
+
+    wait_until(
+        || {
+            let snap = core.playback_snapshot();
+            snap.phase == SnapshotPlaybackPhase::Playing
+                && !snap.is_buffering
+                && snap.error_message.is_none()
+        },
+        "transcode playing",
+    );
+    let started = pull_until_position(&core, 150);
+    assert_ne!(started.is_playing, 0);
+    assert!(
+        started.peak_left != 0.0 || started.peak_right != 0.0,
+        "expected decoded peaks from transcode stream"
+    );
+    let requests_before = server
+        .stream_request_log
+        .lock()
+        .expect("stream log")
+        .clone();
+    assert!(
+        requests_before
+            .iter()
+            .any(|r| r == "GET /rest/stream id=tr-01-1 format=mp3 range="),
+        "expected initial MP3 transcode GET: {requests_before:?}"
+    );
+    assert!(
+        !requests_before.iter().any(|r| r.contains("timeOffset=")),
+        "initial transcode must not use timeOffset: {requests_before:?}"
+    );
+
+    core.seek_ms(2_000);
+    wait_until(
+        || {
+            server
+                .stream_request_log
+                .lock()
+                .expect("stream log")
+                .iter()
+                .any(|r| r == "GET /rest/stream id=tr-01-1 format=mp3 range= timeOffset=2")
+        },
+        "transcode timeOffset restart request",
+    );
+    wait_until(
+        || {
+            let snap = core.playback_snapshot();
+            let meters = read_meters(&core);
+            snap.phase == SnapshotPlaybackPhase::Playing
+                && !snap.is_buffering
+                && snap.error_message.is_none()
+                && meters.position_ms >= 1_900
+                && meters.position_ms < 3_500
+        },
+        "transcode restarted at offset",
+    );
+    let advanced = pull_until_position(&core, 2_200);
+    assert!(advanced.position_ms >= 2_200);
+    let snap = core.playback_snapshot();
+    assert_eq!(snap.seek_kind, SnapshotSeekKind::TranscodeOffset);
+    assert_eq!(snap.source_kind, Some(SnapshotSourceKind::RemoteTranscode));
+    assert_eq!(snap.error_message, None);
+
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn mp3_transcode_without_time_offset_clamps_to_buffered_frontier() {
+    let server = FixtureServer::start();
+    server.set_transcode_offset_supported(false);
+    server.set_stream_chunk_delay_ms(80);
+    let root = temp_root("transcode_buffered");
+    let core = open_core(&root);
+    let creds = connect_and_sync(&core, &server);
+
+    core.play_track(
+        creds.server_id.clone(),
+        "tr-01-1".into(),
+        StreamQuality::Mp3Transcode {
+            max_bitrate_kbps: 128,
+        },
+        1.0,
+    )
+    .expect("play transcode track");
+    assert_eq!(core.playback_snapshot().seek_kind, SnapshotSeekKind::BufferedOnly);
+
+    wait_until(
+        || {
+            let snap = core.playback_snapshot();
+            snap.phase == SnapshotPlaybackPhase::Playing
+                && !snap.is_buffering
+                && snap.error_message.is_none()
+        },
+        "transcode buffered-only playing",
+    );
+
+    core.seek_ms(4_000);
+    wait_until(
+        || core.playback_snapshot().seek_kind == SnapshotSeekKind::BufferedOnly
+            && read_meters(&core).position_ms >= 100,
+        "buffered-only seek applied",
+    );
+    let snap = core.playback_snapshot();
+    assert_eq!(snap.seek_kind, SnapshotSeekKind::BufferedOnly);
+    assert!(
+        snap.max_seekable_ms > 0 && snap.max_seekable_ms < 4_000,
+        "expected clamped buffered frontier, got {} ms",
+        snap.max_seekable_ms
+    );
+    let meters = read_meters(&core);
+    assert!(
+        meters.position_ms <= snap.max_seekable_ms + 150,
+        "position {} exceeded clamped frontier {}",
+        meters.position_ms,
+        snap.max_seekable_ms
+    );
+    let requests = server
+        .stream_request_log
+        .lock()
+        .expect("stream log")
+        .clone();
+    assert!(
+        !requests.iter().any(|r| r.contains("timeOffset=")),
+        "unsupported server must not receive timeOffset: {requests:?}"
+    );
+
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn rapid_transcode_seeks_are_coalesced_before_restarting_streams() {
+    let server = FixtureServer::start();
+    let root = temp_root("transcode_throttle");
+    let core = open_core(&root);
+    let creds = connect_and_sync(&core, &server);
+
+    core.play_track(
+        creds.server_id.clone(),
+        "tr-01-1".into(),
+        StreamQuality::Mp3Transcode {
+            max_bitrate_kbps: 128,
+        },
+        1.0,
+    )
+    .expect("play transcode track");
+    wait_until(
+        || {
+            let snap = core.playback_snapshot();
+            snap.phase == SnapshotPlaybackPhase::Playing && !snap.is_buffering
+        },
+        "transcode playing before rapid seek",
+    );
+
+    core.seek_ms(1_000);
+    core.seek_ms(2_000);
+    core.seek_ms(3_000);
+    wait_until(
+        || {
+            server
+                .stream_request_log
+                .lock()
+                .expect("stream log")
+                .iter()
+                .any(|r| r == "GET /rest/stream id=tr-01-1 format=mp3 range= timeOffset=3")
+        },
+        "trailing coalesced seek request",
+    );
+    wait_until(
+        || {
+            let snap = core.playback_snapshot();
+            let meters = read_meters(&core);
+            snap.phase == SnapshotPlaybackPhase::Playing
+                && snap.error_message.is_none()
+                && meters.position_ms >= 2_900
+        },
+        "coalesced trailing seek applied",
+    );
+    let requests = server
+        .stream_request_log
+        .lock()
+        .expect("stream log")
+        .clone();
+    let offsets: Vec<&str> = requests
+        .iter()
+        .filter(|r| r.contains("format=mp3"))
+        .filter_map(|r| r.split("timeOffset=").nth(1))
+        .collect();
+    assert!(
+        !offsets.contains(&"2"),
+        "superseded intermediate seek must be coalesced: {requests:?}"
+    );
+    assert!(
+        offsets.len() <= 2,
+        "rapid seeks should issue at most leading + trailing restart: {requests:?}"
+    );
+
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
