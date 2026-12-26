@@ -4,11 +4,11 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 
-- [ ] Core supports loading a real queue/track for a local file fixture and play/pause/next/previous with coherent playback snapshots.
-- [ ] Android starts the native Oboe stream from the core audio handle only when needed, stops it on teardown, and keeps the real-time callback allocation-free.
-- [ ] Player screen and mini-player render real title/artist/duration/phase/position from core snapshots and atomic meters; no hardcoded track metadata.
-- [ ] Media3 `SimpleBasePlayer` and foreground MediaLibraryService expose real metadata/controls to lock screen/notification.
-- [ ] An emulator test plays a real FLAC fixture and verifies playback progresses, pause/resume works, and controls update system media state.
+- [x] Core supports loading a real queue/track for a local file fixture and play/pause/next/previous with coherent playback snapshots.
+- [x] Android starts the native Oboe stream from the core audio handle only when needed, stops it on teardown, and keeps the real-time callback allocation-free.
+- [x] Player screen and mini-player render real title/artist/duration/phase/position from core snapshots and atomic meters; no hardcoded track metadata.
+- [x] Media3 `SimpleBasePlayer` and foreground MediaLibraryService expose real metadata/controls to lock screen/notification.
+- [x] An emulator test plays a real FLAC fixture and verifies playback progresses, pause/resume works, and controls update system media state.
