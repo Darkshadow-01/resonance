@@ -4,11 +4,11 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
 
-- [ ] Server credentials are kept in Android Keystore-backed storage, never plain preferences/SQLite; connection errors are surfaced safely without leaking secrets.
-- [ ] Core exposes and performs OpenSubsonic connection and delta sync into the SQLite schema; sync progress appears in the library snapshot.
-- [ ] The Android library grid displays real keyset-paged album rows from the core (no fixed placeholder list) with stable keys and paged loading.
-- [ ] Cover art loads via Coil 3 with exact-size hardware bitmap decoding and a bounded cache.
-- [ ] Verified on emulator against a test OpenSubsonic server or deterministic local fixture server, including scrolling beyond the first page.
+- [x] Server credentials are kept in Android Keystore-backed storage, never plain preferences/SQLite; connection errors are surfaced safely without leaking secrets.
+- [x] Core exposes and performs OpenSubsonic connection and delta sync into the SQLite schema; sync progress appears in the library snapshot.
+- [x] The Android library grid displays real keyset-paged album rows from the core (no fixed placeholder list) with stable keys and paged loading.
+- [x] Cover art loads via Coil 3 with exact-size hardware bitmap decoding and a bounded cache.
+- [x] Verified on emulator against a test OpenSubsonic server or deterministic local fixture server, including scrolling beyond the first page.
