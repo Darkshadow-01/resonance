@@ -238,3 +238,239 @@ fn player_queue_state_and_tracks_persist_across_writer_reopen() {
 
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn offline_mutations_apply_locally_and_retry_backoff_preserves_conflicts() {
+    let path = temp_db_path("outbox_mutations");
+    let writer = StoreWriter::spawn(path.clone()).expect("writer");
+    let (reply, rx) = mpsc::channel();
+    writer
+        .send(WriteCommand::UpsertServer {
+            server_id: "s1".into(),
+            url: "http://fixture".into(),
+            username: "u".into(),
+            open_subsonic: true,
+            capabilities_json: "{}".into(),
+            last_active_at: 1,
+            reply,
+        })
+        .unwrap();
+    rx.recv().unwrap().unwrap();
+
+    let track = |id: &str| resonance_domain::Track {
+        id: id.into(),
+        server_id: "s1".into(),
+        title: format!("Title {id}"),
+        artist: "Artist".into(),
+        artist_id: None,
+        album: "Album".into(),
+        album_id: Some("al-1".into()),
+        track_number: Some(1),
+        disc_number: Some(1),
+        year: Some(2024),
+        genre: None,
+        duration_ms: 1_000,
+        cover_art_id: None,
+        codec: resonance_domain::AudioCodec::Flac,
+        bitrate_kbps: None,
+        sample_rate_hz: None,
+        bit_depth: None,
+        channels: None,
+        file_size_bytes: None,
+        starred_at_ms: None,
+        rating: None,
+        replay_gain: resonance_domain::ReplayGainMetadata {
+            track_gain_db: None,
+            track_peak: None,
+            album_gain_db: None,
+            album_peak: None,
+        },
+    };
+    let (reply, rx) = mpsc::channel();
+    writer
+        .send(WriteCommand::UpsertTracksBatch {
+            tracks: vec![track("t1"), track("t2")],
+            reply,
+        })
+        .unwrap();
+    rx.recv().unwrap().unwrap();
+
+    let apply = |mutation: resonance_store::StoreMutation, now_ms: i64| -> String {
+        let (reply, rx) = mpsc::channel();
+        writer
+            .send(WriteCommand::ApplyMutation {
+                server_id: "s1".into(),
+                mutation,
+                now_ms,
+                reply,
+            })
+            .unwrap();
+        rx.recv()
+            .unwrap()
+            .expect("mutation applied")
+            .idempotency_key
+    };
+
+    let key = apply(
+        resonance_store::StoreMutation::SetStarred {
+            track_id: "t1".into(),
+            starred: true,
+        },
+        100,
+    );
+    assert!(!key.is_empty());
+    apply(
+        resonance_store::StoreMutation::SetRating {
+            track_id: "t1".into(),
+            rating: 5,
+        },
+        100,
+    );
+    apply(
+        resonance_store::StoreMutation::Scrobble {
+            track_id: "t1".into(),
+            played_at_ms: 500,
+        },
+        100,
+    );
+    apply(
+        resonance_store::StoreMutation::CreatePlaylist {
+            name: "Mix".into(),
+            track_ids: vec!["t1".into(), "t2".into()],
+        },
+        100,
+    );
+
+    let reader_conn = open_read_conn(&path).expect("read");
+    let track = LibraryReader::new(&reader_conn)
+        .track("s1", "t1")
+        .unwrap()
+        .expect("track");
+    assert_eq!(track.starred_at_ms, Some(100));
+    assert_eq!(track.rating, Some(5));
+    let plays: i64 = reader_conn
+        .query_row(
+            "SELECT play_count FROM play_history WHERE server_id = 's1' AND track_id = 't1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(plays, 1);
+    let (temp_playlist_id, track_count): (String, i64) = reader_conn
+        .query_row(
+            "SELECT id, track_count FROM playlists WHERE server_id = 's1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(track_count, 2);
+
+    let outbox = OutboxRepo::new(&reader_conn);
+    let due = outbox.fetch_due("s1", 100, 10).unwrap();
+    assert_eq!(due.len(), 4);
+    assert_eq!(due[0].idempotency_key, key);
+    assert_eq!(due[0].op_kind, "set_starred");
+    assert!(due[0].payload_json.contains("\"starred\":true"));
+
+    // Retry backoff delays the next due attempt and retains attempt count.
+    let (reply, rx) = mpsc::channel();
+    writer
+        .send(WriteCommand::RescheduleMutation {
+            seq: due[0].seq,
+            attempts: 1,
+            next_retry_ms: 200,
+            reply,
+        })
+        .unwrap();
+    rx.recv().unwrap().unwrap();
+    assert_eq!(outbox.fetch_due("s1", 150, 10).unwrap().len(), 3);
+    assert_eq!(outbox.fetch_due("s1", 200, 10).unwrap().len(), 4);
+
+    // Permanent conflict is retained with its error, not deleted.
+    let (reply, rx) = mpsc::channel();
+    writer
+        .send(WriteCommand::FailMutation {
+            seq: due[1].seq,
+            error: "mutation conflict".into(),
+            failed_at_ms: 250,
+            reply,
+        })
+        .unwrap();
+    rx.recv().unwrap().unwrap();
+    let counts = outbox.counts("s1").unwrap();
+    assert_eq!(counts.pending, 3);
+    assert_eq!(counts.failed, 1);
+    assert_eq!(
+        outbox.last_failed_error("s1").unwrap().as_deref(),
+        Some("mutation conflict")
+    );
+    assert_eq!(outbox.fetch_failed("s1").unwrap().len(), 1);
+    let (reply, rx) = mpsc::channel();
+    writer
+        .send(WriteCommand::RetryFailedMutations {
+            server_id: "s1".into(),
+            now_ms: 300,
+            reply,
+        })
+        .unwrap();
+    assert_eq!(rx.recv().unwrap().unwrap(), 1);
+    assert_eq!(outbox.counts("s1").unwrap().failed, 0);
+    assert_eq!(outbox.counts("s1").unwrap().pending, 4);
+
+    // Playlist edits update local tables and queued payloads once server id resolves.
+    apply(
+        resonance_store::StoreMutation::AddPlaylistTrack {
+            playlist_id: temp_playlist_id.clone(),
+            track_id: "t1".into(),
+        },
+        110,
+    );
+    apply(
+        resonance_store::StoreMutation::RemovePlaylistTrack {
+            playlist_id: temp_playlist_id.clone(),
+            index: 0,
+        },
+        120,
+    );
+    let (reply, rx) = mpsc::channel();
+    writer
+        .send(WriteCommand::ResolvePlaylistId {
+            server_id: "s1".into(),
+            local_id: temp_playlist_id,
+            server_playlist_id: "pl-9".into(),
+            reply,
+        })
+        .unwrap();
+    rx.recv().unwrap().unwrap();
+    let (resolved_id, playlist_count): (String, i64) = reader_conn
+        .query_row(
+            "SELECT id, track_count FROM playlists WHERE server_id = 's1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(resolved_id, "pl-9");
+    assert_eq!(playlist_count, 2);
+    let temp_refs: i64 = reader_conn
+        .query_row(
+            "SELECT COUNT(*) FROM outbox WHERE payload_json LIKE '%local-%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(temp_refs, 0);
+    drop(reader_conn);
+    drop(writer);
+
+    let conn = open_read_conn(&path).unwrap();
+    let rewritten: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM outbox WHERE op_kind IN ('add_playlist_track','remove_playlist_track') AND payload_json LIKE '%\"playlist_id\":\"pl-9\"%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rewritten, 2);
+    drop(conn);
+    let _ = std::fs::remove_file(path);
+}

@@ -18,14 +18,20 @@ class PlatformServices(private val context: Context) {
     private val _isMetered = MutableStateFlow(false)
     val isMetered: StateFlow<Boolean> = _isMetered.asStateFlow()
 
-    fun startNetworkMonitor() {
+    fun startNetworkMonitor(onNetworkAvailable: () -> Unit = {}) {
         connectivity?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                onNetworkAvailable()
+            }
+
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 _isMetered.value = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    onNetworkAvailable()
+                }
             }
         })
     }
 
-    // TODO: Store server auth tokens sealed with Android Keystore AES-256-GCM key.
-    // TODO: durable outbox flush on network regain (downloads use DownloadScheduler).
+    // Server tokens are sealed by ServerCredentialStore with an Android Keystore AES-256-GCM key.
 }

@@ -194,6 +194,73 @@ impl SubsonicClient {
         Ok(sr.clone())
     }
 
+    /// Sends an idempotent user mutation and classifies server rejections distinctly
+    /// from transient network/server errors so the outbox can decide retry vs. conflict.
+    pub async fn mutate_json(
+        &self,
+        creds: &AuthCredentials,
+        endpoint: &str,
+        extra: &[(&str, &str)],
+    ) -> AppResult<Value> {
+        let _permit = self
+            .metadata_slots
+            .acquire()
+            .await
+            .map_err(|_| AppError::new(ErrorCode::Cancelled, "metadata gate closed", false))?;
+        let url = self.build_endpoint_url(creds, endpoint, extra)?;
+        let resp = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| AppError::new(ErrorCode::Network, "server unreachable", true))?;
+        let status = resp.status();
+        if !status.is_success() {
+            if status.as_u16() == 409 {
+                return Err(AppError::new(
+                    ErrorCode::Conflict,
+                    "server rejected mutation: conflict",
+                    false,
+                ));
+            }
+            return Err(AppError::new(
+                ErrorCode::Network,
+                format!("HTTP {}", status.as_u16()),
+                status.is_server_error(),
+            ));
+        }
+        let json: Value = resp
+            .json()
+            .await
+            .map_err(|_| AppError::new(ErrorCode::Network, "invalid JSON payload", true))?;
+        let sr = json
+            .get("subsonic-response")
+            .ok_or_else(|| AppError::new(ErrorCode::Network, "missing subsonic-response", true))?;
+        if sr.get("status").and_then(Value::as_str) != Some("ok") {
+            let code = sr
+                .get("error")
+                .and_then(|e| e.get("code"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            if code == 40 || code == 41 {
+                return Err(AppError::new(ErrorCode::Auth, "invalid credentials", false));
+            }
+            if code == 50 || code == 70 {
+                return Err(AppError::new(
+                    ErrorCode::Conflict,
+                    format!("server rejected mutation: conflict (code {code})"),
+                    false,
+                ));
+            }
+            return Err(AppError::new(
+                ErrorCode::Network,
+                format!("server rejected mutation (code {code})"),
+                false,
+            ));
+        }
+        Ok(sr.clone())
+    }
+
     /// Verifies connectivity and credentials without leaking auth parameters.
     pub async fn ping(&self, creds: &AuthCredentials) -> AppResult<Value> {
         self.get_json(creds, "ping", &[]).await

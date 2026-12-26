@@ -10,7 +10,7 @@ pub mod writer;
 
 pub use db::{open_read_conn, open_write_conn, StorePaths};
 pub use downloads::{DownloadEntry, DownloadState, DownloadsRepo, EvictionSummary};
-pub use outbox::{OutboxOp, OutboxRepo};
+pub use outbox::{MutationReceipt, OutboxCounts, OutboxOp, OutboxRepo, StoreMutation};
 pub use queries::{LibraryCounts, LibraryReader};
 pub use queue::{load_player_queue, PersistedQueue, QueueTrackRecord};
 pub use writer::{StoreWriter, WriteCommand};

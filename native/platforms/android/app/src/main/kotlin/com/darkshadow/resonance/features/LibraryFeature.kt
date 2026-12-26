@@ -298,6 +298,51 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
             }
 
             val serverId = activeServerId
+            val outboxPending = library?.outboxPending ?: 0UL
+            val outboxFailed = library?.outboxFailed ?: 0UL
+            val outboxFlushing = library?.outboxFlushing == true
+            val outboxError = library?.outboxLastError
+            if (outboxFailed > 0UL || outboxPending > 0UL) {
+                val label = if (outboxFailed > 0UL) {
+                    "$outboxFailed mutation(s) failed: ${outboxError ?: "conflict"}"
+                } else if (outboxFlushing) {
+                    "Syncing $outboxPending change(s)…"
+                } else {
+                    "$outboxPending change(s) pending sync"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = label,
+                        color = if (outboxFailed > 0UL) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        if (outboxFailed > 0UL) {
+                                            core.retryFailedMutations(serverId)
+                                        }
+                                        core.flushOutbox(serverId, ignoreBackoff = true)
+                                    }
+                                }.onFailure { error ->
+                                    trackError = safeCoreErrorMessage(error, "Unable to sync changes.")
+                                }
+                            }
+                        },
+                    ) {
+                        Text(if (outboxFailed > 0UL) "Retry" else "Sync now")
+                    }
+                }
+            }
             val pager = remember(serverId) {
                 AlbumPager(core, serverId, AlbumPager.DEFAULT_PAGE_SIZE)
             }
@@ -459,6 +504,67 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                runCatching {
+                                                    withContext(Dispatchers.IO) {
+                                                        core.setTrackStarred(
+                                                            serverId,
+                                                            track.id,
+                                                            !track.starred,
+                                                        )
+                                                    }
+                                                }.onSuccess {
+                                                    runCatching {
+                                                        withContext(Dispatchers.IO) {
+                                                            albumTracks = core.albumTracks(serverId, album.id)
+                                                        }
+                                                    }
+                                                }.onFailure { error ->
+                                                    trackError = safeCoreErrorMessage(
+                                                        error,
+                                                        "Unable to update star.",
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Text(if (track.starred) "★" else "☆")
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            val nextRating = if (track.rating.toInt() >= 5) {
+                                                0
+                                            } else {
+                                                track.rating.toInt() + 1
+                                            }
+                                            scope.launch {
+                                                runCatching {
+                                                    withContext(Dispatchers.IO) {
+                                                        core.setTrackRating(
+                                                            serverId,
+                                                            track.id,
+                                                            nextRating,
+                                                        )
+                                                    }
+                                                }.onSuccess {
+                                                    runCatching {
+                                                        withContext(Dispatchers.IO) {
+                                                            albumTracks = core.albumTracks(serverId, album.id)
+                                                        }
+                                                    }
+                                                }.onFailure { error ->
+                                                    trackError = safeCoreErrorMessage(
+                                                        error,
+                                                        "Unable to update rating.",
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Text("${track.rating}/5")
                                     }
                                     when {
                                         item == null || item.state == SnapshotDownloadState.FAILED -> {
