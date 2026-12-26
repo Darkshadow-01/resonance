@@ -6,10 +6,18 @@ import java.net.ServerSocket
 import java.net.Socket
 import androidx.test.platform.app.InstrumentationRegistry
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
+
+data class FixtureMutation(
+    val endpoint: String,
+    val idempotencyKey: String,
+    val params: Map<String, String>,
+)
 
 /**
  * Deterministic in-process OpenSubsonic fixture for instrumented verification.
@@ -24,6 +32,11 @@ class FixtureSubsonicServer(
     private val socket = ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
     private val running = AtomicBoolean(true)
     private val streamFailure = AtomicBoolean(false)
+    private val offline = AtomicBoolean(false)
+    private val conflict = AtomicBoolean(false)
+    private val applyThenFailOnce = AtomicBoolean(false)
+    private val seenMutations = ConcurrentHashMap<String, JSONObject>()
+    private val nextPlaylist = AtomicInteger(1)
     private val streamBytes: ByteArray =
         InstrumentationRegistry.getInstrumentation().context.assets.open("tone.flac").use { it.readBytes() }
     private val worker = thread(start = true, name = "fixture-subsonic") {
@@ -47,9 +60,23 @@ class FixtureSubsonicServer(
     val expectedToken: String = md5Hex(password + salt)
     val requestLog = java.util.Collections.synchronizedList(mutableListOf<String>())
     val streamRequestLog = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val mutationRequestLog = java.util.Collections.synchronizedList(mutableListOf<FixtureMutation>())
+    val appliedMutations = java.util.Collections.synchronizedList(mutableListOf<FixtureMutation>())
 
     fun setStreamFailure(failing: Boolean) {
         streamFailure.set(failing)
+    }
+
+    fun setOffline(offlineMode: Boolean) {
+        offline.set(offlineMode)
+    }
+
+    fun setConflict(conflictMode: Boolean) {
+        conflict.set(conflictMode)
+    }
+
+    fun setApplyThenFailOnce(failOnce: Boolean) {
+        applyThenFailOnce.set(failOnce)
     }
 
     fun stop() {
@@ -95,6 +122,10 @@ class FixtureSubsonicServer(
             respondJson(client, authErrorJson())
             return
         }
+        if (isMutationPath(path)) {
+            handleMutation(client, path, params)
+            return
+        }
         when (path) {
             "/rest/ping" -> respondJson(
                 client,
@@ -120,6 +151,63 @@ class FixtureSubsonicServer(
             "/rest/stream" -> handleStream(client, method, params, headers)
             else -> respondJson(client, errorJson(0))
         }
+    }
+
+    private fun isMutationPath(path: String): Boolean = path in setOf(
+        "/rest/star",
+        "/rest/unstar",
+        "/rest/setRating",
+        "/rest/scrobble",
+        "/rest/createPlaylist",
+        "/rest/updatePlaylist",
+    )
+
+    private fun handleMutation(client: Socket, path: String, params: Map<String, String>) {
+        val record = FixtureMutation(
+            endpoint = path.removePrefix("/rest/"),
+            idempotencyKey = params["idempotencyKey"] ?: "",
+            params = params,
+        )
+        mutationRequestLog += record
+        if (offline.get()) {
+            respond(client, 503, "application/json", ByteArray(0))
+            return
+        }
+        if (conflict.get()) {
+            respondJson(client, errorJson(70))
+            return
+        }
+        val key = record.idempotencyKey
+        if (key.isNotEmpty()) {
+            seenMutations[key]?.let { cached ->
+                respondJson(client, cached)
+                return
+            }
+        }
+        val response = if (record.endpoint == "createPlaylist") {
+            JSONObject()
+                .put("status", "ok")
+                .put("version", "1.16.1")
+                .put("openSubsonic", true)
+                .put(
+                    "playlist",
+                    JSONObject()
+                        .put("id", "pl-remote-${nextPlaylist.getAndIncrement()}")
+                        .put("name", params["name"] ?: ""),
+                )
+        } else {
+            JSONObject()
+                .put("status", "ok")
+                .put("version", "1.16.1")
+                .put("openSubsonic", true)
+        }
+        appliedMutations += record
+        if (key.isNotEmpty()) seenMutations[key] = response
+        if (applyThenFailOnce.getAndSet(false)) {
+            respond(client, 503, "application/json", ByteArray(0))
+            return
+        }
+        respondJson(client, response)
     }
 
     private fun handleStream(

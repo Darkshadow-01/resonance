@@ -1,13 +1,16 @@
 use crate::db::{map_db_err, open_write_conn};
 use crate::downloads::{remove_download_files, DownloadsRepo, EvictionSummary};
+use crate::outbox::{MutationReceipt, OutboxRepo, StoreMutation};
 use crate::queue::{write_player_queue, write_player_queue_state, QueueTrackRecord};
 use resonance_domain::{
     Album, AppError, AppResult, Artist, EqProfile, ErrorCode, OutputRule, PinKind, QueueState, Track,
 };
 use rusqlite::{params, Connection};
+use serde_json::json;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
+use uuid::Uuid;
 
 pub enum WriteCommand {
     UpsertArtistsBatch {
@@ -113,6 +116,39 @@ pub enum WriteCommand {
         server_id: String,
         track_id: String,
         now_ms: i64,
+    },
+    ApplyMutation {
+        server_id: String,
+        mutation: StoreMutation,
+        now_ms: i64,
+        reply: Sender<AppResult<MutationReceipt>>,
+    },
+    CompleteMutation {
+        seq: i64,
+        reply: Sender<AppResult<()>>,
+    },
+    RescheduleMutation {
+        seq: i64,
+        attempts: u32,
+        next_retry_ms: i64,
+        reply: Sender<AppResult<()>>,
+    },
+    FailMutation {
+        seq: i64,
+        error: String,
+        failed_at_ms: i64,
+        reply: Sender<AppResult<()>>,
+    },
+    RetryFailedMutations {
+        server_id: String,
+        now_ms: i64,
+        reply: Sender<AppResult<u32>>,
+    },
+    ResolvePlaylistId {
+        server_id: String,
+        local_id: String,
+        server_playlist_id: String,
+        reply: Sender<AppResult<()>>,
     },
     Shutdown,
 }
@@ -438,9 +474,334 @@ fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
             } => {
                 let _ = DownloadsRepo::new(&conn).touch_download(&server_id, &track_id, now_ms);
             }
+            WriteCommand::ApplyMutation {
+                server_id,
+                mutation,
+                now_ms,
+                reply,
+            } => {
+                let result = apply_mutation(&mut conn, &server_id, mutation, now_ms);
+                let _ = reply.send(result);
+            }
+            WriteCommand::CompleteMutation { seq, reply } => {
+                let result = OutboxRepo::new(&conn).complete(seq);
+                let _ = reply.send(result);
+            }
+            WriteCommand::RescheduleMutation {
+                seq,
+                attempts,
+                next_retry_ms,
+                reply,
+            } => {
+                let result = OutboxRepo::new(&conn).reschedule(seq, attempts, next_retry_ms);
+                let _ = reply.send(result);
+            }
+            WriteCommand::FailMutation {
+                seq,
+                error,
+                failed_at_ms,
+                reply,
+            } => {
+                let result = OutboxRepo::new(&conn).fail(seq, &error, failed_at_ms);
+                let _ = reply.send(result);
+            }
+            WriteCommand::RetryFailedMutations {
+                server_id,
+                now_ms,
+                reply,
+            } => {
+                let result = OutboxRepo::new(&conn).retry_failed(&server_id, now_ms);
+                let _ = reply.send(result);
+            }
+            WriteCommand::ResolvePlaylistId {
+                server_id,
+                local_id,
+                server_playlist_id,
+                reply,
+            } => {
+                let result =
+                    resolve_playlist_id(&mut conn, &server_id, &local_id, &server_playlist_id);
+                let _ = reply.send(result);
+            }
             WriteCommand::Shutdown => break,
         }
     }
+}
+
+fn encode_payload(value: &serde_json::Value) -> AppResult<String> {
+    serde_json::to_string(value).map_err(|e| {
+        AppError::new(
+            ErrorCode::Storage,
+            format!("serialize outbox payload: {e}"),
+            false,
+        )
+    })
+}
+
+fn refresh_playlist_stats(
+    tx: &rusqlite::Transaction<'_>,
+    server_id: &str,
+    playlist_id: &str,
+    now_ms: i64,
+) -> AppResult<()> {
+    tx.execute(
+        "UPDATE playlists
+         SET track_count = (SELECT COUNT(*) FROM playlist_tracks
+                            WHERE server_id = ?1 AND playlist_id = ?2),
+             duration_ms = (SELECT COALESCE(SUM(t.duration_ms), 0)
+                            FROM playlist_tracks pt
+                            LEFT JOIN tracks t
+                              ON t.server_id = pt.server_id AND t.id = pt.track_id
+                            WHERE pt.server_id = ?1 AND pt.playlist_id = ?2),
+             updated_at_ms = ?3
+         WHERE server_id = ?1 AND id = ?2",
+        params![server_id, playlist_id, now_ms],
+    )
+    .map_err(map_db_err)?;
+    Ok(())
+}
+
+fn apply_mutation(
+    conn: &mut Connection,
+    server_id: &str,
+    mutation: StoreMutation,
+    now_ms: i64,
+) -> AppResult<MutationReceipt> {
+    let tx = conn.transaction().map_err(map_db_err)?;
+    let (key, local_playlist_id) = {
+        let outbox = OutboxRepo::new(&tx);
+        match mutation {
+            StoreMutation::SetStarred { track_id, starred } => {
+                let updated = tx
+                    .execute(
+                        "UPDATE tracks SET starred_at_ms = ?3
+                         WHERE server_id = ?1 AND id = ?2",
+                        params![server_id, track_id, starred.then_some(now_ms)],
+                    )
+                    .map_err(map_db_err)?;
+                if updated == 0 {
+                    return Err(AppError::new(
+                        ErrorCode::NotFound,
+                        "track not found for star mutation",
+                        false,
+                    ));
+                }
+                let payload = encode_payload(&json!({
+                    "track_id": track_id,
+                    "starred": starred,
+                }))?;
+                (
+                    outbox.enqueue(server_id, "set_starred", &payload, now_ms)?,
+                    None,
+                )
+            }
+            StoreMutation::SetRating { track_id, rating } => {
+                if rating > 5 {
+                    return Err(AppError::new(
+                        ErrorCode::InvalidState,
+                        "rating must be between 0 and 5",
+                        false,
+                    ));
+                }
+                let updated = tx
+                    .execute(
+                        "UPDATE tracks SET rating = ?3
+                         WHERE server_id = ?1 AND id = ?2",
+                        params![server_id, track_id, rating],
+                    )
+                    .map_err(map_db_err)?;
+                if updated == 0 {
+                    return Err(AppError::new(
+                        ErrorCode::NotFound,
+                        "track not found for rating mutation",
+                        false,
+                    ));
+                }
+                let payload = encode_payload(&json!({
+                    "track_id": track_id,
+                    "rating": rating,
+                }))?;
+                (
+                    outbox.enqueue(server_id, "set_rating", &payload, now_ms)?,
+                    None,
+                )
+            }
+            StoreMutation::Scrobble {
+                track_id,
+                played_at_ms,
+            } => {
+                tx.execute(
+                    "INSERT INTO play_history (server_id, track_id, play_count, last_played_ms)
+                     VALUES (?1, ?2, 1, ?3)
+                     ON CONFLICT(server_id, track_id) DO UPDATE SET
+                       play_count = play_count + 1,
+                       last_played_ms = excluded.last_played_ms",
+                    params![server_id, track_id, played_at_ms],
+                )
+                .map_err(map_db_err)?;
+                let payload = encode_payload(&json!({
+                    "track_id": track_id,
+                    "played_at_ms": played_at_ms,
+                }))?;
+                (
+                    outbox.enqueue(server_id, "scrobble", &payload, now_ms)?,
+                    None,
+                )
+            }
+            StoreMutation::CreatePlaylist { name, track_ids } => {
+                let local_id = format!("local-{}", Uuid::new_v4());
+                tx.execute(
+                    "INSERT INTO playlists (id, server_id, name, track_count, duration_ms, updated_at_ms)
+                     VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+                    params![local_id, server_id, name, track_ids.len() as i64, now_ms],
+                )
+                .map_err(map_db_err)?;
+                for (position, track_id) in track_ids.iter().enumerate() {
+                    tx.execute(
+                        "INSERT INTO playlist_tracks (server_id, playlist_id, position, track_id)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![server_id, local_id, position as i64, track_id],
+                    )
+                    .map_err(map_db_err)?;
+                }
+                refresh_playlist_stats(&tx, server_id, &local_id, now_ms)?;
+                let payload = encode_payload(&json!({
+                    "playlist_id": local_id,
+                    "name": name,
+                    "track_ids": track_ids,
+                }))?;
+                (
+                    outbox.enqueue(server_id, "create_playlist", &payload, now_ms)?,
+                    Some(local_id),
+                )
+            }
+            StoreMutation::AddPlaylistTrack {
+                playlist_id,
+                track_id,
+            } => {
+                let exists: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM playlists WHERE server_id = ?1 AND id = ?2)",
+                        params![server_id, playlist_id],
+                        |r| r.get(0),
+                    )
+                    .map_err(map_db_err)?;
+                if !exists {
+                    return Err(AppError::new(
+                        ErrorCode::NotFound,
+                        "playlist not found for add track",
+                        false,
+                    ));
+                }
+                let next_position: i64 = tx
+                    .query_row(
+                        "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks
+                         WHERE server_id = ?1 AND playlist_id = ?2",
+                        params![server_id, playlist_id],
+                        |r| r.get(0),
+                    )
+                    .map_err(map_db_err)?;
+                tx.execute(
+                    "INSERT INTO playlist_tracks (server_id, playlist_id, position, track_id)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![server_id, playlist_id, next_position, track_id],
+                )
+                .map_err(map_db_err)?;
+                refresh_playlist_stats(&tx, server_id, &playlist_id, now_ms)?;
+                let payload = encode_payload(&json!({
+                    "playlist_id": playlist_id,
+                    "track_id": track_id,
+                }))?;
+                (
+                    outbox.enqueue(server_id, "add_playlist_track", &payload, now_ms)?,
+                    None,
+                )
+            }
+            StoreMutation::RemovePlaylistTrack { playlist_id, index } => {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT track_id FROM playlist_tracks
+                         WHERE server_id = ?1 AND playlist_id = ?2
+                         ORDER BY position ASC",
+                    )
+                    .map_err(map_db_err)?;
+                let mut track_ids = stmt
+                    .query_map(params![server_id, playlist_id], |r| r.get::<_, String>(0))
+                    .map_err(map_db_err)?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(map_db_err)?;
+                drop(stmt);
+                let idx = index as usize;
+                if idx >= track_ids.len() {
+                    return Err(AppError::new(
+                        ErrorCode::NotFound,
+                        "playlist track index out of range",
+                        false,
+                    ));
+                }
+                track_ids.remove(idx);
+                tx.execute(
+                    "DELETE FROM playlist_tracks WHERE server_id = ?1 AND playlist_id = ?2",
+                    params![server_id, playlist_id],
+                )
+                .map_err(map_db_err)?;
+                for (position, track_id) in track_ids.iter().enumerate() {
+                    tx.execute(
+                        "INSERT INTO playlist_tracks (server_id, playlist_id, position, track_id)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![server_id, playlist_id, position as i64, track_id],
+                    )
+                    .map_err(map_db_err)?;
+                }
+                refresh_playlist_stats(&tx, server_id, &playlist_id, now_ms)?;
+                let payload = encode_payload(&json!({
+                    "playlist_id": playlist_id,
+                    "index": index,
+                }))?;
+                (
+                    outbox.enqueue(server_id, "remove_playlist_track", &payload, now_ms)?,
+                    None,
+                )
+            }
+        }
+    };
+    tx.commit().map_err(map_db_err)?;
+    Ok(MutationReceipt {
+        idempotency_key: key,
+        playlist_id: local_playlist_id,
+    })
+}
+
+fn resolve_playlist_id(
+    conn: &mut Connection,
+    server_id: &str,
+    local_id: &str,
+    server_playlist_id: &str,
+) -> AppResult<()> {
+    let tx = conn.transaction().map_err(map_db_err)?;
+    tx.execute_batch("PRAGMA defer_foreign_keys = ON")
+        .map_err(map_db_err)?;
+    let updated = tx
+        .execute(
+            "UPDATE playlists SET id = ?3 WHERE server_id = ?1 AND id = ?2",
+            params![server_id, local_id, server_playlist_id],
+        )
+        .map_err(map_db_err)?;
+    if updated == 0 {
+        return Err(AppError::new(
+            ErrorCode::NotFound,
+            "local playlist not found for id resolution",
+            false,
+        ));
+    }
+    tx.execute(
+        "UPDATE playlist_tracks SET playlist_id = ?3
+         WHERE server_id = ?1 AND playlist_id = ?2",
+        params![server_id, local_id, server_playlist_id],
+    )
+    .map_err(map_db_err)?;
+    OutboxRepo::new(&tx).rewrite_playlist_id(server_id, local_id, server_playlist_id)?;
+    tx.commit().map_err(map_db_err)
 }
 
 fn upsert_fts_row(

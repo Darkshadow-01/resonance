@@ -28,11 +28,23 @@ pub fn expected_token() -> String {
     out
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MutationRecord {
+    pub endpoint: String,
+    pub idempotency_key: String,
+    pub params: HashMap<String, String>,
+}
+
 pub struct FixtureServer {
     pub base_url: String,
     pub request_log: Arc<Mutex<Vec<String>>>,
     pub stream_request_log: Arc<Mutex<Vec<String>>>,
+    pub mutation_requests: Arc<Mutex<Vec<MutationRecord>>>,
+    pub applied_mutations: Arc<Mutex<Vec<MutationRecord>>>,
     stream_failure: Arc<AtomicBool>,
+    offline: Arc<AtomicBool>,
+    conflict: Arc<AtomicBool>,
+    apply_then_fail_once: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
@@ -45,12 +57,24 @@ impl FixtureServer {
         let shutdown = Arc::new(AtomicBool::new(false));
         let request_log = Arc::new(Mutex::new(Vec::new()));
         let stream_request_log = Arc::new(Mutex::new(Vec::new()));
+        let mutation_requests = Arc::new(Mutex::new(Vec::new()));
+        let applied_mutations = Arc::new(Mutex::new(Vec::new()));
         let stream_failure = Arc::new(AtomicBool::new(false));
+        let offline = Arc::new(AtomicBool::new(false));
+        let conflict = Arc::new(AtomicBool::new(false));
+        let apply_then_fail_once = Arc::new(AtomicBool::new(false));
         let log_for_thread = Arc::clone(&request_log);
         let stream_log_for_thread = Arc::clone(&stream_request_log);
+        let mutation_requests_for_thread = Arc::clone(&mutation_requests);
+        let applied_mutations_for_thread = Arc::clone(&applied_mutations);
         let stream_failure_for_thread = Arc::clone(&stream_failure);
+        let offline_for_thread = Arc::clone(&offline);
+        let conflict_for_thread = Arc::clone(&conflict);
+        let apply_then_fail_once_for_thread = Arc::clone(&apply_then_fail_once);
         let shutdown_for_thread = Arc::clone(&shutdown);
         let handle = thread::spawn(move || {
+            let mut seen = HashMap::new();
+            let mut next_playlist = 1usize;
             while !shutdown_for_thread.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((stream, _)) => {
@@ -58,7 +82,14 @@ impl FixtureServer {
                             stream,
                             &log_for_thread,
                             &stream_log_for_thread,
+                            &mutation_requests_for_thread,
+                            &applied_mutations_for_thread,
                             &stream_failure_for_thread,
+                            &offline_for_thread,
+                            &conflict_for_thread,
+                            &apply_then_fail_once_for_thread,
+                            &mut seen,
+                            &mut next_playlist,
                         );
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -72,7 +103,12 @@ impl FixtureServer {
             base_url: format!("http://{addr}"),
             request_log,
             stream_request_log,
+            mutation_requests,
+            applied_mutations,
             stream_failure,
+            offline,
+            conflict,
+            apply_then_fail_once,
             shutdown,
             handle: Some(handle),
         }
@@ -80,6 +116,18 @@ impl FixtureServer {
 
     pub fn set_stream_failure(&self, failing: bool) {
         self.stream_failure.store(failing, Ordering::Release);
+    }
+
+    pub fn set_offline(&self, offline: bool) {
+        self.offline.store(offline, Ordering::Release);
+    }
+
+    pub fn set_conflict(&self, conflict: bool) {
+        self.conflict.store(conflict, Ordering::Release);
+    }
+
+    pub fn set_apply_then_fail_once(&self, fail_once: bool) {
+        self.apply_then_fail_once.store(fail_once, Ordering::Release);
     }
 
     pub fn stop(&mut self) {
@@ -96,11 +144,19 @@ impl Drop for FixtureServer {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_connection(
     mut stream: TcpStream,
     request_log: &Arc<Mutex<Vec<String>>>,
     stream_request_log: &Arc<Mutex<Vec<String>>>,
+    mutation_requests: &Arc<Mutex<Vec<MutationRecord>>>,
+    applied_mutations: &Arc<Mutex<Vec<MutationRecord>>>,
     stream_failure: &Arc<AtomicBool>,
+    offline: &Arc<AtomicBool>,
+    conflict: &Arc<AtomicBool>,
+    apply_then_fail_once: &Arc<AtomicBool>,
+    seen_mutations: &mut HashMap<String, Value>,
+    next_playlist: &mut usize,
 ) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -134,6 +190,21 @@ fn handle_connection(
         && params.get("s").map(String::as_str) == Some(SALT);
     if !authed {
         return write_json(&mut stream, error_payload(40));
+    }
+
+    if is_mutation_path(path) {
+        return handle_mutation(
+            &mut stream,
+            path,
+            &params,
+            mutation_requests,
+            applied_mutations,
+            offline,
+            conflict,
+            apply_then_fail_once,
+            seen_mutations,
+            next_playlist,
+        );
     }
 
     match path {
@@ -172,6 +243,82 @@ fn handle_connection(
         ),
         _ => write_json(&mut stream, error_payload(0)),
     }
+}
+
+fn is_mutation_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/rest/star"
+            | "/rest/unstar"
+            | "/rest/setRating"
+            | "/rest/scrobble"
+            | "/rest/createPlaylist"
+            | "/rest/updatePlaylist"
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_mutation(
+    stream: &mut TcpStream,
+    path: &str,
+    params: &HashMap<String, String>,
+    mutation_requests: &Arc<Mutex<Vec<MutationRecord>>>,
+    applied_mutations: &Arc<Mutex<Vec<MutationRecord>>>,
+    offline: &Arc<AtomicBool>,
+    conflict: &Arc<AtomicBool>,
+    apply_then_fail_once: &Arc<AtomicBool>,
+    seen_mutations: &mut HashMap<String, Value>,
+    next_playlist: &mut usize,
+) -> std::io::Result<()> {
+    let record = MutationRecord {
+        endpoint: path.trim_start_matches("/rest/").to_string(),
+        idempotency_key: params.get("idempotencyKey").cloned().unwrap_or_default(),
+        params: params.clone(),
+    };
+    if let Ok(mut log) = mutation_requests.lock() {
+        log.push(record.clone());
+    }
+    if offline.load(Ordering::Acquire) {
+        return write_response(stream, 503, "application/json", b"{}", "GET");
+    }
+    if conflict.load(Ordering::Acquire) {
+        return write_json(stream, error_payload(70));
+    }
+    if !record.idempotency_key.is_empty() {
+        if let Some(response) = seen_mutations.get(&record.idempotency_key) {
+            return write_json(stream, response.clone());
+        }
+    }
+    let response = if record.endpoint == "createPlaylist" {
+        let id = format!("pl-remote-{}", *next_playlist);
+        *next_playlist += 1;
+        json!({
+            "subsonic-response": {
+                "status": "ok",
+                "version": "1.16.1",
+                "openSubsonic": true,
+                "playlist": {"id": id, "name": params.get("name").cloned().unwrap_or_default()}
+            }
+        })
+    } else {
+        json!({
+            "subsonic-response": {
+                "status": "ok",
+                "version": "1.16.1",
+                "openSubsonic": true
+            }
+        })
+    };
+    if let Ok(mut applied) = applied_mutations.lock() {
+        applied.push(record.clone());
+    }
+    if !record.idempotency_key.is_empty() {
+        seen_mutations.insert(record.idempotency_key.clone(), response.clone());
+    }
+    if apply_then_fail_once.swap(false, Ordering::AcqRel) {
+        return write_response(stream, 503, "application/json", b"{}", "GET");
+    }
+    write_json(stream, response)
 }
 
 fn handle_stream(
@@ -262,6 +409,7 @@ fn write_response(
     let reason = match status {
         200 => "OK",
         405 => "Method Not Allowed",
+        409 => "Conflict",
         416 => "Range Not Satisfiable",
         503 => "Service Unavailable",
         _ => "Error",

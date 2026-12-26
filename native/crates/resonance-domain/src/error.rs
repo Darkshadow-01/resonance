@@ -11,6 +11,7 @@ pub enum ErrorCode {
     Storage,
     InvalidState,
     Cancelled,
+    Conflict,
     Unknown,
 }
 

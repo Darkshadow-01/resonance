@@ -11,8 +11,9 @@ pub mod snapshots;
 use crate::c_abi::ResonanceAudioHandle;
 use crate::snapshots::{
     AlbumCardDto, AlbumPage, AlbumPageCursor, DownloadItemSnapshot, DownloadPinKind,
-    LibrarySnapshot, LocalTrackInput, OutputRoute, PlaybackSnapshot, QueueTrackSnapshot,
-    ServerCredentials, SnapshotDownloadState, SnapshotPlaybackPhase, SnapshotReplayGainMode,
+    LibrarySnapshot, LocalTrackInput, OutboxFlushSummary, OutputRoute, PlaybackSnapshot,
+    QueueTrackSnapshot, ServerCredentials, SnapshotDownloadState, SnapshotPlaybackPhase,
+    SnapshotReplayGainMode,
     SnapshotRepeatMode, SnapshotSeekKind, SnapshotSourceKind, SnapshotSyncPhase, StateVersions,
     StreamQuality, TrackDto,
 };
@@ -28,11 +29,13 @@ use resonance_domain::{
 use resonance_audio::SignalPathReport;
 use resonance_store::{
     load_player_queue, open_read_conn, DownloadState as StoreDownloadState, DownloadsRepo,
-    LibraryCounts, LibraryReader, QueueTrackRecord, StorePaths, StoreWriter, WriteCommand,
+    LibraryCounts, LibraryReader, MutationReceipt, OutboxRepo, QueueTrackRecord, StoreMutation,
+    StorePaths, StoreWriter, WriteCommand,
 };
 use resonance_sync::{
     resolve_playback_source, AuthCredentials, DeltaSyncEngine, DownloadRequest, DownloadWorker,
-    RangeHttpByteSource, ResolvedPlaybackSource, SubsonicClient, SyncPhase,
+    OutboxFlushSummary as SyncFlushSummary, OutboxSyncEngine, RangeHttpByteSource,
+    ResolvedPlaybackSource, SubsonicClient, SyncPhase,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -496,6 +499,119 @@ impl ResonanceCore {
     pub fn audio_engine_handle_ptr(&self) -> u64 {
         self.audio_handle as usize as u64
     }
+
+    /// Optimistically stars/unstars a track locally and queues the mutation durably.
+    pub fn set_track_starred(
+        &self,
+        server_id: String,
+        track_id: String,
+        starred: bool,
+    ) -> Result<(), FfiError> {
+        self.apply_mutation_inner(
+            &server_id,
+            StoreMutation::SetStarred { track_id, starred },
+        )
+        .map_err(FfiError::from)
+    }
+
+    /// Optimistically rates a track locally (0-5) and queues the mutation durably.
+    pub fn set_track_rating(
+        &self,
+        server_id: String,
+        track_id: String,
+        rating: u8,
+    ) -> Result<(), FfiError> {
+        self.apply_mutation_inner(&server_id, StoreMutation::SetRating { track_id, rating })
+            .map_err(FfiError::from)
+    }
+
+    /// Records a play locally and queues a scrobble mutation durably.
+    pub fn scrobble_track(
+        &self,
+        server_id: String,
+        track_id: String,
+        played_at_ms: i64,
+    ) -> Result<(), FfiError> {
+        self.apply_mutation_inner(
+            &server_id,
+            StoreMutation::Scrobble {
+                track_id,
+                played_at_ms,
+            },
+        )
+        .map_err(FfiError::from)
+    }
+
+    /// Creates a local placeholder playlist and queues the server create.
+    pub fn create_playlist(
+        &self,
+        server_id: String,
+        name: String,
+        track_ids: Vec<String>,
+    ) -> Result<String, FfiError> {
+        let receipt = self
+            .apply_mutation_receipt_inner(
+                &server_id,
+                StoreMutation::CreatePlaylist { name, track_ids },
+            )
+            .map_err(FfiError::from)?;
+        receipt.playlist_id.ok_or_else(|| {
+            FfiError::from(AppError::new(
+                ErrorCode::Storage,
+                "playlist creation did not return a local id",
+                false,
+            ))
+        })
+    }
+
+    pub fn add_playlist_track(
+        &self,
+        server_id: String,
+        playlist_id: String,
+        track_id: String,
+    ) -> Result<(), FfiError> {
+        self.apply_mutation_inner(
+            &server_id,
+            StoreMutation::AddPlaylistTrack {
+                playlist_id,
+                track_id,
+            },
+        )
+        .map_err(FfiError::from)
+    }
+
+    pub fn remove_playlist_track(
+        &self,
+        server_id: String,
+        playlist_id: String,
+        index: u32,
+    ) -> Result<(), FfiError> {
+        self.apply_mutation_inner(
+            &server_id,
+            StoreMutation::RemovePlaylistTrack {
+                playlist_id,
+                index,
+            },
+        )
+        .map_err(FfiError::from)
+    }
+
+    /// Flushes pending mutations through the active server session. Called by
+    /// Android when connectivity returns or the app foregrounds.
+    pub fn flush_outbox(
+        &self,
+        server_id: String,
+        ignore_backoff: bool,
+    ) -> Result<OutboxFlushSummary, FfiError> {
+        self.flush_outbox_inner(&server_id, ignore_backoff)
+            .map_err(FfiError::from)
+    }
+
+    /// Moves failed conflicts back to pending so the next flush retries them.
+    pub fn retry_failed_mutations(&self, server_id: String) -> Result<u64, FfiError> {
+        self.retry_failed_mutations_inner(&server_id)
+            .map_err(FfiError::from)
+    }
 }
 
 impl ResonanceCore {
@@ -678,6 +794,7 @@ impl ResonanceCore {
             s.active_server_id = Some(server_id.clone());
         });
         self.refresh_downloads(&server_id);
+        self.refresh_outbox_snapshot(&server_id);
         Ok(ServerCredentials {
             server_id,
             server_url: creds.server_url,
@@ -726,6 +843,7 @@ impl ResonanceCore {
             s.active_server_id = Some(server_id.clone());
         });
         self.refresh_downloads(&server_id);
+        self.refresh_outbox_snapshot(&server_id);
         Ok(())
     }
 
@@ -781,6 +899,7 @@ impl ResonanceCore {
             s.active_server_id = Some(server_id.clone());
         });
         self.refresh_downloads(&server_id);
+        self.refresh_outbox_snapshot(&server_id);
 
         let state = Arc::clone(&self.state);
         let writer = Arc::clone(&self.writer);
@@ -876,6 +995,8 @@ impl ResonanceCore {
                 duration_ms: t.duration_ms,
                 cover_art_id: t.cover_art_id,
                 codec: codec_label(t.codec).to_string(),
+                starred: t.starred_at_ms.is_some(),
+                rating: t.rating.unwrap_or(0),
             })
             .collect())
     }
@@ -1418,6 +1539,85 @@ impl ResonanceCore {
             snapshot.download_count = completed;
             snapshot.downloads = items;
         });
+    }
+
+    fn refresh_outbox_snapshot(&self, server_id: &str) {
+        let Ok(conn) = open_read_conn(&self.paths.db_path) else {
+            return;
+        };
+        let repo = OutboxRepo::new(&conn);
+        let Ok(counts) = repo.counts(server_id) else {
+            return;
+        };
+        let last_error = repo.last_failed_error(server_id).ok().flatten();
+        self.state.bump_library(|snapshot| {
+            snapshot.outbox_pending = counts.pending;
+            snapshot.outbox_failed = counts.failed;
+            snapshot.outbox_last_error = last_error;
+        });
+    }
+
+    fn apply_mutation_inner(&self, server_id: &str, mutation: StoreMutation) -> AppResult<()> {
+        self.apply_mutation_receipt_inner(server_id, mutation)?;
+        Ok(())
+    }
+
+    fn apply_mutation_receipt_inner(
+        &self,
+        server_id: &str,
+        mutation: StoreMutation,
+    ) -> AppResult<MutationReceipt> {
+        let receipt = write_call(&self.writer, |reply| WriteCommand::ApplyMutation {
+            server_id: server_id.to_string(),
+            mutation,
+            now_ms: now_ms(),
+            reply,
+        })?;
+        self.refresh_outbox_snapshot(server_id);
+        Ok(receipt)
+    }
+
+    fn flush_outbox_inner(
+        &self,
+        server_id: &str,
+        ignore_backoff: bool,
+    ) -> AppResult<OutboxFlushSummary> {
+        let creds = self.active_credentials(server_id)?;
+        self.state.bump_library(|s| s.outbox_flushing = true);
+        let outcome = (|| {
+            let runtime = build_runtime()?;
+            let engine =
+                OutboxSyncEngine::new(&self.client, &self.writer, &self.paths.db_path);
+            runtime.block_on(engine.flush(server_id, &creds, ignore_backoff))
+        })();
+        self.state.bump_library(|s| s.outbox_flushing = false);
+        self.refresh_outbox_snapshot(server_id);
+        let SyncFlushSummary {
+            applied,
+            retried,
+            failed,
+            pending,
+            failed_total,
+        } = outcome?;
+        Ok(OutboxFlushSummary {
+            applied,
+            retried,
+            failed,
+            pending,
+            failed_total,
+        })
+    }
+
+    fn retry_failed_mutations_inner(&self, server_id: &str) -> AppResult<u64> {
+        let retried = write_call(&self.writer, |reply| {
+            WriteCommand::RetryFailedMutations {
+                server_id: server_id.to_string(),
+                now_ms: now_ms(),
+                reply,
+            }
+        })?;
+        self.refresh_outbox_snapshot(server_id);
+        Ok(retried as u64)
     }
 
     /// Plays a local completed download if available (always preferred over remote streaming).
