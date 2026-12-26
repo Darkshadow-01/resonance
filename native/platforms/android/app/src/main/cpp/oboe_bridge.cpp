@@ -52,7 +52,11 @@ void resonance_android_read_meters(ResonanceMeters* out_meters) {
 } // extern "C"
 
 #ifdef RESONANCE_WITH_OBOE
+#include <android/log.h>
 #include <oboe/Oboe.h>
+
+#define RESONANCE_AUDIO_LOG(prio, ...) \
+    __android_log_print(prio, "ResonanceOboe", __VA_ARGS__)
 
 class ResonanceOboeCallback final : public oboe::AudioStreamDataCallback {
 public:
@@ -90,9 +94,18 @@ static bool start_oboe_stream(int32_t sample_rate_hz) {
 
     oboe::Result result = builder.openStream(g_stream);
     if (result != oboe::Result::OK || !g_stream) {
+        RESONANCE_AUDIO_LOG(ANDROID_LOG_WARN, "openStream failed: %s",
+            oboe::convertToText(result));
         return false;
     }
-    return g_stream->requestStart() == oboe::Result::OK;
+    result = g_stream->requestStart();
+    if (result != oboe::Result::OK) {
+        RESONANCE_AUDIO_LOG(ANDROID_LOG_WARN, "requestStart failed: %s (api=%s)",
+            oboe::convertToText(result),
+            g_stream->getAudioApi() == oboe::AudioApi::AAudio ? "AAudio" : "OpenSLES");
+        return false;
+    }
+    return true;
 }
 
 static void stop_oboe_stream() {
@@ -117,7 +130,11 @@ Java_com_darkshadow_resonance_audio_ResonanceAudioNative_nativeStart(
 ) {
     resonance_android_attach_handle(static_cast<int64_t>(handle_ptr));
 #ifdef RESONANCE_WITH_OBOE
-    return start_oboe_stream(static_cast<int32_t>(sample_rate_hz)) ? JNI_TRUE : JNI_FALSE;
+    if (!start_oboe_stream(static_cast<int32_t>(sample_rate_hz))) {
+        resonance_android_detach_handle();
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
 #else
     (void)sample_rate_hz;
     return JNI_TRUE;

@@ -1,6 +1,19 @@
 use crate::db::map_db_err;
-use resonance_domain::{Album, AppResult, Page, PageCursor};
-use rusqlite::{params, Connection};
+use resonance_domain::{Album, AppResult, AudioCodec, Page, PageCursor, ReplayGainMetadata, Track};
+use rusqlite::{params, Connection, OptionalExtension};
+
+fn codec_from_store_name(name: &str) -> AudioCodec {
+    match name {
+        "flac" => AudioCodec::Flac,
+        "alac" => AudioCodec::Alac,
+        "wav" => AudioCodec::Wav,
+        "aac" => AudioCodec::Aac,
+        "mp3" => AudioCodec::Mp3,
+        "oggvorbis" => AudioCodec::OggVorbis,
+        "opus" => AudioCodec::Opus,
+        _ => AudioCodec::Unknown,
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LibraryCounts {
@@ -43,6 +56,56 @@ impl<'a> LibraryReader<'a> {
                 .map(|v| v.max(0) as u64)
                 .map_err(map_db_err)?,
         })
+    }
+
+    pub fn track(&self, server_id: &str, track_id: &str) -> AppResult<Option<Track>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT id, server_id, title, artist, artist_id, album, album_id,
+                        track_number, disc_number, year, genre, duration_ms, cover_art_id,
+                        codec, bitrate_kbps, sample_rate_hz, bit_depth, channels,
+                        file_size_bytes, starred_at_ms, rating,
+                        rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak
+                 FROM tracks
+                 WHERE server_id = ?1 AND id = ?2",
+                params![server_id, track_id],
+                |r| {
+                    let codec_name: String = r.get(13)?;
+                    Ok(Track {
+                        id: r.get(0)?,
+                        server_id: r.get(1)?,
+                        title: r.get(2)?,
+                        artist: r.get(3)?,
+                        artist_id: r.get(4)?,
+                        album: r.get(5)?,
+                        album_id: r.get(6)?,
+                        track_number: r.get::<_, Option<i64>>(7)?.map(|v| v as u32),
+                        disc_number: r.get::<_, Option<i64>>(8)?.map(|v| v as u32),
+                        year: r.get(9)?,
+                        genre: r.get(10)?,
+                        duration_ms: r.get::<_, i64>(11)?.max(0) as u64,
+                        cover_art_id: r.get(12)?,
+                        codec: codec_from_store_name(&codec_name),
+                        bitrate_kbps: r.get::<_, Option<i64>>(14)?.map(|v| v as u32),
+                        sample_rate_hz: r.get::<_, Option<i64>>(15)?.map(|v| v as u32),
+                        bit_depth: r.get::<_, Option<i64>>(16)?.map(|v| v as u8),
+                        channels: r.get::<_, Option<i64>>(17)?.map(|v| v as u8),
+                        file_size_bytes: r.get::<_, Option<i64>>(18)?.map(|v| v as u64),
+                        starred_at_ms: r.get(19)?,
+                        rating: r.get::<_, Option<i64>>(20)?.map(|v| v as u8),
+                        replay_gain: ReplayGainMetadata {
+                            track_gain_db: r.get(21)?,
+                            track_peak: r.get(22)?,
+                            album_gain_db: r.get(23)?,
+                            album_peak: r.get(24)?,
+                        },
+                    })
+                },
+            )
+            .optional()
+            .map_err(map_db_err)?;
+        Ok(row)
     }
 
     /// Keyset-paginated albums query. Never loads giant catalogs into memory.

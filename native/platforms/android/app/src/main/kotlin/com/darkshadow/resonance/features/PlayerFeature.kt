@@ -20,6 +20,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.darkshadow.resonance.core.CoreClient
+import uniffi.resonance.SnapshotPlaybackPhase
+
+internal fun formatPlaybackTime(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L)) / 1_000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "$minutes:${seconds.toString().padStart(2, '0')}"
+}
+
+internal fun phaseLabel(phase: SnapshotPlaybackPhase): String = when (phase) {
+    SnapshotPlaybackPhase.IDLE -> "Idle"
+    SnapshotPlaybackPhase.BUFFERING -> "Buffering"
+    SnapshotPlaybackPhase.PLAYING -> "Playing"
+    SnapshotPlaybackPhase.PAUSED -> "Paused"
+    SnapshotPlaybackPhase.ENDED -> "Ended"
+}
 
 @Composable
 fun PlayerFeatureScreen(core: CoreClient) {
@@ -32,7 +48,9 @@ fun PlayerFeatureScreen(core: CoreClient) {
         Text("Initializing core…", style = MaterialTheme.typography.bodyMedium)
         return
     }
-    val duration = playback.durationMs.toLong().coerceAtLeast(1L).toFloat()
+    val hasTrack = playback.currentTrackId != null
+    val durationMs = playback.durationMs.toLong().coerceAtLeast(1L)
+    val positionMs = (draggingMs?.toLong() ?: meters.positionMs).coerceIn(0L, durationMs)
 
     Column(
         modifier = Modifier
@@ -42,32 +60,58 @@ fun PlayerFeatureScreen(core: CoreClient) {
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Text(
-            text = playback.title ?: "Ready",
+            text = playback.title ?: "Nothing playing",
             style = MaterialTheme.typography.titleLarge,
         )
         Text(
-            text = playback.artist ?: "Connect a server or play offline tracks",
+            text = playback.artist ?: if (hasTrack) "Unknown artist" else "Play a local track to start",
             style = MaterialTheme.typography.bodyMedium,
+        )
+        playback.album?.let { album ->
+            if (album.isNotBlank()) {
+                Text(text = album, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Text(
+            text = "${formatPlaybackTime(positionMs)} / ${formatPlaybackTime(durationMs)} · ${phaseLabel(playback.phase)}",
+            style = MaterialTheme.typography.labelLarge,
         )
         playback.signalSummary?.let { summary ->
             Text(text = summary, style = MaterialTheme.typography.labelSmall)
         }
+        playback.errorMessage?.let { error ->
+            Text(
+                text = error,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
 
         // Debounced scrub: animates smoothly locally, commits only on finger release.
         Slider(
-            value = draggingMs ?: meters.positionMs.toFloat(),
-            onValueChange = { draggingMs = it },
+            value = positionMs.toFloat(),
+            onValueChange = { if (hasTrack) draggingMs = it },
             onValueChangeFinished = {
                 draggingMs?.let { core.commitSeek(it.toLong()) }
                 draggingMs = null
             },
-            valueRange = 0f..duration,
+            enabled = hasTrack,
+            valueRange = 0f..durationMs.toFloat(),
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            Button(onClick = { if (playback.isPlaying) core.pause() else core.play() }) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Button(onClick = { core.previousTrack() }, enabled = hasTrack) {
+                Text("Previous")
+            }
+            Button(
+                onClick = { if (playback.isPlaying) core.pause() else core.play() },
+                enabled = hasTrack,
+            ) {
                 Text(if (playback.isPlaying) "Pause" else "Play")
+            }
+            Button(onClick = { core.nextTrack() }, enabled = hasTrack) {
+                Text("Next")
             }
         }
     }

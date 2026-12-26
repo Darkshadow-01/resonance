@@ -161,6 +161,7 @@ fn run_decode_loop(
     let mut decoded_pcm: Vec<f32> = Vec::with_capacity(8192);
     let mut resampled_pcm: Vec<f32> = Vec::with_capacity(16384);
     let mut requested_next = false;
+    let mut awaiting_drain = false;
 
     loop {
         // Drain all pending control commands promptly without starving ring fill.
@@ -174,6 +175,7 @@ fn run_decode_loop(
                 } => {
                     render.metrics.is_playing.store(false, Ordering::Release);
                     render.ring.reset();
+                    awaiting_drain = false;
                     match TrackDecoder::open(source, hint_ext.as_deref()) {
                         Ok(dec) => {
                             let src_sr = dec.info.sample_rate_hz;
@@ -242,6 +244,7 @@ fn run_decode_loop(
                         let was_playing = render.metrics.is_playing.load(Ordering::Acquire);
                         render.metrics.is_playing.store(false, Ordering::Release);
                         render.ring.reset();
+                        awaiting_drain = false;
                         if let Some(rs) = resampler.as_mut() {
                             rs.reset();
                         }
@@ -267,6 +270,18 @@ fn run_decode_loop(
                     return;
                 }
             }
+        }
+
+        if awaiting_drain {
+            if render.ring.available_read() == 0 {
+                awaiting_drain = false;
+                active = None;
+                render.metrics.is_playing.store(false, Ordering::Release);
+                let _ = event_tx.send(AudioEvent::Ended);
+            } else {
+                thread::sleep(Duration::from_millis(8));
+            }
+            continue;
         }
 
         // Sleep when paused/idle or ring is comfortably full — zero idle wakeups.
@@ -337,9 +352,8 @@ fn run_decode_loop(
                     active = Some(next_dec);
                     requested_next = false;
                 } else {
-                    active = None;
-                    render.metrics.is_playing.store(false, Ordering::Release);
-                    let _ = event_tx.send(AudioEvent::Ended);
+                    // Keep playing state until the audio callback drains buffered PCM.
+                    awaiting_drain = true;
                 }
             }
             Err(e) => {
