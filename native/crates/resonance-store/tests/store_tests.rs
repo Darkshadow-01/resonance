@@ -1,8 +1,12 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use resonance_domain::{Album, PinKind};
-use resonance_store::{open_read_conn, open_write_conn, DownloadsRepo, LibraryReader, OutboxRepo};
+use resonance_domain::{Album, PinKind, QueueState};
+use resonance_store::{
+    load_player_queue, open_read_conn, open_write_conn, DownloadsRepo, LibraryReader, OutboxRepo,
+    QueueTrackRecord, StoreWriter, WriteCommand,
+};
 use rusqlite::params;
+use std::sync::mpsc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn temp_db_path(tag: &str) -> std::path::PathBuf {
@@ -75,6 +79,95 @@ fn wal_keyset_pagination_and_pin_protected_lru() {
     let page2 = reader.albums_page("s1", 3, page1.next_cursor.as_ref()).unwrap();
     assert_eq!(page2.items.len(), 2);
     assert!(page2.next_cursor.is_none());
+
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn player_queue_state_and_tracks_persist_across_writer_reopen() {
+    let path = temp_db_path("queue");
+    let mut state = QueueState::default();
+    state.set_queue(vec!["t1".into(), "t2".into(), "t3".into()], 1);
+    state.toggle_shuffle(0xCAFE_BABE);
+    state.cycle_repeat();
+    let tracks = vec![
+        QueueTrackRecord {
+            track_id: "t1".into(),
+            title: "One".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            cover_art_id: None,
+            duration_ms: 1_000,
+            path: "/music/one.flac".into(),
+            hint_ext: Some("flac".into()),
+            replay_gain_linear: 1.0,
+        },
+        QueueTrackRecord {
+            track_id: "t2".into(),
+            title: "Two".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            cover_art_id: Some("cover-2".into()),
+            duration_ms: 2_000,
+            path: "/music/two.flac".into(),
+            hint_ext: Some("flac".into()),
+            replay_gain_linear: 0.75,
+        },
+        QueueTrackRecord {
+            track_id: "t3".into(),
+            title: "Three".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            cover_art_id: None,
+            duration_ms: 3_000,
+            path: "/music/three.flac".into(),
+            hint_ext: None,
+            replay_gain_linear: 1.0,
+        },
+    ];
+
+    let writer = StoreWriter::spawn(path.clone()).expect("writer");
+    let (reply, rx) = mpsc::channel();
+    writer
+        .send(WriteCommand::SavePlayerQueue {
+            state: state.clone(),
+            tracks: tracks.clone(),
+            reply,
+        })
+        .expect("save queue");
+    rx.recv().expect("reply").expect("saved");
+    drop(writer);
+
+    let conn = open_read_conn(&path).expect("read");
+    let loaded = load_player_queue(&conn)
+        .expect("load queue")
+        .expect("queue row present");
+    assert_eq!(loaded.state, state);
+    let mut loaded_tracks = loaded.tracks;
+    loaded_tracks.sort_by(|a, b| a.track_id.cmp(&b.track_id));
+    assert_eq!(loaded_tracks, tracks);
+    drop(conn);
+
+    state.advance_next();
+    state.cycle_repeat();
+    let writer = StoreWriter::spawn(path.clone()).expect("writer reopen");
+    let (reply, rx) = mpsc::channel();
+    writer
+        .send(WriteCommand::SavePlayerQueueState {
+            state: state.clone(),
+            reply,
+        })
+        .expect("save state");
+    rx.recv().expect("reply").expect("saved state");
+    drop(writer);
+
+    let conn = open_read_conn(&path).expect("read again");
+    let updated = load_player_queue(&conn)
+        .expect("load again")
+        .expect("queue present");
+    assert_eq!(updated.state, state);
+    assert_eq!(updated.tracks.len(), 3);
+    drop(conn);
 
     let _ = std::fs::remove_file(path);
 }

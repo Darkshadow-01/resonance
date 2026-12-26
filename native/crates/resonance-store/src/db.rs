@@ -3,6 +3,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial.sql");
+const MIGRATION_0002: &str = include_str!("../migrations/0002_player_queue.sql");
 
 #[derive(Debug, Clone)]
 pub struct StorePaths {
@@ -49,12 +50,18 @@ fn apply_pragmas(conn: &Connection, writable: bool) -> AppResult<()> {
 
 fn run_migrations(conn: &Connection) -> AppResult<()> {
     conn.execute_batch(MIGRATION_0001).map_err(map_db_err)?;
+    conn.execute_batch(MIGRATION_0002).map_err(map_db_err)?;
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
     conn.execute(
         "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (1, ?1)",
+        [now_ms],
+    )
+    .map_err(map_db_err)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (2, ?1)",
         [now_ms],
     )
     .map_err(map_db_err)?;

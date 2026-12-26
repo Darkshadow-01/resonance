@@ -1,5 +1,8 @@
 use crate::db::{map_db_err, open_write_conn};
-use resonance_domain::{Album, AppError, AppResult, Artist, EqProfile, ErrorCode, OutputRule, Track};
+use crate::queue::{write_player_queue, write_player_queue_state, QueueTrackRecord};
+use resonance_domain::{
+    Album, AppError, AppResult, Artist, EqProfile, ErrorCode, OutputRule, QueueState, Track,
+};
 use rusqlite::{params, Connection};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -39,6 +42,15 @@ pub enum WriteCommand {
     },
     SaveEqProfile(EqProfile),
     SaveOutputRule(OutputRule),
+    SavePlayerQueue {
+        state: QueueState,
+        tracks: Vec<QueueTrackRecord>,
+        reply: Sender<AppResult<()>>,
+    },
+    SavePlayerQueueState {
+        state: QueueState,
+        reply: Sender<AppResult<()>>,
+    },
     Shutdown,
 }
 
@@ -220,6 +232,16 @@ fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
                         rule.updated_hlc as i64
                     ],
                 );
+            }
+            WriteCommand::SavePlayerQueue {
+                state,
+                tracks,
+                reply,
+            } => {
+                let _ = reply.send(write_player_queue(&mut conn, &state, &tracks));
+            }
+            WriteCommand::SavePlayerQueueState { state, reply } => {
+                let _ = reply.send(write_player_queue_state(&conn, &state));
             }
             WriteCommand::Shutdown => break,
         }

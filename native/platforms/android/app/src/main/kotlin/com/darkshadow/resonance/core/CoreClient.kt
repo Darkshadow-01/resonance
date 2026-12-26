@@ -197,6 +197,22 @@ class CoreClient(
         withCore { it.previousTrack() }
     }
 
+    fun toggleShuffle(seed: ULong) {
+        withCore { it.toggleShuffle(seed) }
+    }
+
+    fun cycleRepeat() {
+        withCore { it.cycleRepeat() }
+    }
+
+    fun removeQueueIndex(index: UInt) {
+        withCore { it.removeQueueIndex(index) }
+    }
+
+    fun moveQueueItem(fromIndex: UInt, toIndex: UInt) {
+        withCore { it.moveQueueItem(fromIndex, toIndex) }
+    }
+
     fun audioEngineHandlePtr(): Long = withCore { it.audioEngineHandlePtr().toLong() }
 
     fun connectServer(serverUrl: String, username: String, password: String, salt: String): ServerCredentials {

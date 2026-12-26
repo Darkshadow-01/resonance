@@ -74,6 +74,163 @@ fn replay_gain_prevents_peak_clipping() {
     assert!(decision.linear_gain * 0.95 <= 1.0001);
 }
 
+fn effective_ids(queue: &QueueState) -> Vec<String> {
+    queue
+        .effective_order()
+        .into_iter()
+        .filter_map(|idx| queue.base_ids.get(idx).cloned())
+        .collect()
+}
+
+#[test]
+fn queue_next_previous_and_repeat_modes_cover_boundaries() {
+    let mut queue = QueueState::default();
+    queue.set_queue(vec!["a".into(), "b".into(), "c".into()], 0);
+
+    assert_eq!(queue.current_track_id(), Some("a"));
+    assert_eq!(queue.peek_next_track_id(), Some("b"));
+    assert_eq!(queue.advance_next(), Some("b"));
+    assert_eq!(queue.advance_next(), Some("c"));
+    assert_eq!(queue.peek_next_track_id(), None);
+    assert_eq!(queue.advance_next(), None);
+    assert_eq!(queue.current_track_id(), Some("c"));
+
+    assert_eq!(queue.step_previous(), Some("b"));
+    assert_eq!(queue.step_previous(), Some("a"));
+    assert_eq!(queue.step_previous(), Some("a"));
+
+    queue.cycle_repeat();
+    assert_eq!(queue.repeat_mode, RepeatMode::All);
+    assert_eq!(queue.peek_next_track_id(), Some("b"));
+    assert_eq!(queue.advance_next(), Some("b"));
+    assert_eq!(queue.step_previous(), Some("a"));
+    assert_eq!(queue.step_previous(), Some("c"));
+
+    queue.cycle_repeat();
+    assert_eq!(queue.repeat_mode, RepeatMode::One);
+    assert_eq!(queue.current_track_id(), Some("c"));
+    assert_eq!(queue.peek_next_track_id(), Some("c"));
+    assert_eq!(queue.advance_next(), Some("c"));
+    assert_eq!(queue.current_track_id(), Some("c"));
+
+    queue.cycle_repeat();
+    assert_eq!(queue.repeat_mode, RepeatMode::Off);
+}
+
+#[test]
+fn queue_shuffle_is_deterministic_and_preserves_active_track() {
+    let ids: Vec<String> = (0..8).map(|i| format!("t-{i}")).collect();
+    let seed = 0xDEAD_BEEF_CAFE_BABEu64;
+
+    let mut first = QueueState::default();
+    first.set_queue(ids.clone(), 2);
+    first.toggle_shuffle(seed);
+    let order = first.effective_order();
+    assert_eq!(order.len(), ids.len());
+    assert_eq!(first.current_track_id(), Some("t-2"));
+    assert_ne!(effective_ids(&first), ids);
+
+    let mut second = QueueState::default();
+    second.set_queue(ids.clone(), 2);
+    second.toggle_shuffle(seed);
+    assert_eq!(second.effective_order(), order);
+    assert_eq!(second.current_track_id(), Some("t-2"));
+    assert_eq!(effective_ids(&second), effective_ids(&first));
+
+    let mut walk_a = first.clone();
+    let mut walk_b = second.clone();
+    for _ in 0..ids.len() {
+        assert_eq!(walk_a.current_track_id(), walk_b.current_track_id());
+        walk_a.advance_next();
+        walk_b.advance_next();
+    }
+
+    let active = first.current_track_id().expect("active track").to_string();
+    first.toggle_shuffle(seed);
+    assert!(!first.shuffle_enabled);
+    assert_eq!(first.current_track_id(), Some(active.as_str()));
+    assert_eq!(effective_ids(&first), ids);
+
+    let mut other_seed = QueueState::default();
+    other_seed.set_queue(ids, 2);
+    other_seed.toggle_shuffle(seed + 1);
+    assert_ne!(other_seed.effective_order(), order);
+}
+
+#[test]
+fn queue_remove_and_reorder_use_effective_order_and_keep_current_track() {
+    let mut queue = QueueState::default();
+    queue.set_queue(
+        vec!["a".into(), "b".into(), "c".into(), "d".into()],
+        2,
+    );
+    assert_eq!(queue.current_track_id(), Some("c"));
+
+    assert!(!queue.remove_at(99));
+    assert!(queue.remove_at(3));
+    assert_eq!(effective_ids(&queue), vec!["a", "b", "c"]);
+    assert_eq!(queue.current_track_id(), Some("c"));
+
+    assert!(!queue.move_item(0, 9));
+    assert!(queue.move_item(0, 2));
+    assert_eq!(effective_ids(&queue), vec!["b", "c", "a"]);
+    assert_eq!(queue.current_track_id(), Some("c"));
+    assert_eq!(queue.cursor, 1);
+
+    assert!(queue.move_item(2, 0));
+    assert_eq!(effective_ids(&queue), vec!["a", "b", "c"]);
+    assert_eq!(queue.current_track_id(), Some("c"));
+    assert_eq!(queue.cursor, 2);
+
+    // Removing the current track selects the next item, or clamps to the last.
+    assert!(queue.remove_at(2));
+    assert_eq!(effective_ids(&queue), vec!["a", "b"]);
+    assert_eq!(queue.current_track_id(), Some("b"));
+    assert!(queue.remove_at(0));
+    assert_eq!(effective_ids(&queue), vec!["b"]);
+    assert_eq!(queue.current_track_id(), Some("b"));
+    assert!(queue.remove_at(0));
+    assert!(effective_ids(&queue).is_empty());
+    assert_eq!(queue.current_track_id(), None);
+    assert_eq!(queue.cursor, 0);
+}
+
+#[test]
+fn queue_edits_on_shuffled_queue_keep_seeded_order_semantics() {
+    let ids: Vec<String> = (0..6).map(|i| format!("s-{i}")).collect();
+    let mut queue = QueueState::default();
+    queue.set_queue(ids, 0);
+    queue.toggle_shuffle(0x1234_5678_9ABC_DEF0);
+    let original = effective_ids(&queue);
+    let active = queue.current_track_id().expect("active").to_string();
+
+    let remove_at = original
+        .iter()
+        .position(|id| id != &active)
+        .expect("non-current item");
+    let removed = original[remove_at].clone();
+    assert!(queue.remove_at(remove_at));
+    let expected_after_remove: Vec<String> = original
+        .into_iter()
+        .filter(|id| id != &removed)
+        .collect();
+    assert_eq!(effective_ids(&queue), expected_after_remove);
+    assert_eq!(queue.current_track_id(), Some(active.as_str()));
+
+    let before_move = effective_ids(&queue);
+    assert!(queue.move_item(4, 1));
+    let mut expected_after_move = before_move.clone();
+    let moved = expected_after_move.remove(4);
+    expected_after_move.insert(1, moved);
+    assert_eq!(effective_ids(&queue), expected_after_move);
+    assert_eq!(queue.current_track_id(), Some(active.as_str()));
+    let active_pos = expected_after_move
+        .iter()
+        .position(|id| id == &active)
+        .expect("active in order");
+    assert_eq!(queue.cursor, active_pos);
+}
+
 #[test]
 fn seek_capability_plans_all_four_modes() {
     assert_eq!(
