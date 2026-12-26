@@ -23,10 +23,16 @@ import com.darkshadow.resonance.core.CoreClient
 
 @Composable
 fun PlayerFeatureScreen(core: CoreClient) {
-    val playback by core.playback.collectAsState()
+    val playbackState by core.playback.collectAsState()
     val meters by core.meters.collectAsState()
     var draggingMs by remember { mutableStateOf<Float?>(null) }
-    val duration = playback.durationMs.coerceAtLeast(1L).toFloat()
+
+    val playback = playbackState
+    if (playback == null) {
+        Text("Initializing core…", style = MaterialTheme.typography.bodyMedium)
+        return
+    }
+    val duration = playback.durationMs.toLong().coerceAtLeast(1L).toFloat()
 
     Column(
         modifier = Modifier

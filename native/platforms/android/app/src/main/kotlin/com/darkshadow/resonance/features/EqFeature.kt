@@ -35,7 +35,10 @@ fun EqFeatureScreen(core: CoreClient) {
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Equalizer · Route: ${playback.activeEqProfileId}", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Equalizer · Route: ${playback?.activeEqProfileId ?: "…"}",
+            style = MaterialTheme.typography.titleMedium,
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

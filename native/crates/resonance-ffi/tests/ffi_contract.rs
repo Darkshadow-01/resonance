@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use resonance_ffi::snapshots::SnapshotRepeatMode;
 use resonance_ffi::ResonanceCore;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -38,12 +39,14 @@ fn core_constructs_and_serves_versioned_snapshots() {
     assert_eq!(library.version, initial.library_version);
     assert_eq!(library.album_count, 0);
 
+    core.cycle_repeat();
     core.pause();
     let after_pause = core.versions();
-    assert_eq!(after_pause.playback_version, initial.playback_version + 1);
+    assert_eq!(after_pause.playback_version, initial.playback_version + 2);
     let playback = core.playback_snapshot();
     assert_eq!(playback.version, after_pause.playback_version);
     assert!(!playback.is_playing);
+    assert_eq!(playback.repeat_mode, SnapshotRepeatMode::All);
 
     assert_ne!(core.audio_engine_handle_ptr(), 0);
 

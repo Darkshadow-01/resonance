@@ -28,6 +28,14 @@ pub enum SnapshotSeekKind {
     BufferedOnly,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum SnapshotRepeatMode {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
 /// Lane 2: Immutable playback control snapshot (0-10 Hz).
 /// Never carries 60 Hz playhead ticks — those live in `AtomicAudioMetrics` (Lane 3).
 #[derive(Debug, Clone, Serialize, Deserialize, uniffi::Record)]
@@ -44,7 +52,7 @@ pub struct PlaybackSnapshot {
     pub seek_kind: SnapshotSeekKind,
     pub max_seekable_ms: u64,
     pub shuffle_enabled: bool,
-    pub repeat_mode: u8,
+    pub repeat_mode: SnapshotRepeatMode,
     pub active_eq_profile_id: String,
     pub signal_summary: Option<String>,
     pub error_message: Option<String>,
@@ -65,7 +73,7 @@ impl Default for PlaybackSnapshot {
             seek_kind: SnapshotSeekKind::ExactLocal,
             max_seekable_ms: 0,
             shuffle_enabled: false,
-            repeat_mode: 0,
+            repeat_mode: SnapshotRepeatMode::Off,
             active_eq_profile_id: "flat".into(),
             signal_summary: None,
             error_message: None,
