@@ -4,10 +4,10 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
 
-- [ ] Core DSP applies a 5-band graphic EQ with smooth parameter changes and headroom/limiter safety; profile save/load persists in SQLite and survives restart.
-- [ ] Android EQ screen edits real core state and reflects active profile/signal summary; no local-only slider.
-- [ ] Android reports normalized output route signatures; core resolves rules and switches profiles on route change (e.g. wired/USB/Bluetooth/speaker).
-- [ ] Verified on emulator/unit tests: change EQ, restart app and confirm persistence; route change triggers configured profile.
+- [x] Core DSP applies a 5-band graphic EQ with smooth parameter changes and headroom/limiter safety; profile save/load persists in SQLite and survives restart.
+- [x] Android EQ screen edits real core state and reflects active profile/signal summary; no local-only slider.
+- [x] Android reports normalized output route signatures; core resolves rules and switches profiles on route change (e.g. wired/USB/Bluetooth/speaker).
+- [x] Verified on emulator/unit tests: change EQ, restart app and confirm persistence; route change triggers configured profile.
