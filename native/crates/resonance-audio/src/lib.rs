@@ -9,6 +9,7 @@ pub mod decode;
 pub mod dsp;
 pub mod engine;
 pub mod metrics;
+pub mod opus;
 pub mod resample;
 pub mod ring_buffer;
 pub mod source;

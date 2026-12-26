@@ -218,6 +218,20 @@ fn duration_ms_for(decoder: &TrackDecoder) -> u64 {
         .unwrap_or(0)
 }
 
+fn output_duration_frames(
+    decoder: &TrackDecoder,
+    resampler: &Option<OptionalResampler>,
+    output_sample_rate_hz: u32,
+) -> u64 {
+    let frames = decoder.info.duration_frames.unwrap_or(0);
+    if resampler.as_ref().is_some_and(OptionalResampler::is_active) {
+        let src = u64::from(decoder.info.sample_rate_hz.max(1));
+        frames.saturating_mul(u64::from(output_sample_rate_hz.max(1))) / src
+    } else {
+        frames
+    }
+}
+
 fn build_signal_report(
     decoder: &TrackDecoder,
     resampler: &Option<OptionalResampler>,
@@ -287,6 +301,24 @@ fn advance_playback_segments(
     }
 }
 
+fn process_and_push(
+    pcm: &mut [f32],
+    dsp: &mut DspChain,
+    render: &SharedRenderState,
+    segments: &mut VecDeque<Segment>,
+    config: &AudioConfig,
+) {
+    let channels = config.channels.max(1) as usize;
+    let (pl, pr) = dsp.process_interleaved(pcm, channels);
+    render.metrics.store_peaks(pl, pr);
+    let pushed = render.ring.push_slice(pcm);
+    if let Some(back) = segments.back_mut() {
+        back.output_frames += (pushed / channels) as u64;
+    }
+    let buffered = (render.ring.available_read() / channels) as u64;
+    render.metrics.buffered_frames.store(buffered, Ordering::Relaxed);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decode_active_chunk(
     decoder: &mut TrackDecoder,
@@ -300,6 +332,13 @@ fn decode_active_chunk(
 ) -> AppResult<bool> {
     decoded_pcm.clear();
     if !decoder.decode_next(decoded_pcm)? {
+        resampled_pcm.clear();
+        if let Some(rs) = resampler.as_mut() {
+            rs.flush_interleaved(resampled_pcm)?;
+        }
+        if !resampled_pcm.is_empty() {
+            process_and_push(resampled_pcm, dsp, render, segments, config);
+        }
         if let Some(back) = segments.back_mut() {
             back.complete = true;
         }
@@ -313,15 +352,9 @@ fn decode_active_chunk(
         Some(rs) => rs.process_interleaved(decoded_pcm, resampled_pcm)?,
         None => resampled_pcm.extend_from_slice(decoded_pcm),
     }
-    let channels = config.channels.max(1) as usize;
-    let (pl, pr) = dsp.process_interleaved(resampled_pcm, channels);
-    render.metrics.store_peaks(pl, pr);
-    let pushed = render.ring.push_slice(resampled_pcm);
-    if let Some(back) = segments.back_mut() {
-        back.output_frames += (pushed / channels) as u64;
+    if !resampled_pcm.is_empty() {
+        process_and_push(resampled_pcm, dsp, render, segments, config);
     }
-    let buffered = (render.ring.available_read() / channels) as u64;
-    render.metrics.buffered_frames.store(buffered, Ordering::Relaxed);
     Ok(true)
 }
 
@@ -386,13 +419,17 @@ fn run_decode_loop(
                         Ok(mut dec) => {
                             let src_sr = dec.info.sample_rate_hz;
                             let dur_ms = duration_ms_for(&dec);
-                            let dur_frames = dec.info.duration_frames.unwrap_or(0);
                             resampler = OptionalResampler::new(
                                 src_sr,
                                 config.output_sample_rate_hz,
                                 dec.info.channels.max(1) as usize,
                             )
                             .ok();
+                            let dur_frames = output_duration_frames(
+                                &dec,
+                                &resampler,
+                                config.output_sample_rate_hz,
+                            );
                             dsp.set_sample_rate(config.output_sample_rate_hz);
                             dsp.apply_profile(&current_profile, replay_gain_linear);
                             let start_frames = start_position_ms
@@ -639,12 +676,9 @@ fn run_decode_loop(
                         render.metrics.is_playing.store(was_playing, Ordering::Release);
                     }
                 }
-                AudioCommand::ApplyEq {
-                    profile,
-                    replay_gain_linear,
-                } => {
+                AudioCommand::ApplyEq { profile } => {
                     current_profile = profile;
-                    dsp.apply_profile(&current_profile, replay_gain_linear);
+                    dsp.apply_profile(&current_profile, active_replay_gain_linear);
                 }
                 AudioCommand::Clear => {
                     render.metrics.is_playing.store(false, Ordering::Release);
@@ -731,13 +765,17 @@ fn run_decode_loop(
                     }
                     let src_sr = next.decoder.info.sample_rate_hz;
                     let dur_ms = duration_ms_for(&next.decoder);
-                    let dur_frames = next.decoder.info.duration_frames.unwrap_or(0);
                     resampler = OptionalResampler::new(
                         src_sr,
                         config.output_sample_rate_hz,
                         next.decoder.info.channels.max(1) as usize,
                     )
                     .ok();
+                    let dur_frames = output_duration_frames(
+                        &next.decoder,
+                        &resampler,
+                        config.output_sample_rate_hz,
+                    );
                     dsp.apply_profile(&current_profile, next.replay_gain_linear);
                     let report = build_signal_report(
                         &next.decoder,

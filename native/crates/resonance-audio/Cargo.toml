@@ -8,6 +8,7 @@ license.workspace = true
 resonance-domain.workspace = true
 symphonia.workspace = true
 rubato.workspace = true
+opus-decoder.workspace = true
 
 # Optional: isolate minimal unsafe exclusively to the lock-free SPSC ring buffer
 # so the real-time audio pull callback performs zero allocation, zero locks, zero syscalls.
