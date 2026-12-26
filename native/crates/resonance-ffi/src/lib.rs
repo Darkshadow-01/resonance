@@ -10,10 +10,11 @@ pub mod snapshots;
 
 use crate::c_abi::ResonanceAudioHandle;
 use crate::snapshots::{
-    AlbumCardDto, AlbumPage, AlbumPageCursor, LibrarySnapshot, LocalTrackInput, OutputRoute,
-    PlaybackSnapshot, QueueTrackSnapshot, ServerCredentials, SnapshotPlaybackPhase,
-    SnapshotRepeatMode, SnapshotSeekKind, SnapshotSourceKind, SnapshotSyncPhase, StateVersions,
-    StreamQuality, TrackDto,
+    AlbumCardDto, AlbumPage, AlbumPageCursor, DownloadItemSnapshot, DownloadPinKind,
+    LibrarySnapshot, LocalTrackInput, OutputRoute, PlaybackSnapshot, QueueTrackSnapshot,
+    ServerCredentials, SnapshotDownloadState, SnapshotPlaybackPhase, SnapshotRepeatMode,
+    SnapshotSeekKind, SnapshotSourceKind, SnapshotSyncPhase, StateVersions, StreamQuality,
+    TrackDto,
 };
 use resonance_audio::{
     AudioCommand, AudioConfig, AudioEvent, AudioWorker, ByteSource, LocalFileSource,
@@ -21,24 +22,24 @@ use resonance_audio::{
 };
 use resonance_domain::{
     resolve_output_rule, AppError, AppResult, AudioCodec, EqProfile, ErrorCode,
-    OutputRouteSignature, OutputRule, PageCursor, QueueState, RepeatMode, SeekAction,
+    OutputRouteSignature, OutputRule, PageCursor, PinKind, QueueState, RepeatMode, SeekAction,
     SeekCapability, StreamQualityMode, Track,
 };
 use resonance_audio::SignalPathReport;
 use resonance_store::{
-    load_player_queue, open_read_conn, DownloadsRepo, LibraryCounts, LibraryReader,
-    QueueTrackRecord, StorePaths, StoreWriter, WriteCommand,
+    load_player_queue, open_read_conn, DownloadState as StoreDownloadState, DownloadsRepo,
+    LibraryCounts, LibraryReader, QueueTrackRecord, StorePaths, StoreWriter, WriteCommand,
 };
 use resonance_sync::{
-    resolve_playback_source, AuthCredentials, DeltaSyncEngine, RangeHttpByteSource,
-    ResolvedPlaybackSource, SubsonicClient, SyncPhase,
+    resolve_playback_source, AuthCredentials, DeltaSyncEngine, DownloadRequest, DownloadWorker,
+    RangeHttpByteSource, ResolvedPlaybackSource, SubsonicClient, SyncPhase,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 uniffi::setup_scaffolding!("resonance");
 
@@ -225,6 +226,7 @@ pub struct ResonanceCore {
     active_seek_cap: Mutex<SeekCapability>,
     runtime: tokio::runtime::Runtime,
     last_play_request: Mutex<Option<PlayTrackRequest>>,
+    download_cap_bytes: Mutex<u64>,
     audio_handle: *mut ResonanceAudioHandle,
 }
 
@@ -361,6 +363,53 @@ impl ResonanceCore {
         replay_gain_linear: f32,
     ) -> Result<bool, FfiError> {
         self.play_local_if_downloaded_inner(&server_id, &track_id, hint_ext, replay_gain_linear)
+            .map_err(FfiError::from)
+    }
+
+    /// Downloads one synced track at original quality into the local store.
+    /// Optionally pins it to a track/album/playlist entity so eviction keeps it.
+    pub fn download_track(
+        &self,
+        server_id: String,
+        track_id: String,
+        pin_kind: Option<DownloadPinKind>,
+        pin_entity_id: Option<String>,
+    ) -> Result<(), FfiError> {
+        self.download_track_inner(&server_id, &track_id, pin_kind, pin_entity_id)
+            .map_err(FfiError::from)
+    }
+
+    /// Deletes a completed download if no pin still references it.
+    pub fn delete_download(
+        &self,
+        server_id: String,
+        track_id: String,
+    ) -> Result<(), FfiError> {
+        self.delete_download_inner(&server_id, &track_id)
+            .map_err(FfiError::from)
+    }
+
+    /// Releases an album/playlist/track pin group and deletes tracks left unpinned.
+    pub fn delete_download_entity(
+        &self,
+        server_id: String,
+        pin_kind: DownloadPinKind,
+        pin_entity_id: String,
+    ) -> Result<u64, FfiError> {
+        self.delete_download_entity_inner(&server_id, pin_kind, &pin_entity_id)
+            .map_err(FfiError::from)
+    }
+
+    /// Sets the storage cap and evicts oldest unpinned downloads down to it.
+    pub fn set_download_storage_cap_bytes(&self, cap_bytes: u64) -> Result<(), FfiError> {
+        self.set_download_storage_cap_inner(cap_bytes)
+            .map_err(FfiError::from)
+    }
+
+    pub fn download_storage_used_bytes(&self) -> Result<u64, FfiError> {
+        let conn = open_read_conn(&self.paths.db_path)?;
+        DownloadsRepo::new(&conn)
+            .total_completed_bytes()
             .map_err(FfiError::from)
     }
 
@@ -526,6 +575,7 @@ impl ResonanceCore {
             active_seek_cap: Mutex::new(SeekCapability::ExactLocal),
             runtime,
             last_play_request: Mutex::new(None),
+            download_cap_bytes: Mutex::new(DEFAULT_DOWNLOAD_CAP_BYTES),
             audio_handle,
         })
     }
@@ -609,6 +659,7 @@ impl ResonanceCore {
             s.sync_error = None;
             s.active_server_id = Some(server_id.clone());
         });
+        self.refresh_downloads(&server_id);
         Ok(ServerCredentials {
             server_id,
             server_url: creds.server_url,
@@ -654,8 +705,9 @@ impl ResonanceCore {
             s.sync_completed = 0;
             s.sync_total = 0;
             s.sync_error = None;
-            s.active_server_id = Some(server_id);
+            s.active_server_id = Some(server_id.clone());
         });
+        self.refresh_downloads(&server_id);
         Ok(())
     }
 
@@ -710,6 +762,7 @@ impl ResonanceCore {
             s.sync_error = None;
             s.active_server_id = Some(server_id.clone());
         });
+        self.refresh_downloads(&server_id);
 
         let state = Arc::clone(&self.state);
         let writer = Arc::clone(&self.writer);
@@ -868,6 +921,13 @@ impl ResonanceCore {
         })?;
         let local_path = DownloadsRepo::new(&conn).completed_local_path(server_id, track_id)?;
         drop(conn);
+        if local_path.is_some() {
+            let _ = self.writer.send(WriteCommand::TouchDownload {
+                server_id: server_id.to_string(),
+                track_id: track_id.to_string(),
+                now_ms: now_ms(),
+            });
+        }
 
         if let Ok(mut slot) = self.last_play_request.lock() {
             *slot = Some(PlayTrackRequest {
@@ -1068,6 +1128,250 @@ impl ResonanceCore {
             s.source_summary = Some(source_summary);
             s.signal_summary = None;
             s.error_message = Some(message.to_string());
+        });
+    }
+
+    fn download_track_inner(
+        &self,
+        server_id: &str,
+        track_id: &str,
+        pin_kind: Option<DownloadPinKind>,
+        pin_entity_id: Option<String>,
+    ) -> AppResult<()> {
+        let creds = self.active_credentials(server_id)?;
+        let pin = parse_download_pin(pin_kind, pin_entity_id)?;
+        let track = {
+            let conn = open_read_conn(&self.paths.db_path)?;
+            LibraryReader::new(&conn).track(server_id, track_id)?.ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::NotFound,
+                    "track metadata is missing from the library store",
+                    false,
+                )
+            })?
+        };
+        if let Some(existing) = {
+            let conn = open_read_conn(&self.paths.db_path)?;
+            DownloadsRepo::new(&conn).completed_local_path(server_id, track_id)?
+        } {
+            if Path::new(&existing).is_file() {
+                if let Some((kind, ref entity)) = pin {
+                    self.add_download_pin(server_id, track_id, kind, entity)?;
+                }
+                self.refresh_downloads(server_id);
+                return Ok(());
+            }
+        }
+
+        let (final_path, part_path) =
+            download_paths(&self.paths, server_id, track_id, track.codec);
+        let final_string = final_path.to_string_lossy().into_owned();
+        let part_string = part_path.to_string_lossy().into_owned();
+        let existing_bytes = std::fs::metadata(&part_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
+        write_call(&self.writer, |reply| WriteCommand::DownloadQueued {
+            server_id: server_id.to_string(),
+            track_id: track_id.to_string(),
+            part_path: part_string,
+            expected_bytes: track.file_size_bytes,
+            downloaded_bytes: existing_bytes,
+            now_ms: now_ms(),
+            reply,
+        })?;
+        if let Some((kind, entity)) = pin {
+            self.add_download_pin(server_id, track_id, kind, &entity)?;
+        }
+        self.refresh_downloads(server_id);
+        write_call(&self.writer, |reply| WriteCommand::DownloadDownloading {
+            server_id: server_id.to_string(),
+            track_id: track_id.to_string(),
+            reply,
+        })?;
+        self.refresh_downloads(server_id);
+
+        let request = DownloadRequest {
+            server_id: server_id.to_string(),
+            track_id: track_id.to_string(),
+            part_path: part_path.clone(),
+            final_path: final_path.clone(),
+            expected_bytes: track.file_size_bytes,
+            expected_sha256: None,
+        };
+        let state = &self.state;
+        let writer = &self.writer;
+        let mut last_reported = existing_bytes;
+        let mut last_released = Instant::now() - Duration::from_secs(1);
+        let outcome = {
+            let runtime = build_runtime()?;
+            runtime.block_on(DownloadWorker::new(&self.client).download_original_with_progress(
+                &creds,
+                &request,
+                |written| {
+                    let now = Instant::now();
+                    if written > last_reported
+                        && written.saturating_sub(last_reported) < 32 * 1024
+                        && now.duration_since(last_released) < Duration::from_millis(100)
+                    {
+                        return;
+                    }
+                    last_reported = written;
+                    last_released = now;
+                    let _ = writer.send(WriteCommand::DownloadProgress {
+                        server_id: server_id.to_string(),
+                        track_id: track_id.to_string(),
+                        downloaded_bytes: written,
+                    });
+                    state.bump_library(|snapshot| {
+                        if let Some(item) = snapshot
+                            .downloads
+                            .iter_mut()
+                            .find(|item| item.track_id == track_id)
+                        {
+                            item.state = SnapshotDownloadState::Downloading;
+                            item.downloaded_bytes = written;
+                        }
+                    });
+                },
+            ))
+        };
+
+        match outcome {
+            Ok((bytes, sha256_hex)) => {
+                write_call(&self.writer, |reply| WriteCommand::DownloadComplete {
+                    server_id: server_id.to_string(),
+                    track_id: track_id.to_string(),
+                    final_path: final_string,
+                    bytes,
+                    sha256_hex,
+                    now_ms: now_ms(),
+                    reply,
+                })?;
+                self.refresh_downloads(server_id);
+                self.enforce_download_cap()?;
+                self.refresh_downloads(server_id);
+                Ok(())
+            }
+            Err(err) => {
+                let downloaded = std::fs::metadata(&part_path)
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                let _ = write_call(&self.writer, |reply| WriteCommand::DownloadFailed {
+                    server_id: server_id.to_string(),
+                    track_id: track_id.to_string(),
+                    downloaded_bytes: Some(downloaded),
+                    reply,
+                });
+                self.refresh_downloads(server_id);
+                Err(err)
+            }
+        }
+    }
+
+    fn add_download_pin(
+        &self,
+        server_id: &str,
+        track_id: &str,
+        kind: PinKind,
+        entity_id: &str,
+    ) -> AppResult<()> {
+        write_call(&self.writer, |reply| WriteCommand::AddDownloadPin {
+            server_id: server_id.to_string(),
+            track_id: track_id.to_string(),
+            kind,
+            entity_id: entity_id.to_string(),
+            now_ms: now_ms(),
+            reply,
+        })
+    }
+
+    fn delete_download_inner(&self, server_id: &str, track_id: &str) -> AppResult<()> {
+        write_call(&self.writer, |reply| WriteCommand::DeleteDownload {
+            server_id: server_id.to_string(),
+            track_id: track_id.to_string(),
+            reply,
+        })?;
+        self.refresh_downloads(server_id);
+        Ok(())
+    }
+
+    fn delete_download_entity_inner(
+        &self,
+        server_id: &str,
+        pin_kind: DownloadPinKind,
+        pin_entity_id: &str,
+    ) -> AppResult<u64> {
+        let kind = pin_kind_to_domain(pin_kind);
+        let removed = write_call(&self.writer, |reply| WriteCommand::DeleteDownloadEntity {
+            server_id: server_id.to_string(),
+            kind,
+            entity_id: pin_entity_id.to_string(),
+            reply,
+        })?;
+        self.refresh_downloads(server_id);
+        Ok(removed)
+    }
+
+    fn set_download_storage_cap_inner(&self, cap_bytes: u64) -> AppResult<()> {
+        match self.download_cap_bytes.lock() {
+            Ok(mut guard) => *guard = cap_bytes,
+            Err(_) => {
+                return Err(AppError::new(
+                    ErrorCode::Storage,
+                    "download storage cap state unavailable",
+                    true,
+                ));
+            }
+        }
+        self.enforce_download_cap()?;
+        if let Some(server_id) = self.state.library_snapshot().active_server_id {
+            self.refresh_downloads(&server_id);
+        }
+        Ok(())
+    }
+
+    fn enforce_download_cap(&self) -> AppResult<()> {
+        let cap_bytes = self
+            .download_cap_bytes
+            .lock()
+            .map(|guard| *guard)
+            .unwrap_or(DEFAULT_DOWNLOAD_CAP_BYTES);
+        write_call(&self.writer, |reply| WriteCommand::EvictDownloadsToCap {
+            cap_bytes,
+            reply,
+        })?;
+        Ok(())
+    }
+
+    fn refresh_downloads(&self, server_id: &str) {
+        let Ok(conn) = open_read_conn(&self.paths.db_path) else {
+            return;
+        };
+        let Ok(entries) = DownloadsRepo::new(&conn).list_for_server(server_id) else {
+            return;
+        };
+        let items: Vec<DownloadItemSnapshot> = entries
+            .into_iter()
+            .map(|entry| DownloadItemSnapshot {
+                track_id: entry.track_id,
+                state: match entry.state {
+                    StoreDownloadState::Queued => SnapshotDownloadState::Queued,
+                    StoreDownloadState::Downloading => SnapshotDownloadState::Downloading,
+                    StoreDownloadState::Complete => SnapshotDownloadState::Complete,
+                    StoreDownloadState::Failed => SnapshotDownloadState::Failed,
+                },
+                downloaded_bytes: entry.downloaded_bytes,
+                expected_bytes: entry.expected_bytes,
+                pinned: entry.pinned,
+            })
+            .collect();
+        let completed = items
+            .iter()
+            .filter(|item| item.state == SnapshotDownloadState::Complete)
+            .count() as u64;
+        self.state.bump_library(|snapshot| {
+            snapshot.download_count = completed;
+            snapshot.downloads = items;
         });
     }
 
@@ -1970,6 +2274,81 @@ fn build_runtime() -> AppResult<tokio::runtime::Runtime> {
         .enable_all()
         .build()
         .map_err(|e| AppError::new(ErrorCode::Unknown, format!("async runtime init failed: {e}"), false))
+}
+
+const DEFAULT_DOWNLOAD_CAP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+fn write_call<T>(
+    writer: &StoreWriter,
+    build: impl FnOnce(mpsc::Sender<AppResult<T>>) -> WriteCommand,
+) -> AppResult<T> {
+    let (reply, rx) = mpsc::channel();
+    writer.send(build(reply))?;
+    match rx.recv() {
+        Ok(result) => result,
+        Err(_) => Err(AppError::new(
+            ErrorCode::Storage,
+            "writer channel closed",
+            true,
+        )),
+    }
+}
+
+fn pin_kind_to_domain(kind: DownloadPinKind) -> PinKind {
+    match kind {
+        DownloadPinKind::Track => PinKind::Track,
+        DownloadPinKind::Album => PinKind::Album,
+        DownloadPinKind::Playlist => PinKind::Playlist,
+    }
+}
+
+fn parse_download_pin(
+    pin_kind: Option<DownloadPinKind>,
+    pin_entity_id: Option<String>,
+) -> AppResult<Option<(PinKind, String)>> {
+    match (pin_kind, pin_entity_id) {
+        (None, None) => Ok(None),
+        (Some(kind), Some(entity_id)) if !entity_id.trim().is_empty() => {
+            Ok(Some((pin_kind_to_domain(kind), entity_id)))
+        }
+        _ => Err(AppError::new(
+            ErrorCode::InvalidState,
+            "download pin requires both a kind and entity id",
+            false,
+        )),
+    }
+}
+
+fn safe_path_component(input: &str) -> String {
+    let mut out = String::new();
+    for ch in input.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+        if out.len() >= 96 {
+            break;
+        }
+    }
+    if out.is_empty() || out == "." || out == ".." {
+        "default".to_string()
+    } else {
+        out
+    }
+}
+
+fn download_paths(
+    paths: &StorePaths,
+    server_id: &str,
+    track_id: &str,
+    codec: AudioCodec,
+) -> (PathBuf, PathBuf) {
+    let ext = codec_hint_ext(codec).unwrap_or("bin");
+    let dir = paths.downloads_dir.join(safe_path_component(server_id));
+    let final_path = dir.join(format!("{}.{}", safe_path_component(track_id), ext));
+    let part_path = PathBuf::from(format!("{}.part", final_path.to_string_lossy()));
+    (final_path, part_path)
 }
 
 fn now_ms() -> i64 {

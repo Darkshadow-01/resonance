@@ -27,6 +27,5 @@ class PlatformServices(private val context: Context) {
     }
 
     // TODO: Store server auth tokens sealed with Android Keystore AES-256-GCM key.
-    // TODO: Schedule expedited WorkManager jobs for offline album/playlist downloads
-    //       and durable outbox flush on network regain.
+    // TODO: durable outbox flush on network regain (downloads use DownloadScheduler).
 }

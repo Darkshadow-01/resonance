@@ -30,12 +30,37 @@ pub struct LibrarySnapshot {
     pub artist_count: u64,
     pub track_count: u64,
     pub download_count: u64,
+    pub downloads: Vec<DownloadItemSnapshot>,
     pub syncing: bool,
     pub sync_phase: SnapshotSyncPhase,
     pub sync_completed: u64,
     pub sync_total: u64,
     pub sync_error: Option<String>,
     pub active_server_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum SnapshotDownloadState {
+    Queued,
+    Downloading,
+    Complete,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum DownloadPinKind {
+    Track,
+    Album,
+    Playlist,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct DownloadItemSnapshot {
+    pub track_id: String,
+    pub state: SnapshotDownloadState,
+    pub downloaded_bytes: u64,
+    pub expected_bytes: Option<u64>,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
