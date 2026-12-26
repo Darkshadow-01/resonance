@@ -57,11 +57,11 @@ class ResonanceMediaService : MediaLibraryService() {
                 )
                 .build()
 
-            val playlist = if (snap.title != null) {
+            val playlist = if (snap?.title != null) {
                 listOf(
                     MediaItemData.Builder("current")
                         .setMediaItem(MediaItem.fromUri("resonance://current"))
-                        .setDurationUs(snap.durationMs * 1_000L)
+                        .setDurationUs(snap.durationMs.toLong() * 1_000L)
                         .build()
                 )
             } else {
@@ -70,8 +70,8 @@ class ResonanceMediaService : MediaLibraryService() {
 
             return State.Builder()
                 .setAvailableCommands(commands)
-                .setPlayWhenReady(snap.isPlaying, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
-                .setPlaybackState(if (snap.isBuffering) STATE_BUFFERING else STATE_READY)
+                .setPlayWhenReady(snap?.isPlaying == true, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                .setPlaybackState(if (snap?.isBuffering == true) STATE_BUFFERING else STATE_READY)
                 .setPlaylist(playlist)
                 .setContentPositionMs { meters.positionMs }
                 .build()

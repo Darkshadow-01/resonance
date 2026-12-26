@@ -32,7 +32,7 @@ fun LibraryFeatureScreen(core: CoreClient) {
 
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
-            text = "Library · ${library.albumCount} albums",
+            text = "Library · ${library?.albumCount ?: 0UL} albums",
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         )

@@ -10,14 +10,15 @@ pub mod snapshots;
 
 use crate::c_abi::ResonanceAudioHandle;
 use crate::snapshots::{
-    AlbumCardDto, LibrarySnapshot, OutputRoute, PlaybackSnapshot, SnapshotSeekKind, StateVersions,
+    AlbumCardDto, LibrarySnapshot, OutputRoute, PlaybackSnapshot, SnapshotRepeatMode,
+    SnapshotSeekKind, StateVersions,
 };
 use resonance_audio::{
     AudioCommand, AudioConfig, AudioEvent, AudioWorker, LocalFileSource, SharedRenderState,
 };
 use resonance_domain::{
     resolve_output_rule, AppError, AppResult, EqProfile, OutputRouteSignature, OutputRule,
-    PageCursor, QueueState, SeekAction, SeekCapability,
+    PageCursor, QueueState, RepeatMode, SeekAction, SeekCapability,
 };
 use resonance_store::{
     open_read_conn, DownloadsRepo, LibraryReader, StorePaths, StoreWriter, WriteCommand,
@@ -94,8 +95,8 @@ impl SharedState {
     }
 
     fn bump_playback(&self, mutate: impl FnOnce(&mut PlaybackSnapshot)) {
-        let v = self.playback_version.fetch_add(1, Ordering::AcqRel) + 1;
         if let Ok(mut snap) = self.playback_snap.lock() {
+            let v = self.playback_version.fetch_add(1, Ordering::AcqRel) + 1;
             snap.version = v;
             mutate(&mut snap);
         }
@@ -103,8 +104,8 @@ impl SharedState {
     }
 
     fn bump_library(&self, mutate: impl FnOnce(&mut LibrarySnapshot)) {
-        let v = self.library_version.fetch_add(1, Ordering::AcqRel) + 1;
         if let Ok(mut snap) = self.library_snap.lock() {
+            let v = self.library_version.fetch_add(1, Ordering::AcqRel) + 1;
             snap.version = v;
             mutate(&mut snap);
         }
@@ -112,10 +113,9 @@ impl SharedState {
     }
 
     fn notify_wake(&self) {
-        if let Ok(guard) = self.wake.lock() {
-            if let Some(observer) = guard.as_ref() {
-                observer.on_versions_changed(self.versions());
-            }
+        let observer = self.wake.lock().ok().and_then(|g| g.as_ref().cloned());
+        if let Some(observer) = observer {
+            observer.on_versions_changed(self.versions());
         }
     }
 }
@@ -156,6 +156,12 @@ impl ResonanceCore {
     pub fn set_wake_observer(&self, observer: Arc<dyn WakeObserver>) {
         if let Ok(mut guard) = self.state.wake.lock() {
             *guard = Some(observer);
+        }
+    }
+
+    pub fn clear_wake_observer(&self) {
+        if let Ok(mut guard) = self.state.wake.lock() {
+            *guard = None;
         }
     }
 
@@ -448,9 +454,13 @@ impl ResonanceCore {
             .lock()
             .map(|mut q| {
                 q.cycle_repeat();
-                q.repeat_mode as u8
+                match q.repeat_mode {
+                    RepeatMode::Off => SnapshotRepeatMode::Off,
+                    RepeatMode::All => SnapshotRepeatMode::All,
+                    RepeatMode::One => SnapshotRepeatMode::One,
+                }
             })
-            .unwrap_or(0);
+            .unwrap_or(SnapshotRepeatMode::Off);
         self.state.bump_playback(|s| s.repeat_mode = mode);
     }
 
