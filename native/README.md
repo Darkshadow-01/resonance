@@ -21,21 +21,26 @@ cd native
 cargo check --workspace
 cargo test --workspace
 
-# Generate Swift bindings (Apple)
-cargo build -p resonance-ffi --release --target aarch64-apple-ios
-cargo run -p uniffi-bindgen generate \
-  crates/resonance-ffi/src/resonance.udl \
+# Build Android arm64-v8a/x86_64 libraries (direct NDK, no cargo-ndk) + Kotlin bindings
+./scripts/build_android.sh
+
+# Build debug APK (also runs the native build task when inputs change)
+cd platforms/android
+ANDROID_HOME="$HOME/Android/Sdk" ./gradlew :app:assembleDebug
+
+# Run the on-device UniFFI smoke test
+ANDROID_HOME="$HOME/Android/Sdk" ./gradlew :app:connectedDebugAndroidTest
+
+# Generate Swift bindings (Apple) via UniFFI proc-macro library metadata
+cargo build -p resonance-ffi
+cargo run -p uniffi-bindgen -- generate \
+  --library target/debug/libresonance_ffi.dylib \
   --language swift \
   --out-dir platforms/ios/ResonanceApp/Generated
-
-# Generate Kotlin bindings + Android shared library (cargo-ndk)
-cargo ndk -t arm64-v8a -o platforms/android/app/src/main/jniLibs \
-  build -p resonance-ffi --release
-cargo run -p uniffi-bindgen generate \
-  crates/resonance-ffi/src/resonance.udl \
-  --language kotlin \
-  --out-dir platforms/android/app/src/main/kotlin/com/darkshadow/resonance/generated
 ```
+
+UniFFI exports live in Rust (`#[derive(uniffi::...)]` / `#[uniffi::export]`); there is no UDL file.
+Generated Kotlin bindings, native libraries, and build output live under `platforms/android/app/build/`.
 
 ## Performance Budgets (CI Gates)
 

@@ -1,6 +1,6 @@
 //! UniFFI facade + raw C ABI real-time audio boundary.
 //!
-//! Shells interact with `ResonanceCoreFacade` using three strictly separated lanes:
+//! Shells interact with `ResonanceCore` using three strictly separated lanes:
 //! - Lane 1 (`library_version`): paged catalog, downloads, EQ rules, settings
 //! - Lane 2 (`playback_version`): current track, phase, seek capability, queue summary
 //! - Lane 3 (raw C ABI atomics): playhead ms, buffered ms, peaks, underrun count
@@ -10,14 +10,14 @@ pub mod snapshots;
 
 use crate::c_abi::ResonanceAudioHandle;
 use crate::snapshots::{
-    AlbumCardDto, LibrarySnapshot, PlaybackSnapshot, SnapshotSeekKind, StateVersions,
+    AlbumCardDto, LibrarySnapshot, OutputRoute, PlaybackSnapshot, SnapshotSeekKind, StateVersions,
 };
 use resonance_audio::{
     AudioCommand, AudioConfig, AudioEvent, AudioWorker, LocalFileSource, SharedRenderState,
 };
 use resonance_domain::{
-    resolve_output_rule, AppResult, EqProfile, OutputRouteSignature, OutputRule, PageCursor,
-    QueueState, SeekAction, SeekCapability,
+    resolve_output_rule, AppError, AppResult, EqProfile, OutputRouteSignature, OutputRule,
+    PageCursor, QueueState, SeekAction, SeekCapability,
 };
 use resonance_store::{
     open_read_conn, DownloadsRepo, LibraryReader, StorePaths, StoreWriter, WriteCommand,
@@ -27,8 +27,40 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
+uniffi::setup_scaffolding!("resonance");
+
+#[uniffi::export(with_foreign)]
 pub trait WakeObserver: Send + Sync {
     fn on_versions_changed(&self, versions: StateVersions);
+}
+
+#[derive(Debug, uniffi::Error)]
+pub enum FfiError {
+    Failure {
+        code: String,
+        detail: String,
+        retryable: bool,
+    },
+}
+
+impl std::fmt::Display for FfiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failure { detail, .. } => f.write_str(detail),
+        }
+    }
+}
+
+impl std::error::Error for FfiError {}
+
+impl From<AppError> for FfiError {
+    fn from(err: AppError) -> Self {
+        Self::Failure {
+            code: format!("{:?}", err.code),
+            detail: err.message,
+            retryable: err.retryable,
+        }
+    }
 }
 
 struct SharedState {
@@ -45,6 +77,20 @@ impl SharedState {
             library_version: self.library_version.load(Ordering::Acquire),
             playback_version: self.playback_version.load(Ordering::Acquire),
         }
+    }
+
+    fn library_snapshot(&self) -> LibrarySnapshot {
+        self.library_snap
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    fn playback_snapshot(&self) -> PlaybackSnapshot {
+        self.playback_snap
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 
     fn bump_playback(&self, mutate: impl FnOnce(&mut PlaybackSnapshot)) {
@@ -74,7 +120,8 @@ impl SharedState {
     }
 }
 
-pub struct ResonanceCoreFacade {
+#[derive(uniffi::Object)]
+pub struct ResonanceCore {
     paths: StorePaths,
     writer: StoreWriter,
     audio_worker: AudioWorker,
@@ -89,12 +136,104 @@ pub struct ResonanceCoreFacade {
 // Safety: `audio_handle` is uniquely owned by this facade and dropped once on Drop;
 // its consumer render method is invoked solely by the single OS audio callback thread.
 #[allow(unsafe_code)]
-unsafe impl Send for ResonanceCoreFacade {}
+unsafe impl Send for ResonanceCore {}
 #[allow(unsafe_code)]
-unsafe impl Sync for ResonanceCoreFacade {}
+unsafe impl Sync for ResonanceCore {}
 
-impl ResonanceCoreFacade {
-    pub fn open(db_path: String, downloads_dir: String, covers_dir: String) -> AppResult<Self> {
+#[uniffi::export]
+impl ResonanceCore {
+    #[uniffi::constructor]
+    pub fn open(
+        db_path: String,
+        downloads_dir: String,
+        covers_dir: String,
+    ) -> Result<Arc<Self>, FfiError> {
+        Self::open_inner(db_path, downloads_dir, covers_dir)
+            .map(Arc::new)
+            .map_err(FfiError::from)
+    }
+
+    pub fn set_wake_observer(&self, observer: Arc<dyn WakeObserver>) {
+        if let Ok(mut guard) = self.state.wake.lock() {
+            *guard = Some(observer);
+        }
+    }
+
+    pub fn versions(&self) -> StateVersions {
+        self.state.versions()
+    }
+
+    pub fn library_snapshot(&self) -> LibrarySnapshot {
+        self.state.library_snapshot()
+    }
+
+    pub fn playback_snapshot(&self) -> PlaybackSnapshot {
+        self.state.playback_snapshot()
+    }
+
+    pub fn albums_page(
+        &self,
+        server_id: String,
+        limit: u32,
+        after_sort: Option<String>,
+        after_id: Option<String>,
+    ) -> Result<Vec<AlbumCardDto>, FfiError> {
+        self.albums_page_inner(&server_id, limit as usize, after_sort, after_id)
+            .map_err(FfiError::from)
+    }
+
+    pub fn play_local_if_downloaded(
+        &self,
+        server_id: String,
+        track_id: String,
+        hint_ext: Option<String>,
+        replay_gain_linear: f32,
+    ) -> Result<bool, FfiError> {
+        self.play_local_if_downloaded_inner(&server_id, &track_id, hint_ext, replay_gain_linear)
+            .map_err(FfiError::from)
+    }
+
+    pub fn play(&self) {
+        self.play_inner();
+    }
+
+    pub fn pause(&self) {
+        self.pause_inner();
+    }
+
+    pub fn seek_ms(&self, requested_ms: u64) {
+        self.seek_ms_inner(requested_ms);
+    }
+
+    pub fn toggle_shuffle(&self, seed: u64) {
+        self.toggle_shuffle_inner(seed);
+    }
+
+    pub fn cycle_repeat(&self) {
+        self.cycle_repeat_inner();
+    }
+
+    pub fn update_output_route(&self, route: OutputRoute) {
+        self.update_output_route_inner(OutputRouteSignature {
+            transport: route.transport,
+            device_key: route.device_key,
+            display_name: route.display_name,
+            max_sample_rate_hz: route.max_sample_rate_hz,
+        });
+    }
+
+    /// Raw opaque pointer passed straight to Swift/C++ real-time audio render host.
+    pub fn audio_engine_handle_ptr(&self) -> u64 {
+        self.audio_handle as usize as u64
+    }
+}
+
+impl ResonanceCore {
+    fn open_inner(
+        db_path: String,
+        downloads_dir: String,
+        covers_dir: String,
+    ) -> AppResult<Self> {
         let paths = StorePaths {
             db_path: PathBuf::from(db_path),
             downloads_dir: PathBuf::from(downloads_dir),
@@ -185,33 +324,7 @@ impl ResonanceCoreFacade {
         })
     }
 
-    pub fn set_wake_observer(&self, observer: Arc<dyn WakeObserver>) {
-        if let Ok(mut guard) = self.state.wake.lock() {
-            *guard = Some(observer);
-        }
-    }
-
-    pub fn versions(&self) -> StateVersions {
-        self.state.versions()
-    }
-
-    pub fn library_snapshot(&self) -> LibrarySnapshot {
-        self.state
-            .library_snap
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
-    }
-
-    pub fn playback_snapshot(&self) -> PlaybackSnapshot {
-        self.state
-            .playback_snap
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
-    }
-
-    pub fn albums_page(
+    fn albums_page_inner(
         &self,
         server_id: &str,
         limit: usize,
@@ -243,7 +356,7 @@ impl ResonanceCoreFacade {
     }
 
     /// Plays a local completed download if available (always preferred over remote streaming).
-    pub fn play_local_if_downloaded(
+    fn play_local_if_downloaded_inner(
         &self,
         server_id: &str,
         track_id: &str,
@@ -274,18 +387,18 @@ impl ResonanceCoreFacade {
         Ok(true)
     }
 
-    pub fn play(&self) {
+    fn play_inner(&self) {
         let _ = self.audio_worker.send(AudioCommand::Play);
         self.state.bump_playback(|s| s.is_playing = true);
     }
 
-    pub fn pause(&self) {
+    fn pause_inner(&self) {
         let _ = self.audio_worker.send(AudioCommand::Pause);
         self.state.bump_playback(|s| s.is_playing = false);
     }
 
     /// Plans seek through explicit `SeekCapability` state machine before dispatching.
-    pub fn seek_ms(&self, requested_ms: u64) {
+    fn seek_ms_inner(&self, requested_ms: u64) {
         let cap = self
             .active_seek_cap
             .lock()
@@ -317,7 +430,7 @@ impl ResonanceCoreFacade {
         }
     }
 
-    pub fn toggle_shuffle(&self, seed: u64) {
+    fn toggle_shuffle_inner(&self, seed: u64) {
         let enabled = self
             .queue
             .lock()
@@ -329,7 +442,7 @@ impl ResonanceCoreFacade {
         self.state.bump_playback(|s| s.shuffle_enabled = enabled);
     }
 
-    pub fn cycle_repeat(&self) {
+    fn cycle_repeat_inner(&self) {
         let mode = self
             .queue
             .lock()
@@ -342,7 +455,7 @@ impl ResonanceCoreFacade {
     }
 
     /// Evaluates deterministic output-based EQ rule when OS route changes and dispatches live.
-    pub fn update_output_route(&self, route: OutputRouteSignature) {
+    fn update_output_route_inner(&self, route: OutputRouteSignature) {
         let rules = self.output_rules.lock().map(|g| g.clone()).unwrap_or_default();
         let profile_id = resolve_output_rule(&route, &rules)
             .map(|r| r.eq_profile_id.clone())
@@ -380,13 +493,9 @@ impl ResonanceCoreFacade {
         Ok(())
     }
 
-    /// Returns raw handle pointer strictly for OS audio host registration.
-    pub fn audio_engine_handle_ptr(&self) -> u64 {
-        self.audio_handle as usize as u64
-    }
 }
 
-impl Drop for ResonanceCoreFacade {
+impl Drop for ResonanceCore {
     #[allow(unsafe_code)]
     fn drop(&mut self) {
         // Caller must stop OS audio callback before releasing the facade.

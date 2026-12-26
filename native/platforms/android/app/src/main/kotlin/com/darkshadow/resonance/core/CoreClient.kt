@@ -6,6 +6,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import uniffi.resonance.OutputRoute
+import uniffi.resonance.ResonanceCore
+import uniffi.resonance.SnapshotSeekKind
+import uniffi.resonance.StateVersions
+import uniffi.resonance.WakeObserver
 import java.io.File
 
 @Immutable
@@ -24,7 +29,7 @@ data class PlaybackSnapshotUi(
     val title: String? = null,
     val artist: String? = null,
     val durationMs: Long = 0L,
-    val seekKind: String = "ExactLocal",
+    val seekKind: SnapshotSeekKind = SnapshotSeekKind.EXACT_LOCAL,
     val maxSeekableMs: Long = 0L,
     val activeEqProfileId: String = "flat",
     val signalSummary: String? = null,
@@ -54,6 +59,7 @@ class CoreClient(private val context: Context) {
     private val _meters = MutableStateFlow(FastMetersUi())
     val meters: StateFlow<FastMetersUi> = _meters.asStateFlow()
 
+    private var core: ResonanceCore? = null
     private var lastLibVersion = 0L
     private var lastPlayVersion = 0L
 
@@ -63,42 +69,85 @@ class CoreClient(private val context: Context) {
         val coversDir = File(context.cacheDir, "covers")
         downloadsDir.mkdirs()
         coversDir.mkdirs()
-        // TODO: Construct UniFFI `ResonanceCore(dbFile.path, downloadsDir.path, coversDir.path)`,
-        // attach `WakeListener`, and forward `audioEngineHandlePtr()` to `oboe_bridge.cpp`.
+
+        val opened = ResonanceCore.open(
+            dbFile.absolutePath,
+            downloadsDir.absolutePath,
+            coversDir.absolutePath,
+        )
+        core = opened
+        opened.setWakeObserver(object : WakeObserver {
+            override fun onVersionsChanged(versions: StateVersions) {
+                onVersionsChanged(
+                    versions.libraryVersion.toLong(),
+                    versions.playbackVersion.toLong(),
+                )
+            }
+        })
+        refreshLibrary()
+        refreshPlayback()
+    }
+
+    private fun activeCore(): ResonanceCore =
+        checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
+
+    private fun refreshLibrary() {
+        val snap = activeCore().librarySnapshot()
+        lastLibVersion = snap.version.toLong()
+        _library.value = LibrarySnapshotUi(
+            version = snap.version.toLong(),
+            albumCount = snap.albumCount.toLong(),
+            downloadCount = snap.downloadCount.toLong(),
+            syncing = snap.syncing,
+        )
+    }
+
+    private fun refreshPlayback() {
+        val snap = activeCore().playbackSnapshot()
+        lastPlayVersion = snap.version.toLong()
+        _playback.value = PlaybackSnapshotUi(
+            version = snap.version.toLong(),
+            isPlaying = snap.isPlaying,
+            isBuffering = snap.isBuffering,
+            title = snap.title,
+            artist = snap.artist,
+            durationMs = snap.durationMs.toLong(),
+            seekKind = snap.seekKind,
+            maxSeekableMs = snap.maxSeekableMs.toLong(),
+            activeEqProfileId = snap.activeEqProfileId,
+            signalSummary = snap.signalSummary,
+        )
     }
 
     fun onVersionsChanged(libraryVersion: Long, playbackVersion: Long) {
         if (libraryVersion != lastLibVersion) {
-            lastLibVersion = libraryVersion
-            // TODO: Pull ONLY `core.librarySnapshot()`.
-            _library.update { it.copy(version = libraryVersion) }
+            refreshLibrary()
         }
         if (playbackVersion != lastPlayVersion) {
-            lastPlayVersion = playbackVersion
-            // TODO: Pull ONLY `core.playbackSnapshot()`.
-            _playback.update { it.copy(version = playbackVersion) }
+            refreshPlayback()
         }
     }
 
     fun play() {
-        _playback.update { it.copy(isPlaying = true) }
-        // TODO: core.play()
+        activeCore().play()
+        refreshPlayback()
     }
 
     fun pause() {
-        _playback.update { it.copy(isPlaying = false) }
-        // TODO: core.pause()
+        activeCore().pause()
+        refreshPlayback()
     }
 
     fun commitSeek(targetMs: Long) {
         val snap = _playback.value
-        val clamped = if (snap.seekKind == "BufferedOnly") {
+        val clamped = if (snap.seekKind == SnapshotSeekKind.BUFFERED_ONLY) {
             targetMs.coerceIn(0L, snap.maxSeekableMs)
         } else {
             targetMs.coerceIn(0L, snap.durationMs)
         }
+        activeCore().seekMs(clamped.toULong())
+        refreshPlayback()
         _meters.update { it.copy(positionMs = clamped) }
-        // TODO: core.seekMs(clamped)
     }
 
     fun updateFastMeters(positionMs: Long, bufferedMs: Long, peakLeft: Float, peakRight: Float) {
@@ -114,6 +163,14 @@ class CoreClient(private val context: Context) {
     }
 
     fun updateOutputRoute(transport: String, deviceKey: String, displayName: String, maxRateHz: Int) {
-        // TODO: core.updateOutputRoute(...)
+        activeCore().updateOutputRoute(
+            OutputRoute(
+                transport = transport,
+                deviceKey = deviceKey,
+                displayName = displayName,
+                maxSampleRateHz = maxRateHz.toUInt(),
+            ),
+        )
+        refreshPlayback()
     }
 }

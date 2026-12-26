@@ -3,8 +3,12 @@ project(resonance_audio_bridge LANGUAGES CXX)
 
 find_package(oboe REQUIRED CONFIG)
 
-# Shared library built from Rust via `cargo-ndk` into src/main/jniLibs/<abi>/libresonance_ffi.so
-set(RUST_LIB_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}/libresonance_ffi.so")
+set(RESONANCE_FFI_LIBS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../build/generated/jniLibs"
+    CACHE PATH "Directory containing <abi>/libresonance_ffi.so")
+set(RUST_LIB_PATH "${RESONANCE_FFI_LIBS_DIR}/${ANDROID_ABI}/libresonance_ffi.so")
+if(NOT EXISTS "${RUST_LIB_PATH}")
+    message(FATAL_ERROR "Missing ${RUST_LIB_PATH}. Run native/scripts/build_android.sh or ./gradlew assembleDebug from native/platforms/android.")
+endif()
 set(RUST_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../../crates/resonance-ffi/include")
 
 add_library(resonance_ffi SHARED IMPORTED)

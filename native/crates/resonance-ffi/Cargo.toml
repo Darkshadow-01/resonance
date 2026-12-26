@@ -17,9 +17,6 @@ uniffi.workspace = true
 serde.workspace = true
 tokio.workspace = true
 
-[build-dependencies]
-uniffi = { version = "0.28", features = ["build"] }
-
 # C ABI audio render entrypoint requires isolated unsafe pointer conversion.
 [lints.rust]
 unsafe_code = "warn"
