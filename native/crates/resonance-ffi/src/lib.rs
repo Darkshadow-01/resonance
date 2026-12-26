@@ -13,6 +13,7 @@ use crate::snapshots::{
     AlbumCardDto, AlbumPage, AlbumPageCursor, DownloadItemSnapshot, DownloadPinKind,
     LibrarySnapshot, LocalTrackInput, OutboxFlushSummary, OutputRoute, PlaybackSnapshot,
     QueueTrackSnapshot, ServerCredentials, SnapshotDownloadState, SnapshotPlaybackPhase,
+    SnapshotReplayGainMode,
     SnapshotRepeatMode, SnapshotSeekKind, SnapshotSourceKind, SnapshotSyncPhase, StateVersions,
     StreamQuality, TrackDto,
 };
@@ -21,9 +22,9 @@ use resonance_audio::{
     SharedRenderState,
 };
 use resonance_domain::{
-    resolve_output_rule, AppError, AppResult, AudioCodec, EqProfile, ErrorCode,
-    OutputRouteSignature, OutputRule, PageCursor, PinKind, QueueState, RepeatMode, SeekAction,
-    SeekCapability, StreamQualityMode, Track,
+    resolve_output_rule, select_replay_gain, AppError, AppResult, AudioCodec, EqProfile,
+    ErrorCode, OutputRouteSignature, OutputRule, PageCursor, PinKind, QueueState,
+    ReplayGainMode, RepeatMode, SeekAction, SeekCapability, StreamQualityMode, Track,
 };
 use resonance_audio::SignalPathReport;
 use resonance_store::{
@@ -351,6 +352,24 @@ impl ResonanceCore {
     ) -> Result<(), FfiError> {
         self.play_track_inner(&server_id, &track_id, quality, replay_gain_linear)
             .map_err(FfiError::from)
+    }
+
+    /// Plays a synced track with track/album ReplayGain (or off) resolved from
+    /// stored ReplayGain tags, including peak-based clipping protection.
+    pub fn play_track_with_replay_gain(
+        &self,
+        server_id: String,
+        track_id: String,
+        quality: StreamQuality,
+        replay_gain_mode: SnapshotReplayGainMode,
+    ) -> Result<(), FfiError> {
+        self.play_track_with_replay_gain_inner(
+            &server_id,
+            &track_id,
+            quality,
+            replay_gain_mode,
+        )
+        .map_err(FfiError::from)
     }
 
     pub fn retry_playback(&self) -> Result<(), FfiError> {
@@ -1020,6 +1039,33 @@ impl ResonanceCore {
             request.quality,
             request.replay_gain_linear,
         )
+    }
+
+    fn play_track_with_replay_gain_inner(
+        &self,
+        server_id: &str,
+        track_id: &str,
+        quality: StreamQuality,
+        replay_gain_mode: SnapshotReplayGainMode,
+    ) -> AppResult<()> {
+        let conn = open_read_conn(&self.paths.db_path)?;
+        let track = LibraryReader::new(&conn)
+            .track(server_id, track_id)?
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::NotFound,
+                    "track metadata is missing from the library store",
+                    false,
+                )
+            })?;
+        drop(conn);
+        let mode = match replay_gain_mode {
+            SnapshotReplayGainMode::Track => ReplayGainMode::Track,
+            SnapshotReplayGainMode::Album => ReplayGainMode::Album,
+            SnapshotReplayGainMode::Off => ReplayGainMode::Off,
+        };
+        let decision = select_replay_gain(mode, &track.replay_gain, 0.0, true);
+        self.play_track_inner(server_id, track_id, quality, decision.linear_gain)
     }
 
     fn play_track_inner(
@@ -2092,10 +2138,9 @@ impl ResonanceCore {
             .and_then(|list| list.iter().find(|p| p.id == profile_id).cloned())
             .unwrap_or_else(EqProfile::flat);
 
-        let _ = self.audio_worker.send(AudioCommand::ApplyEq {
-            profile: profile.clone(),
-            replay_gain_linear: 1.0,
-        });
+        let _ = self
+            .audio_worker
+            .send(AudioCommand::ApplyEq { profile: profile.clone() });
         self.state
             .bump_playback(|s| s.active_eq_profile_id = profile.id.clone());
     }
@@ -2110,10 +2155,7 @@ impl ResonanceCore {
                 list.push(profile.clone());
             }
         }
-        let _ = self.audio_worker.send(AudioCommand::ApplyEq {
-            profile,
-            replay_gain_linear: 1.0,
-        });
+        let _ = self.audio_worker.send(AudioCommand::ApplyEq { profile });
         self.state.bump_library(|_| {});
         Ok(())
     }

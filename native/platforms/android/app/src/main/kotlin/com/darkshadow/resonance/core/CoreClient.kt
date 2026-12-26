@@ -18,6 +18,7 @@ import uniffi.resonance.OutputRoute
 import uniffi.resonance.PlaybackSnapshot
 import uniffi.resonance.ResonanceCore
 import uniffi.resonance.ServerCredentials
+import uniffi.resonance.SnapshotReplayGainMode
 import uniffi.resonance.StateVersions
 import uniffi.resonance.StreamQuality
 import uniffi.resonance.TrackDto
@@ -191,6 +192,19 @@ class CoreClient(
             checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
         }
         opened.playTrack(serverId, trackId, quality, replayGainLinear)
+    }
+
+    fun playTrackWithReplayGain(
+        serverId: String,
+        trackId: String,
+        quality: StreamQuality = StreamQuality.Original,
+        replayGainMode: SnapshotReplayGainMode,
+    ) {
+        val opened = synchronized(stateLock) {
+            check(!closed) { "CoreClient is closed" }
+            checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
+        }
+        opened.playTrackWithReplayGain(serverId, trackId, quality, replayGainMode)
     }
 
     fun retryPlayback() {

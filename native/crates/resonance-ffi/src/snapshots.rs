@@ -77,6 +77,13 @@ pub struct DownloadItemSnapshot {
     pub pinned: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum SnapshotReplayGainMode {
+    Track,
+    Album,
+    Off,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum StreamQuality {
     /// Default: stream the original file untouched over range HTTP.
