@@ -41,12 +41,26 @@ pub enum AudioCommand {
         hint_ext: Option<String>,
         replay_gain_linear: f32,
         autoplay: bool,
+        token: u64,
+        track_id: String,
+        start_position_ms: u64,
+        queue_version: u64,
     },
     /// Dual-slot gapless preload triggered at 80% progress or 15 s remaining.
     PreloadNext {
         source: Box<dyn ByteSource>,
         hint_ext: Option<String>,
         replay_gain_linear: f32,
+        token: u64,
+        track_id: String,
+        queue_version: u64,
+    },
+    InvalidatePreload {
+        token: u64,
+        queue_version: u64,
+    },
+    Unload {
+        token: u64,
     },
     Play,
     Pause,

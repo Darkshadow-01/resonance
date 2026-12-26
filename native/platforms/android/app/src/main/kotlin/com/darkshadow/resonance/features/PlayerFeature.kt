@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -25,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.resonance.SnapshotPlaybackPhase
+import uniffi.resonance.SnapshotRepeatMode
 
 internal fun formatPlaybackTime(ms: Long): String {
     val totalSeconds = (ms.coerceAtLeast(0L)) / 1_000L
@@ -39,6 +42,12 @@ internal fun phaseLabel(phase: SnapshotPlaybackPhase): String = when (phase) {
     SnapshotPlaybackPhase.PLAYING -> "Playing"
     SnapshotPlaybackPhase.PAUSED -> "Paused"
     SnapshotPlaybackPhase.ENDED -> "Ended"
+}
+
+internal fun repeatLabel(mode: SnapshotRepeatMode): String = when (mode) {
+    SnapshotRepeatMode.OFF -> "Off"
+    SnapshotRepeatMode.ALL -> "All"
+    SnapshotRepeatMode.ONE -> "One"
 }
 
 @Composable
@@ -129,6 +138,55 @@ fun PlayerFeatureScreen(core: CoreClient) {
             }
             Button(onClick = { core.nextTrack() }, enabled = hasTrack) {
                 Text("Next")
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Button(
+                onClick = { core.toggleShuffle((System.nanoTime().toULong() or 1uL)) },
+                enabled = playback.queue.size > 1,
+            ) {
+                Text(if (playback.shuffleEnabled) "Shuffle On" else "Shuffle Off")
+            }
+            Button(onClick = { core.cycleRepeat() }, enabled = hasTrack) {
+                Text("Repeat: ${repeatLabel(playback.repeatMode)}")
+            }
+        }
+
+        Text("Queue (${playback.queue.size})", style = MaterialTheme.typography.titleMedium)
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            itemsIndexed(playback.queue) { index, item ->
+                val isCurrent = index == playback.queueIndex.toInt()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isCurrent) "▶ ${item.title}" else item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = "${item.artist} · ${item.album}",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    Button(
+                        onClick = { core.moveQueueItem(index.toUInt(), (index - 1).toUInt()) },
+                        enabled = index > 0,
+                    ) {
+                        Text("Up")
+                    }
+                    Button(onClick = { core.removeQueueIndex(index.toUInt()) }) {
+                        Text("Remove")
+                    }
+                }
             }
         }
     }

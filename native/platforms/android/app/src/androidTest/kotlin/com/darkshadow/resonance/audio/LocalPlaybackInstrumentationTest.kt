@@ -15,6 +15,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.resonance.LocalTrackInput
 import uniffi.resonance.SnapshotPlaybackPhase
+import uniffi.resonance.SnapshotRepeatMode
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -50,7 +51,14 @@ class LocalPlaybackInstrumentationTest {
         val second = first.copy(
             trackId = "fixture-2",
             title = "Fixture Tone II",
+            album = "Test Asset II",
             coverArtId = "cover-2",
+        )
+        val third = first.copy(
+            trackId = "fixture-3",
+            title = "Fixture Tone III",
+            album = "Test Asset III",
+            coverArtId = null,
         )
 
         var controller: MediaController? = null
@@ -168,6 +176,99 @@ class LocalPlaybackInstrumentationTest {
             waitUntil("media session previous metadata") {
                 onMain { controller?.mediaMetadata?.title?.toString() == "Fixture Tone" }
             }
+
+            // Queue controls mutate core state through the real FFI snapshot lane.
+            app.coreClient.loadLocalQueue(listOf(first, second, third), 0u)
+            waitUntil("three-track queue snapshot") {
+                val snap = app.coreClient.playback.value
+                snap != null &&
+                    snap.queue.map { it.id }.toList() == listOf("fixture-1", "fixture-2", "fixture-3") &&
+                    snap.queueIndex == 0u
+            }
+            app.coreClient.cycleRepeat()
+            waitUntil("repeat all") {
+                app.coreClient.playback.value?.repeatMode == SnapshotRepeatMode.ALL
+            }
+            app.coreClient.cycleRepeat()
+            waitUntil("repeat one") {
+                app.coreClient.playback.value?.repeatMode == SnapshotRepeatMode.ONE
+            }
+            app.coreClient.cycleRepeat()
+            waitUntil("repeat off") {
+                app.coreClient.playback.value?.repeatMode == SnapshotRepeatMode.OFF
+            }
+            val seed = 0xDEADBEEFCAFEBABEuL
+            app.coreClient.toggleShuffle(seed)
+            waitUntil("shuffle enabled and deterministic order") {
+                val snap = app.coreClient.playback.value
+                snap != null &&
+                    snap.shuffleEnabled &&
+                    snap.currentTrackId == "fixture-1" &&
+                    snap.queue.size == 3 &&
+                    snap.queueIndex.toInt() ==
+                    snap.queue.indexOfFirst { it.id == "fixture-1" }
+            }
+            app.coreClient.toggleShuffle(seed)
+            waitUntil("unshuffle restores base order") {
+                val snap = app.coreClient.playback.value
+                snap != null &&
+                    !snap.shuffleEnabled &&
+                    snap.queue.map { it.id }.toList() ==
+                    listOf("fixture-1", "fixture-2", "fixture-3") &&
+                    snap.queueIndex == 0u
+            }
+            app.coreClient.moveQueueItem(2u, 0u)
+            waitUntil("queue reorder keeps current track") {
+                val snap = app.coreClient.playback.value
+                snap != null &&
+                    snap.queue.map { it.id }.toList() ==
+                    listOf("fixture-3", "fixture-1", "fixture-2") &&
+                    snap.currentTrackId == "fixture-1" &&
+                    snap.queueIndex == 1u
+            }
+            app.coreClient.removeQueueIndex(0u)
+            waitUntil("queue remove shifts active index") {
+                val snap = app.coreClient.playback.value
+                snap != null &&
+                    snap.queue.map { it.id }.toList() ==
+                    listOf("fixture-1", "fixture-2") &&
+                    snap.currentTrackId == "fixture-1" &&
+                    snap.queueIndex == 0u
+            }
+
+            // Two-track album boundary auto-advances gaplessly through the real engine.
+            app.coreClient.playQueueIndex(0u)
+            waitUntil("gapless first track playing") {
+                val snap = app.coreClient.playback.value
+                snap != null &&
+                    snap.currentTrackId == "fixture-1" &&
+                    snap.album == "Test Asset" &&
+                    snap.phase == SnapshotPlaybackPhase.PLAYING
+            }
+            val transitionStartMs = System.currentTimeMillis()
+            waitUntil("gapless auto-advance to second track", timeoutMs = 12_000) {
+                val snap = app.coreClient.playback.value
+                snap != null &&
+                    snap.currentTrackId == "fixture-2" &&
+                    snap.queueIndex == 1u &&
+                    snap.album == "Test Asset II" &&
+                    snap.phase == SnapshotPlaybackPhase.PLAYING &&
+                    snap.isPlaying
+            }
+            val transitionElapsedMs = System.currentTimeMillis() - transitionStartMs
+            assertTrue(
+                "gapless transition stalled: ${transitionElapsedMs}ms",
+                transitionElapsedMs < 10_000L,
+            )
+            val secondStart = System.currentTimeMillis()
+            waitUntil("second track position advances after gapless handoff") {
+                ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+                meterLongs[1] >= 100L
+            }
+            assertTrue(
+                "second track did not start promptly",
+                System.currentTimeMillis() - secondStart < 3_000L,
+            )
         } finally {
             if (controller != null) {
                 runCatching { onMain { controller!!.release() } }

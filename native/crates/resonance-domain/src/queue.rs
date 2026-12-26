@@ -35,14 +35,13 @@ impl Default for QueueState {
 }
 
 impl QueueState {
-    pub fn effective_order(&self) -> Vec<usize> {
-        let len = self.base_ids.len();
+    fn order_for(len: usize, shuffle_enabled: bool, seed: u64) -> Vec<usize> {
         let mut order: Vec<usize> = (0..len).collect();
-        if !self.shuffle_enabled || len <= 1 {
+        if !shuffle_enabled || len <= 1 {
             return order;
         }
         // Deterministic xorshift64* Fisher-Yates shuffle anchored on the current track.
-        let mut state = self.shuffle_seed.max(1);
+        let mut state = seed.max(1);
         for i in (1..len).rev() {
             state ^= state >> 12;
             state ^= state << 25;
@@ -52,6 +51,23 @@ impl QueueState {
             order.swap(i, j);
         }
         order
+    }
+
+    pub fn effective_order(&self) -> Vec<usize> {
+        Self::order_for(self.base_ids.len(), self.shuffle_enabled, self.shuffle_seed)
+    }
+
+    /// Rewrites the canonical slots so the resulting effective order is exactly `ids`,
+    /// while keeping the shuffle seed/enabled flag unchanged.
+    fn apply_effective_ids(&mut self, ids: Vec<String>) {
+        let order = Self::order_for(ids.len(), self.shuffle_enabled, self.shuffle_seed);
+        let mut base = vec![String::new(); ids.len()];
+        for (id, slot) in ids.into_iter().zip(order) {
+            if let Some(target) = base.get_mut(slot) {
+                *target = id;
+            }
+        }
+        self.base_ids = base;
     }
 
     pub fn current_track_id(&self) -> Option<&str> {
@@ -79,6 +95,30 @@ impl QueueState {
             }
         };
         let base_idx = *order.get(next_cursor)?;
+        self.base_ids.get(base_idx).map(String::as_str)
+    }
+
+    /// Next track after an arbitrary track in the current effective order.
+    /// Used for gapless preloading when decode has advanced ahead of the playhead.
+    pub fn next_track_id_after(&self, track_id: &str) -> Option<&str> {
+        if self.base_ids.is_empty() {
+            return None;
+        }
+        let order = self.effective_order();
+        let pos = order
+            .iter()
+            .position(|&idx| self.base_ids.get(idx).map(String::as_str) == Some(track_id))?;
+        let next_pos = match self.repeat_mode {
+            RepeatMode::One => pos,
+            RepeatMode::All => (pos + 1) % order.len(),
+            RepeatMode::Off => {
+                if pos + 1 >= order.len() {
+                    return None;
+                }
+                pos + 1
+            }
+        };
+        let base_idx = *order.get(next_pos)?;
         self.base_ids.get(base_idx).map(String::as_str)
     }
 
@@ -144,18 +184,71 @@ impl QueueState {
         self.current_track_id()
     }
 
-    pub fn remove_at(&mut self, effective_index: usize) {
+    /// Removes the item at an index in the effective playback order.
+    /// Returns false when the index is out of range.
+    pub fn remove_at(&mut self, effective_index: usize) -> bool {
         let order = self.effective_order();
-        let Some(&base_idx) = order.get(effective_index) else {
-            return;
-        };
-        self.base_ids.remove(base_idx);
-        if self.base_ids.is_empty() {
+        if effective_index >= order.len() {
+            return false;
+        }
+        let current = self.current_track_id().map(ToOwned::to_owned);
+        let mut desired: Vec<String> = order
+            .iter()
+            .filter_map(|&idx| self.base_ids.get(idx).cloned())
+            .collect();
+        desired.remove(effective_index);
+
+        if desired.is_empty() {
+            self.base_ids.clear();
             self.cursor = 0;
-        } else if effective_index < self.cursor || self.cursor >= self.base_ids.len() {
-            self.cursor = self.cursor.saturating_sub(1).min(self.base_ids.len() - 1);
+        } else {
+            self.apply_effective_ids(desired);
+            let new_cursor = if effective_index < self.cursor {
+                self.cursor - 1
+            } else {
+                self.cursor
+            };
+            self.cursor = new_cursor.min(self.base_ids.len() - 1);
+            if let Some(active) = current {
+                let active_pos = self.effective_order().into_iter().position(|idx| {
+                    self.base_ids.get(idx).map(String::as_str) == Some(active.as_str())
+                });
+                if let Some(pos) = active_pos {
+                    self.cursor = pos;
+                }
+            }
         }
         self.version += 1;
+        true
+    }
+
+    /// Moves an item between indices in the effective playback order.
+    /// The current track stays active and its cursor follows it.
+    pub fn move_item(&mut self, from_effective: usize, to_effective: usize) -> bool {
+        let len = self.base_ids.len();
+        if from_effective >= len || to_effective >= len || from_effective == to_effective {
+            return false;
+        }
+        let current = self.current_track_id().map(ToOwned::to_owned);
+        let order = self.effective_order();
+        let mut desired: Vec<String> = order
+            .iter()
+            .filter_map(|&idx| self.base_ids.get(idx).cloned())
+            .collect();
+        let moved = desired.remove(from_effective);
+        desired.insert(to_effective, moved);
+        self.apply_effective_ids(desired);
+        if let Some(active) = current {
+            if let Some(pos) = self.effective_order().into_iter().position(|idx| {
+                self.base_ids.get(idx).map(String::as_str) == Some(active.as_str())
+            }) {
+                self.cursor = pos;
+            }
+        } else {
+            self.cursor = self.cursor.min(len.saturating_sub(1));
+        }
+        self.version += 1;
+        true
     }
 
     pub fn cycle_repeat(&mut self) {
