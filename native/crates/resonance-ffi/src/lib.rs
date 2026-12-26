@@ -22,9 +22,10 @@ use resonance_audio::{
     SharedRenderState,
 };
 use resonance_domain::{
-    resolve_output_rule, select_replay_gain, AppError, AppResult, AudioCodec, EqBand, EqFilterKind,
-    EqMode, EqProfile, ErrorCode, OutputRouteSignature, OutputRule, PageCursor, PinKind,
-    QueueState, ReplayGainMode, RepeatMode, SeekAction, SeekCapability, StreamQualityMode, Track,
+    resolve_output_rule, select_replay_gain, AppError, AppResult, AudioCodec, DetectedCapabilities,
+    EqBand, EqFilterKind, EqMode, EqProfile, ErrorCode, OutputRouteSignature, OutputRule,
+    PageCursor, PinKind, QueueState, ReplayGainMode, RepeatMode, SeekAction, SeekCapability,
+    StreamQualityMode, Track,
 };
 use resonance_audio::SignalPathReport;
 use resonance_store::{
@@ -36,7 +37,8 @@ use resonance_store::{
 use resonance_sync::{
     resolve_playback_source, AuthCredentials, DeltaSyncEngine, DownloadRequest, DownloadWorker,
     OutboxFlushSummary as SyncFlushSummary, OutboxSyncEngine, RangeHttpByteSource,
-    ResolvedPlaybackSource, SubsonicClient, SyncPhase,
+    RangeStreamControl, ResolvedPlaybackSource, SubsonicClient, SyncPhase,
+    TranscodeHttpByteSource, TranscodeStreamControl,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -229,11 +231,30 @@ pub struct ResonanceCore {
     output_rules: Mutex<Vec<OutputRule>>,
     active_route: Mutex<Option<OutputRouteSignature>>,
     active_seek_cap: Mutex<SeekCapability>,
+    active_stream_control: Arc<Mutex<Option<ActiveStreamControl>>>,
+    transcode_seek_generation: Arc<AtomicU64>,
     runtime: tokio::runtime::Runtime,
     last_play_request: Mutex<Option<PlayTrackRequest>>,
     download_cap_bytes: Mutex<u64>,
     audio_handle: *mut ResonanceAudioHandle,
 }
+
+#[derive(Clone)]
+enum ActiveStreamControl {
+    Range(Arc<RangeStreamControl>),
+    Transcode(Arc<TranscodeStreamControl>),
+}
+
+impl ActiveStreamControl {
+    fn cancel(&self) {
+        match self {
+            Self::Range(control) => control.cancel_current(),
+            Self::Transcode(control) => control.cancel(),
+        }
+    }
+}
+
+const TRANSCODE_SEEK_DEBOUNCE_MS: u64 = 100;
 
 #[derive(Clone)]
 struct PlayTrackRequest {
@@ -737,6 +758,8 @@ impl ResonanceCore {
             output_rules: Mutex::new(restored_rules),
             active_route: Mutex::new(None),
             active_seek_cap: Mutex::new(SeekCapability::ExactLocal),
+            active_stream_control: Arc::new(Mutex::new(None)),
+            transcode_seek_generation: Arc::new(AtomicU64::new(0)),
             runtime,
             last_play_request: Mutex::new(None),
             download_cap_bytes: Mutex::new(DEFAULT_DOWNLOAD_CAP_BYTES),
@@ -810,8 +833,10 @@ impl ResonanceCore {
             .get("openSubsonic")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let capabilities = runtime
+            .block_on(self.client.detect_capabilities(&creds, open_subsonic));
         let server_id = creds.server_id();
-        self.upsert_server_metadata(&creds, open_subsonic, now_ms())?;
+        self.upsert_server_metadata(&creds, open_subsonic, &capabilities, now_ms())?;
         let counts = self.current_counts(&server_id)?;
         set_active_credentials(&self.credentials, creds.clone())?;
         self.state.bump_library(|s| {
@@ -860,7 +885,18 @@ impl ResonanceCore {
             salt: credentials.salt,
         };
         let server_id = creds.server_id();
-        self.upsert_server_metadata(&creds, true, now_ms())?;
+        let stored_caps = {
+            let conn = open_read_conn(&self.paths.db_path)?;
+            LibraryReader::new(&conn)
+                .server_capabilities(&server_id)?
+                .unwrap_or_default()
+        };
+        self.upsert_server_metadata(
+            &creds,
+            stored_caps.open_subsonic,
+            &stored_caps,
+            now_ms(),
+        )?;
         let counts = self.current_counts(&server_id)?;
         set_active_credentials(&self.credentials, creds)?;
         self.state.bump_library(|s| {
@@ -916,7 +952,18 @@ impl ResonanceCore {
             salt: credentials.salt,
         };
         let server_id = creds.server_id();
-        self.upsert_server_metadata(&creds, true, now_ms())?;
+        let stored_caps = {
+            let conn = open_read_conn(&self.paths.db_path)?;
+            LibraryReader::new(&conn)
+                .server_capabilities(&server_id)?
+                .unwrap_or_default()
+        };
+        self.upsert_server_metadata(
+            &creds,
+            stored_caps.open_subsonic,
+            &stored_caps,
+            now_ms(),
+        )?;
         let counts = self.current_counts(&server_id)?;
         set_active_credentials(&self.credentials, creds.clone())?;
         self.state.bump_library(|s| {
@@ -984,6 +1031,7 @@ impl ResonanceCore {
         &self,
         creds: &AuthCredentials,
         open_subsonic: bool,
+        capabilities: &DetectedCapabilities,
         last_active_at: i64,
     ) -> AppResult<()> {
         let (reply, rx) = mpsc::channel();
@@ -992,7 +1040,8 @@ impl ResonanceCore {
             url: creds.server_url.clone(),
             username: creds.username.clone(),
             open_subsonic,
-            capabilities_json: "{}".into(),
+            capabilities_json: serde_json::to_string(capabilities)
+                .unwrap_or_else(|_| "{}".into()),
             last_active_at,
             reply,
         })?;
@@ -1116,6 +1165,7 @@ impl ResonanceCore {
             )
         })?;
         let local_path = DownloadsRepo::new(&conn).completed_local_path(server_id, track_id)?;
+        let server_caps = reader.server_capabilities(server_id)?.unwrap_or_default();
         drop(conn);
         if local_path.is_some() {
             let _ = self.writer.send(WriteCommand::TouchDownload {
@@ -1181,6 +1231,7 @@ impl ResonanceCore {
                     hint_ext,
                     replay_gain_linear,
                     SnapshotSourceKind::LocalDownload,
+                    None,
                 )
             }
             ResolvedPlaybackSource::RemoteOriginal { url } => {
@@ -1207,32 +1258,63 @@ impl ResonanceCore {
                         return Err(app_err);
                     }
                 };
+                let control = source.control();
                 self.dispatch_selected_track(
                     &track,
                     Box::new(source),
                     codec_hint_ext(track.codec).map(str::to_owned),
                     replay_gain_linear,
                     SnapshotSourceKind::RemoteOriginal,
+                    Some(ActiveStreamControl::Range(control)),
                 )
             }
             ResolvedPlaybackSource::RemoteTranscode {
-                max_bitrate_kbps, ..
+                url,
+                max_bitrate_kbps,
             } => {
-                let err = AppError::new(
-                    ErrorCode::InvalidState,
-                    format!(
-                        "MP3 transcode streaming ({max_bitrate_kbps} kbps) is not available yet"
-                    ),
-                    false,
-                );
-                self.record_play_failure(
+                let supports_offset = server_caps.transcode_offset;
+                let source = match TranscodeHttpByteSource::open(
+                    self.client.http().clone(),
+                    self.runtime.handle().clone(),
+                    url,
+                    self.client.stream_semaphore(),
+                    supports_offset,
+                    max_bitrate_kbps,
+                ) {
+                    Ok(source) => source,
+                    Err(err) => {
+                        let app_err = AppError::new(
+                            ErrorCode::Network,
+                            format!("remote transcode unavailable: {err}"),
+                            stream_error_retryable(err.kind()),
+                        );
+                        let seek_kind = if supports_offset {
+                            SnapshotSeekKind::TranscodeOffset
+                        } else {
+                            SnapshotSeekKind::BufferedOnly
+                        };
+                        self.record_play_failure(
+                            &track,
+                            SnapshotSourceKind::RemoteTranscode,
+                            source_summary_for_track(
+                                SnapshotSourceKind::RemoteTranscode,
+                                track.codec,
+                            ),
+                            seek_kind,
+                            &app_err.message,
+                        );
+                        return Err(app_err);
+                    }
+                };
+                let control = source.control();
+                self.dispatch_selected_track(
                     &track,
+                    Box::new(source),
+                    Some("mp3".into()),
+                    replay_gain_linear,
                     SnapshotSourceKind::RemoteTranscode,
-                    format!("Remote transcode · MP3 {max_bitrate_kbps} kbps"),
-                    SnapshotSeekKind::TranscodeOffset,
-                    &err.message,
-                );
-                Err(err)
+                    Some(ActiveStreamControl::Transcode(control)),
+                )
             }
         }
     }
@@ -1244,23 +1326,25 @@ impl ResonanceCore {
         hint_ext: Option<String>,
         replay_gain_linear: f32,
         source_kind: SnapshotSourceKind,
+        stream_control: Option<ActiveStreamControl>,
     ) -> AppResult<()> {
         let source_summary = source_summary_for_track(source_kind, track.codec);
-        let (seek_cap, seek_kind) = match source_kind {
-            SnapshotSourceKind::LocalFile | SnapshotSourceKind::LocalDownload => {
-                (SeekCapability::ExactLocal, SnapshotSeekKind::ExactLocal)
-            }
-            SnapshotSourceKind::RemoteOriginal => {
-                (SeekCapability::RangeHttp, SnapshotSeekKind::RangeHttp)
-            }
-            SnapshotSourceKind::RemoteTranscode => {
-                (SeekCapability::TranscodeOffset, SnapshotSeekKind::TranscodeOffset)
-            }
+        let seek_cap = source.seek_capability();
+        let seek_kind = match seek_cap {
+            SeekCapability::ExactLocal => SnapshotSeekKind::ExactLocal,
+            SeekCapability::RangeHttp => SnapshotSeekKind::RangeHttp,
+            SeekCapability::TranscodeOffset => SnapshotSeekKind::TranscodeOffset,
+            SeekCapability::BufferedOnly { .. } => SnapshotSeekKind::BufferedOnly,
+        };
+        let max_seekable_ms = match seek_cap {
+            SeekCapability::BufferedOnly { max_seekable_ms } => max_seekable_ms,
+            _ => track.duration_ms,
         };
         // A directly selected remote/download track replaces any local queue.
         if let Ok(mut queue) = self.queue.lock() {
             *queue = PlayerQueue::default();
         }
+        self.replace_stream_control(stream_control);
         let token = self.state.load_token.fetch_add(1, Ordering::AcqRel) + 1;
         if let Ok(mut cap) = self.active_seek_cap.lock() {
             *cap = seek_cap;
@@ -1293,13 +1377,30 @@ impl ResonanceCore {
             s.is_buffering = true;
             s.phase = SnapshotPlaybackPhase::Buffering;
             s.seek_kind = seek_kind;
-            s.max_seekable_ms = track.duration_ms;
+            s.max_seekable_ms = max_seekable_ms;
             s.source_kind = Some(source_kind);
             s.source_summary = Some(source_summary);
             s.signal_summary = None;
             s.error_message = None;
         });
         Ok(())
+    }
+
+    fn replace_stream_control(&self, control: Option<ActiveStreamControl>) {
+        let previous = match self.active_stream_control.lock() {
+            Ok(mut guard) => std::mem::replace(&mut *guard, control),
+            Err(_) => None,
+        };
+        if let Some(previous) = previous {
+            previous.cancel();
+        }
+    }
+
+    fn take_stream_control(&self) -> Option<ActiveStreamControl> {
+        self.active_stream_control
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
     }
 
     fn record_play_failure(
@@ -1783,6 +1884,7 @@ impl ResonanceCore {
             "Local file · {}",
             codec_label_from_hint(hint_ext.as_deref())
         );
+        self.replace_stream_control(None);
         let token = self.state.load_token.fetch_add(1, Ordering::AcqRel) + 1;
         if let Ok(mut cap) = self.active_seek_cap.lock() {
             *cap = SeekCapability::ExactLocal;
@@ -1966,11 +2068,26 @@ impl ResonanceCore {
 
     /// Plans seek through explicit `SeekCapability` state machine before dispatching.
     fn seek_ms_inner(&self, requested_ms: u64) {
-        let cap = self
+        let active_control = self
+            .active_stream_control
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        let mut cap = self
             .active_seek_cap
             .lock()
             .map(|g| *g)
             .unwrap_or(SeekCapability::ExactLocal);
+        if matches!(cap, SeekCapability::BufferedOnly { .. }) {
+            if let Some(ActiveStreamControl::Transcode(control)) = active_control.as_ref() {
+                cap = SeekCapability::BufferedOnly {
+                    max_seekable_ms: control.buffered_ms().max(1),
+                };
+                if let Ok(mut stored) = self.active_seek_cap.lock() {
+                    *stored = cap;
+                }
+            }
+        }
         let duration_ms = self
             .state
             .playback_snap
@@ -1980,21 +2097,146 @@ impl ResonanceCore {
 
         match cap.plan(requested_ms, duration_ms) {
             SeekAction::ExactSample { target_ms } | SeekAction::RangeRestart { target_ms } => {
+                if let Some(ActiveStreamControl::Range(control)) = active_control.as_ref() {
+                    control.cancel_current();
+                }
                 let _ = self.audio_worker.send(AudioCommand::SeekMs(target_ms));
                 self.state.bump_playback(|s| s.is_buffering = true);
             }
             SeekAction::ClampedBuffered { target_ms } => {
+                let max_seekable_ms = match cap {
+                    SeekCapability::BufferedOnly { max_seekable_ms } => max_seekable_ms,
+                    _ => target_ms,
+                };
                 let _ = self.audio_worker.send(AudioCommand::SeekMs(target_ms));
                 self.state.bump_playback(|s| {
+                    s.is_buffering = true;
                     s.seek_kind = SnapshotSeekKind::BufferedOnly;
-                    s.max_seekable_ms = target_ms;
+                    s.max_seekable_ms = max_seekable_ms;
                 });
             }
-            SeekAction::TranscodeRestart { target_sec: _ } => {
-                // TODO: Abort superseded HTTP stream and reopen with `?timeOffset=<target_sec>`.
-                self.state.bump_playback(|s| s.is_buffering = true);
+            SeekAction::TranscodeRestart { target_sec } => {
+                self.restart_transcode_seek(target_sec);
             }
         }
+    }
+
+    fn restart_transcode_seek(&self, target_sec: u32) {
+        let Some(request) = self
+            .last_play_request
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+        else {
+            return;
+        };
+        let StreamQuality::Mp3Transcode { max_bitrate_kbps } = request.quality else {
+            return;
+        };
+        let Ok(creds) = self.active_credentials(&request.server_id) else {
+            return;
+        };
+        let Ok(url) = self.client.build_stream_url(
+            &creds,
+            &request.track_id,
+            StreamQualityMode::Mp3Transcode { max_bitrate_kbps },
+            Some(target_sec),
+        ) else {
+            return;
+        };
+        let generation = self.transcode_seek_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let token = self.state.load_token.fetch_add(1, Ordering::AcqRel) + 1;
+        if let Some(previous) = self.take_stream_control() {
+            previous.cancel();
+        }
+        let autoplay = self.playback_snapshot().is_playing;
+        let start_position_ms = u64::from(target_sec) * 1_000;
+        self.state.bump_playback(|s| {
+            s.is_buffering = true;
+            s.phase = SnapshotPlaybackPhase::Buffering;
+            s.seek_kind = SnapshotSeekKind::TranscodeOffset;
+            s.max_seekable_ms = s.duration_ms;
+            s.signal_summary = None;
+            s.error_message = None;
+        });
+
+        let state = Arc::clone(&self.state);
+        let controls = Arc::clone(&self.active_stream_control);
+        let generation_counter = Arc::clone(&self.transcode_seek_generation);
+        let audio_tx = self.audio_worker.command_sender();
+        let http = self.client.http().clone();
+        let stream_slots = self.client.stream_semaphore();
+        let runtime = self.runtime.handle().clone();
+        let track_id = request.track_id;
+        let replay_gain_linear = request.replay_gain_linear;
+        self.runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(TRANSCODE_SEEK_DEBOUNCE_MS)).await;
+            if generation_counter.load(Ordering::Acquire) != generation {
+                return;
+            }
+            let open_runtime = runtime.clone();
+            let open_url = url;
+            let opened = tokio::task::spawn_blocking(move || {
+                TranscodeHttpByteSource::open(
+                    http,
+                    open_runtime,
+                    open_url,
+                    stream_slots,
+                    true,
+                    max_bitrate_kbps,
+                )
+            })
+            .await;
+            if generation_counter.load(Ordering::Acquire) != generation {
+                return;
+            }
+            match opened {
+                Ok(Ok(source)) => {
+                    let control = source.control();
+                    if let Ok(mut guard) = controls.lock() {
+                        *guard = Some(ActiveStreamControl::Transcode(control));
+                    }
+                    let sent = audio_tx.send(AudioCommand::LoadActive {
+                        source: Box::new(source),
+                        hint_ext: Some("mp3".into()),
+                        replay_gain_linear,
+                        autoplay,
+                        token,
+                        track_id,
+                        start_position_ms,
+                        queue_version: 0,
+                    });
+                    if sent.is_err() {
+                        state.bump_playback(|s| {
+                            s.is_playing = false;
+                            s.is_buffering = false;
+                            s.phase = SnapshotPlaybackPhase::Ended;
+                            s.signal_summary = None;
+                            s.error_message = Some("audio worker stopped".into());
+                        });
+                    }
+                }
+                Ok(Err(err)) => {
+                    state.bump_playback(|s| {
+                        s.is_playing = false;
+                        s.is_buffering = false;
+                        s.phase = SnapshotPlaybackPhase::Ended;
+                        s.signal_summary = None;
+                        s.error_message =
+                            Some(format!("remote transcode seek unavailable: {err}"));
+                    });
+                }
+                Err(_) => {
+                    state.bump_playback(|s| {
+                        s.is_playing = false;
+                        s.is_buffering = false;
+                        s.phase = SnapshotPlaybackPhase::Ended;
+                        s.signal_summary = None;
+                        s.error_message = Some("remote transcode seek task cancelled".into());
+                    });
+                }
+            }
+        });
     }
 
     fn toggle_shuffle_inner(&self, seed: u64) {
@@ -2611,6 +2853,21 @@ fn handle_audio_event(
                 s.phase = SnapshotPlaybackPhase::Ended;
                 s.signal_summary = None;
                 s.error_message = Some(error.message);
+            });
+        }
+        AudioEvent::SeekCompleted { token } => {
+            if !is_current_token(token) {
+                return;
+            }
+            state.bump_playback(|s| {
+                s.is_buffering = false;
+                if s.phase != SnapshotPlaybackPhase::Ended {
+                    s.phase = if s.is_playing {
+                        SnapshotPlaybackPhase::Playing
+                    } else {
+                        SnapshotPlaybackPhase::Paused
+                    };
+                }
             });
         }
     }

@@ -166,7 +166,7 @@ pub enum ServerCapabilities {
     OpenSubsonic,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DetectedCapabilities {
     pub open_subsonic: bool,
     pub song_lyrics: bool,

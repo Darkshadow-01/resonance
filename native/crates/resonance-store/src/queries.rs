@@ -1,5 +1,8 @@
 use crate::db::map_db_err;
-use resonance_domain::{Album, AppResult, AudioCodec, Page, PageCursor, ReplayGainMetadata, Track};
+use resonance_domain::{
+    Album, AppResult, AudioCodec, DetectedCapabilities, Page, PageCursor, ReplayGainMetadata,
+    Track,
+};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 fn codec_from_store_name(name: &str) -> AudioCodec {
@@ -96,6 +99,28 @@ impl<'a> LibraryReader<'a> {
                 .map(|v| v.max(0) as u64)
                 .map_err(map_db_err)?,
         })
+    }
+
+    pub fn server_capabilities(
+        &self,
+        server_id: &str,
+    ) -> AppResult<Option<DetectedCapabilities>> {
+        let row: Option<(i64, String)> = self
+            .conn
+            .query_row(
+                "SELECT open_subsonic, capabilities_json FROM servers WHERE id = ?1",
+                [server_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(map_db_err)?;
+        let Some((open_subsonic, capabilities_json)) = row else {
+            return Ok(None);
+        };
+        let mut caps = serde_json::from_str::<DetectedCapabilities>(&capabilities_json)
+            .unwrap_or_default();
+        caps.open_subsonic = open_subsonic != 0;
+        Ok(Some(caps))
     }
 
     pub fn track(&self, server_id: &str, track_id: &str) -> AppResult<Option<Track>> {

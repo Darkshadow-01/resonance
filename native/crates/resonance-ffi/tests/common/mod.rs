@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -15,6 +15,7 @@ pub const PASSWORD: &str = "fixture password";
 pub const SALT: &str = "fixture-salt";
 pub const ALBUM_COUNT: usize = 30;
 const STREAM_BYTES: &[u8] = include_bytes!("../fixtures/tone.flac");
+const TRANSCODE_BYTES: &[u8] = include_bytes!("../fixtures/tone.mp3");
 
 pub fn expected_token() -> String {
     let mut hasher = Md5::new();
@@ -42,6 +43,8 @@ pub struct FixtureServer {
     pub mutation_requests: Arc<Mutex<Vec<MutationRecord>>>,
     pub applied_mutations: Arc<Mutex<Vec<MutationRecord>>>,
     stream_failure: Arc<AtomicBool>,
+    transcode_offset_supported: Arc<AtomicBool>,
+    stream_chunk_delay_ms: Arc<AtomicU64>,
     offline: Arc<AtomicBool>,
     conflict: Arc<AtomicBool>,
     apply_then_fail_once: Arc<AtomicBool>,
@@ -60,6 +63,8 @@ impl FixtureServer {
         let mutation_requests = Arc::new(Mutex::new(Vec::new()));
         let applied_mutations = Arc::new(Mutex::new(Vec::new()));
         let stream_failure = Arc::new(AtomicBool::new(false));
+        let transcode_offset_supported = Arc::new(AtomicBool::new(true));
+        let stream_chunk_delay_ms = Arc::new(AtomicU64::new(0));
         let offline = Arc::new(AtomicBool::new(false));
         let conflict = Arc::new(AtomicBool::new(false));
         let apply_then_fail_once = Arc::new(AtomicBool::new(false));
@@ -68,6 +73,8 @@ impl FixtureServer {
         let mutation_requests_for_thread = Arc::clone(&mutation_requests);
         let applied_mutations_for_thread = Arc::clone(&applied_mutations);
         let stream_failure_for_thread = Arc::clone(&stream_failure);
+        let transcode_offset_supported_for_thread = Arc::clone(&transcode_offset_supported);
+        let stream_chunk_delay_ms_for_thread = Arc::clone(&stream_chunk_delay_ms);
         let offline_for_thread = Arc::clone(&offline);
         let conflict_for_thread = Arc::clone(&conflict);
         let apply_then_fail_once_for_thread = Arc::clone(&apply_then_fail_once);
@@ -85,6 +92,8 @@ impl FixtureServer {
                             &mutation_requests_for_thread,
                             &applied_mutations_for_thread,
                             &stream_failure_for_thread,
+                            &transcode_offset_supported_for_thread,
+                            &stream_chunk_delay_ms_for_thread,
                             &offline_for_thread,
                             &conflict_for_thread,
                             &apply_then_fail_once_for_thread,
@@ -106,6 +115,8 @@ impl FixtureServer {
             mutation_requests,
             applied_mutations,
             stream_failure,
+            transcode_offset_supported,
+            stream_chunk_delay_ms,
             offline,
             conflict,
             apply_then_fail_once,
@@ -116,6 +127,14 @@ impl FixtureServer {
 
     pub fn set_stream_failure(&self, failing: bool) {
         self.stream_failure.store(failing, Ordering::Release);
+    }
+
+    pub fn set_transcode_offset_supported(&self, supported: bool) {
+        self.transcode_offset_supported.store(supported, Ordering::Release);
+    }
+
+    pub fn set_stream_chunk_delay_ms(&self, delay_ms: u64) {
+        self.stream_chunk_delay_ms.store(delay_ms, Ordering::Release);
     }
 
     pub fn set_offline(&self, offline: bool) {
@@ -152,6 +171,8 @@ fn handle_connection(
     mutation_requests: &Arc<Mutex<Vec<MutationRecord>>>,
     applied_mutations: &Arc<Mutex<Vec<MutationRecord>>>,
     stream_failure: &Arc<AtomicBool>,
+    transcode_offset_supported: &Arc<AtomicBool>,
+    stream_chunk_delay_ms: &Arc<AtomicU64>,
     offline: &Arc<AtomicBool>,
     conflict: &Arc<AtomicBool>,
     apply_then_fail_once: &Arc<AtomicBool>,
@@ -212,6 +233,10 @@ fn handle_connection(
             &mut stream,
             json!({"subsonic-response": {"status": "ok", "version": "1.16.1", "openSubsonic": true}}),
         ),
+        "/rest/getOpenSubsonicExtensions" => write_json(
+            &mut stream,
+            open_subsonic_extensions_payload(transcode_offset_supported.load(Ordering::Acquire)),
+        ),
         "/rest/getArtists" => write_json(&mut stream, artists_payload()),
         "/rest/getAlbumList2" => {
             let offset = params
@@ -240,6 +265,7 @@ fn handle_connection(
             &headers,
             stream_request_log,
             stream_failure,
+            stream_chunk_delay_ms,
         ),
         _ => write_json(&mut stream, error_payload(0)),
     }
@@ -321,6 +347,7 @@ fn handle_mutation(
     write_json(stream, response)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_stream(
     stream: &mut TcpStream,
     method: &str,
@@ -329,21 +356,46 @@ fn handle_stream(
     headers: &HashMap<String, String>,
     stream_request_log: &Arc<Mutex<Vec<String>>>,
     stream_failure: &Arc<AtomicBool>,
+    stream_chunk_delay_ms: &Arc<AtomicU64>,
 ) -> std::io::Result<()> {
     let range = headers.get("range").map(String::as_str);
     let id = params.get("id").map(String::as_str).unwrap_or("");
     let format = params.get("format").map(String::as_str).unwrap_or("");
+    let time_offset = params
+        .get("timeOffset")
+        .and_then(|v| v.parse::<u32>().ok());
+    let offset_suffix = time_offset
+        .map(|v| format!(" timeOffset={v}"))
+        .unwrap_or_default();
     if let Ok(mut log) = stream_request_log.lock() {
         log.push(format!(
-            "{method} {path} id={id} format={format} range={}",
+            "{method} {path} id={id} format={format} range={}{offset_suffix}",
             range.unwrap_or("")
         ));
     }
+    let is_transcode = format == "mp3";
+    let content_type = if is_transcode { "audio/mpeg" } else { "audio/flac" };
     if stream_failure.load(Ordering::Acquire) {
-        return write_response(stream, 503, "audio/flac", b"", method);
+        return write_response(stream, 503, content_type, b"", method);
     }
+    let transcode_offset = if is_transcode {
+        time_offset.unwrap_or(0)
+    } else {
+        0
+    };
+    let sliced;
+    let stream_bytes: &[u8] = if is_transcode {
+        if transcode_offset > 0 {
+            sliced = slice_mp3_from_seconds(TRANSCODE_BYTES, transcode_offset);
+            &sliced
+        } else {
+            TRANSCODE_BYTES
+        }
+    } else {
+        STREAM_BYTES
+    };
 
-    let total = STREAM_BYTES.len();
+    let total = stream_bytes.len();
     let (status, start, end) = if let Some(range) = range {
         let Some(spec) = range.strip_prefix("bytes=") else {
             return write_response(stream, 416, "text/plain", b"", method);
@@ -369,9 +421,9 @@ fn handle_stream(
     } else {
         (200, 0, total - 1)
     };
-    let body = &STREAM_BYTES[start..=end];
+    let body = &stream_bytes[start..=end];
     let mut header = format!(
-        "HTTP/1.1 {status} {}\r\nContent-Type: audio/flac\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n",
+        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n",
         if status == 206 { "Partial Content" } else { "OK" },
         body.len()
     );
@@ -381,9 +433,112 @@ fn handle_stream(
     header.push_str("\r\n");
     stream.write_all(header.as_bytes())?;
     if method != "HEAD" {
-        stream.write_all(body)?;
+        let delay_ms = stream_chunk_delay_ms.load(Ordering::Acquire);
+        if delay_ms == 0 {
+            stream.write_all(body)?;
+        } else {
+            for chunk in body.chunks(4096) {
+                stream.write_all(chunk)?;
+                thread::sleep(Duration::from_millis(delay_ms));
+            }
+        }
     }
     stream.flush()
+}
+
+fn open_subsonic_extensions_payload(transcode_offset_supported: bool) -> Value {
+    if transcode_offset_supported {
+        json!({
+            "subsonic-response": {
+                "status": "ok",
+                "version": "1.16.1",
+                "openSubsonic": true,
+                "openSubsonicExtensions": [
+                    {"name": "transcodeOffset", "versions": [1]}
+                ]
+            }
+        })
+    } else {
+        json!({
+            "subsonic-response": {
+                "status": "ok",
+                "version": "1.16.1",
+                "openSubsonic": true,
+                "openSubsonicExtensions": []
+            }
+        })
+    }
+}
+
+fn slice_mp3_from_seconds(bytes: &[u8], offset_sec: u32) -> Vec<u8> {
+    if offset_sec == 0 {
+        return bytes.to_vec();
+    }
+    let target_ms = u64::from(offset_sec).saturating_mul(1_000);
+    let mut pos = if bytes.starts_with(b"ID3") && bytes.len() >= 10 {
+        let size = ((bytes[6] as usize) << 21)
+            | ((bytes[7] as usize) << 14)
+            | ((bytes[8] as usize) << 7)
+            | (bytes[9] as usize);
+        10 + size
+    } else {
+        0
+    };
+    let mut elapsed_ms = 0u64;
+    while pos + 4 <= bytes.len() {
+        if bytes[pos] != 0xFF || (bytes[pos + 1] & 0xE0) != 0xE0 {
+            pos += 1;
+            continue;
+        }
+        let version = (bytes[pos + 1] >> 3) & 0x03;
+        let layer = (bytes[pos + 1] >> 1) & 0x03;
+        let bitrate_idx = (bytes[pos + 2] >> 4) & 0x0F;
+        let sample_rate_idx = (bytes[pos + 2] >> 2) & 0x03;
+        let padding = (bytes[pos + 2] >> 1) & 0x01;
+        if version != 3 || layer != 1 {
+            pos += 1;
+            continue;
+        }
+        let bitrate_kbps = match bitrate_idx {
+            1 => 32,
+            2 => 40,
+            3 => 48,
+            4 => 56,
+            5 => 64,
+            6 => 80,
+            7 => 96,
+            8 => 112,
+            9 => 128,
+            10 => 160,
+            11 => 192,
+            12 => 224,
+            13 => 256,
+            14 => 320,
+            _ => {
+                pos += 1;
+                continue;
+            }
+        };
+        let sample_rate = match sample_rate_idx {
+            0 => 44_100,
+            1 => 48_000,
+            2 => 32_000,
+            _ => {
+                pos += 1;
+                continue;
+            }
+        };
+        let frame_len = (144 * bitrate_kbps * 1_000 / sample_rate) as usize + padding as usize;
+        if frame_len == 0 || pos + frame_len > bytes.len() {
+            break;
+        }
+        if elapsed_ms >= target_ms {
+            return bytes[pos..].to_vec();
+        }
+        elapsed_ms += 1_152 * 1_000 / sample_rate as u64;
+        pos += frame_len;
+    }
+    Vec::new()
 }
 
 fn parse_query(query: &str) -> HashMap<String, String> {

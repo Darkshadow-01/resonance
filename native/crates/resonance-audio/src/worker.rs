@@ -135,6 +135,9 @@ pub enum AudioEvent {
         error: AppError,
         token: u64,
     },
+    SeekCompleted {
+        token: u64,
+    },
 }
 
 /// Dedicated background decode & DSP thread owning `TrackDecoder`, `OptionalResampler`,
@@ -437,7 +440,7 @@ fn run_decode_loop(
                             let start_frames = start_position_ms
                                 .saturating_mul(u64::from(config.output_sample_rate_hz))
                                 / 1_000;
-                            let seek_error = if start_position_ms > 0 {
+                            let seek_error = if start_position_ms > 0 && dec.can_decoder_seek() {
                                 dec.seek_ms(start_position_ms).err()
                             } else {
                                 None
@@ -671,6 +674,9 @@ fn run_decode_loop(
                                 front.output_frames = 0;
                                 front.complete = false;
                             }
+                            let _ = event_tx.send(AudioEvent::SeekCompleted {
+                                token: active_token,
+                            });
                         }
                         render.metrics.is_playing.store(was_playing, Ordering::Release);
                     }

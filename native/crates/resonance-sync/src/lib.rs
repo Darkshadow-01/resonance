@@ -15,6 +15,7 @@ pub use download_worker::{DownloadRequest, DownloadWorker};
 pub use hlc::{HlcClock, HlcTimestamp};
 pub use outbox_sync::{retry_backoff_ms, OutboxFlushSummary, OutboxSyncEngine};
 pub use remote_source::{
-    resolve_playback_source, RangeHttpByteSource, ResolvedPlaybackSource, TranscodeHttpByteSource,
+    resolve_playback_source, RangeHttpByteSource, RangeStreamControl, ResolvedPlaybackSource,
+    TranscodeHttpByteSource, TranscodeStreamControl,
 };
 pub use subsonic::{AuthCredentials, SubsonicClient};

@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.resonance.SnapshotPlaybackPhase
 import uniffi.resonance.SnapshotRepeatMode
+import uniffi.resonance.SnapshotSeekKind
 
 internal fun formatPlaybackTime(ms: Long): String {
     val totalSeconds = (ms.coerceAtLeast(0L)) / 1_000L
@@ -35,6 +36,15 @@ internal fun formatPlaybackTime(ms: Long): String {
     val seconds = totalSeconds % 60L
     return "$minutes:${seconds.toString().padStart(2, '0')}"
 }
+
+internal fun seekLimitMessage(seekKind: SnapshotSeekKind, maxSeekableMs: Long): String? =
+    if (seekKind != SnapshotSeekKind.BUFFERED_ONLY) {
+        null
+    } else if (maxSeekableMs > 0L) {
+        "Seek limited to buffered audio · up to ${formatPlaybackTime(maxSeekableMs)}"
+    } else {
+        "Seek limited to buffered audio until more of this stream arrives"
+    }
 
 internal fun phaseLabel(phase: SnapshotPlaybackPhase): String = when (phase) {
     SnapshotPlaybackPhase.IDLE -> "Idle"
@@ -64,7 +74,15 @@ fun PlayerFeatureScreen(core: CoreClient) {
     }
     val hasTrack = playback.currentTrackId != null
     val durationMs = playback.durationMs.toLong().coerceAtLeast(1L)
-    val positionMs = (draggingMs?.toLong() ?: meters.positionMs).coerceIn(0L, durationMs)
+    val bufferedLimitMs = playback.maxSeekableMs.toLong()
+    val seekableMaxMs = if (
+        playback.seekKind == SnapshotSeekKind.BUFFERED_ONLY && bufferedLimitMs > 0L
+    ) {
+        bufferedLimitMs.coerceIn(1L, durationMs)
+    } else {
+        durationMs
+    }
+    val positionMs = (draggingMs?.toLong() ?: meters.positionMs).coerceIn(0L, seekableMaxMs)
 
     Column(
         modifier = Modifier
@@ -122,9 +140,16 @@ fun PlayerFeatureScreen(core: CoreClient) {
                 draggingMs = null
             },
             enabled = hasTrack,
-            valueRange = 0f..durationMs.toFloat(),
+            valueRange = 0f..seekableMaxMs.toFloat().coerceAtLeast(1f),
             modifier = Modifier.fillMaxWidth(),
         )
+        seekLimitMessage(playback.seekKind, bufferedLimitMs)?.let { limitMessage ->
+            Text(
+                text = limitMessage,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Button(onClick = { core.previousTrack() }, enabled = hasTrack) {
