@@ -12,5 +12,7 @@ pub use continuity::{ContinuitySnapshot, DeviceHeartbeat, RelayClient};
 pub use delta_sync::{DeltaSyncEngine, SyncPhase, SyncProgress, SyncSummary};
 pub use download_worker::{DownloadRequest, DownloadWorker};
 pub use hlc::{HlcClock, HlcTimestamp};
-pub use remote_source::{RangeHttpByteSource, TranscodeHttpByteSource};
+pub use remote_source::{
+    resolve_playback_source, RangeHttpByteSource, ResolvedPlaybackSource, TranscodeHttpByteSource,
+};
 pub use subsonic::{AuthCredentials, SubsonicClient};

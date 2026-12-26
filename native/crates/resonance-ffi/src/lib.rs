@@ -12,20 +12,26 @@ use crate::c_abi::ResonanceAudioHandle;
 use crate::snapshots::{
     AlbumCardDto, AlbumPage, AlbumPageCursor, LibrarySnapshot, LocalTrackInput, OutputRoute,
     PlaybackSnapshot, QueueTrackSnapshot, ServerCredentials, SnapshotPlaybackPhase,
-    SnapshotRepeatMode, SnapshotSeekKind, SnapshotSyncPhase, StateVersions,
+    SnapshotRepeatMode, SnapshotSeekKind, SnapshotSourceKind, SnapshotSyncPhase, StateVersions,
+    StreamQuality, TrackDto,
 };
 use resonance_audio::{
-    AudioCommand, AudioConfig, AudioEvent, AudioWorker, LocalFileSource, SharedRenderState,
+    AudioCommand, AudioConfig, AudioEvent, AudioWorker, ByteSource, LocalFileSource,
+    SharedRenderState,
 };
 use resonance_domain::{
-    resolve_output_rule, AppError, AppResult, EqProfile, ErrorCode, OutputRouteSignature,
-    OutputRule, PageCursor, QueueState, RepeatMode, SeekAction, SeekCapability,
+    resolve_output_rule, AppError, AppResult, AudioCodec, EqProfile, ErrorCode,
+    OutputRouteSignature, OutputRule, PageCursor, QueueState, RepeatMode, SeekAction,
+    SeekCapability, StreamQualityMode, Track,
 };
 use resonance_store::{
     open_read_conn, DownloadsRepo, LibraryCounts, LibraryReader, StorePaths, StoreWriter,
     WriteCommand,
 };
-use resonance_sync::{AuthCredentials, DeltaSyncEngine, SubsonicClient, SyncPhase};
+use resonance_sync::{
+    resolve_playback_source, AuthCredentials, DeltaSyncEngine, RangeHttpByteSource,
+    ResolvedPlaybackSource, SubsonicClient, SyncPhase,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -171,7 +177,17 @@ pub struct ResonanceCore {
     eq_profiles: Mutex<Vec<EqProfile>>,
     output_rules: Mutex<Vec<OutputRule>>,
     active_seek_cap: Mutex<SeekCapability>,
+    runtime: tokio::runtime::Runtime,
+    last_play_request: Mutex<Option<PlayTrackRequest>>,
     audio_handle: *mut ResonanceAudioHandle,
+}
+
+#[derive(Clone)]
+struct PlayTrackRequest {
+    server_id: String,
+    track_id: String,
+    quality: StreamQuality,
+    replay_gain_linear: f32,
 }
 
 // Safety: `audio_handle` is uniquely owned by this facade and dropped once on Drop;
@@ -265,6 +281,32 @@ impl ResonanceCore {
             .map_err(FfiError::from)
     }
 
+    pub fn album_tracks(
+        &self,
+        server_id: String,
+        album_id: String,
+    ) -> Result<Vec<TrackDto>, FfiError> {
+        self.album_tracks_inner(&server_id, &album_id)
+            .map_err(FfiError::from)
+    }
+
+    /// Resolves and starts playback of a synced track: completed local download
+    /// wins, otherwise original-quality range HTTP (or requested transcode mode).
+    pub fn play_track(
+        &self,
+        server_id: String,
+        track_id: String,
+        quality: StreamQuality,
+        replay_gain_linear: f32,
+    ) -> Result<(), FfiError> {
+        self.play_track_inner(&server_id, &track_id, quality, replay_gain_linear)
+            .map_err(FfiError::from)
+    }
+
+    pub fn retry_playback(&self) -> Result<(), FfiError> {
+        self.retry_playback_inner().map_err(FfiError::from)
+    }
+
     pub fn play_local_if_downloaded(
         &self,
         server_id: String,
@@ -346,6 +388,7 @@ impl ResonanceCore {
         };
         let writer = Arc::new(StoreWriter::spawn(paths.db_path.clone())?);
         let client = Arc::new(SubsonicClient::new()?);
+        let runtime = build_runtime()?;
         let config = AudioConfig::default();
         let render = Arc::new(SharedRenderState::new(&config));
         let (event_tx, event_rx) = mpsc::channel();
@@ -421,6 +464,7 @@ impl ResonanceCore {
                                 s.is_playing = false;
                                 s.is_buffering = false;
                                 s.phase = SnapshotPlaybackPhase::Ended;
+                                s.signal_summary = None;
                                 s.error_message = Some(err.message);
                             });
                         }
@@ -441,6 +485,8 @@ impl ResonanceCore {
             eq_profiles: Mutex::new(vec![EqProfile::flat()]),
             output_rules: Mutex::new(Vec::new()),
             active_seek_cap: Mutex::new(SeekCapability::ExactLocal),
+            runtime,
+            last_play_request: Mutex::new(None),
             audio_handle,
         })
     }
@@ -706,6 +752,281 @@ impl ResonanceCore {
         LibraryReader::new(&conn).counts(server_id)
     }
 
+    fn album_tracks_inner(&self, server_id: &str, album_id: &str) -> AppResult<Vec<TrackDto>> {
+        let conn = open_read_conn(&self.paths.db_path)?;
+        let tracks = LibraryReader::new(&conn).album_tracks(server_id, album_id)?;
+        Ok(tracks
+            .into_iter()
+            .map(|t| TrackDto {
+                id: t.id,
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                track_number: t.track_number,
+                duration_ms: t.duration_ms,
+                cover_art_id: t.cover_art_id,
+                codec: codec_label(t.codec).to_string(),
+            })
+            .collect())
+    }
+
+    fn active_credentials(&self, server_id: &str) -> AppResult<AuthCredentials> {
+        let creds = self
+            .credentials
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .ok_or_else(|| {
+                AppError::new(
+                    ErrorCode::InvalidState,
+                    "no active server session for playback",
+                    false,
+                )
+            })?;
+        if creds.server_id() != server_id {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "server session is no longer active",
+                false,
+            ));
+        }
+        Ok(creds)
+    }
+
+    fn retry_playback_inner(&self) -> AppResult<()> {
+        let request = self
+            .last_play_request
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .ok_or_else(|| {
+                AppError::new(ErrorCode::InvalidState, "nothing to retry", false)
+            })?;
+        self.play_track_inner(
+            &request.server_id,
+            &request.track_id,
+            request.quality,
+            request.replay_gain_linear,
+        )
+    }
+
+    fn play_track_inner(
+        &self,
+        server_id: &str,
+        track_id: &str,
+        quality: StreamQuality,
+        replay_gain_linear: f32,
+    ) -> AppResult<()> {
+        let creds = self.active_credentials(server_id)?;
+        let conn = open_read_conn(&self.paths.db_path)?;
+        let reader = LibraryReader::new(&conn);
+        let track = reader.track(server_id, track_id)?.ok_or_else(|| {
+            AppError::new(
+                ErrorCode::NotFound,
+                "track metadata is missing from the library store",
+                false,
+            )
+        })?;
+        let local_path = DownloadsRepo::new(&conn).completed_local_path(server_id, track_id)?;
+        drop(conn);
+
+        if let Ok(mut slot) = self.last_play_request.lock() {
+            *slot = Some(PlayTrackRequest {
+                server_id: server_id.to_string(),
+                track_id: track_id.to_string(),
+                quality,
+                replay_gain_linear,
+            });
+        }
+
+        let mode = match quality {
+            StreamQuality::Original => StreamQualityMode::Original,
+            StreamQuality::Mp3Transcode { max_bitrate_kbps } => {
+                StreamQualityMode::Mp3Transcode { max_bitrate_kbps }
+            }
+        };
+        let resolved =
+            match resolve_playback_source(local_path, &self.client, &creds, track_id, mode) {
+                Ok(source) => source,
+                Err(err) => {
+                    self.record_play_failure(
+                        &track,
+                        source_kind_for_mode(mode),
+                        source_summary_for_track(source_kind_for_mode(mode), track.codec),
+                        seek_kind_for_mode(mode),
+                        &err.message,
+                    );
+                    return Err(err);
+                }
+            };
+
+        match resolved {
+            ResolvedPlaybackSource::LocalDownload { path } => {
+                let source = match LocalFileSource::open(Path::new(&path)) {
+                    Ok(source) => source,
+                    Err(err) => {
+                        self.record_play_failure(
+                            &track,
+                            SnapshotSourceKind::LocalDownload,
+                            source_summary_for_track(SnapshotSourceKind::LocalDownload, track.codec),
+                            SnapshotSeekKind::ExactLocal,
+                            &err.message,
+                        );
+                        return Err(err);
+                    }
+                };
+                let hint_ext = Path::new(&path)
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(str::to_owned)
+                    .or_else(|| codec_hint_ext(track.codec).map(str::to_owned));
+                self.dispatch_selected_track(
+                    &track,
+                    Box::new(source),
+                    hint_ext,
+                    replay_gain_linear,
+                    SnapshotSourceKind::LocalDownload,
+                )
+            }
+            ResolvedPlaybackSource::RemoteOriginal { url } => {
+                let source = match RangeHttpByteSource::open(
+                    self.client.http().clone(),
+                    self.runtime.handle().clone(),
+                    url,
+                    self.client.stream_semaphore(),
+                ) {
+                    Ok(source) => source,
+                    Err(err) => {
+                        let app_err = AppError::new(
+                            ErrorCode::Network,
+                            format!("remote stream unavailable: {err}"),
+                            stream_error_retryable(err.kind()),
+                        );
+                        self.record_play_failure(
+                            &track,
+                            SnapshotSourceKind::RemoteOriginal,
+                            source_summary_for_track(SnapshotSourceKind::RemoteOriginal, track.codec),
+                            SnapshotSeekKind::RangeHttp,
+                            &app_err.message,
+                        );
+                        return Err(app_err);
+                    }
+                };
+                self.dispatch_selected_track(
+                    &track,
+                    Box::new(source),
+                    codec_hint_ext(track.codec).map(str::to_owned),
+                    replay_gain_linear,
+                    SnapshotSourceKind::RemoteOriginal,
+                )
+            }
+            ResolvedPlaybackSource::RemoteTranscode {
+                max_bitrate_kbps, ..
+            } => {
+                let err = AppError::new(
+                    ErrorCode::InvalidState,
+                    format!(
+                        "MP3 transcode streaming ({max_bitrate_kbps} kbps) is not available yet"
+                    ),
+                    false,
+                );
+                self.record_play_failure(
+                    &track,
+                    SnapshotSourceKind::RemoteTranscode,
+                    format!("Remote transcode · MP3 {max_bitrate_kbps} kbps"),
+                    SnapshotSeekKind::TranscodeOffset,
+                    &err.message,
+                );
+                Err(err)
+            }
+        }
+    }
+
+    fn dispatch_selected_track(
+        &self,
+        track: &Track,
+        source: Box<dyn ByteSource>,
+        hint_ext: Option<String>,
+        replay_gain_linear: f32,
+        source_kind: SnapshotSourceKind,
+    ) -> AppResult<()> {
+        let source_summary = source_summary_for_track(source_kind, track.codec);
+        let (seek_cap, seek_kind) = match source_kind {
+            SnapshotSourceKind::LocalFile | SnapshotSourceKind::LocalDownload => {
+                (SeekCapability::ExactLocal, SnapshotSeekKind::ExactLocal)
+            }
+            SnapshotSourceKind::RemoteOriginal => {
+                (SeekCapability::RangeHttp, SnapshotSeekKind::RangeHttp)
+            }
+            SnapshotSourceKind::RemoteTranscode => {
+                (SeekCapability::TranscodeOffset, SnapshotSeekKind::TranscodeOffset)
+            }
+        };
+        // A directly selected remote/download track replaces any local queue.
+        if let Ok(mut queue) = self.queue.lock() {
+            *queue = PlayerQueue::default();
+        }
+        if let Ok(mut cap) = self.active_seek_cap.lock() {
+            *cap = seek_cap;
+        }
+        if let Err(err) = self.audio_worker.send(AudioCommand::LoadActive {
+            source,
+            hint_ext,
+            replay_gain_linear,
+            autoplay: true,
+        }) {
+            self.record_play_failure(
+                track,
+                source_kind,
+                source_summary,
+                seek_kind,
+                &err.message,
+            );
+            return Err(err);
+        }
+        let queue_item = queue_track_snapshot(track);
+        self.state.bump_playback(|s| {
+            fill_track_metadata(s, track);
+            s.queue = vec![queue_item];
+            s.queue_index = 0;
+            s.is_playing = true;
+            s.is_buffering = true;
+            s.phase = SnapshotPlaybackPhase::Buffering;
+            s.seek_kind = seek_kind;
+            s.max_seekable_ms = track.duration_ms;
+            s.source_kind = Some(source_kind);
+            s.source_summary = Some(source_summary);
+            s.signal_summary = None;
+            s.error_message = None;
+        });
+        Ok(())
+    }
+
+    fn record_play_failure(
+        &self,
+        track: &Track,
+        source_kind: SnapshotSourceKind,
+        source_summary: String,
+        seek_kind: SnapshotSeekKind,
+        message: &str,
+    ) {
+        let queue_item = queue_track_snapshot(track);
+        self.state.bump_playback(|s| {
+            fill_track_metadata(s, track);
+            s.queue = vec![queue_item];
+            s.queue_index = 0;
+            s.is_playing = false;
+            s.is_buffering = false;
+            s.phase = SnapshotPlaybackPhase::Ended;
+            s.seek_kind = seek_kind;
+            s.max_seekable_ms = track.duration_ms;
+            s.source_kind = Some(source_kind);
+            s.source_summary = Some(source_summary);
+            s.signal_summary = None;
+            s.error_message = Some(message.to_string());
+        });
+    }
+
     /// Plays a local completed download if available (always preferred over remote streaming).
     fn play_local_if_downloaded_inner(
         &self,
@@ -830,6 +1151,10 @@ impl ResonanceCore {
                 .and_then(|ext| ext.to_str())
                 .map(str::to_owned)
         });
+        let source_summary = format!(
+            "Local file · {}",
+            codec_label_from_hint(hint_ext.as_deref())
+        );
         if let Ok(mut cap) = self.active_seek_cap.lock() {
             *cap = SeekCapability::ExactLocal;
         }
@@ -855,6 +1180,8 @@ impl ResonanceCore {
             s.queue = items;
             s.queue_index = queue_index;
             s.signal_summary = None;
+            s.source_kind = Some(SnapshotSourceKind::LocalFile);
+            s.source_summary = Some(source_summary);
             s.error_message = None;
         });
         Ok(true)
@@ -918,6 +1245,16 @@ impl ResonanceCore {
     }
 
     fn play_inner(&self) {
+        let failed = self
+            .state
+            .playback_snap
+            .lock()
+            .map(|s| s.phase == SnapshotPlaybackPhase::Ended && s.error_message.is_some())
+            .unwrap_or(false);
+        if failed {
+            // A failed track has no loaded decoder; UI must call retryPlayback explicitly.
+            return;
+        }
         let _ = self.audio_worker.send(AudioCommand::Play);
         self.state.bump_playback(|s| {
             s.is_playing = true;
@@ -1059,8 +1396,100 @@ impl Drop for ResonanceCore {
     }
 }
 
+fn codec_label(codec: AudioCodec) -> &'static str {
+    match codec {
+        AudioCodec::Flac => "FLAC",
+        AudioCodec::Alac => "ALAC",
+        AudioCodec::Wav => "WAV",
+        AudioCodec::Aac => "AAC",
+        AudioCodec::Mp3 => "MP3",
+        AudioCodec::OggVorbis => "OGG",
+        AudioCodec::Opus => "OPUS",
+        AudioCodec::Unknown => "Audio",
+    }
+}
+
+fn codec_hint_ext(codec: AudioCodec) -> Option<&'static str> {
+    match codec {
+        AudioCodec::Flac => Some("flac"),
+        AudioCodec::Alac => Some("m4a"),
+        AudioCodec::Wav => Some("wav"),
+        AudioCodec::Aac => Some("aac"),
+        AudioCodec::Mp3 => Some("mp3"),
+        AudioCodec::OggVorbis => Some("ogg"),
+        AudioCodec::Opus => Some("opus"),
+        AudioCodec::Unknown => None,
+    }
+}
+
+fn codec_label_from_hint(hint_ext: Option<&str>) -> &'static str {
+    match hint_ext.map(str::to_ascii_lowercase).as_deref() {
+        Some("flac") => "FLAC",
+        Some("m4a") | Some("aac") => "AAC",
+        Some("mp3") => "MP3",
+        Some("ogg") | Some("oga") => "OGG",
+        Some("opus") => "OPUS",
+        Some("wav") | Some("wave") => "WAV",
+        _ => "Audio",
+    }
+}
+
+fn source_kind_for_mode(mode: StreamQualityMode) -> SnapshotSourceKind {
+    match mode {
+        StreamQualityMode::Original => SnapshotSourceKind::RemoteOriginal,
+        StreamQualityMode::Mp3Transcode { .. } => SnapshotSourceKind::RemoteTranscode,
+    }
+}
+
+fn source_summary_for_track(kind: SnapshotSourceKind, codec: AudioCodec) -> String {
+    let label = codec_label(codec);
+    match kind {
+        SnapshotSourceKind::LocalFile => format!("Local file · {label}"),
+        SnapshotSourceKind::LocalDownload => format!("Local download · {label}"),
+        SnapshotSourceKind::RemoteOriginal => format!("Remote original · {label}"),
+        SnapshotSourceKind::RemoteTranscode => "Remote transcode · MP3".to_string(),
+    }
+}
+
+fn seek_kind_for_mode(mode: StreamQualityMode) -> SnapshotSeekKind {
+    match mode {
+        StreamQualityMode::Original => SnapshotSeekKind::RangeHttp,
+        StreamQualityMode::Mp3Transcode { .. } => SnapshotSeekKind::TranscodeOffset,
+    }
+}
+
+fn stream_error_retryable(kind: std::io::ErrorKind) -> bool {
+    !matches!(
+        kind,
+        std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::PermissionDenied
+            | std::io::ErrorKind::InvalidData
+    )
+}
+
+fn queue_track_snapshot(track: &Track) -> QueueTrackSnapshot {
+    QueueTrackSnapshot {
+        id: track.id.clone(),
+        title: track.title.clone(),
+        artist: track.artist.clone(),
+        album: track.album.clone(),
+        cover_art_id: track.cover_art_id.clone(),
+        duration_ms: track.duration_ms,
+    }
+}
+
+fn fill_track_metadata(snapshot: &mut PlaybackSnapshot, track: &Track) {
+    snapshot.current_track_id = Some(track.id.clone());
+    snapshot.title = Some(track.title.clone());
+    snapshot.artist = Some(track.artist.clone());
+    snapshot.album = Some(track.album.clone());
+    snapshot.cover_art_id = track.cover_art_id.clone();
+    snapshot.duration_ms = track.duration_ms;
+}
+
 fn build_runtime() -> AppResult<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_current_thread()
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
         .enable_all()
         .build()
         .map_err(|e| AppError::new(ErrorCode::Unknown, format!("async runtime init failed: {e}"), false))

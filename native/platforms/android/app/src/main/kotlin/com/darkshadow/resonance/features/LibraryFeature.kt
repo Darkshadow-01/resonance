@@ -1,6 +1,7 @@
 package com.darkshadow.resonance.features
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -55,6 +58,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.resonance.AlbumCardDto
 import uniffi.resonance.SnapshotSyncPhase
+import uniffi.resonance.StreamQuality
+import uniffi.resonance.TrackDto
 import java.security.SecureRandom
 
 /**
@@ -72,6 +77,10 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var selectedAlbum by remember { mutableStateOf<AlbumCardDto?>(null) }
+    var albumTracks by remember { mutableStateOf<List<TrackDto>>(emptyList()) }
+    var loadingTracks by remember { mutableStateOf(false) }
+    var trackError by remember { mutableStateOf<String?>(null) }
 
     val activeServerId = library?.activeServerId
     val syncing = library?.syncing == true
@@ -125,6 +134,42 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                 busy = false
                 outcome.onFailure { error ->
                     errorMessage = safeCoreErrorMessage(error, "Unable to start library sync.")
+                }
+            }
+        }
+    }
+
+    val openAlbum: (AlbumCardDto) -> Unit = { album ->
+        val serverId = activeServerId
+        if (serverId != null) {
+            selectedAlbum = album
+            albumTracks = emptyList()
+            loadingTracks = true
+            trackError = null
+            scope.launch {
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) { core.albumTracks(serverId, album.id) }
+                }
+                loadingTracks = false
+                outcome.onSuccess { albumTracks = it }.onFailure { error ->
+                    trackError = safeCoreErrorMessage(error, "Unable to load album tracks.")
+                }
+            }
+        }
+    }
+
+    val playTrack: (TrackDto) -> Unit = { track ->
+        val serverId = activeServerId
+        if (serverId != null) {
+            trackError = null
+            scope.launch {
+                val outcome = runCatching {
+                    withContext(Dispatchers.IO) {
+                        core.playTrack(serverId, track.id, StreamQuality.Original, 1.0f)
+                    }
+                }
+                outcome.onFailure { error ->
+                    trackError = safeCoreErrorMessage(error, "Unable to start remote playback.")
                 }
             }
         }
@@ -274,61 +319,137 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                     }
             }
 
-            when {
-                albumCount == 0UL && !syncing -> {
-                    Text(
-                        text = "No albums synced yet.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-                pagerState.initialLoading && pagerState.items.isEmpty() -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center,
+            val album = selectedAlbum
+            if (album != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        CircularProgressIndicator()
-                    }
-                }
-                else -> {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Adaptive(minSize = 156.dp),
-                        contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                    ) {
-                        items(
-                            count = pagerState.items.size,
-                            key = { index -> pagerState.items[index].id },
-                        ) { index ->
-                            AlbumCard(core, pagerState.items[index])
+                        TextButton(onClick = {
+                            selectedAlbum = null
+                            albumTracks = emptyList()
+                            trackError = null
+                        }) {
+                            Text("Back")
                         }
-                        if (pagerState.loading && pagerState.items.isNotEmpty()) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Box(
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = album.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "${album.trackCount} tracks · original quality",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    trackError?.let { message ->
+                        Text(
+                            text = message,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (loadingTracks) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            items(albumTracks, key = { it.id }) { track ->
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(8.dp),
-                                    contentAlignment = Alignment.Center,
+                                        .clickable { playTrack(track) }
+                                        .padding(vertical = 10.dp),
                                 ) {
-                                    CircularProgressIndicator()
+                                    Text(
+                                        text = track.title,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Text(
+                                        text = "${track.artist} · ${track.codec}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
-                        pagerState.error?.let { message ->
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Text(
-                                    text = message,
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(8.dp),
+                    }
+                }
+            } else {
+                when {
+                    albumCount == 0UL && !syncing -> {
+                        Text(
+                            text = "No albums synced yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                    pagerState.initialLoading && pagerState.items.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    else -> {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Adaptive(minSize = 156.dp),
+                            contentPadding = PaddingValues(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        ) {
+                            items(
+                                count = pagerState.items.size,
+                                key = { index -> pagerState.items[index].id },
+                            ) { index ->
+                                AlbumCard(
+                                    core,
+                                    pagerState.items[index],
+                                    onClick = { openAlbum(pagerState.items[index]) },
                                 )
+                            }
+                            if (pagerState.loading && pagerState.items.isNotEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator()
+                                    }
+                                }
+                            }
+                            pagerState.error?.let { message ->
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Text(
+                                        text = message,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(8.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -386,11 +507,14 @@ private fun SyncFailure(message: String?, busy: Boolean, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun AlbumCard(core: CoreClient, album: AlbumCardDto) {
+private fun AlbumCard(core: CoreClient, album: AlbumCardDto, onClick: () -> Unit) {
     val density = LocalDensity.current
     val context = LocalContext.current
     val coverArtId = album.coverArtId
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()

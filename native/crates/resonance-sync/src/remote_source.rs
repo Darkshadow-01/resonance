@@ -1,11 +1,50 @@
+use crate::subsonic::{AuthCredentials, SubsonicClient};
 use resonance_audio::ByteSource;
-use resonance_domain::SeekCapability;
+use resonance_domain::{AppResult, SeekCapability, StreamQualityMode};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
 use tokio::runtime::Handle;
 use url::Url;
 
 const WINDOW_BYTES: usize = 2 * 1024 * 1024; // 2 MB sliding cache keeps mobile RSS tight.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedPlaybackSource {
+    LocalDownload {
+        path: String,
+    },
+    RemoteOriginal {
+        url: Url,
+    },
+    RemoteTranscode {
+        url: Url,
+        max_bitrate_kbps: u16,
+    },
+}
+
+/// Resolves playback for one synced track: completed local download always wins,
+/// otherwise original-quality range HTTP by default (or requested MP3 transcode).
+pub fn resolve_playback_source(
+    local_path: Option<String>,
+    client: &SubsonicClient,
+    creds: &AuthCredentials,
+    track_id: &str,
+    quality: StreamQualityMode,
+) -> AppResult<ResolvedPlaybackSource> {
+    if let Some(path) = local_path.filter(|path| !path.trim().is_empty()) {
+        return Ok(ResolvedPlaybackSource::LocalDownload { path });
+    }
+    let url = client.build_stream_url(creds, track_id, quality, None)?;
+    match quality {
+        StreamQualityMode::Original => Ok(ResolvedPlaybackSource::RemoteOriginal { url }),
+        StreamQualityMode::Mp3Transcode { max_bitrate_kbps } => {
+            Ok(ResolvedPlaybackSource::RemoteTranscode {
+                url,
+                max_bitrate_kbps,
+            })
+        }
+    }
+}
 
 /// Range-backed HTTP ByteSource for original-quality remote streams (`Accept-Ranges: bytes`).
 /// Uses a bounded 2 MB read-ahead window; seeks outside the window trigger a single Range GET.
@@ -30,7 +69,20 @@ impl RangeHttpByteSource {
     ) -> io::Result<Self> {
         let head = runtime
             .block_on(http.head(url.clone()).send())
-            .map_err(|e| io::Error::new(io::ErrorKind::ConnectionAborted, e.to_string()))?;
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "stream metadata request failed",
+                )
+            })?;
+
+        let status = head.status();
+        if !status.is_success() {
+            return Err(io::Error::new(
+                status_error_kind(status.as_u16()),
+                format!("stream metadata HTTP {}", status.as_u16()),
+            ));
+        }
 
         let content_len = head
             .headers()
@@ -62,31 +114,89 @@ impl RangeHttpByteSource {
             Some(total) => (offset + WINDOW_BYTES as u64 - 1).min(total - 1),
             None => offset + WINDOW_BYTES as u64 - 1,
         };
+        let expected_len = (end - offset + 1) as usize;
 
-        let _permit = self
+        let permit = self
             .runtime
             .block_on(self.stream_slots.acquire())
             .map_err(|_| io::Error::new(io::ErrorKind::Interrupted, "stream gate closed"))?;
 
         let range_hdr = format!("bytes={offset}-{end}");
-        let resp = self
+        let mut resp = self
             .runtime
             .block_on(self.http.get(self.url.clone()).header("Range", range_hdr).send())
-            .map_err(|e| io::Error::new(io::ErrorKind::ConnectionAborted, e.to_string()))?;
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::ConnectionAborted, "stream request failed")
+            })?;
 
-        if !resp.status().is_success() && resp.status().as_u16() != 206 {
-            return Err(io::Error::other(format!("HTTP {}", resp.status().as_u16())));
+        let status = resp.status();
+        if status.as_u16() == 206 {
+            // Range honored; read bounded body below.
+        } else if status.as_u16() == 200 && offset == 0 {
+            // Small full response is acceptable only if it stays inside the read-ahead bound.
+        } else if status.is_success() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "server ignored byte range",
+            ));
+        } else {
+            return Err(io::Error::new(
+                status_error_kind(status.as_u16()),
+                format!("stream HTTP {}", status.as_u16()),
+            ));
         }
-        let bytes = self
-            .runtime
-            .block_on(resp.bytes())
-            .map_err(|e| io::Error::new(io::ErrorKind::UnexpectedEof, e.to_string()))?;
+        if let Some(len) = resp.content_length() {
+            if len as usize > expected_len {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "stream exceeded requested byte range",
+                ));
+            }
+        }
 
-        self.buf.clear();
-        self.buf.extend_from_slice(&bytes);
+        let mut window = Vec::with_capacity(expected_len.min(256 * 1024));
+        loop {
+            let chunk = self
+                .runtime
+                .block_on(resp.chunk())
+                .map_err(|_| io::Error::new(io::ErrorKind::ConnectionAborted, "stream body failed"))?;
+            let Some(chunk) = chunk else { break };
+            if window.len() + chunk.len() > expected_len {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "stream exceeded requested byte range",
+                ));
+            }
+            window.extend_from_slice(&chunk);
+        }
+        drop(permit);
+
+        if window.is_empty() && expected_len > 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "stream returned empty byte range",
+            ));
+        }
+        if window.len() < expected_len {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "stream truncated byte range",
+            ));
+        }
+
+        self.buf = window;
         self.buf_start = offset;
         self.buf_pos = 0;
         Ok(())
+    }
+}
+
+fn status_error_kind(status: u16) -> io::ErrorKind {
+    match status {
+        401 | 403 => io::ErrorKind::PermissionDenied,
+        404 => io::ErrorKind::NotFound,
+        408 | 504 => io::ErrorKind::TimedOut,
+        _ => io::ErrorKind::ConnectionAborted,
     }
 }
 
