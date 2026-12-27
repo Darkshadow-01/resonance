@@ -151,6 +151,46 @@ fn resampler_packet_chunking_does_not_drop_or_shift_audio() {
 }
 
 #[test]
+fn eq_profile_changes_smooth_coefficients_without_clicking() {
+    let mut dsp = DspChain::new(48_000);
+    let mut flat = EqProfile::flat();
+    flat.enabled = true;
+    dsp.apply_profile(&flat, 1.0);
+
+    let mut warmup = vec![0.5_f32; 4_800 * 2];
+    dsp.process_interleaved(&mut warmup, 2);
+    let before = warmup[warmup.len() - 2];
+
+    let mut boosted = flat.clone();
+    boosted.id = "mid-boost".into();
+    boosted.auto_preamp = false;
+    boosted.preamp_db = 0.0;
+    boosted.bands[2].gain_db = 12.0;
+    dsp.apply_profile(&boosted, 1.0);
+    let mut first = [0.5_f32; 2];
+    dsp.process_interleaved(&mut first, 2);
+    assert!(
+        (first[0] - before).abs() < 0.01,
+        "EQ coefficient jump clicked: {before} -> {}",
+        first[0]
+    );
+
+    // After smoothing settles, the 910 Hz band actually boosts a matching tone.
+    let mut tone = Vec::with_capacity(4_800 * 2);
+    for frame in 0..4_800 {
+        let sample = (frame as f32 * 910.0 * 2.0 * std::f32::consts::PI / 48_000.0).sin() * 0.05;
+        tone.extend_from_slice(&[sample, sample]);
+    }
+    let _ = dsp.process_interleaved(&mut tone, 2);
+    let settled_peak = tone[tone.len() / 2..]
+        .iter()
+        .map(|sample| sample.abs())
+        .fold(0.0_f32, f32::max);
+    assert!(settled_peak > 0.09, "expected > +5 dB boost, peak {settled_peak}");
+    assert!(!dsp.limiter_engaged());
+}
+
+#[test]
 fn replay_gain_track_album_modes_drive_dsp_linear_gain_and_clip_protection() {
     let meta = ReplayGainMetadata {
         track_gain_db: Some(-6.0),

@@ -41,6 +41,8 @@ pub struct LibrarySnapshot {
     pub outbox_failed: u64,
     pub outbox_flushing: bool,
     pub outbox_last_error: Option<String>,
+    pub eq_profiles: Vec<EqProfileSnapshot>,
+    pub output_rules: Vec<OutputRuleSnapshot>,
 }
 
 /// Result of one core outbox flush pass.
@@ -82,6 +84,52 @@ pub enum SnapshotReplayGainMode {
     Track,
     Album,
     Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum EqFilterKindSnapshot {
+    Peaking,
+    LowShelf,
+    HighShelf,
+    LowPass,
+    HighPass,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct EqBandSnapshot {
+    pub enabled: bool,
+    pub kind: EqFilterKindSnapshot,
+    pub freq_hz: f32,
+    pub gain_db: f32,
+    pub q: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum EqModeSnapshot {
+    Simple,
+    Parametric,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct EqProfileSnapshot {
+    pub id: String,
+    pub name: String,
+    pub mode: EqModeSnapshot,
+    pub enabled: bool,
+    pub auto_preamp: bool,
+    pub preamp_db: f32,
+    pub bands: Vec<EqBandSnapshot>,
+    pub updated_hlc: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct OutputRuleSnapshot {
+    pub id: String,
+    pub transport_pattern: String,
+    pub device_pattern: String,
+    pub eq_profile_id: String,
+    pub replay_gain_mode: Option<SnapshotReplayGainMode>,
+    pub updated_hlc: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -186,6 +234,7 @@ pub struct PlaybackSnapshot {
     pub queue_index: u32,
     pub active_eq_profile_id: String,
     pub signal_summary: Option<String>,
+    pub active_output_route: Option<OutputRoute>,
     pub source_kind: Option<SnapshotSourceKind>,
     pub source_summary: Option<String>,
     pub error_message: Option<String>,
@@ -212,6 +261,7 @@ impl Default for PlaybackSnapshot {
             queue_index: 0,
             active_eq_profile_id: "flat".into(),
             signal_summary: None,
+            active_output_route: None,
             source_kind: None,
             source_summary: None,
             error_message: None,
@@ -253,7 +303,7 @@ pub struct ServerCredentials {
 }
 
 /// OS audio-route description supplied by the native shell for EQ rule resolution.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct OutputRoute {
     pub transport: String,
     pub device_key: String,

@@ -10,11 +10,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import uniffi.resonance.AlbumPage
 import uniffi.resonance.AlbumPageCursor
 import uniffi.resonance.DownloadPinKind
+import uniffi.resonance.EqProfileSnapshot
 import uniffi.resonance.FfiException
 import uniffi.resonance.LibrarySnapshot
 import uniffi.resonance.LocalTrackInput
 import uniffi.resonance.OutboxFlushSummary
 import uniffi.resonance.OutputRoute
+import uniffi.resonance.OutputRuleSnapshot
 import uniffi.resonance.PlaybackSnapshot
 import uniffi.resonance.ResonanceCore
 import uniffi.resonance.ServerCredentials
@@ -424,6 +426,20 @@ class CoreClient(
                     maxSampleRateHz = maxRateHz.toUInt(),
                 ),
             )
+        }
+    }
+
+    fun saveEqProfile(profile: EqProfileSnapshot) {
+        withCore { opened ->
+            opened.saveEqProfile(profile)
+            publishLibrarySnapshot(opened)
+        }
+    }
+
+    fun saveOutputRule(rule: OutputRuleSnapshot) {
+        withCore { opened ->
+            opened.saveOutputRule(rule)
+            publishLibrarySnapshot(opened)
         }
     }
 

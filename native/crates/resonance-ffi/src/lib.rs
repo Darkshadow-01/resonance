@@ -11,27 +11,28 @@ pub mod snapshots;
 use crate::c_abi::ResonanceAudioHandle;
 use crate::snapshots::{
     AlbumCardDto, AlbumPage, AlbumPageCursor, DownloadItemSnapshot, DownloadPinKind,
-    LibrarySnapshot, LocalTrackInput, OutboxFlushSummary, OutputRoute, PlaybackSnapshot,
+    EqBandSnapshot, EqFilterKindSnapshot, EqModeSnapshot, EqProfileSnapshot, LibrarySnapshot,
+    LocalTrackInput, OutboxFlushSummary, OutputRoute, OutputRuleSnapshot, PlaybackSnapshot,
     QueueTrackSnapshot, ServerCredentials, SnapshotDownloadState, SnapshotPlaybackPhase,
-    SnapshotReplayGainMode,
-    SnapshotRepeatMode, SnapshotSeekKind, SnapshotSourceKind, SnapshotSyncPhase, StateVersions,
-    StreamQuality, TrackDto,
+    SnapshotReplayGainMode, SnapshotRepeatMode, SnapshotSeekKind, SnapshotSourceKind,
+    SnapshotSyncPhase, StateVersions, StreamQuality, TrackDto,
 };
 use resonance_audio::{
     AudioCommand, AudioConfig, AudioEvent, AudioWorker, ByteSource, LocalFileSource,
     SharedRenderState,
 };
 use resonance_domain::{
-    resolve_output_rule, select_replay_gain, AppError, AppResult, AudioCodec,
-    DetectedCapabilities, EqProfile, ErrorCode, OutputRouteSignature, OutputRule, PageCursor,
-    PinKind, QueueState, ReplayGainMode, RepeatMode, SeekAction, SeekCapability,
+    resolve_output_rule, select_replay_gain, AppError, AppResult, AudioCodec, DetectedCapabilities,
+    EqBand, EqFilterKind, EqMode, EqProfile, ErrorCode, OutputRouteSignature, OutputRule,
+    PageCursor, PinKind, QueueState, ReplayGainMode, RepeatMode, SeekAction, SeekCapability,
     StreamQualityMode, Track,
 };
 use resonance_audio::SignalPathReport;
 use resonance_store::{
-    load_player_queue, open_read_conn, DownloadState as StoreDownloadState, DownloadsRepo,
-    LibraryCounts, LibraryReader, MutationReceipt, OutboxRepo, QueueTrackRecord, StoreMutation,
-    StorePaths, StoreWriter, WriteCommand,
+    load_eq_profiles, load_output_rules, load_player_queue, open_read_conn,
+    DownloadState as StoreDownloadState, DownloadsRepo, LibraryCounts, LibraryReader,
+    MutationReceipt, OutboxRepo, QueueTrackRecord, StoreMutation, StorePaths, StoreWriter,
+    WriteCommand,
 };
 use resonance_sync::{
     resolve_playback_source, AuthCredentials, DeltaSyncEngine, DownloadRequest, DownloadWorker,
@@ -228,6 +229,7 @@ pub struct ResonanceCore {
     queue: Arc<Mutex<PlayerQueue>>,
     eq_profiles: Mutex<Vec<EqProfile>>,
     output_rules: Mutex<Vec<OutputRule>>,
+    active_route: Mutex<Option<OutputRouteSignature>>,
     active_seek_cap: Mutex<SeekCapability>,
     active_stream_control: Arc<Mutex<Option<ActiveStreamControl>>>,
     transcode_seek_generation: Arc<AtomicU64>,
@@ -516,6 +518,16 @@ impl ResonanceCore {
         });
     }
 
+    /// Persists a 5-band (or parametric) EQ profile and applies it if currently active.
+    pub fn save_eq_profile(&self, profile: EqProfileSnapshot) -> Result<(), FfiError> {
+        self.save_eq_profile_inner(profile).map_err(FfiError::from)
+    }
+
+    /// Persists an output-route rule and re-evaluates the active route immediately.
+    pub fn save_output_rule(&self, rule: OutputRuleSnapshot) -> Result<(), FfiError> {
+        self.save_output_rule_inner(rule).map_err(FfiError::from)
+    }
+
     /// Raw opaque pointer passed straight to Swift/C++ real-time audio render host.
     pub fn audio_engine_handle_ptr(&self) -> u64 {
         self.audio_handle as usize as u64
@@ -656,10 +668,22 @@ impl ResonanceCore {
         let audio_tx = audio_worker.command_sender();
 
         let mut restored_queue = PlayerQueue::default();
-        let restored = {
+        let (restored, mut restored_profiles, restored_rules) = {
             let conn = open_read_conn(&paths.db_path)?;
-            load_player_queue(&conn)?
+            (
+                load_player_queue(&conn)?,
+                load_eq_profiles(&conn)?,
+                load_output_rules(&conn)?,
+            )
         };
+        if !restored_profiles.iter().any(|p| p.id == "flat") {
+            let flat = EqProfile::flat();
+            write_call(&writer, |reply| WriteCommand::SaveEqProfile {
+                profile: flat.clone(),
+                reply,
+            })?;
+            restored_profiles.insert(0, flat);
+        }
         if let Some(persisted) = restored {
             restored_queue.state = persisted.state;
             for record in persisted.tracks {
@@ -681,12 +705,22 @@ impl ResonanceCore {
         }
         let initial_playback = restored_playback_snapshot(&restored_queue);
         let queue = Arc::new(Mutex::new(restored_queue));
+        let initial_eq_profiles: Vec<EqProfileSnapshot> = restored_profiles
+            .iter()
+            .map(eq_profile_to_snapshot)
+            .collect();
+        let initial_output_rules: Vec<OutputRuleSnapshot> = restored_rules
+            .iter()
+            .map(output_rule_to_snapshot)
+            .collect();
 
         let state = Arc::new(SharedState {
             library_version: AtomicU64::new(1),
             playback_version: AtomicU64::new(1),
             library_snap: Mutex::new(LibrarySnapshot {
                 version: 1,
+                eq_profiles: initial_eq_profiles,
+                output_rules: initial_output_rules,
                 ..Default::default()
             }),
             playback_snap: Mutex::new(initial_playback),
@@ -725,8 +759,9 @@ impl ResonanceCore {
             state,
             credentials: Mutex::new(None),
             queue,
-            eq_profiles: Mutex::new(vec![EqProfile::flat()]),
-            output_rules: Mutex::new(Vec::new()),
+            eq_profiles: Mutex::new(restored_profiles),
+            output_rules: Mutex::new(restored_rules),
+            active_route: Mutex::new(None),
             active_seek_cap: Mutex::new(SeekCapability::ExactLocal),
             active_stream_control: Arc::new(Mutex::new(None)),
             transcode_seek_generation: Arc::new(AtomicU64::new(0)),
@@ -2371,8 +2406,18 @@ impl ResonanceCore {
 
     /// Evaluates deterministic output-based EQ rule when OS route changes and dispatches live.
     fn update_output_route_inner(&self, route: OutputRouteSignature) {
+        if let Ok(mut guard) = self.active_route.lock() {
+            *guard = Some(route.clone());
+        }
+        self.apply_resolved_eq_profile(Some(output_route_snapshot(&route)));
+    }
+
+    fn apply_resolved_eq_profile(&self, route_update: Option<OutputRoute>) {
         let rules = self.output_rules.lock().map(|g| g.clone()).unwrap_or_default();
-        let profile_id = resolve_output_rule(&route, &rules)
+        let active_route = self.active_route.lock().ok().and_then(|g| g.clone());
+        let profile_id = active_route
+            .as_ref()
+            .and_then(|route| resolve_output_rule(route, &rules))
             .map(|r| r.eq_profile_id.clone())
             .unwrap_or_else(|| "flat".into());
         let profile = self
@@ -2381,29 +2426,83 @@ impl ResonanceCore {
             .ok()
             .and_then(|list| list.iter().find(|p| p.id == profile_id).cloned())
             .unwrap_or_else(EqProfile::flat);
-
         let _ = self
             .audio_worker
             .send(AudioCommand::ApplyEq { profile: profile.clone() });
-        self.state
-            .bump_playback(|s| s.active_eq_profile_id = profile.id.clone());
+        self.state.bump_playback(|s| {
+            s.active_eq_profile_id = profile.id.clone();
+            if route_update.is_some() {
+                s.active_output_route = route_update;
+            }
+        });
     }
 
-    pub fn save_eq_profile(&self, profile: EqProfile) -> AppResult<()> {
-        self.writer
-            .send(WriteCommand::SaveEqProfile(profile.clone()))?;
+    fn refresh_eq_library_snapshot(&self) {
+        let profiles: Vec<EqProfileSnapshot> = self
+            .eq_profiles
+            .lock()
+            .map(|g| g.iter().map(eq_profile_to_snapshot).collect())
+            .unwrap_or_default();
+        let rules: Vec<OutputRuleSnapshot> = self
+            .output_rules
+            .lock()
+            .map(|g| g.iter().map(output_rule_to_snapshot).collect())
+            .unwrap_or_default();
+        self.state.bump_library(|snapshot| {
+            snapshot.eq_profiles = profiles;
+            snapshot.output_rules = rules;
+        });
+    }
+
+    fn save_eq_profile_inner(&self, input: EqProfileSnapshot) -> AppResult<()> {
+        let profile = eq_profile_from_snapshot(input)?;
+        let to_save = profile.clone();
+        write_call(&self.writer, |reply| WriteCommand::SaveEqProfile {
+            profile: to_save,
+            reply,
+        })?;
         if let Ok(mut list) = self.eq_profiles.lock() {
             if let Some(existing) = list.iter_mut().find(|p| p.id == profile.id) {
-                *existing = profile.clone();
+                *existing = profile;
             } else {
-                list.push(profile.clone());
+                list.push(profile);
             }
         }
-        let _ = self.audio_worker.send(AudioCommand::ApplyEq { profile });
-        self.state.bump_library(|_| {});
+        self.refresh_eq_library_snapshot();
+        self.apply_resolved_eq_profile(None);
         Ok(())
     }
 
+    fn save_output_rule_inner(&self, input: OutputRuleSnapshot) -> AppResult<()> {
+        let rule = output_rule_from_snapshot(input)?;
+        let profile_exists = self
+            .eq_profiles
+            .lock()
+            .map(|list| list.iter().any(|p| p.id == rule.eq_profile_id))
+            .unwrap_or(false);
+        if !profile_exists {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                format!("EQ profile '{}' does not exist", rule.eq_profile_id),
+                false,
+            ));
+        }
+        let to_save = rule.clone();
+        write_call(&self.writer, |reply| WriteCommand::SaveOutputRule {
+            rule: to_save,
+            reply,
+        })?;
+        if let Ok(mut list) = self.output_rules.lock() {
+            if let Some(existing) = list.iter_mut().find(|r| r.id == rule.id) {
+                *existing = rule;
+            } else {
+                list.push(rule);
+            }
+        }
+        self.refresh_eq_library_snapshot();
+        self.apply_resolved_eq_profile(None);
+        Ok(())
+    }
 }
 
 impl Drop for ResonanceCore {
@@ -2541,6 +2640,7 @@ fn restored_playback_snapshot(queue: &PlayerQueue) -> PlaybackSnapshot {
         queue_index,
         active_eq_profile_id: "flat".into(),
         signal_summary: None,
+        active_output_route: None,
         source_kind: None,
         source_summary: None,
         error_message: None,
@@ -2728,6 +2828,18 @@ fn handle_audio_event(
                 s.error_message = None;
             });
         }
+        AudioEvent::SignalPathChanged {
+            signal_path,
+            token,
+        } => {
+            if !is_current_token(token) {
+                return;
+            }
+            let summary = format_signal_summary(&signal_path);
+            state.bump_playback(|s| {
+                s.signal_summary = Some(summary);
+            });
+        }
         AudioEvent::Ended { token } => {
             if !is_current_token(token) {
                 return;
@@ -2791,6 +2903,170 @@ fn write_call<T>(
             "writer channel closed",
             true,
         )),
+    }
+}
+
+fn eq_filter_kind_from_snapshot(kind: EqFilterKindSnapshot) -> EqFilterKind {
+    match kind {
+        EqFilterKindSnapshot::Peaking => EqFilterKind::Peaking,
+        EqFilterKindSnapshot::LowShelf => EqFilterKind::LowShelf,
+        EqFilterKindSnapshot::HighShelf => EqFilterKind::HighShelf,
+        EqFilterKindSnapshot::LowPass => EqFilterKind::LowPass,
+        EqFilterKindSnapshot::HighPass => EqFilterKind::HighPass,
+    }
+}
+
+fn eq_filter_kind_to_snapshot(kind: EqFilterKind) -> EqFilterKindSnapshot {
+    match kind {
+        EqFilterKind::Peaking => EqFilterKindSnapshot::Peaking,
+        EqFilterKind::LowShelf => EqFilterKindSnapshot::LowShelf,
+        EqFilterKind::HighShelf => EqFilterKindSnapshot::HighShelf,
+        EqFilterKind::LowPass => EqFilterKindSnapshot::LowPass,
+        EqFilterKind::HighPass => EqFilterKindSnapshot::HighPass,
+    }
+}
+
+fn eq_profile_from_snapshot(input: EqProfileSnapshot) -> AppResult<EqProfile> {
+    let id = input.id.trim();
+    if id.is_empty() || id.len() > 128 {
+        return Err(AppError::new(
+            ErrorCode::InvalidState,
+            "EQ profile id must be 1-128 characters",
+            false,
+        ));
+    }
+    if input.bands.is_empty() || input.bands.len() > 16 {
+        return Err(AppError::new(
+            ErrorCode::InvalidState,
+            "EQ profile must have 1-16 bands",
+            false,
+        ));
+    }
+    if !input.preamp_db.is_finite() {
+        return Err(AppError::new(
+            ErrorCode::InvalidState,
+            "EQ preamp must be finite",
+            false,
+        ));
+    }
+    let mut bands = Vec::with_capacity(input.bands.len());
+    for band in input.bands {
+        if !band.freq_hz.is_finite() || !band.gain_db.is_finite() || !band.q.is_finite() {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "EQ band parameters must be finite",
+                false,
+            ));
+        }
+        bands.push(EqBand {
+            enabled: band.enabled,
+            kind: eq_filter_kind_from_snapshot(band.kind),
+            freq_hz: band.freq_hz.clamp(10.0, 24_000.0),
+            gain_db: band.gain_db.clamp(-24.0, 24.0),
+            q: band.q.clamp(0.1, 20.0),
+        });
+    }
+    let name = {
+        let trimmed = input.name.trim();
+        if trimmed.is_empty() {
+            "Custom".to_string()
+        } else {
+            trimmed.chars().take(128).collect()
+        }
+    };
+    let mode = match input.mode {
+        EqModeSnapshot::Simple => EqMode::Simple,
+        EqModeSnapshot::Parametric => EqMode::Parametric,
+    };
+    Ok(EqProfile {
+        id: id.to_string(),
+        name,
+        mode,
+        enabled: input.enabled,
+        auto_preamp: input.auto_preamp,
+        preamp_db: input.preamp_db.clamp(-24.0, 12.0),
+        bands,
+        updated_hlc: input.updated_hlc,
+    })
+}
+
+fn eq_profile_to_snapshot(profile: &EqProfile) -> EqProfileSnapshot {
+    EqProfileSnapshot {
+        id: profile.id.clone(),
+        name: profile.name.clone(),
+        mode: match profile.mode {
+            EqMode::Simple => EqModeSnapshot::Simple,
+            EqMode::Parametric => EqModeSnapshot::Parametric,
+        },
+        enabled: profile.enabled,
+        auto_preamp: profile.auto_preamp,
+        preamp_db: profile.preamp_db,
+        bands: profile
+            .bands
+            .iter()
+            .map(|band| EqBandSnapshot {
+                enabled: band.enabled,
+                kind: eq_filter_kind_to_snapshot(band.kind),
+                freq_hz: band.freq_hz,
+                gain_db: band.gain_db,
+                q: band.q,
+            })
+            .collect(),
+        updated_hlc: profile.updated_hlc,
+    }
+}
+
+fn replay_gain_to_snapshot(mode: ReplayGainMode) -> SnapshotReplayGainMode {
+    match mode {
+        ReplayGainMode::Track => SnapshotReplayGainMode::Track,
+        ReplayGainMode::Album => SnapshotReplayGainMode::Album,
+        ReplayGainMode::Off => SnapshotReplayGainMode::Off,
+    }
+}
+
+fn output_rule_from_snapshot(input: OutputRuleSnapshot) -> AppResult<OutputRule> {
+    let id = input.id.trim();
+    let transport = input.transport_pattern.trim();
+    let device = input.device_pattern.trim();
+    let profile_id = input.eq_profile_id.trim();
+    if id.is_empty() || transport.is_empty() || device.is_empty() || profile_id.is_empty() {
+        return Err(AppError::new(
+            ErrorCode::InvalidState,
+            "output rule requires id, transport, device pattern, and EQ profile id",
+            false,
+        ));
+    }
+    Ok(OutputRule {
+        id: id.to_string(),
+        transport_pattern: transport.to_ascii_lowercase(),
+        device_pattern: device.to_string(),
+        eq_profile_id: profile_id.to_string(),
+        replay_gain_mode: input.replay_gain_mode.map(|mode| match mode {
+            SnapshotReplayGainMode::Track => ReplayGainMode::Track,
+            SnapshotReplayGainMode::Album => ReplayGainMode::Album,
+            SnapshotReplayGainMode::Off => ReplayGainMode::Off,
+        }),
+        updated_hlc: input.updated_hlc,
+    })
+}
+
+fn output_rule_to_snapshot(rule: &OutputRule) -> OutputRuleSnapshot {
+    OutputRuleSnapshot {
+        id: rule.id.clone(),
+        transport_pattern: rule.transport_pattern.clone(),
+        device_pattern: rule.device_pattern.clone(),
+        eq_profile_id: rule.eq_profile_id.clone(),
+        replay_gain_mode: rule.replay_gain_mode.map(replay_gain_to_snapshot),
+        updated_hlc: rule.updated_hlc,
+    }
+}
+
+fn output_route_snapshot(route: &OutputRouteSignature) -> OutputRoute {
+    OutputRoute {
+        transport: route.transport.clone(),
+        device_key: route.device_key.clone(),
+        display_name: route.display_name.clone(),
+        max_sample_rate_hz: route.max_sample_rate_hz,
     }
 }
 

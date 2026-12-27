@@ -16,6 +16,7 @@ pub struct SignalPathReport {
 }
 
 /// Direct Form II Transposed biquad in `f64` for low-frequency precision with zero limit cycles.
+/// Coefficient changes are exponentially ramped per sample to avoid clicks on EQ edits.
 #[derive(Debug, Clone, Copy)]
 pub struct BiquadFilter {
     b0: f64,
@@ -23,6 +24,12 @@ pub struct BiquadFilter {
     b2: f64,
     a1: f64,
     a2: f64,
+    target_b0: f64,
+    target_b1: f64,
+    target_b2: f64,
+    target_a1: f64,
+    target_a2: f64,
+    coeff_smoothing: f64,
     z1: [f64; MAX_CHANNELS],
     z2: [f64; MAX_CHANNELS],
 }
@@ -35,6 +42,12 @@ impl BiquadFilter {
             b2: 0.0,
             a1: 0.0,
             a2: 0.0,
+            target_b0: 1.0,
+            target_b1: 0.0,
+            target_b2: 0.0,
+            target_a1: 0.0,
+            target_a2: 0.0,
+            coeff_smoothing: 0.0,
             z1: [0.0; MAX_CHANNELS],
             z2: [0.0; MAX_CHANNELS],
         }
@@ -104,14 +117,38 @@ impl BiquadFilter {
         };
 
         let inv_a0 = 1.0 / a0;
+        let b0 = b0 * inv_a0;
+        let b1 = b1 * inv_a0;
+        let b2 = b2 * inv_a0;
+        let a1 = a1 * inv_a0;
+        let a2 = a2 * inv_a0;
         Self {
-            b0: b0 * inv_a0,
-            b1: b1 * inv_a0,
-            b2: b2 * inv_a0,
-            a1: a1 * inv_a0,
-            a2: a2 * inv_a0,
+            b0,
+            b1,
+            b2,
+            a1,
+            a2,
+            target_b0: b0,
+            target_b1: b1,
+            target_b2: b2,
+            target_a1: a1,
+            target_a2: a2,
+            coeff_smoothing: 0.0,
             z1: [0.0; MAX_CHANNELS],
             z2: [0.0; MAX_CHANNELS],
+        }
+    }
+
+    /// Advances coefficient smoothing once per frame so all channels share identical coefficients.
+    #[inline]
+    pub fn prepare_frame(&mut self) {
+        let s = self.coeff_smoothing;
+        if s > 0.0 {
+            self.b0 += (self.target_b0 - self.b0) * s;
+            self.b1 += (self.target_b1 - self.b1) * s;
+            self.b2 += (self.target_b2 - self.b2) * s;
+            self.a1 += (self.target_a1 - self.a1) * s;
+            self.a2 += (self.target_a2 - self.a2) * s;
         }
     }
 
@@ -130,6 +167,24 @@ impl BiquadFilter {
         self.b2 = next.b2;
         self.a1 = next.a1;
         self.a2 = next.a2;
+        self.target_b0 = next.b0;
+        self.target_b1 = next.b1;
+        self.target_b2 = next.b2;
+        self.target_a1 = next.a1;
+        self.target_a2 = next.a2;
+    }
+
+    /// Retargets coefficients while the current set ramps toward them per sample.
+    pub fn retarget_preserving_state(&mut self, next: &BiquadFilter) {
+        self.target_b0 = next.b0;
+        self.target_b1 = next.b1;
+        self.target_b2 = next.b2;
+        self.target_a1 = next.a1;
+        self.target_a2 = next.a2;
+    }
+
+    pub fn set_coeff_smoothing(&mut self, coeff: f64) {
+        self.coeff_smoothing = coeff.clamp(0.0, 1.0);
     }
 
     pub fn reset(&mut self) {
@@ -143,7 +198,6 @@ pub struct DspChain {
     sample_rate_hz: u32,
     filters: [BiquadFilter; MAX_EQ_BANDS],
     active_band_count: usize,
-    eq_enabled: bool,
     current_gain: f64,
     target_gain: f64,
     gain_ramp_coeff: f64,
@@ -153,14 +207,18 @@ pub struct DspChain {
 
 impl DspChain {
     pub fn new(sample_rate_hz: u32) -> Self {
+        let mut filters = [BiquadFilter::bypass(); MAX_EQ_BANDS];
+        let coeff_smoothing = smoothing_coeff(sample_rate_hz, 20.0);
+        for filter in &mut filters {
+            filter.set_coeff_smoothing(coeff_smoothing);
+        }
         Self {
             sample_rate_hz,
-            filters: [BiquadFilter::bypass(); MAX_EQ_BANDS],
+            filters,
             active_band_count: 0,
-            eq_enabled: false,
             current_gain: 1.0,
             target_gain: 1.0,
-            gain_ramp_coeff: smoothing_coeff(sample_rate_hz, 20.0),
+            gain_ramp_coeff: coeff_smoothing,
             // -0.3 dBTP soft ceiling prevents inter-sample clipping after EQ boosts.
             limiter_ceiling: 0.966_050_878,
             limiter_engaged_last_block: false,
@@ -173,20 +231,26 @@ impl DspChain {
         }
         self.sample_rate_hz = sample_rate_hz;
         self.gain_ramp_coeff = smoothing_coeff(sample_rate_hz, 20.0);
-        for f in &mut self.filters {
-            f.reset();
+        for filter in &mut self.filters {
+            *filter = BiquadFilter::bypass();
+            filter.set_coeff_smoothing(self.gain_ramp_coeff);
         }
     }
 
     pub fn apply_profile(&mut self, profile: &EqProfile, replay_gain_linear: f32) {
-        self.eq_enabled = profile.enabled;
         let preamp = db_to_linear(profile.effective_preamp_db());
         self.target_gain = (preamp * replay_gain_linear) as f64;
         let count = profile.bands.len().min(MAX_EQ_BANDS);
-        self.active_band_count = count;
-        for (i, band) in profile.bands.iter().take(count).enumerate() {
-            let next = BiquadFilter::from_band(*band, self.sample_rate_hz);
-            self.filters[i].update_coeffs_preserving_state(&next);
+        if count > self.active_band_count {
+            self.active_band_count = count;
+        }
+        for i in 0..self.active_band_count {
+            let next = if profile.enabled && i < count {
+                BiquadFilter::from_band(profile.bands[i], self.sample_rate_hz)
+            } else {
+                BiquadFilter::bypass()
+            };
+            self.filters[i].retarget_preserving_state(&next);
         }
     }
 
@@ -202,13 +266,14 @@ impl DspChain {
             // 20 ms exponential gain ramp eliminates clicks on EQ/ReplayGain changes.
             self.current_gain += (self.target_gain - self.current_gain) * self.gain_ramp_coeff;
             let gain = self.current_gain;
+            for filter in &mut self.filters[..self.active_band_count] {
+                filter.prepare_frame();
+            }
 
             for (c, sample) in frame.iter_mut().enumerate() {
                 let mut v = (*sample as f64) * gain;
-                if self.eq_enabled {
-                    for filter in &mut self.filters[..self.active_band_count] {
-                        v = filter.process(c, v);
-                    }
+                for filter in &mut self.filters[..self.active_band_count] {
+                    v = filter.process(c, v);
                 }
                 let abs_v = v.abs();
                 if abs_v > self.limiter_ceiling {

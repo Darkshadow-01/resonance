@@ -1,9 +1,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use resonance_domain::{Album, PinKind, QueueState};
+use resonance_domain::{
+    Album, EqBand, EqFilterKind, EqProfile, OutputRule, PinKind, QueueState, ReplayGainMode,
+};
 use resonance_store::{
-    load_player_queue, open_read_conn, open_write_conn, DownloadsRepo, LibraryReader, OutboxRepo,
-    QueueTrackRecord, StoreWriter, WriteCommand,
+    load_eq_profiles, load_output_rules, load_player_queue, open_read_conn, open_write_conn,
+    DownloadsRepo, LibraryReader, OutboxRepo, QueueTrackRecord, StoreWriter, WriteCommand,
 };
 use rusqlite::params;
 use std::sync::mpsc;
@@ -148,6 +150,65 @@ fn lru_eviction_respects_pin_refcounts_and_storage_cap() {
 
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn eq_profiles_and_output_rules_persist_across_writer_reopen() {
+    let path = temp_db_path("eq_persist");
+    let writer = StoreWriter::spawn(path.clone()).expect("writer");
+
+    let mut profile = EqProfile::flat();
+    profile.id = "warm".into();
+    profile.name = "Warm".into();
+    profile.enabled = true;
+    profile.auto_preamp = true;
+    profile.bands = [60.0, 230.0, 910.0, 3_600.0, 14_000.0]
+        .into_iter()
+        .enumerate()
+        .map(|(i, freq_hz)| EqBand {
+            enabled: true,
+            kind: EqFilterKind::Peaking,
+            freq_hz,
+            gain_db: [3.0, -1.5, 0.0, 2.0, -4.0][i],
+            q: 1.0,
+        })
+        .collect();
+    profile.updated_hlc = 42;
+
+    let (reply, rx) = mpsc::channel();
+    writer
+        .send(WriteCommand::SaveEqProfile {
+            profile: profile.clone(),
+            reply,
+        })
+        .unwrap();
+    rx.recv().unwrap().unwrap();
+
+    let rule = OutputRule {
+        id: "bt-default".into(),
+        transport_pattern: "bt".into(),
+        device_pattern: "*".into(),
+        eq_profile_id: "warm".into(),
+        replay_gain_mode: Some(ReplayGainMode::Track),
+        updated_hlc: 43,
+    };
+    let (reply, rx) = mpsc::channel();
+    writer
+        .send(WriteCommand::SaveOutputRule {
+            rule: rule.clone(),
+            reply,
+        })
+        .unwrap();
+    rx.recv().unwrap().unwrap();
+    drop(writer);
+
+    let conn = open_read_conn(&path).expect("read");
+    let profiles = load_eq_profiles(&conn).expect("load profiles");
+    assert_eq!(profiles, vec![profile]);
+    let rules = load_output_rules(&conn).expect("load rules");
+    assert_eq!(rules, vec![rule]);
+    drop(conn);
+    let _ = std::fs::remove_file(path);
 }
 
 #[test]

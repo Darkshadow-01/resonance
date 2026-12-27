@@ -123,6 +123,11 @@ pub enum AudioEvent {
         signal_path: SignalPathReport,
         duration_ms: u64,
     },
+    /// Emitted when an EQ profile change updates the active signal path mid-track.
+    SignalPathChanged {
+        signal_path: SignalPathReport,
+        token: u64,
+    },
     Ended {
         token: u64,
     },
@@ -679,6 +684,17 @@ fn run_decode_loop(
                 AudioCommand::ApplyEq { profile } => {
                     current_profile = profile;
                     dsp.apply_profile(&current_profile, active_replay_gain_linear);
+                    for segment in &mut segments {
+                        segment.signal_path.eq_profile_id = current_profile.id.clone();
+                        segment.signal_path.eq_active = current_profile.enabled;
+                    }
+                    if let Some(front) = segments.front() {
+                        let signal_path = front.signal_path.clone();
+                        let _ = event_tx.send(AudioEvent::SignalPathChanged {
+                            signal_path,
+                            token: active_token,
+                        });
+                    }
                 }
                 AudioCommand::Clear => {
                     render.metrics.is_playing.store(false, Ordering::Release);
