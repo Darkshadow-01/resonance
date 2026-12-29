@@ -6,8 +6,10 @@
   import { APP_VERSION } from '$lib/services/metrics';
   import { getBuildPlatformLabel } from '$lib/utils/platformLabel';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
+  import { goto } from '$app/navigation';
+  import { replayOnboarding } from '$lib/services/onboarding';
   import InlineError from '$lib/components/Common/InlineError.svelte';
-  import { Shield } from '@lucide/svelte';
+  import { RotateCcw, Shield } from '@lucide/svelte';
 
   let requireHttps = $state(getRequireHttps());
   let ackError = $state('');
@@ -15,6 +17,11 @@
 
   function currentOutgoingServerId(): string {
     return auth.serverUrl && auth.username ? makeServerId(auth.serverUrl, auth.username) : '';
+  }
+
+  async function replaySetup() {
+    replayOnboarding();
+    await goto('/onboarding');
   }
 
   async function revokeHttpAck() {
@@ -96,6 +103,25 @@
       <div class="flex justify-between items-center">
         <span class="text-sm text-[var(--text-tertiary)]">Build</span>
         <span class="text-sm text-[var(--text-primary)]">{getBuildPlatformLabel()}</span>
+      </div>
+
+      <div class="border-t border-[var(--border-subtle)] pt-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span class="text-sm font-medium text-[var(--text-primary)]">Setup walkthrough</span>
+            <p class="text-xs text-[var(--text-tertiary)]">
+              Replay server setup, library sync and the default preferences walkthrough.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-secondary inline-flex items-center gap-2 px-4 py-2 text-sm touch-44"
+            onclick={replaySetup}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            Replay onboarding
+          </button>
+        </div>
       </div>
 
       <div class="border-t border-[var(--border-subtle)] pt-4 space-y-3">

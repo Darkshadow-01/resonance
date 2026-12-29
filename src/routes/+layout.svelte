@@ -30,6 +30,7 @@
   import { initKeyboardShortcuts } from '$lib/services/keyboardShortcuts';
   import { installGlobalErrorHandlers } from '$lib/services/errorLog';
   import { applyTransparencyPreference, migrateLegacyKeys } from '$lib/services/prefs';
+  import { getOnboardingState } from '$lib/services/onboarding';
   import { applyAccentPreference } from '$lib/services/accent';
   import { flushScrobbles } from '$lib/services/scrobble';
   import { flushOfflineMutations } from '$lib/services/offline-outbox';
@@ -77,8 +78,11 @@
   let isDesktop = $derived(!isMobile && !isTablet);
 
   const isLoginPage = $derived($page.url.pathname === '/login');
+  const isOnboardingPage = $derived($page.url.pathname === '/onboarding');
   // `/` is public: signed-out visitors get the landing page, not a redirect.
-  const isPublicPage = $derived($page.url.pathname === '/');
+  // `/onboarding` is public so a fresh launch can show setup before login.
+  const isPublicPage = $derived($page.url.pathname === '/' || isOnboardingPage);
+  const isAppPage = $derived(!isLoginPage && !isOnboardingPage);
 
   // Page transition: native view transition, fade + 6px slide (see app.css).
   onNavigate((navigation) => {
@@ -104,9 +108,16 @@
   });
 
   $effect(() => {
-    if (auth.isInitialized && !auth.isAuthenticated && !isLoginPage && !isPublicPage) {
-      goto('/login');
+    if (!auth.isInitialized || isLoginPage || isOnboardingPage) return;
+    const onboarding = getOnboardingState();
+    const onboardingDone = onboarding.status !== 'pending';
+    const onboardingInProgress = onboarding.step !== 'welcome' || onboarding.path !== null;
+    // Fresh launch (no session) or a relaunch mid-flow resumes onboarding.
+    if (!onboardingDone && (!auth.isAuthenticated || onboardingInProgress)) {
+      goto('/onboarding');
+      return;
     }
+    if (!auth.isAuthenticated && !isPublicPage) goto('/login');
   });
 
   // Discover OpenSubsonic capabilities once per active server; reset on logout/switch.
@@ -292,7 +303,9 @@
 <audio bind:this={audioRef} aria-hidden="true" tabindex="-1"></audio>
 
 <ToastContainer />
-<SyncProgressBar />
+{#if !isOnboardingPage}
+  <SyncProgressBar />
+{/if}
 
 {#if !connectivity.online}
   <div
@@ -319,16 +332,16 @@
 >
   <AmbientBackdrop />
 
-  {#if auth.isAuthenticated && !isLoginPage && isDesktop}
+  {#if auth.isAuthenticated && isAppPage && isDesktop}
     <Sidebar />
   {/if}
 
   <div class="relative z-10 flex-1 min-w-0 min-h-0 flex flex-col">
-    {#if auth.isAuthenticated && !isLoginPage && isTablet}
+    {#if auth.isAuthenticated && isAppPage && isTablet}
       <TopNav />
     {/if}
 
-    {#if auth.isAuthenticated && !isLoginPage && !isMobile && layoutPrefs.dockPosition === 'top'}
+    {#if auth.isAuthenticated && isAppPage && !isMobile && layoutPrefs.dockPosition === 'top'}
       <div
         class="pointer-events-none absolute top-3 left-0 right-0 z-40 px-4 sm:px-8 flex justify-center animate-lg-pop"
       >
@@ -350,7 +363,7 @@
           : layoutPrefs.dockPosition === 'top'
             ? 'padding-top: 5.5rem; padding-bottom: 2rem;'
             : 'padding-bottom: 6.75rem;'
-        : isMobile && auth.isAuthenticated && !isLoginPage
+        : isMobile && auth.isAuthenticated && isAppPage
           ? 'padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0));'
           : ''}
     >
@@ -360,14 +373,14 @@
            It lives inside the scroller, at the end of the content — on a phone
            it is where the wordmark is, because the tab bar has no room for
            one. -->
-      {#if auth.isAuthenticated && !isLoginPage}
+      {#if auth.isAuthenticated && isAppPage}
         <div class="px-4 sm:px-10 pb-8">
           <AppFooter />
         </div>
       {/if}
     </main>
 
-    {#if auth.isAuthenticated && !isLoginPage && !isMobile && layoutPrefs.dockPosition === 'bottom'}
+    {#if auth.isAuthenticated && isAppPage && !isMobile && layoutPrefs.dockPosition === 'bottom'}
       <div
         class="pointer-events-none absolute bottom-4 left-0 right-0 z-40 px-4 sm:px-8 flex justify-center"
       >
@@ -380,12 +393,12 @@
     {/if}
   </div>
 
-  {#if auth.isAuthenticated && !isLoginPage && (isDesktop || isTablet)}
+  {#if auth.isAuthenticated && isAppPage && (isDesktop || isTablet)}
     <CompanionStage {isTablet} />
   {/if}
 </div>
 
-{#if auth.isAuthenticated && !isLoginPage && isMobile}
+{#if auth.isAuthenticated && isAppPage && isMobile}
   <BottomNav />
 
   <!-- Non-interactive container: NowPlaying owns a dedicated expand control,
