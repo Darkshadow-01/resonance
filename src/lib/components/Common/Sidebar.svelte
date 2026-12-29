@@ -76,9 +76,8 @@
         const pages = await Promise.all(albums.slice(0, 5).map((a) => getTracksByAlbum(a.id)));
         tracks = pages.flat();
       }
-      const first = tracks[0];
-      if (first) {
-        await player.playTrack(first, tracks);
+      if (tracks.length > 0) {
+        await player.playCollection(tracks);
       }
     } catch {
       // Offline / missing tracks — navigation remains available on row link.

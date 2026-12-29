@@ -75,9 +75,10 @@
     if (tracks.length === 0) {
       tracks = await getTracksByAlbum(activeAlbum.id).catch(() => []);
     }
-    const target = startTrack ?? tracks[0];
-    if (target) {
-      await player.playTrack(target, tracks);
+    if (startTrack) {
+      await player.playTrack(startTrack, tracks);
+    } else {
+      await player.playCollection(tracks);
     }
   }
 

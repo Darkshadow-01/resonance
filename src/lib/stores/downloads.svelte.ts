@@ -258,6 +258,10 @@ export class DownloadStore {
     }
   }
 
+  isDownloaded(trackId: string): boolean {
+    return this.downloadedTracks.some((t) => t.track_id === trackId);
+  }
+
   getFilePath(trackId: string): string | null {
     const track = this.downloadedTracks.find((t) => t.track_id === trackId);
     return track?.file_path ?? null;

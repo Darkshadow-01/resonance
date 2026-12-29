@@ -40,6 +40,22 @@ pub async fn submit_scrobble(
     listening_history::submit_scrobble(&db.conn, &*client, &auth, &track_id, time_ms).await
 }
 
+/// Queue a scrobble without a network attempt (offline playback).
+#[tauri::command]
+pub async fn queue_scrobble(
+    db: State<'_, DbState>,
+    auth_state: State<'_, AuthState>,
+    track_id: String,
+    time_ms: i64,
+) -> AppResult<()> {
+    let auth = auth_state.get()?;
+    let conn = db
+        .conn
+        .lock()
+        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+    listening_history::enqueue_scrobble(&conn, &auth.server_id(), &track_id, time_ms)
+}
+
 /// Flush due scrobbles (call on startup / periodically).
 #[tauri::command]
 pub async fn flush_scrobbles(

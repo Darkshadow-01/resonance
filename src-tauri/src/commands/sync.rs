@@ -220,18 +220,26 @@ pub async fn ping_server(
 }
 
 /// Ticket 38: fetch one track by id (`getSong`) — the metadata route for a
-/// song that is missing locally (e.g. after a library/folder switch).
+/// song that is missing locally (e.g. after a library/folder switch). Falls
+/// back to the synced local row when the server is unreachable so deep links
+/// still open offline.
 #[tauri::command]
 pub async fn get_song(
     song_id: String,
+    db_state: State<'_, DbState>,
     auth_state: State<'_, AuthState>,
     client: State<'_, SubsonicClient>,
     rate_limit: State<'_, RateLimitState>,
 ) -> AppResult<crate::queries::TrackRow> {
     let auth = auth_state.get()?;
     rate_limit.check(&auth.server_id(), &auth.username)?;
-    let song = client.get_song(&auth, &song_id).await?;
-    Ok(crate::commands::search::map_remote_song(&song))
+    match client.get_song(&auth, &song_id).await {
+        Ok(song) => Ok(crate::commands::search::map_remote_song(&song)),
+        Err(err) => match crate::queries::get_track_by_id(song_id, db_state.inner()).await? {
+            Some(track) => Ok(track),
+            None => Err(err),
+        },
+    }
 }
 
 /// Response for `get_music_folders`: the server's libraries plus the

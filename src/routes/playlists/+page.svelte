@@ -251,7 +251,7 @@
       });
       return;
     }
-    await player.playTrack(matched[0]!, matched);
+    await player.playCollection(matched);
   }
 
   async function materializeSmartFilter(rule: SmartFilterRule) {

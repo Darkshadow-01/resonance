@@ -71,6 +71,30 @@ pub async fn get_tracks_by_album(album_id: String, db_state: &DbState) -> AppRes
     get_tracks_by_album_inner(&conn, &sid, &album_id)
 }
 
+/// One local track by id for the active server. Used as the offline fallback
+/// for `/track/[id]` when the server lookup fails.
+pub async fn get_track_by_id(track_id: String, db_state: &DbState) -> AppResult<Option<TrackRow>> {
+    let conn = db_state
+        .reader
+        .lock()
+        .map_err(|e| crate::error::AppError::System(e.to_string()))?;
+    let sid = db_state.active_server_id()?;
+    get_track_by_id_inner(&conn, &sid, &track_id)
+}
+
+pub(crate) fn get_track_by_id_inner(
+    conn: &rusqlite::Connection,
+    server_id: &str,
+    track_id: &str,
+) -> AppResult<Option<TrackRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, album, artist, track, year, genre, cover_art, size, duration, bit_rate, path, album_id, artist_id, starred, track_gain, album_gain, track_peak, album_peak, rating, bit_depth, sampling_rate, channel_count, suffix
+         FROM tracks WHERE server_id = ?1 AND id = ?2",
+    )?;
+    let mut rows = stmt.query_map(rusqlite::params![server_id, track_id], map_track)?;
+    Ok(rows.next().transpose()?)
+}
+
 pub(crate) fn get_tracks_by_album_inner(
     conn: &rusqlite::Connection,
     server_id: &str,

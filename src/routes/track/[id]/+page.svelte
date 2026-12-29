@@ -93,14 +93,15 @@
     }
   }
 
-  function addToQueue() {
+  async function addToQueue() {
     if (!track) return;
-    void player.addToQueue(track);
-    toast.showToast({
-      type: 'success',
-      title: 'Added to queue',
-      message: track.title,
-    });
+    if (await player.addToQueue(track)) {
+      toast.showToast({
+        type: 'success',
+        title: 'Added to queue',
+        message: track.title,
+      });
+    }
   }
 
   async function copyLink() {
@@ -263,7 +264,7 @@
                   </button>
 
                   <button
-                    onclick={addToQueue}
+                    onclick={() => void addToQueue()}
                     class="btn btn-secondary flex items-center justify-center gap-2 rounded-full px-6 py-2.5 text-sm font-semibold hover:scale-[1.02] active:scale-[0.98] touch-44"
                   >
                     <ListPlus size={16} />

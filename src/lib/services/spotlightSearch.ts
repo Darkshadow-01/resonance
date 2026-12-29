@@ -22,6 +22,7 @@ import {
   type TrackId,
 } from '$lib/types/brand';
 import { assertNever } from '$lib/types/exhaustive';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { read, write } from './storage';
 import { rankCommands } from '$lib/components/CommandPalette/fuzzy';
 import type { Command } from '$lib/components/CommandPalette/commands';
@@ -371,7 +372,7 @@ export async function searchSpotlight(
   const playlists = wantsPlaylists ? playlistRows.slice(0, perBucketLimit) : [];
 
   const localMusicCount = tracks.length + albums.length + artists.length + playlists.length;
-  if (localMusicCount === 0 && (wantsTracks || wantsAlbums || wantsArtists)) {
+  if (connectivity.online && localMusicCount === 0 && (wantsTracks || wantsAlbums || wantsArtists)) {
     try {
       const remote = await searchRemote(query);
       source = 'server';

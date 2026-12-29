@@ -42,8 +42,7 @@
     loadingId = ritual.id;
     try {
       const tracks = await getQuietRitualTracks(ritual.id, 25);
-      const first = tracks[0];
-      if (!first) {
+      if (tracks.length === 0) {
         toast.showToast({
           type: 'info',
           title: ritual.title,
@@ -51,7 +50,7 @@
         });
         return;
       }
-      await player.playTrack(first, tracks);
+      await player.playCollection(tracks);
     } catch (e: unknown) {
       toast.showToast({
         type: 'error',

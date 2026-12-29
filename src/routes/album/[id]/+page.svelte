@@ -64,8 +64,7 @@
   );
 
   function playAlbum() {
-    const first = tracks[0];
-    if (first) player.playTrack(first, tracks);
+    void player.playCollection(tracks);
   }
 
   function togglePlay() {
@@ -89,9 +88,7 @@
   function shufflePlay() {
     // Fisher–Yates (shared helper) — `sort(() => Math.random() - 0.5)` is
     // biased and `shuffle` leaves `tracks` untouched for the unshuffled list.
-    const shuffled = shuffle(tracks);
-    const first = shuffled[0];
-    if (first) player.playTrack(first, shuffled);
+    void player.playCollection(shuffle(tracks));
   }
 
   async function downloadAlbum() {

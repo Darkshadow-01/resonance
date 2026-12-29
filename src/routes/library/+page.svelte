@@ -101,8 +101,8 @@
         const pages = await Promise.all(albums.slice(0, 5).map((a) => getTracksByAlbum(a.id)));
         tracks = pages.flat();
       }
-      if (tracks[0]) {
-        await player.playTrack(tracks[0], tracks);
+      if (tracks.length > 0) {
+        await player.playCollection(tracks);
       }
     } catch (e) {
       console.error('Pinned quick play failed:', sanitizeErrorMessage(e));

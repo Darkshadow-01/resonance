@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { auth } from '$lib/stores/auth.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { toast } from '$lib/stores/toast.svelte';
 import { syncProgress } from '$lib/stores/sync-progress.svelte';
 import { sanitizeErrorMessage } from '$lib/utils/redact';
@@ -148,6 +149,14 @@ async function executeSync(
   options: SyncOptions,
 ): Promise<void> {
   if (!auth.serverUrl || !auth.username || !auth.token || !auth.salt) return;
+  if (!connectivity.online) {
+    toast.showToast({
+      type: 'info',
+      title: 'Offline',
+      message: 'Library sync will run when you reconnect.',
+    });
+    return;
+  }
 
   syncProgress.startSync();
   try {

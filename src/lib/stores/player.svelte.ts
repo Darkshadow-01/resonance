@@ -67,6 +67,7 @@ import {
 import { recordPlaybackError, recordQueueRestore, recordStreamStart } from '../services/metrics';
 import type { QueuedTrackDto } from '../services/types';
 import { auth } from './auth.svelte';
+import { connectivity } from './connectivity.svelte';
 import { downloads } from './downloads.svelte';
 import { toast } from './toast.svelte';
 import { getCoverArtUrl, isTauri } from '../services/coverart';
@@ -1090,12 +1091,32 @@ export class PlayerStore {
     this.updateMediaSession();
   }
 
+  /** Start a collection (album, playlist, mix): offline, start with its first downloaded track. */
+  async playCollection(queue: TrackRow[]) {
+    if (queue.length === 0) return;
+    const first =
+      queue.find((t) => this.canPlayOffline(t.id)) ?? queue[0]!;
+    await this.playTrack(first, queue);
+  }
+
   async playTrack(track: TrackRow, queue: TrackRow[] = []) {
+    if (!this.canPlayOffline(track.id)) {
+      this.toastUnavailableOffline(track.title);
+      return;
+    }
+    if (!connectivity.online) {
+      queue = (queue.length > 0 ? queue : [track]).filter((t) => this.canPlayOffline(t.id));
+      if (!queue.some((t) => t.id === track.id)) queue = [track, ...queue];
+    }
     await this.output.playTrack(track, queue);
   }
 
   private async localPlayTrack(track: TrackRow, queue: TrackRow[]) {
     if (!this.audio) return;
+    if (!this.canPlayOffline(track.id)) {
+      this.toastUnavailableOffline(track.title);
+      return;
+    }
     this.cancelCrossfade();
     this._pendingResumePosition = null;
     this._seekAfterLoad = null;
@@ -1184,7 +1205,15 @@ export class PlayerStore {
   }
 
   async playQueuedTrack(track: QueuedTrack, queue: QueuedTrack[] = []) {
+    if (!this.canPlayOffline(track.id)) {
+      this.toastUnavailableOffline(track.title);
+      return;
+    }
     if (!this.audio) return;
+    if (!connectivity.online) {
+      queue = (queue.length > 0 ? queue : [track]).filter((t) => this.canPlayOffline(t.id));
+      if (!queue.some((t) => t.id === track.id)) queue = [track, ...queue];
+    }
     this._pendingResumePosition = null;
     this._seekAfterLoad = null;
     this.hasResumablePosition = false;
@@ -1367,6 +1396,10 @@ export class PlayerStore {
 
   private async resumeRestoredTrack(track: QueuedTrack, positionSeconds: number) {
     if (!this.audio) return;
+    if (!this.canPlayOffline(track.id)) {
+      this.toastUnavailableOffline(track.title);
+      return;
+    }
     try {
       this.beginScrobbleSession(track.id);
       await this.updateGainForCurrent();
@@ -1394,13 +1427,26 @@ export class PlayerStore {
     await this.output.playNext();
   }
 
+  private async advancePlayable(direction: 'next' | 'previous'): Promise<QueuedTrack | null> {
+    let track = direction === 'next' ? await this.qm.next() : await this.qm.previous();
+    if (track && !this.canPlayOffline(track.id)) {
+      this.toastUnavailableOffline(track.title);
+      const limit = this.qm.queue.length;
+      for (let i = 0; i < limit && track && !this.canPlayOffline(track.id); i++) {
+        track = direction === 'next' ? await this.qm.next() : await this.qm.previous();
+      }
+    }
+    return track && this.canPlayOffline(track.id) ? track : null;
+  }
+
   private async localPlayNext() {
-    const next = await this.qm.next();
+    const next = await this.advancePlayable('next');
     if (next) {
       void this.playAtCurrent(next);
       return;
     }
     if (
+      connectivity.online &&
       this.autoplayEnabled &&
       this.repeat === 'off' &&
       this.currentTrack &&
@@ -1413,7 +1459,7 @@ export class PlayerStore {
   }
 
   private async appendAndPlayAutoplay(seed: QueuedTrack) {
-    if (!this.audio || this._autoplayInFlight) return;
+    if (!this.audio || this._autoplayInFlight || !connectivity.online) return;
     this._autoplayInFlight = true;
     try {
       const existingIds = this.queue.map((t) => t.id);
@@ -1493,7 +1539,7 @@ export class PlayerStore {
       return;
     }
 
-    const prev = await this.qm.previous();
+    const prev = await this.advancePlayable('previous');
     if (prev) {
       void this.playAtCurrent(prev);
     }
@@ -1505,6 +1551,10 @@ export class PlayerStore {
    */
   private async playAtCurrent(track: QueuedTrack) {
     if (!this.audio) return;
+    if (!this.canPlayOffline(track.id)) {
+      this.toastUnavailableOffline(track.title);
+      return;
+    }
     this.cancelCrossfade();
     this.syncState();
     this.beginScrobbleSession(track.id);
@@ -1742,7 +1792,7 @@ export class PlayerStore {
     if (this.qm.repeat === 'one') return;
     if (!Number.isFinite(this.duration) || this.duration <= 0) return;
     const next = this.peekNextTrack();
-    if (!next || !this.urlFor(next.id)) return;
+    if (!next || !this.canPlayOffline(next.id) || !this.urlFor(next.id)) return;
     if (this._prefetch?.id === next.id) return; // already warm
     // A hand-off to the engine already failed for this track: its `queueNext`
     // fetches and probes (a real network round trip), so retrying it on every
@@ -1791,6 +1841,21 @@ export class PlayerStore {
   }
 
   /** Which server the cache entries belong to (mirrors +page's serverKey). */
+  /** Only downloaded tracks are playable/queueable while offline. */
+  private canPlayOffline(trackId: string): boolean {
+    return connectivity.online || downloads.isDownloaded(trackId);
+  }
+
+  private toastUnavailableOffline(title?: string): void {
+    toast.showToast({
+      type: 'info',
+      title: 'Unavailable offline',
+      message: title
+        ? `${title} is not downloaded. Download it while online to play offline.`
+        : 'Download this track while online to play it offline.',
+    });
+  }
+
   private serverKey(): string {
     return `${auth.serverUrl ?? ''}|${auth.username ?? ''}`;
   }
@@ -1908,7 +1973,7 @@ export class PlayerStore {
 
     if (this.qm.repeat === 'one') return;
     const next = this.peekNextTrack();
-    if (!next || !this.urlFor(next.id)) return;
+    if (!next || !this.canPlayOffline(next.id) || !this.urlFor(next.id)) return;
 
     this.beginCrossfade(next, remaining);
   }
@@ -2081,6 +2146,13 @@ export class PlayerStore {
     // *scrobbled under the wrong id* below, not merely mislabelled.
     const handed = this._prefetch?.id ?? null;
     const next = await this.qm.next();
+    if (next && !this.canPlayOffline(next.id)) {
+      this.audio?.pause();
+      this.isPlaying = false;
+      this.toastUnavailableOffline(next.title);
+      void this.localPlayNext();
+      return;
+    }
     if (next && (handed === null || next.id === handed)) {
       this.syncState();
       this.beginScrobbleSession(next.id);
@@ -2159,8 +2231,13 @@ export class PlayerStore {
     this.syncState();
   }
 
-  async addToQueue(track: TrackRow) {
+  async addToQueue(track: TrackRow): Promise<boolean> {
+    if (!this.canPlayOffline(track.id)) {
+      this.toastUnavailableOffline(track.title);
+      return false;
+    }
     await this.output.addToQueue(track);
+    return true;
   }
 
   private async localAddToQueue(track: TrackRow) {
@@ -2188,6 +2265,10 @@ export class PlayerStore {
   }
 
   async playNextInQueue(track: TrackRow) {
+    if (!this.canPlayOffline(track.id)) {
+      this.toastUnavailableOffline(track.title);
+      return;
+    }
     if (!this.audio) return;
     if (!this.currentTrack || this.qm.queue.length === 0) {
       await this.playTrack(track);
@@ -2300,6 +2381,11 @@ export class PlayerStore {
   }
 
   async playTrackInQueue(index: number) {
+    const target = this.queue[index];
+    if (target && !this.canPlayOffline(target.id)) {
+      this.toastUnavailableOffline(target.title);
+      return;
+    }
     await this.output.playTrackInQueue(index);
   }
 

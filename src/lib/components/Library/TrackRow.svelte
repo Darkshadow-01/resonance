@@ -2,6 +2,7 @@
   import type { TrackRow } from '$lib/services/types';
   import { player } from '$lib/stores/player.svelte';
   import { downloads } from '$lib/stores/downloads.svelte';
+  import { connectivity } from '$lib/stores/connectivity.svelte';
   import { getCoverArtUrl } from '$lib/services/coverart';
   import { auth } from '$lib/stores/auth.svelte';
   import { formatDuration } from '$lib/utils/format';
@@ -13,6 +14,7 @@
   import { parseTrackAudioFormat } from '$lib/services/audioQuality';
   import {
     CloudCheck,
+    CloudDownload,
     CornerDownRight,
     ListPlus,
     ListMusic,
@@ -50,7 +52,8 @@
 
   const isCurrent = $derived(player.currentTrack?.id === track.id);
   const coverUrl = $derived(getCoverArtUrl(auth, track.cover_art, '100'));
-  const isDownloaded = $derived(downloads.downloadedTracks.some((t) => t.track_id === track.id));
+  const isDownloaded = $derived(downloads.isDownloaded(track.id));
+  const isUnavailableOffline = $derived(!connectivity.online && !isDownloaded);
   const credits = $derived([track.artist, track.album].filter(Boolean).join(', '));
   const audioFormat = $derived(parseTrackAudioFormat(track, 0));
   /**
@@ -203,7 +206,10 @@
     type="button"
     class="row-play rounded-lg focus-visible:bg-[var(--track-row-bg-hover)]"
     aria-label={playLabel}
-    title={fullLabel}
+    title={isUnavailableOffline
+      ? 'Unavailable offline — download while online to play'
+      : fullLabel}
+    aria-disabled={isUnavailableOffline ? 'true' : undefined}
     onclick={playRow}
     onkeydown={(e) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -236,7 +242,11 @@
         style="color: var(--text-primary);"
         aria-hidden="true"
       >
-        <Play size={14} fill="currentColor" class="inline" />
+        {#if isUnavailableOffline}
+          <CloudDownload size={14} class="inline" />
+        {:else}
+          <Play size={14} fill="currentColor" class="inline" />
+        {/if}
       </span>
     {/if}
   </div>
@@ -275,8 +285,22 @@
         {audioFormat.compactMeta}
       </span>
     {/if}
-    {#if isDownloaded}
-      <CloudCheck size={14} class="shrink-0" style="color: var(--color-teal-400);" />
+    {#if isUnavailableOffline}
+      <span
+        class="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+        style="background: var(--color-surface-2); color: var(--text-secondary); border: 1px solid var(--border);"
+        title="Download while online to play offline"
+      >
+        <CloudDownload size={12} aria-hidden="true" />
+        Unavailable offline
+      </span>
+    {:else if isDownloaded}
+      <CloudCheck
+        size={14}
+        class="shrink-0"
+        style="color: var(--color-teal-400);"
+        aria-label="Downloaded"
+      />
     {/if}
   </div>
 
@@ -305,19 +329,22 @@
       <button
         type="button"
         onclick={() => player.playNextInQueue?.(track)}
-        class="p-1 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+        disabled={isUnavailableOffline}
+        class="p-1 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity disabled:cursor-not-allowed"
         style="color: var(--text-tertiary);"
         aria-label="Queue {track.title} next"
-        title="Play next"
+        title={isUnavailableOffline ? 'Unavailable offline' : 'Play next'}
       >
         <CornerDownRight size={14} />
       </button>
       <button
         type="button"
         onclick={() => player.addToQueue(track)}
-        class="p-1 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+        disabled={isUnavailableOffline}
+        class="p-1 rounded opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity disabled:cursor-not-allowed"
         style="color: var(--text-tertiary);"
         aria-label="Add {track.title} to queue"
+        title={isUnavailableOffline ? 'Unavailable offline' : 'Add to queue'}
       >
         <ListPlus size={14} />
       </button>
@@ -366,24 +393,26 @@
         <button
           type="button"
           role="menuitem"
-          class="track-row-menu-item"
+          class="track-row-menu-item disabled:opacity-40"
+          disabled={isUnavailableOffline}
           onclick={() => {
             showOverflowMenu = false;
             player.playNextInQueue?.(track);
           }}
         >
-          Play next
+          Play next{isUnavailableOffline ? ' (unavailable offline)' : ''}
         </button>
         <button
           type="button"
           role="menuitem"
-          class="track-row-menu-item"
+          class="track-row-menu-item disabled:opacity-40"
+          disabled={isUnavailableOffline}
           onclick={() => {
             showOverflowMenu = false;
             player.addToQueue(track);
           }}
         >
-          Add to queue
+          Add to queue{isUnavailableOffline ? ' (unavailable offline)' : ''}
         </button>
         <button
           type="button"

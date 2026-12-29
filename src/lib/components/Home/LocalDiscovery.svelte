@@ -55,9 +55,8 @@
   const stats = $derived(computeListeningStats(playHistory));
 
   function playMix(tracks: TrackRow[]) {
-    const first = tracks[0];
-    if (!first) return;
-    void player.playTrack(first, tracks);
+    if (!tracks.length) return;
+    void player.playCollection(tracks);
   }
 </script>
 

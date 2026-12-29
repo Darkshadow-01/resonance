@@ -106,9 +106,8 @@
     playingAlbumId = album.id;
     try {
       const tracks = await queries.getTracksByAlbum(album.id);
-      const first = tracks?.[0];
-      if (first) {
-        await player.playTrack(first, tracks);
+      if (tracks?.length) {
+        await player.playCollection(tracks);
       }
     } catch {
       // Ignore transient play failure

@@ -79,8 +79,7 @@
   }
 
   function playAll() {
-    const first = songs[0];
-    if (first) void player.playTrack(first, songs);
+    void player.playCollection(songs);
   }
 </script>
 

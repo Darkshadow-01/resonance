@@ -74,9 +74,8 @@
     try {
       const pages = await Promise.all(albums.map((a) => getTracksByAlbum(a.id)));
       const queue = pages.flat();
-      const first = queue[0];
-      if (first) {
-        await player.playTrack(first, queue);
+      if (queue.length) {
+        await player.playCollection(queue);
       } else {
         toast.showToast({ type: 'info', title: 'Nothing to play', message: 'This artist has no tracks yet.' });
       }

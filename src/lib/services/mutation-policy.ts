@@ -1,4 +1,5 @@
 import { toast } from '$lib/stores/toast.svelte';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { sanitizeErrorMessage } from '$lib/utils/redact';
 
 /**
@@ -30,6 +31,7 @@ export async function runMutation<T>({
 }): Promise<MutationOutcome<T>> {
   let value: T;
   try {
+    if (!connectivity.online) throw new Error('offline');
     value = await online();
   } catch {
     try {

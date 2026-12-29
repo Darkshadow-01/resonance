@@ -1979,6 +1979,7 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
     },
     now_playing: () => null,
     submit_scrobble: () => null,
+    queue_scrobble: () => null,
     flush_scrobbles: () => null,
     report_playback_state: () => null,
     get_panic_count: () => 0,
@@ -2099,6 +2100,18 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
   }
 
   async function invoke(cmd: string, args?: Args): Promise<unknown> {
+    // Optional E2E wrapper observes/overrides while delegating to the default
+    // handler, so demo data, audio and covers keep working.
+    const testWrapper = win.__RESONANCE_TEST_WRAPPER__ as
+      | ((cmd: string, args: Args | undefined, next: () => Promise<unknown>) => unknown)
+      | undefined;
+    if (typeof testWrapper === 'function') {
+      return await testWrapper(cmd, args, () => invokeDefault(cmd, args));
+    }
+    return await invokeDefault(cmd, args);
+  }
+
+  async function invokeDefault(cmd: string, args?: Args): Promise<unknown> {
     // E2E hook: tests can register per-command mocks via addInitScript before
     // app modules install the shim; absent by default in normal preview.
     const testHandlers = win.__RESONANCE_TEST_HANDLERS__ as

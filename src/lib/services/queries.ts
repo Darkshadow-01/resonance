@@ -16,6 +16,7 @@ import type {
 } from './types';
 import type { SortChoice } from './sort';
 import { sanitizeErrorMessage } from '$lib/utils/redact';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { recordSearchLocal } from './metrics';
 
 export interface GenreCount {
@@ -162,10 +163,9 @@ export async function getTracksByAlbum(albumId: string): Promise<TrackRow[]> {
 }
 
 /**
- * Ticket 38 — one track straight from the server (`getSong`), for the
- * `/track/[id]` deep link. Unlike the other getters this does NOT read the
- * local library, so it also works for a track that is not synced yet (and
- * rejects when offline — the caller renders "not found" for that).
+ * Ticket 38 — one track from the server (`getSong`), falling back to the
+ * synced local row when the network fails, for the `/track/[id]` deep link.
+ * Unknown ids still reject and the caller renders "not found".
  */
 export async function getSong(songId: string): Promise<TrackRow> {
   return await invoke<TrackRow>('get_song', { songId });
@@ -232,7 +232,12 @@ export interface LibrarySearch {
 /** Local FTS5 first; empty → server search3 fallback (TRD). Provenance returned for UI badge. */
 export async function searchLibrary(query: string): Promise<LibrarySearch> {
   const local = await searchLocal(query);
-  if (local.artists.length > 0 || local.albums.length > 0 || local.tracks.length > 0) {
+  if (
+    !connectivity.online ||
+    local.artists.length > 0 ||
+    local.albums.length > 0 ||
+    local.tracks.length > 0
+  ) {
     return { results: local, source: 'local', remoteFailed: false };
   }
   try {

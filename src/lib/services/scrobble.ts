@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getScrobbleEnabled } from './prefs';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 import { sanitizeErrorMessage } from '$lib/utils/redact';
 
 /**
@@ -15,7 +16,7 @@ export async function scrobbleThreshold(durationSec: number): Promise<number | n
 
 /** Now Playing notification (submission=false). Fire-and-forget; never retried. */
 export async function notifyNowPlaying(trackId: string): Promise<void> {
-  if (!getScrobbleEnabled()) return;
+  if (!getScrobbleEnabled() || !connectivity.online) return;
   try {
     await invoke('now_playing', { trackId });
   } catch {
@@ -27,7 +28,13 @@ export async function notifyNowPlaying(trackId: string): Promise<void> {
 export async function submitScrobble(trackId: string, timeMs: number): Promise<void> {
   if (!getScrobbleEnabled()) return;
   try {
-    await invoke('submit_scrobble', { trackId, timeMs });
+    if (connectivity.online) {
+      await invoke('submit_scrobble', { trackId, timeMs });
+    } else {
+      // Offline: queue only — no doomed network attempt, and the row stays
+      // immediately due for the reconnect flush.
+      await invoke('queue_scrobble', { trackId, timeMs });
+    }
   } catch (e) {
     console.error('Scrobble enqueue failed:', sanitizeErrorMessage(e));
   }
@@ -35,7 +42,7 @@ export async function submitScrobble(trackId: string, timeMs: number): Promise<v
 
 /** Flush any queued scrobbles (call after enqueue / on startup). */
 export async function flushScrobbles(): Promise<void> {
-  if (!getScrobbleEnabled()) return;
+  if (!getScrobbleEnabled() || !connectivity.online) return;
   try {
     await invoke('flush_scrobbles');
   } catch {

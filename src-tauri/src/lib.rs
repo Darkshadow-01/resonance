@@ -323,6 +323,7 @@ pub fn run() {
             crate::commands::scrobble::scrobble_threshold,
             crate::commands::scrobble::now_playing,
             crate::commands::scrobble::submit_scrobble,
+            crate::commands::scrobble::queue_scrobble,
             crate::commands::scrobble::flush_scrobbles,
             crate::commands::play_queue::get_server_play_queue,
             crate::commands::play_queue::save_server_play_queue,

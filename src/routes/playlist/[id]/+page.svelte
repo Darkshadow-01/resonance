@@ -117,16 +117,13 @@
 
   /** Start the playlist from the top, in order. */
   function playPlaylist() {
-    const first = tracks[0];
-    if (first) player.playTrack(first, tracks);
+    void player.playCollection(tracks);
   }
 
   /** Start the playlist on a shuffled copy (Fisher–Yates helper); `tracks` itself
       — and therefore the visible order — is left untouched. */
   function shufflePlay() {
-    const shuffled = shuffle(tracks);
-    const first = shuffled[0];
-    if (first) player.playTrack(first, shuffled);
+    void player.playCollection(shuffle(tracks));
   }
 
   async function reload() {

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from '$lib/stores/toast.svelte';
 import { sanitizeErrorMessage } from '$lib/utils/redact';
+import { connectivity } from '$lib/stores/connectivity.svelte';
 
 export type FlushReport = {
   flushed: number;
@@ -122,6 +123,7 @@ export function flushOfflineMutations(): Promise<FlushReport | null> {
 }
 
 async function runFlush(): Promise<FlushReport | null> {
+  if (!connectivity.online) return null;
   try {
     const report = await invoke<FlushReport>('flush_pending_mutations');
     for (const id of [...report.conflicts, ...report.touchedPlaylists]) {
@@ -153,6 +155,6 @@ async function runFlush(): Promise<FlushReport | null> {
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => void flushOfflineMutations());
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') void flushOfflineMutations();
+    if (document.visibilityState === 'visible' && connectivity.online) void flushOfflineMutations();
   });
 }

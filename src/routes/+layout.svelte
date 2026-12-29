@@ -5,6 +5,7 @@
   import { page } from '$app/stores';
   import { player } from '$lib/stores/player.svelte';
   import { auth } from '$lib/stores/auth.svelte';
+  import { connectivity } from '$lib/stores/connectivity.svelte';
   import { acoustic } from '$lib/stores/acoustic.svelte';
   import { capabilities } from '$lib/stores/capabilities.svelte';
   import {
@@ -32,7 +33,7 @@
   import { applyAccentPreference } from '$lib/services/accent';
   import { flushScrobbles } from '$lib/services/scrobble';
   import { flushOfflineMutations } from '$lib/services/offline-outbox';
-  import { applySyncProgress, onSyncProgress } from '$lib/services/sync';
+  import { applySyncProgress, onSyncProgress, runSync } from '$lib/services/sync';
   import {
     markInteractive,
     recordEngineStartFailure,
@@ -43,6 +44,7 @@
   import { isMobileOs } from '$lib/navigation/platform';
   import { openNowPlaying } from '$lib/navigation/full_player';
   import { installWebTauriShim } from '$lib/tauri-web-shim';
+  import { WifiOff } from '@lucide/svelte';
 
   installWebTauriShim();
   migrateLegacyKeys();
@@ -117,6 +119,7 @@
   });
 
   onMount(async () => {
+    connectivity.init();
     const initPromise = auth.init();
     const timeoutPromise = new Promise<void>((resolve) => setTimeout(resolve, 3000));
     await Promise.race([initPromise, timeoutPromise]);
@@ -151,6 +154,42 @@
     if (outboxFlushed || !auth.isInitialized) return;
     outboxFlushed = true;
     void flushOfflineMutations();
+  });
+
+  // Download state is needed globally for offline availability and play/queue
+  // gating, not only on the Downloads page.
+  $effect(() => {
+    if (auth.isInitialized && auth.isAuthenticated) {
+      void downloads.init();
+    }
+  });
+
+  // Reconnect: replay the outbox and scrobbles, then reconcile the synced
+  // catalog with a delta sync. Stays quiet while offline.
+  let offlineWhileSignedIn = false;
+  let reconnecting = false;
+  $effect(() => {
+    const online = connectivity.online;
+    if (!auth.isInitialized || !auth.isAuthenticated) {
+      offlineWhileSignedIn = !online;
+      return;
+    }
+    if (!online) {
+      offlineWhileSignedIn = true;
+      return;
+    }
+    if (!offlineWhileSignedIn || reconnecting) return;
+    offlineWhileSignedIn = false;
+    reconnecting = true;
+    void (async () => {
+      try {
+        await flushOfflineMutations();
+        await flushScrobbles();
+        await runSync();
+      } finally {
+        reconnecting = false;
+      }
+    })();
   });
 
   // Controller follows host platform identity, NEVER viewport width:
@@ -243,6 +282,7 @@
     return () => {
       cleanupShortcuts();
       viewport.destroy();
+      connectivity.destroy();
       downloads.destroy();
       unlistenCleanup?.();
     };
@@ -253,6 +293,18 @@
 
 <ToastContainer />
 <SyncProgressBar />
+
+{#if !connectivity.online}
+  <div
+    role="status"
+    aria-live="polite"
+    class="fixed top-2 left-1/2 -translate-x-1/2 z-[950] flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium shadow-lg pointer-events-none"
+    style="background: var(--color-surface-2); color: var(--text-primary); border: 1px solid var(--border);"
+  >
+    <WifiOff size={13} aria-hidden="true" />
+    Offline
+  </div>
+{/if}
 
 <a
   href="#main-content"

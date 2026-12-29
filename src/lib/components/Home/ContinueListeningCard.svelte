@@ -42,8 +42,7 @@
     }
     if (recentRow) {
       const queue = playHistory.map(toTrack);
-      const first = queue[0];
-      if (first) void player.playTrack(first, queue);
+      if (queue.length) void player.playCollection(queue);
     }
   }
 
