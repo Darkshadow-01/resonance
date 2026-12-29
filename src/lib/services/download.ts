@@ -61,7 +61,7 @@ export async function downloadAlbumTracks(albumId: string): Promise<string[]> {
 
 // --- Ticket 15: persisted download settings (Settings → Storage) ----------
 
-/** Configured cache cap in bytes (backend default 5 GB). */
+/** Configured cache cap in bytes (backend default 10 GB). */
 export async function getMaxCacheSize(): Promise<number> {
   return await invoke<number>('get_max_cache_size');
 }

@@ -11,7 +11,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex, Semaphore};
 
 const DEFAULT_MAX_CONCURRENT: usize = 3;
-const DEFAULT_MAX_CACHE_SIZE: i64 = 5 * 1024 * 1024 * 1024; // 5 GB
+const DEFAULT_MAX_CACHE_SIZE: i64 = 10 * 1024 * 1024 * 1024; // 10 GB
 /// Album downloads run this many tracks at once (ticket 15: ≥2 parallel).
 /// The per-download semaphore caps global concurrency at
 /// [`DEFAULT_MAX_CONCURRENT`] too, so an album never exceeds either bound.
@@ -1890,7 +1890,7 @@ mod tests {
         let conn = std::sync::Mutex::new(conn);
         let limit = tokio::sync::Mutex::new(DEFAULT_MAX_CACHE_SIZE);
 
-        // At the default (5 GB) limit nothing is evicted.
+        // At the default (10 GB) limit nothing is evicted.
         set_max_cache_size_and_evict(&limit, DEFAULT_MAX_CACHE_SIZE, &conn).await;
         assert_eq!(*limit.lock().await, DEFAULT_MAX_CACHE_SIZE);
         {
@@ -2433,6 +2433,14 @@ mod tests {
     }
 
     // --- Ticket 15: persisted settings -------------------------------------
+
+    #[tokio::test]
+    async fn default_cache_cap_is_ten_gigabytes() {
+        let dir = temp_downloads_dir("cap-default");
+        let dm = DownloadManager::new(dir.clone(), null_sink());
+        assert_eq!(dm.get_max_cache_size().await, 10 * 1024 * 1024 * 1024);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// `set_max_cache_size` persists under the reserved `__app__` scope, and
     /// a restarted manager hydrates the value back (ticket 15: cap

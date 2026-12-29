@@ -18,6 +18,7 @@
     resetDownloadsDir,
     type DownloadsDirInfo,
   } from '$lib/services/download';
+  import { getWifiOnlyDownloads, setWifiOnlyDownloads } from '$lib/services/prefs';
   import { formatBytes } from '$lib/utils/format';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import InlineError from '$lib/components/Common/InlineError.svelte';
@@ -32,9 +33,10 @@
   let isWiping = $state(false);
   let wipeError = $state('');
 
-  let maxCacheBytes = $state(5 * BYTES_PER_GB);
-  let capInput = $state('5');
+  let maxCacheBytes = $state(10 * BYTES_PER_GB);
+  let capInput = $state('10');
   let ttlInput = $state('30');
+  let wifiOnlyDownloads = $state(getWifiOnlyDownloads());
   let limitMessage = $state('');
   let limitError = $state('');
   let isCleaning = $state(false);
@@ -225,6 +227,30 @@
     {:else}
       <p class="text-sm text-[var(--text-tertiary)]">Loading cache details...</p>
     {/if}
+
+    <div class="pt-4 border-t border-[var(--border)]">
+      <label class="flex items-start gap-3 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={wifiOnlyDownloads}
+          onchange={(e) => {
+            const val = e.currentTarget.checked;
+            wifiOnlyDownloads = val;
+            setWifiOnlyDownloads(val);
+          }}
+          class="mt-0.5 h-4 w-4 rounded accent-[var(--accent)]"
+        />
+        <div>
+          <span class="text-sm font-medium text-[var(--text-primary)]">
+            Wi-Fi-only downloads
+          </span>
+          <p class="text-sm mt-1 text-[var(--text-tertiary)]">
+            Keep offline downloads off cellular/metered connections. On by default; turn this off
+            to allow downloads over metered data.
+          </p>
+        </div>
+      </label>
+    </div>
 
     <div class="pt-4 border-t border-[var(--border)]">
       <span class="text-sm font-medium text-[var(--text-primary)]">Download limits</span>

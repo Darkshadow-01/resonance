@@ -70,7 +70,7 @@ pub async fn download_album_tracks(
 // --- Ticket 15: persisted download settings -------------------------------
 
 /// Configured cache cap in bytes (hydrated from the DB at startup,
-/// default 5 GB). Read-only → in-memory value, no DB hit.
+/// default 10 GB). Read-only → in-memory value, no DB hit.
 #[tauri::command]
 pub async fn get_max_cache_size(dm: State<'_, DownloadManager>) -> AppResult<i64> {
     Ok(dm.get_max_cache_size().await)

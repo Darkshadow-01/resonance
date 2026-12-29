@@ -84,6 +84,20 @@ export function setPlaybackSpeedPreference(speed: number): void {
   write(PREF_PLAYBACK_SPEED, String(clamped));
 }
 
+const PREF_WIFI_ONLY_DOWNLOADS = STORAGE_PREFIX + 'wifi_only_downloads';
+
+/**
+ * Keep offline downloads off cellular/metered connections. ON by default —
+ * only an explicit `'false'` lets downloads run over metered data.
+ */
+export function getWifiOnlyDownloads(): boolean {
+  return read(PREF_WIFI_ONLY_DOWNLOADS, (raw) => raw !== 'false', true);
+}
+
+export function setWifiOnlyDownloads(value: boolean): void {
+  write(PREF_WIFI_ONLY_DOWNLOADS, String(value));
+}
+
 const PREF_SCOBBLE = STORAGE_PREFIX + 'scrobble_enabled';
 
 /**

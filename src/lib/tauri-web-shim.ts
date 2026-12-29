@@ -643,7 +643,7 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
 
   let activeAuth = { serverUrl: '', username: '', token: '', salt: '' };
   let isLiveServer = false;
-  let maxCacheSize = 5 * 1024 * 1024 * 1024;
+  let maxCacheSize = 10 * 1024 * 1024 * 1024;
   let downloadTtl = 30;
   const defaultDownloadsDir = '/cache/resonance/downloads';
   let downloadsDir = defaultDownloadsDir;
@@ -2099,6 +2099,14 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
   }
 
   async function invoke(cmd: string, args?: Args): Promise<unknown> {
+    // E2E hook: tests can register per-command mocks via addInitScript before
+    // app modules install the shim; absent by default in normal preview.
+    const testHandlers = win.__RESONANCE_TEST_HANDLERS__ as
+      | Record<string, Handler>
+      | undefined;
+    if (testHandlers && Object.prototype.hasOwnProperty.call(testHandlers, cmd)) {
+      return await testHandlers[cmd]!(args);
+    }
     if (cmd.startsWith('plugin:')) {
       const [plugin, command] = cmd.slice('plugin:'.length).split('|');
       if (plugin === 'secure-storage') return secureStorageCommand(command ?? '', args);

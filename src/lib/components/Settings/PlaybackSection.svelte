@@ -93,7 +93,8 @@
       <div>
         <span class="text-sm font-medium text-[var(--text-primary)]">Scrobble plays</span>
         <p class="text-sm mt-1 text-[var(--text-tertiary)]">
-          Report listens to your server (Last.fm / play counts) after half the track or 4 minutes.
+          Off by default. Enabling this is an explicit opt-in to submitting plays to your server's
+          scrobbler (Last.fm / play counts) after half the track or 4 minutes.
         </p>
       </div>
     </label>
