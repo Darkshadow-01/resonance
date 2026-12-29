@@ -96,6 +96,7 @@
 
 {#if player.currentTrack}
   <div
+    data-tour="player-dock"
     class="glass transition-[transform,box-shadow,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] {isMobile
       ? 'glass-liquid-pill fixed left-3 right-3 z-50 rounded-full overflow-hidden'
       : 'lg-dock @container pointer-events-auto relative w-full max-w-[60rem] mx-auto rounded-2xl overflow-visible'}"

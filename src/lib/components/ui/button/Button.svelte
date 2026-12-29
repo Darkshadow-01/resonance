@@ -52,6 +52,7 @@
     'aria-label'?: string;
     'aria-pressed'?: boolean | 'true' | 'false';
     'aria-expanded'?: boolean | 'true' | 'false';
+    'data-tour'?: string;
     title?: string;
   }
 

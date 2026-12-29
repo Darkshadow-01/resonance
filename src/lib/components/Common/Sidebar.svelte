@@ -179,6 +179,11 @@
       {@const Icon = ICON_BY_HREF[item.href] ?? Home}
       <a
         href={item.href}
+        data-tour={item.href === '/'
+          ? 'nav-home'
+          : item.href === '/library'
+            ? 'nav-library'
+            : undefined}
         aria-current={active ? 'page' : undefined}
         title={collapsed ? item.label : undefined}
         class="group relative flex items-center {collapsed
@@ -260,6 +265,7 @@
         {@const Icon = ICON_BY_HREF[item.href] ?? ListMusic}
         <a
           href={item.href}
+          data-tour={item.href === '/queue' ? 'nav-queue' : undefined}
           aria-current={active ? 'page' : undefined}
           title={collapsed ? item.label : undefined}
           class="group relative flex items-center {collapsed
@@ -305,6 +311,7 @@
     <div class="flex items-center {collapsed ? 'flex-col gap-1' : 'justify-between gap-1 px-1'}">
       <a
         href="/settings"
+        data-tour="nav-settings"
         aria-current={isNavItemActive('/settings', $page.url) ? 'page' : undefined}
         title={collapsed ? 'Settings' : undefined}
         class="flex items-center {collapsed
@@ -323,6 +330,7 @@
       </a>
       <button
         type="button"
+        data-tour="dock-toggle"
         onclick={() => layoutPrefs.toggleDockPosition()}
         aria-label="Move playback bar to {layoutPrefs.dockPosition === 'bottom' ? 'top' : 'bottom'}"
         title="Dock player at {layoutPrefs.dockPosition === 'bottom' ? 'top' : 'bottom'}"

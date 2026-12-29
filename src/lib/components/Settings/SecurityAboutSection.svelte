@@ -8,8 +8,10 @@
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import { goto } from '$app/navigation';
   import { replayOnboarding } from '$lib/services/onboarding';
+  import { TOUR_STEPS } from '$lib/services/tour';
+  import { tour } from '$lib/stores/tour.svelte';
   import InlineError from '$lib/components/Common/InlineError.svelte';
-  import { RotateCcw, Shield } from '@lucide/svelte';
+  import { Play, RotateCcw, Shield } from '@lucide/svelte';
 
   let requireHttps = $state(getRequireHttps());
   let ackError = $state('');
@@ -121,6 +123,37 @@
             <RotateCcw size={14} aria-hidden="true" />
             Replay onboarding
           </button>
+        </div>
+      </div>
+
+      <div class="border-t border-[var(--border-subtle)] pt-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span class="text-sm font-medium text-[var(--text-primary)]">Guided tour</span>
+            <p class="text-xs text-[var(--text-tertiary)]">
+              Replay the in-app coachmarks for the library, navigation, player, queue and settings.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            {#if tour.status === 'paused' || tour.status === 'skipped'}
+              <button
+                type="button"
+                class="btn btn-secondary inline-flex items-center gap-2 px-4 py-2 text-sm touch-44"
+                onclick={() => tour.resume()}
+              >
+                <Play size={14} aria-hidden="true" />
+                Resume tour · step {tour.stepIndex + 1} of {TOUR_STEPS.length}
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="btn btn-secondary inline-flex items-center gap-2 px-4 py-2 text-sm touch-44"
+              onclick={() => tour.replay()}
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+              Replay tour
+            </button>
+          </div>
         </div>
       </div>
 

@@ -176,7 +176,7 @@ test('demo onboarding sync retries, shows editable defaults and queues the tour 
     };
   });
   expect(result.onboarding.status).toBe('completed');
-  expect(result.onboarding.tourPending).toBe(true);
+  expect(result.onboarding.tourPending).toBe(false);
   expect(result.syncAttempts).toBe(2);
   expect(result.tourEvents).toBe(1);
 

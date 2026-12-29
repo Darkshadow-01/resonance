@@ -240,7 +240,7 @@
           </p>
 
           <div class="flex flex-wrap items-center justify-center lg:justify-start gap-2.5 mt-5">
-            <Button variant="default" onclick={() => void playAlbum()}>
+            <Button variant="default" data-tour="play-album" onclick={() => void playAlbum()}>
               {#if isPlayingActiveAlbum}
                 <Pause size={15} fill="currentColor" />
                 Pause

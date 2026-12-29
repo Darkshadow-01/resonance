@@ -30,7 +30,13 @@
   import { initKeyboardShortcuts } from '$lib/services/keyboardShortcuts';
   import { installGlobalErrorHandlers } from '$lib/services/errorLog';
   import { applyTransparencyPreference, migrateLegacyKeys } from '$lib/services/prefs';
-  import { getOnboardingState } from '$lib/services/onboarding';
+  import {
+    getOnboardingState,
+    consumeTourPending,
+    ONBOARDING_TOUR_EVENT,
+  } from '$lib/services/onboarding';
+  import { tour } from '$lib/stores/tour.svelte';
+  import GuidedTour from '$lib/components/Tour/GuidedTour.svelte';
   import { applyAccentPreference } from '$lib/services/accent';
   import { flushScrobbles } from '$lib/services/scrobble';
   import { flushOfflineMutations } from '$lib/services/offline-outbox';
@@ -118,6 +124,16 @@
       return;
     }
     if (!auth.isAuthenticated && !isPublicPage) goto('/login');
+  });
+
+  // Ticket 15: onboarding completion queues the guided tour; start it once the
+  // authenticated app shell is on screen (also covers a reload with the flag).
+  let tourRequested = $state(0);
+  $effect(() => {
+    const requested = tourRequested;
+    if (!auth.isInitialized || !auth.isAuthenticated || !isAppPage) return;
+    if (requested > 0) tourRequested = 0;
+    if (consumeTourPending() || requested > 0) tour.replay();
   });
 
   // Discover OpenSubsonic capabilities once per active server; reset on logout/switch.
@@ -270,6 +286,11 @@
     // Re-reads the query + attaches the change listener (idempotent).
     viewport.init();
     const cleanupShortcuts = initKeyboardShortcuts();
+    const onTourRequested = () => {
+      tourRequested += 1;
+      if (auth.isAuthenticated) consumeTourPending();
+    };
+    window.addEventListener(ONBOARDING_TOUR_EVENT, onTourRequested);
     // Ticket 15: the global download-progress listener lives here, so active
     // downloads keep ticking while the user navigates away from /downloads
     // (startProgress is idempotent — the downloads page may call it too).
@@ -292,6 +313,7 @@
 
     return () => {
       cleanupShortcuts();
+      window.removeEventListener(ONBOARDING_TOUR_EVENT, onTourRequested);
       viewport.destroy();
       connectivity.destroy();
       downloads.destroy();
@@ -303,6 +325,9 @@
 <audio bind:this={audioRef} aria-hidden="true" tabindex="-1"></audio>
 
 <ToastContainer />
+{#if auth.isAuthenticated && isAppPage}
+  <GuidedTour />
+{/if}
 {#if !isOnboardingPage}
   <SyncProgressBar />
 {/if}
