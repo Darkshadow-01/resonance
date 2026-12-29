@@ -15,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.resonance.DownloadPinKind
+import uniffi.resonance.FfiException
 import uniffi.resonance.SnapshotDownloadState
 import uniffi.resonance.SnapshotPlaybackPhase
 import uniffi.resonance.SnapshotSeekKind
@@ -41,11 +42,12 @@ class OfflineDownloadsInstrumentationTest {
         var oboeStarted = false
         var creds: uniffi.resonance.ServerCredentials? = null
         try {
-            creds = core.connectServer(
+            creds = core.connectServerWithInsecure(
                 fixture.baseUrl,
                 FixtureSubsonicServer.USERNAME,
                 FixtureSubsonicServer.PASSWORD,
                 FixtureSubsonicServer.SALT,
+                allowInsecure = true,
             )
             core.startLibrarySync(creds)
 
@@ -172,6 +174,76 @@ class OfflineDownloadsInstrumentationTest {
                     core.deleteDownloadEntity(active.serverId, DownloadPinKind.ALBUM, "al-01")
                 }
             }
+        }
+    }
+
+    @Test
+    fun corruptSameLengthDownloadFailsChecksumAndRetryPromotesVerifiedFile() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val fixture = FixtureSubsonicServer()
+        val root = java.io.File(context.cacheDir, "download-integrity-${System.nanoTime()}").apply { mkdirs() }
+        val client = CoreClient(
+            dbFile = java.io.File(root, "resonance.sqlite"),
+            downloadsDir = java.io.File(root, "downloads"),
+            coversDir = java.io.File(root, "covers"),
+        )
+        val assetBytes = instrumentation.context.assets.open("tone.flac").use { it.readBytes() }.size
+        try {
+            client.bootstrap()
+            val creds = client.connectServerWithInsecure(
+                fixture.baseUrl,
+                FixtureSubsonicServer.USERNAME,
+                FixtureSubsonicServer.PASSWORD,
+                FixtureSubsonicServer.SALT,
+                allowInsecure = true,
+            )
+            client.startLibrarySync(creds)
+            waitUntil("library sync complete") {
+                val library = client.library.value
+                library != null &&
+                    !library.syncing &&
+                    library.syncPhase == SnapshotSyncPhase.COMPLETE
+            }
+
+            fixture.setCorruptStreamOnce(true)
+            val failure = try {
+                client.downloadTrack(creds.serverId, "tr-01-1")
+                null
+            } catch (error: FfiException.Failure) {
+                error
+            }
+            assertTrue("corrupted download must fail verification", failure != null)
+            assertEquals("Storage", failure!!.code)
+            assertTrue(failure.detail.contains("checksum", ignoreCase = true))
+            waitUntil("failed download visible and no corrupt file stored", diagnostic = {
+                "downloads=${client.library.value?.downloads} used=${client.downloadStorageUsedBytes()}"
+            }) {
+                val library = client.library.value
+                library != null &&
+                    library.downloadCount == 0UL &&
+                    library.downloads.any {
+                        it.trackId == "tr-01-1" && it.state == SnapshotDownloadState.FAILED
+                    } &&
+                    client.downloadStorageUsedBytes() == 0UL
+            }
+
+            client.downloadTrack(creds.serverId, "tr-01-1")
+            waitUntil("verified retry completes", diagnostic = {
+                "downloads=${client.library.value?.downloads} used=${client.downloadStorageUsedBytes()}"
+            }) {
+                val library = client.library.value
+                library != null && library.downloads.any {
+                    it.trackId == "tr-01-1" &&
+                        it.state == SnapshotDownloadState.COMPLETE &&
+                        it.downloadedBytes == assetBytes.toULong()
+                }
+            }
+            assertEquals(assetBytes.toULong(), client.downloadStorageUsedBytes())
+        } finally {
+            runCatching { client.close() }
+            fixture.stop()
+            root.deleteRecursively()
         }
     }
 

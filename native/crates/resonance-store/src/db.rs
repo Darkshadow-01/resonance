@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 const MIGRATION_0001: &str = include_str!("../migrations/0001_initial.sql");
 const MIGRATION_0002: &str = include_str!("../migrations/0002_player_queue.sql");
 const MIGRATION_0003: &str = include_str!("../migrations/0003_outbox_state.sql");
+const MIGRATION_0004: &str = include_str!("../migrations/0004_security_and_settings.sql");
+const MIGRATION_0005: &str = include_str!("../migrations/0005_remote_queue.sql");
+const MIGRATION_0006: &str = include_str!("../migrations/0006_track_checksum.sql");
 
 #[derive(Debug, Clone)]
 pub struct StorePaths {
@@ -66,20 +69,27 @@ fn run_migrations(conn: &Connection) -> AppResult<()> {
         [now_ms],
     )
     .map_err(map_db_err)?;
-    let applied_3: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = 3)",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(map_db_err)?;
-    if !applied_3 {
-        conn.execute_batch(MIGRATION_0003).map_err(map_db_err)?;
-        conn.execute(
-            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (3, ?1)",
-            [now_ms],
-        )
-        .map_err(map_db_err)?;
+    for (version, migration) in [
+        (3_i64, MIGRATION_0003),
+        (4_i64, MIGRATION_0004),
+        (5_i64, MIGRATION_0005),
+        (6_i64, MIGRATION_0006),
+    ] {
+        let applied: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = ?1)",
+                [version],
+                |row| row.get(0),
+            )
+            .map_err(map_db_err)?;
+        if !applied {
+            conn.execute_batch(migration).map_err(map_db_err)?;
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+                [version, now_ms],
+            )
+            .map_err(map_db_err)?;
+        }
     }
     Ok(())
 }

@@ -37,6 +37,11 @@ pub struct LibrarySnapshot {
     pub sync_total: u64,
     pub sync_error: Option<String>,
     pub active_server_id: Option<String>,
+    /// True while the active server session permits cleartext HTTP (persistent indicator).
+    pub cleartext_http: bool,
+    pub download_storage_cap_bytes: u64,
+    pub stream_quality: StreamQuality,
+    pub replay_gain_mode: SnapshotReplayGainMode,
     pub outbox_pending: u64,
     pub outbox_failed: u64,
     pub outbox_flushing: bool,
@@ -79,9 +84,10 @@ pub struct DownloadItemSnapshot {
     pub pinned: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum SnapshotReplayGainMode {
     Track,
+    #[default]
     Album,
     Off,
 }
@@ -232,6 +238,7 @@ pub struct PlaybackSnapshot {
     pub repeat_mode: SnapshotRepeatMode,
     pub queue: Vec<QueueTrackSnapshot>,
     pub queue_index: u32,
+    pub replay_gain_mode: SnapshotReplayGainMode,
     pub active_eq_profile_id: String,
     pub signal_summary: Option<String>,
     pub active_output_route: Option<OutputRoute>,
@@ -259,6 +266,7 @@ impl Default for PlaybackSnapshot {
             repeat_mode: SnapshotRepeatMode::Off,
             queue: Vec::new(),
             queue_index: 0,
+            replay_gain_mode: SnapshotReplayGainMode::Album,
             active_eq_profile_id: "flat".into(),
             signal_summary: None,
             active_output_route: None,

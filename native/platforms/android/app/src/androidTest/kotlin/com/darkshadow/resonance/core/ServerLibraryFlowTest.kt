@@ -36,11 +36,12 @@ class ServerLibraryFlowTest {
 
             // Wrong password surfaces a safe error without leaking secrets.
             try {
-                client.connectServer(
+                client.connectServerWithInsecure(
                     fixture.baseUrl,
                     FixtureSubsonicServer.USERNAME,
                     "wrong-password",
                     FixtureSubsonicServer.SALT,
+                    allowInsecure = true,
                 )
                 fail("bad password should fail")
             } catch (error: FfiException.Failure) {
@@ -49,11 +50,12 @@ class ServerLibraryFlowTest {
                 assertEquals("Auth", error.code)
             }
 
-            val creds = client.connectServer(
+            val creds = client.connectServerWithInsecure(
                 fixture.baseUrl,
                 FixtureSubsonicServer.USERNAME,
                 FixtureSubsonicServer.PASSWORD,
                 FixtureSubsonicServer.SALT,
+                allowInsecure = true,
             )
             assertEquals(fixture.expectedToken, creds.tokenHex)
             assertEquals(fixture.baseUrl, creds.serverUrl)
@@ -73,10 +75,22 @@ class ServerLibraryFlowTest {
             assertEquals(FixtureSubsonicServer.ALBUM_COUNT.toULong(), synced!!.albumCount)
             assertEquals((FixtureSubsonicServer.ALBUM_COUNT * 2).toULong(), synced.trackCount)
 
+            assertTrue(synced.cleartextHttp)
+            assertEquals(2UL * 1024UL * 1024UL * 1024UL, synced.downloadStorageCapBytes)
+
             val coverUrl = client.coverArtUrl("al-01", 256)
             assertNotNull(coverUrl)
-            assertTrue(coverUrl!!.contains("/rest/getCoverArt"))
-            assertTrue(coverUrl.contains("size=256"))
+            assertTrue(coverUrl!!.startsWith("file://"))
+            assertFalse(coverUrl.contains("/rest/getCoverArt"))
+            assertFalse(coverUrl.contains(fixture.expectedToken))
+            assertTrue(fixture.requestLog.any { it == "/rest/getCoverArt" })
+            val coverFile = File(android.net.Uri.parse(coverUrl).path!!)
+            assertTrue(coverFile.exists())
+            val coverBytes = coverFile.readBytes()
+            assertTrue(coverBytes.size >= 8)
+            assertEquals(0x89.toByte(), coverBytes[0])
+            assertEquals('P'.code.toByte(), coverBytes[1])
+            // Cached artwork remains available after the server goes away.
 
             // Paged UI data layer loads page 2 from SQLite through keyset cursor.
             val pager = AlbumPager(client, creds.serverId, pageSize = 12)
@@ -91,16 +105,6 @@ class ServerLibraryFlowTest {
             assertEquals("Album 13", page2.items[12].name)
             assertEquals(page2.items.map { it.id }.distinct().size, page2.items.size)
             assertNotNull(page2.nextCursor)
-
-            // Fixture cover art endpoint is reachable with the URL built by core.
-            val connection = java.net.URL(coverUrl).openConnection() as java.net.HttpURLConnection
-            try {
-                assertEquals(200, connection.responseCode)
-                assertTrue(connection.contentType.startsWith("image/png"))
-                assertTrue(connection.inputStream.readBytes().isNotEmpty())
-            } finally {
-                connection.disconnect()
-            }
 
             client.close()
 

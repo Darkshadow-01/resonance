@@ -5,11 +5,15 @@ use resonance_domain::{
 };
 use serde_json::Value;
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::Semaphore;
 use url::Url;
 
 const STREAM_SLOTS_PER_HOST: usize = 2;
+const MAX_REDIRECT_HOPS: usize = 3;
+const MAX_TRACKED_HOSTS: usize = 64;
 
 /// Credentials kept in memory only for the active session; persisted solely by
 /// Apple Keychain / Android Keystore in the native shell.
@@ -19,10 +23,22 @@ pub struct AuthCredentials {
     pub username: String,
     pub token_hex: String,
     pub salt: String,
+    /// One-time per-server acknowledgement allowing cleartext HTTP on loopback/LAN only.
+    pub allow_insecure: bool,
 }
 
 impl AuthCredentials {
     pub fn from_password(server_url: String, username: String, password: &str, salt: String) -> Self {
+        Self::from_password_with_insecure_policy(server_url, username, password, salt, false)
+    }
+
+    pub fn from_password_with_insecure_policy(
+        server_url: String,
+        username: String,
+        password: &str,
+        salt: String,
+        allow_insecure: bool,
+    ) -> Self {
         let mut hasher = Md5::new();
         hasher.update(password.as_bytes());
         hasher.update(salt.as_bytes());
@@ -32,6 +48,7 @@ impl AuthCredentials {
             username,
             token_hex,
             salt,
+            allow_insecure,
         }
     }
 
@@ -44,6 +61,78 @@ impl AuthCredentials {
             .unwrap_or(&self.server_url);
         format!("{}::{}", url, self.username).to_lowercase()
     }
+}
+
+fn is_loopback_or_lan(host: &str) -> bool {
+    let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    if host == "localhost" || host == "::1" || host.ends_with(".local") || host.ends_with(".lan") {
+        return true;
+    }
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(v4)) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        Ok(IpAddr::V6(v6)) => {
+            v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local()
+        }
+        Err(_) => false,
+    }
+}
+
+/// Validates the server base URL against the HTTPS policy.
+/// Public plain HTTP is always refused; loopback/LAN HTTP requires explicit per-server opt-in.
+pub fn validate_server_url(server_url: &str, allow_insecure: bool) -> AppResult<Url> {
+    let base = server_url.trim().trim_end_matches('/');
+    let url = Url::parse(base)
+        .map_err(|_| AppError::new(ErrorCode::InvalidState, "invalid server URL", false))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(AppError::new(
+            ErrorCode::InvalidState,
+            "invalid server URL",
+            false,
+        ));
+    }
+    if url.scheme() == "http" {
+        let host = url.host_str().unwrap_or_default();
+        if !is_loopback_or_lan(host) {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "HTTPS is required for public servers",
+                false,
+            ));
+        }
+        if !allow_insecure {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "cleartext HTTP requires explicit permission for this server",
+                false,
+            ));
+        }
+    }
+    Ok(url)
+}
+
+fn same_host_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > MAX_REDIRECT_HOPS {
+            return attempt.error("too many redirects");
+        }
+        let Some(initial) = attempt.previous().first() else {
+            return attempt.follow();
+        };
+        if attempt.previous().iter().any(|prev| prev.scheme() == "https")
+            && attempt.url().scheme() == "http"
+        {
+            return attempt.error("HTTPS to HTTP redirect refused");
+        }
+        if initial.host_str() == attempt.url().host_str() {
+            attempt.follow()
+        } else {
+            attempt.error("cross-host redirect refused")
+        }
+    })
 }
 
 /// OpenSubsonic HTTP client with strict per-host concurrency limits.
@@ -59,7 +148,15 @@ impl SubsonicClient {
     pub fn new() -> AppResult<Self> {
         let http = Client::builder()
             .use_rustls_tls()
+            // Explicit HTTP/2 configuration with HTTP/1.1 fallback for deterministic fixtures.
+            .http2_adaptive_window(true)
+            .http2_keep_alive_interval(Duration::from_secs(30))
+            .http2_keep_alive_timeout(Duration::from_secs(10))
+            .http2_keep_alive_while_idle(true)
             .pool_max_idle_per_host(6)
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(same_host_redirect_policy())
+            .user_agent("Resonance/0.1")
             .build()
             .map_err(|e| AppError::new(ErrorCode::Network, format!("http client init: {e}"), false))?;
 
@@ -77,16 +174,10 @@ impl SubsonicClient {
         endpoint: &str,
         extra: &[(&str, &str)],
     ) -> AppResult<Url> {
-        let base = creds.server_url.trim_end_matches('/');
+        let base = validate_server_url(&creds.server_url, creds.allow_insecure)?;
+        let base = base.as_str().trim_end_matches('/');
         let mut url = Url::parse(&format!("{base}/rest/{endpoint}"))
             .map_err(|_| AppError::new(ErrorCode::InvalidState, "invalid server URL", false))?;
-        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-            return Err(AppError::new(
-                ErrorCode::InvalidState,
-                "invalid server URL",
-                false,
-            ));
-        }
         {
             let mut q = url.query_pairs_mut();
             q.append_pair("u", &creds.username);
@@ -316,6 +407,14 @@ impl SubsonicClient {
             .stream_slots
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !slots.contains_key(&host) && slots.len() >= MAX_TRACKED_HOSTS {
+            slots.retain(|_, semaphore| Arc::strong_count(semaphore) > 1);
+            if slots.len() >= MAX_TRACKED_HOSTS {
+                if let Some(key) = slots.keys().next().cloned() {
+                    slots.remove(&key);
+                }
+            }
+        }
         Arc::clone(slots.entry(host).or_insert_with(|| {
             Arc::new(Semaphore::new(STREAM_SLOTS_PER_HOST))
         }))

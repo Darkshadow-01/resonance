@@ -67,29 +67,50 @@ impl<'a> DownloadWorker<'a> {
         }
         on_progress(existing_bytes);
 
+        const MAX_TRANSIENT_ATTEMPTS: u32 = 3;
         let mut attempt = 0;
         loop {
             attempt += 1;
+            existing_bytes = fs::metadata(&req.part_path)
+                .await
+                .map(|m| m.len())
+                .unwrap_or(0);
             let mut request = self.client.http().get(url.clone());
             if existing_bytes > 0 {
                 request = request.header("Range", format!("bytes={existing_bytes}-"));
             }
-            let resp = request
-                .send()
-                .await
-                .map_err(|_| AppError::new(ErrorCode::Network, "download request failed", true))?;
+            let resp = match request.send().await {
+                Ok(resp) => resp,
+                Err(_) if attempt < MAX_TRANSIENT_ATTEMPTS => {
+                    tokio::time::sleep(std::time::Duration::from_millis(50 * u64::from(attempt)))
+                        .await;
+                    continue;
+                }
+                Err(_) => {
+                    return Err(AppError::new(
+                        ErrorCode::Network,
+                        "download request failed",
+                        true,
+                    ));
+                }
+            };
             let status = resp.status();
             if status.as_u16() == 416 && existing_bytes > 0 && attempt < 2 {
                 let _ = fs::remove_file(&req.part_path).await;
-                existing_bytes = 0;
                 on_progress(0);
                 continue;
             }
             if !status.is_success() {
+                let retryable = status.is_server_error();
+                if retryable && attempt < MAX_TRANSIENT_ATTEMPTS {
+                    tokio::time::sleep(std::time::Duration::from_millis(50 * u64::from(attempt)))
+                        .await;
+                    continue;
+                }
                 return Err(AppError::new(
                     ErrorCode::Network,
                     format!("download HTTP {}", status.as_u16()),
-                    status.is_server_error(),
+                    retryable,
                 ));
             }
 
@@ -126,14 +147,34 @@ impl<'a> DownloadWorker<'a> {
 
             let mut written = if resuming { existing_bytes } else { 0 };
             let mut stream = resp.bytes_stream();
+            let mut interrupted = false;
             while let Some(chunk) = stream.next().await {
-                let bytes = chunk
-                    .map_err(|_| AppError::new(ErrorCode::Network, "stream interrupted", true))?;
+                let bytes = match chunk {
+                    Ok(bytes) => bytes,
+                    Err(_) => {
+                        interrupted = true;
+                        break;
+                    }
+                };
                 file.write_all(&bytes)
                     .await
                     .map_err(|e| AppError::new(ErrorCode::Storage, format!("part write: {e}"), false))?;
                 written += bytes.len() as u64;
                 on_progress(written);
+            }
+            if interrupted {
+                let _ = file.flush().await;
+                drop(file);
+                if attempt < MAX_TRANSIENT_ATTEMPTS {
+                    tokio::time::sleep(std::time::Duration::from_millis(50 * u64::from(attempt)))
+                        .await;
+                    continue;
+                }
+                return Err(AppError::new(
+                    ErrorCode::Network,
+                    "stream interrupted",
+                    true,
+                ));
             }
             file.flush()
                 .await

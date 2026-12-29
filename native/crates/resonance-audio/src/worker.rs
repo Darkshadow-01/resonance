@@ -5,6 +5,7 @@ use crate::metrics::AtomicAudioMetrics;
 use crate::resample::OptionalResampler;
 use crate::ring_buffer::SpscPcmRing;
 use resonance_domain::{AppError, AppResult, EqProfile, ErrorCode};
+use std::cell::UnsafeCell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -25,10 +26,17 @@ pub struct SharedRenderState {
     /// True while the control thread intentionally resets/refills the ring.
     flushing: AtomicBool,
     channels: usize,
-    last_sample_l: f32,
-    last_sample_r: f32,
+    // Accessed exclusively by the single OS audio consumer thread.
+    last_sample_l: UnsafeCell<f32>,
+    last_sample_r: UnsafeCell<f32>,
 }
 
+// SAFETY: `ring` enforces SPSC atomics; metrics/state atomics are thread-safe; the two
+// UnsafeCell last-sample fields are only accessed by the single OS audio consumer thread.
+#[allow(unsafe_code)]
+unsafe impl Sync for SharedRenderState {}
+
+#[allow(unsafe_code)]
 impl SharedRenderState {
     pub fn new(config: &AudioConfig) -> Self {
         let metrics = Arc::new(AtomicAudioMetrics::new());
@@ -41,15 +49,15 @@ impl SharedRenderState {
             end_of_stream: AtomicBool::new(false),
             flushing: AtomicBool::new(false),
             channels: config.channels.max(1) as usize,
-            last_sample_l: 0.0,
-            last_sample_r: 0.0,
+            last_sample_l: UnsafeCell::new(0.0),
+            last_sample_r: UnsafeCell::new(0.0),
         }
     }
 
     /// Real-time OS audio pull callback.
     /// Zero allocations. Zero locks. Zero syscalls.
     #[inline]
-    pub fn render_interleaved_f32(&mut self, out: &mut [f32]) -> usize {
+    pub fn render_interleaved_f32(&self, out: &mut [f32]) -> usize {
         if !self.metrics.is_playing.load(Ordering::Acquire) {
             out.fill(0.0);
             return out.len();
@@ -57,12 +65,12 @@ impl SharedRenderState {
         let ch = self.channels;
         let read = self.ring.pop_slice(out);
         if read >= ch {
-            self.last_sample_l = out[read - ch];
-            self.last_sample_r = if ch > 1 {
-                out[read - ch + 1]
-            } else {
-                self.last_sample_l
-            };
+            // SAFETY: SPSC contract guarantees only the single OS audio callback thread
+            // reaches this method, so these non-atomic fields are not shared concurrently.
+            let last_l = unsafe { &mut *self.last_sample_l.get() };
+            let last_r = unsafe { &mut *self.last_sample_r.get() };
+            *last_l = out[read - ch];
+            *last_r = if ch > 1 { out[read - ch + 1] } else { *last_l };
             let frames = (read / ch) as u64;
             self.metrics
                 .position_frames
@@ -78,6 +86,8 @@ impl SharedRenderState {
             }
             let remaining_frames = (out.len() - read) / ch;
             let fade_frames = remaining_frames.min(64);
+            let last_l = unsafe { &mut *self.last_sample_l.get() };
+            let last_r = unsafe { &mut *self.last_sample_r.get() };
             for f in 0..remaining_frames {
                 let gain = if f < fade_frames && fade_frames > 0 {
                     1.0 - ((f + 1) as f32 / fade_frames as f32)
@@ -86,10 +96,10 @@ impl SharedRenderState {
                 };
                 let base = read + f * ch;
                 if base < out.len() {
-                    out[base] = self.last_sample_l * gain;
+                    out[base] = *last_l * gain;
                 }
                 if ch > 1 && base + 1 < out.len() {
-                    out[base + 1] = self.last_sample_r * gain;
+                    out[base + 1] = *last_r * gain;
                 }
                 for extra in 2..ch {
                     if base + extra < out.len() {
@@ -97,8 +107,8 @@ impl SharedRenderState {
                     }
                 }
             }
-            self.last_sample_l = 0.0;
-            self.last_sample_r = 0.0;
+            *last_l = 0.0;
+            *last_r = 0.0;
         }
         out.len()
     }
@@ -324,41 +334,66 @@ fn process_and_push(
     render.metrics.buffered_frames.store(buffered, Ordering::Relaxed);
 }
 
-#[allow(clippy::too_many_arguments)]
+struct DecodeScratch {
+    decoded: Vec<f32>,
+    resampled: Vec<f32>,
+}
+
+impl DecodeScratch {
+    fn new() -> Self {
+        Self {
+            decoded: Vec::with_capacity(8192),
+            resampled: Vec::with_capacity(16384),
+        }
+    }
+}
+
+fn emit_signal_path_changed(
+    segments: &VecDeque<Segment>,
+    event_tx: &Sender<AudioEvent>,
+    token: u64,
+) {
+    if let Some(front) = segments.front() {
+        let _ = event_tx.send(AudioEvent::SignalPathChanged {
+            signal_path: front.signal_path.clone(),
+            token,
+        });
+    }
+}
+
 fn decode_active_chunk(
     decoder: &mut TrackDecoder,
     resampler: &mut Option<OptionalResampler>,
     dsp: &mut DspChain,
     render: &SharedRenderState,
     segments: &mut VecDeque<Segment>,
-    decoded_pcm: &mut Vec<f32>,
-    resampled_pcm: &mut Vec<f32>,
+    scratch: &mut DecodeScratch,
     config: &AudioConfig,
 ) -> AppResult<bool> {
-    decoded_pcm.clear();
-    if !decoder.decode_next(decoded_pcm)? {
-        resampled_pcm.clear();
+    scratch.decoded.clear();
+    if !decoder.decode_next(&mut scratch.decoded)? {
+        scratch.resampled.clear();
         if let Some(rs) = resampler.as_mut() {
-            rs.flush_interleaved(resampled_pcm)?;
+            rs.flush_interleaved(&mut scratch.resampled)?;
         }
-        if !resampled_pcm.is_empty() {
-            process_and_push(resampled_pcm, dsp, render, segments, config);
+        if !scratch.resampled.is_empty() {
+            process_and_push(&mut scratch.resampled, dsp, render, segments, config);
         }
         if let Some(back) = segments.back_mut() {
             back.complete = true;
         }
         return Ok(false);
     }
-    if decoded_pcm.is_empty() {
+    if scratch.decoded.is_empty() {
         return Ok(true);
     }
-    resampled_pcm.clear();
+    scratch.resampled.clear();
     match resampler.as_mut() {
-        Some(rs) => rs.process_interleaved(decoded_pcm, resampled_pcm)?,
-        None => resampled_pcm.extend_from_slice(decoded_pcm),
+        Some(rs) => rs.process_interleaved(&scratch.decoded, &mut scratch.resampled)?,
+        None => scratch.resampled.extend_from_slice(&scratch.decoded),
     }
-    if !resampled_pcm.is_empty() {
-        process_and_push(resampled_pcm, dsp, render, segments, config);
+    if !scratch.resampled.is_empty() {
+        process_and_push(&mut scratch.resampled, dsp, render, segments, config);
     }
     Ok(true)
 }
@@ -385,8 +420,7 @@ fn run_decode_loop(
         config.channels as usize,
     )
     .ok();
-    let mut decoded_pcm: Vec<f32> = Vec::with_capacity(8192);
-    let mut resampled_pcm: Vec<f32> = Vec::with_capacity(16384);
+    let mut scratch = DecodeScratch::new();
     let mut requested_next = false;
     let mut active_eof = false;
     let mut awaiting_drain = false;
@@ -592,8 +626,7 @@ fn run_decode_loop(
                                             &mut dsp,
                                             &render,
                                             &mut segments,
-                                            &mut decoded_pcm,
-                                            &mut resampled_pcm,
+                                            &mut scratch,
                                             &config,
                                         ) {
                                             Ok(true) => {}
@@ -688,13 +721,20 @@ fn run_decode_loop(
                         segment.signal_path.eq_profile_id = current_profile.id.clone();
                         segment.signal_path.eq_active = current_profile.enabled;
                     }
-                    if let Some(front) = segments.front() {
-                        let signal_path = front.signal_path.clone();
-                        let _ = event_tx.send(AudioEvent::SignalPathChanged {
-                            signal_path,
-                            token: active_token,
-                        });
+                    emit_signal_path_changed(&segments, &event_tx, active_token);
+                }
+                AudioCommand::SetReplayGain { linear_gain } => {
+                    active_replay_gain_linear = linear_gain;
+                    dsp.apply_profile(&current_profile, linear_gain);
+                    let replay_gain_db = if linear_gain > 0.0 {
+                        20.0 * linear_gain.log10()
+                    } else {
+                        0.0
+                    };
+                    for segment in &mut segments {
+                        segment.signal_path.replay_gain_db = replay_gain_db;
                     }
+                    emit_signal_path_changed(&segments, &event_tx, active_token);
                 }
                 AudioCommand::Clear => {
                     render.metrics.is_playing.store(false, Ordering::Release);
@@ -846,8 +886,7 @@ fn run_decode_loop(
             &mut dsp,
             &render,
             &mut segments,
-            &mut decoded_pcm,
-            &mut resampled_pcm,
+            &mut scratch,
             &config,
         ) {
             Ok(true) => {}

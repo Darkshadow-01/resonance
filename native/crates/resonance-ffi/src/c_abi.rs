@@ -46,10 +46,10 @@ pub unsafe extern "C" fn resonance_audio_render_f32(
         return 0;
     }
     let out = slice::from_raw_parts_mut(out_pcm, sample_count);
-    // Cast Arc inner pointer for the single OS audio consumer thread.
-    // Safety: SPSC contract guarantees only this single thread calls `render_interleaved_f32`.
-    let state_ptr = Arc::as_ptr(&(*handle).render) as *mut SharedRenderState;
-    (*state_ptr).render_interleaved_f32(out)
+    // Shared reference only; consumer-only fields use interior mutability guarded by
+    // the documented single-OS-audio-thread (SPSC) contract.
+    let state = &(*handle).render;
+    state.render_interleaved_f32(out)
 }
 
 /// Reads Lane 3 atomic playhead and peak meters with zero locks or allocations.

@@ -16,7 +16,6 @@ import org.json.JSONObject
 
 data class FixtureMutation(
     val endpoint: String,
-    val idempotencyKey: String,
     val params: Map<String, String>,
 )
 
@@ -38,7 +37,7 @@ class FixtureSubsonicServer(
     private val offline = AtomicBoolean(false)
     private val conflict = AtomicBoolean(false)
     private val applyThenFailOnce = AtomicBoolean(false)
-    private val seenMutations = ConcurrentHashMap<String, JSONObject>()
+    private val corruptStreamOnce = AtomicBoolean(false)
     private val nextPlaylist = AtomicInteger(1)
     private val flacBytes: ByteArray =
         InstrumentationRegistry.getInstrumentation().context.assets.open("tone.flac").use { it.readBytes() }
@@ -56,6 +55,7 @@ class FixtureSubsonicServer(
         val bytes: ByteArray,
         val bitRateKbps: Int,
         val samplingRateHz: Int,
+        val sha256: String = sha256Hex(bytes),
     )
 
     private fun originalMedia(albumNumber: Int): OriginalMedia = when (albumNumber) {
@@ -112,6 +112,11 @@ class FixtureSubsonicServer(
 
     fun setApplyThenFailOnce(failOnce: Boolean) {
         applyThenFailOnce.set(failOnce)
+    }
+
+    /** Serves one stream response with a flipped byte, preserving the byte length. */
+    fun setCorruptStreamOnce(corrupt: Boolean) {
+        corruptStreamOnce.set(corrupt)
     }
 
     fun stop() {
@@ -204,7 +209,6 @@ class FixtureSubsonicServer(
     private fun handleMutation(client: Socket, path: String, params: Map<String, String>) {
         val record = FixtureMutation(
             endpoint = path.removePrefix("/rest/"),
-            idempotencyKey = params["idempotencyKey"] ?: "",
             params = params,
         )
         mutationRequestLog += record
@@ -215,13 +219,6 @@ class FixtureSubsonicServer(
         if (conflict.get()) {
             respondJson(client, errorJson(70))
             return
-        }
-        val key = record.idempotencyKey
-        if (key.isNotEmpty()) {
-            seenMutations[key]?.let { cached ->
-                respondJson(client, cached)
-                return
-            }
         }
         val response = if (record.endpoint == "createPlaylist") {
             JSONObject()
@@ -241,7 +238,6 @@ class FixtureSubsonicServer(
                 .put("openSubsonic", true)
         }
         appliedMutations += record
-        if (key.isNotEmpty()) seenMutations[key] = response
         if (applyThenFailOnce.getAndSet(false)) {
             respond(client, 503, "application/json", ByteArray(0))
             return
@@ -284,7 +280,7 @@ class FixtureSubsonicServer(
             respond(client, 503, contentType, ByteArray(0), method)
             return
         }
-        val bytes = if (isTranscode) {
+        val payload = if (isTranscode) {
             if ((timeOffset ?: 0) > 0) {
                 sliceMp3FromSeconds(mp3Bytes, timeOffset!!)
             } else {
@@ -292,6 +288,13 @@ class FixtureSubsonicServer(
             }
         } else {
             original.bytes
+        }
+        val bytes = if (corruptStreamOnce.getAndSet(false) && payload.isNotEmpty()) {
+            payload.copyOf().also { copy ->
+                copy[copy.size / 2] = (copy[copy.size / 2].toInt() xor 0xFF).toByte()
+            }
+        } else {
+            payload
         }
         val total = bytes.size
         val rangeHeader = range
@@ -500,6 +503,7 @@ class FixtureSubsonicServer(
                     .put("bitDepth", 16)
                     .put("channelCount", 2)
                     .put("size", media.bytes.size)
+                    .put("sha256", media.sha256)
                     .put(
                         "replayGain",
                         JSONObject()
@@ -537,6 +541,11 @@ class FixtureSubsonicServer(
 
         private fun md5Hex(value: String): String {
             val digest = MessageDigest.getInstance("MD5").digest(value.toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        private fun sha256Hex(value: ByteArray): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(value)
             return digest.joinToString("") { "%02x".format(it) }
         }
     }

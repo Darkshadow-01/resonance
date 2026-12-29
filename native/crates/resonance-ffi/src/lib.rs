@@ -24,8 +24,8 @@ use resonance_audio::{
 use resonance_domain::{
     resolve_output_rule, select_replay_gain, AppError, AppResult, AudioCodec, DetectedCapabilities,
     EqBand, EqFilterKind, EqMode, EqProfile, ErrorCode, OutputRouteSignature, OutputRule,
-    PageCursor, PinKind, QueueState, ReplayGainMode, RepeatMode, SeekAction, SeekCapability,
-    StreamQualityMode, Track,
+    PageCursor, PinKind, QueueState, ReplayGainMetadata, ReplayGainMode, RepeatMode, SeekAction,
+    SeekCapability, StreamQualityMode, Track,
 };
 use resonance_audio::SignalPathReport;
 use resonance_store::{
@@ -43,9 +43,10 @@ use resonance_sync::{
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, Weak};
+use std::sync::{mpsc, Arc, Mutex, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::io::Write;
 
 uniffi::setup_scaffolding!("resonance");
 
@@ -83,6 +84,10 @@ impl From<AppError> for FfiError {
     }
 }
 
+fn lock_unpoison<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 struct SharedState {
     library_version: AtomicU64,
     playback_version: AtomicU64,
@@ -103,21 +108,16 @@ impl SharedState {
     }
 
     fn library_snapshot(&self) -> LibrarySnapshot {
-        self.library_snap
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        lock_unpoison(&self.library_snap).clone()
     }
 
     fn playback_snapshot(&self) -> PlaybackSnapshot {
-        self.playback_snap
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        lock_unpoison(&self.playback_snap).clone()
     }
 
     fn bump_playback(&self, mutate: impl FnOnce(&mut PlaybackSnapshot)) {
-        if let Ok(mut snap) = self.playback_snap.lock() {
+        {
+            let mut snap = lock_unpoison(&self.playback_snap);
             let v = self.playback_version.fetch_add(1, Ordering::AcqRel) + 1;
             snap.version = v;
             mutate(&mut snap);
@@ -126,7 +126,8 @@ impl SharedState {
     }
 
     fn bump_library(&self, mutate: impl FnOnce(&mut LibrarySnapshot)) {
-        if let Ok(mut snap) = self.library_snap.lock() {
+        {
+            let mut snap = lock_unpoison(&self.library_snap);
             let v = self.library_version.fetch_add(1, Ordering::AcqRel) + 1;
             snap.version = v;
             mutate(&mut snap);
@@ -135,18 +136,44 @@ impl SharedState {
     }
 
     fn notify_wake(&self) {
-        let observer = self.wake.lock().ok().and_then(|g| g.as_ref().cloned());
+        let observer = lock_unpoison(&self.wake).as_ref().cloned();
         if let Some(observer) = observer {
             observer.on_versions_changed(self.versions());
         }
     }
 }
 
+#[derive(Clone)]
+struct QueueTrack {
+    track_id: String,
+    server_id: Option<String>,
+    title: String,
+    artist: String,
+    album: String,
+    cover_art_id: Option<String>,
+    duration_ms: u64,
+    path: Option<String>,
+    hint_ext: Option<String>,
+    replay_gain: ReplayGainMetadata,
+    replay_gain_linear: f32,
+}
+
+fn empty_replay_gain() -> ReplayGainMetadata {
+    ReplayGainMetadata {
+        track_gain_db: None,
+        track_peak: None,
+        album_gain_db: None,
+        album_peak: None,
+    }
+}
+
 #[derive(Default)]
 struct PlayerQueue {
     state: QueueState,
-    tracks: HashMap<String, LocalTrackInput>,
+    tracks: HashMap<String, QueueTrack>,
     audio_loaded: bool,
+    quality: StreamQualityMode,
+    replay_gain_mode: SnapshotReplayGainMode,
 }
 
 impl PlayerQueue {
@@ -187,9 +214,10 @@ impl PlayerQueue {
                 album: t.album.clone(),
                 cover_art_id: t.cover_art_id.clone(),
                 duration_ms: t.duration_ms,
-                path: t.path.clone(),
+                path: t.path.clone().unwrap_or_default(),
                 hint_ext: t.hint_ext.clone(),
                 replay_gain_linear: t.replay_gain_linear,
+                server_id: t.server_id.clone(),
             })
             .collect()
     }
@@ -208,12 +236,14 @@ impl PlayerQueue {
         }
     }
 
-    fn hint_ext_for(track: &LocalTrackInput) -> Option<String> {
+    fn hint_ext_for(track: &QueueTrack) -> Option<String> {
         track.hint_ext.clone().or_else(|| {
-            Path::new(&track.path)
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .map(str::to_owned)
+            track.path.as_deref().and_then(|path| {
+                Path::new(path)
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(str::to_owned)
+            })
         })
     }
 }
@@ -225,18 +255,17 @@ pub struct ResonanceCore {
     client: Arc<SubsonicClient>,
     audio_worker: AudioWorker,
     state: Arc<SharedState>,
-    credentials: Mutex<Option<AuthCredentials>>,
+    credentials: Arc<Mutex<Option<AuthCredentials>>>,
     queue: Arc<Mutex<PlayerQueue>>,
     eq_profiles: Mutex<Vec<EqProfile>>,
     output_rules: Mutex<Vec<OutputRule>>,
     active_route: Mutex<Option<OutputRouteSignature>>,
-    active_seek_cap: Mutex<SeekCapability>,
+    active_seek_cap: Arc<Mutex<SeekCapability>>,
     active_stream_control: Arc<Mutex<Option<ActiveStreamControl>>>,
     transcode_seek_generation: Arc<AtomicU64>,
-    runtime: tokio::runtime::Runtime,
-    last_play_request: Mutex<Option<PlayTrackRequest>>,
+    last_play_request: Arc<Mutex<Option<PlayTrackRequest>>>,
     download_cap_bytes: Mutex<u64>,
-    audio_handle: *mut ResonanceAudioHandle,
+    audio_handle: ResonanceAudioHandle,
 }
 
 #[derive(Clone)]
@@ -264,12 +293,28 @@ struct PlayTrackRequest {
     replay_gain_linear: f32,
 }
 
-// Safety: `audio_handle` is uniquely owned by this facade and dropped once on Drop;
-// its consumer render method is invoked solely by the single OS audio callback thread.
-#[allow(unsafe_code)]
-unsafe impl Send for ResonanceCore {}
-#[allow(unsafe_code)]
-unsafe impl Sync for ResonanceCore {}
+struct PreloadMeta {
+    track_id: String,
+    source_kind: SnapshotSourceKind,
+    source_summary: String,
+    seek_cap: SeekCapability,
+    seek_kind: SnapshotSeekKind,
+    stream_control: Option<ActiveStreamControl>,
+}
+
+struct AudioEventCtx {
+    state: Arc<SharedState>,
+    queue: Arc<Mutex<PlayerQueue>>,
+    audio_tx: mpsc::Sender<AudioCommand>,
+    writer: Weak<StoreWriter>,
+    client: Arc<SubsonicClient>,
+    credentials: Arc<Mutex<Option<AuthCredentials>>>,
+    paths: StorePaths,
+    active_stream_control: Arc<Mutex<Option<ActiveStreamControl>>>,
+    active_seek_cap: Arc<Mutex<SeekCapability>>,
+    pending_preload: Arc<Mutex<Option<PreloadMeta>>>,
+    last_play_request: Arc<Mutex<Option<PlayTrackRequest>>>,
+}
 
 #[uniffi::export]
 impl ResonanceCore {
@@ -285,15 +330,11 @@ impl ResonanceCore {
     }
 
     pub fn set_wake_observer(&self, observer: Arc<dyn WakeObserver>) {
-        if let Ok(mut guard) = self.state.wake.lock() {
-            *guard = Some(observer);
-        }
+        *lock_unpoison(&self.state.wake) = Some(observer);
     }
 
     pub fn clear_wake_observer(&self) {
-        if let Ok(mut guard) = self.state.wake.lock() {
-            *guard = None;
-        }
+        *lock_unpoison(&self.state.wake) = None;
     }
 
     pub fn versions(&self) -> StateVersions {
@@ -328,7 +369,22 @@ impl ResonanceCore {
         password: String,
         salt: String,
     ) -> Result<ServerCredentials, FfiError> {
-        self.connect_server_inner(server_url, username, password, salt)
+        self.connect_server_inner(server_url, username, password, salt, false)
+            .map_err(FfiError::from)
+    }
+
+    /// Connects with an explicit one-time per-server cleartext HTTP acknowledgement.
+    /// Public HTTP servers are always refused; the acknowledgement only applies to
+    /// loopback/LAN hosts and is persisted with the server row.
+    pub fn connect_server_with_insecure(
+        &self,
+        server_url: String,
+        username: String,
+        password: String,
+        salt: String,
+        allow_insecure: bool,
+    ) -> Result<ServerCredentials, FfiError> {
+        self.connect_server_inner(server_url, username, password, salt, allow_insecure)
             .map_err(FfiError::from)
     }
 
@@ -345,13 +401,25 @@ impl ResonanceCore {
             .map_err(FfiError::from)
     }
 
-    /// Builds an authenticated cover-art URL from active in-memory credentials.
+    /// Fetches cover art through the Rust client (keeping credentials out of UI/Coil)
+    /// and returns a stable file URI pointing at the exact-size cache entry.
     pub fn cover_art_url(
         &self,
         cover_art_id: String,
         size_px: u32,
     ) -> Result<Option<String>, FfiError> {
         self.cover_art_url_inner(cover_art_id, size_px)
+            .map_err(FfiError::from)
+    }
+
+    /// Same Rust-side proxy, returning a plain cache file path instead of a URI.
+    pub fn cover_art_path(
+        &self,
+        cover_art_id: String,
+        size_px: u32,
+    ) -> Result<Option<String>, FfiError> {
+        self.cover_art_cache_path_inner(cover_art_id, size_px)
+            .map(|path| path.map(|p| p.to_string_lossy().into_owned()))
             .map_err(FfiError::from)
     }
 
@@ -393,6 +461,41 @@ impl ResonanceCore {
             replay_gain_mode,
         )
         .map_err(FfiError::from)
+    }
+
+    /// Replaces the playback queue with a server context (album/playlist tracks)
+    /// and starts at `start_index`. Maintains a durable production queue with
+    /// local/download/remote resolution and gapless preload.
+    pub fn play_tracks(
+        &self,
+        server_id: String,
+        track_ids: Vec<String>,
+        start_index: u32,
+        quality: StreamQuality,
+        replay_gain_mode: SnapshotReplayGainMode,
+    ) -> Result<(), FfiError> {
+        self.play_tracks_inner(
+            &server_id,
+            &track_ids,
+            start_index as usize,
+            quality,
+            replay_gain_mode,
+        )
+        .map_err(FfiError::from)
+    }
+
+    /// Persists the preferred streaming quality for subsequent playback.
+    pub fn set_stream_quality(&self, quality: StreamQuality) -> Result<(), FfiError> {
+        self.set_stream_quality_inner(quality).map_err(FfiError::from)
+    }
+
+    /// Applies and persists the ReplayGain mode live without reloading the stream.
+    pub fn set_replay_gain_mode(
+        &self,
+        replay_gain_mode: SnapshotReplayGainMode,
+    ) -> Result<(), FfiError> {
+        self.apply_replay_gain_mode(replay_gain_mode)
+            .map_err(FfiError::from)
     }
 
     pub fn retry_playback(&self) -> Result<(), FfiError> {
@@ -530,7 +633,7 @@ impl ResonanceCore {
 
     /// Raw opaque pointer passed straight to Swift/C++ real-time audio render host.
     pub fn audio_engine_handle_ptr(&self) -> u64 {
-        self.audio_handle as usize as u64
+        (&self.audio_handle as *const ResonanceAudioHandle) as usize as u64
     }
 
     /// Optimistically stars/unstars a track locally and queues the mutation durably.
@@ -660,7 +763,6 @@ impl ResonanceCore {
         };
         let writer = Arc::new(StoreWriter::spawn(paths.db_path.clone())?);
         let client = Arc::new(SubsonicClient::new()?);
-        let runtime = build_runtime()?;
         let config = AudioConfig::default();
         let render = Arc::new(SharedRenderState::new(&config));
         let (event_tx, event_rx) = mpsc::channel();
@@ -668,12 +770,41 @@ impl ResonanceCore {
         let audio_tx = audio_worker.command_sender();
 
         let mut restored_queue = PlayerQueue::default();
-        let (restored, mut restored_profiles, restored_rules) = {
+        let (
+            restored,
+            mut restored_profiles,
+            restored_rules,
+            persisted_cap,
+            persisted_cleartext,
+            restored_quality,
+            restored_rg_mode,
+        ) = {
             let conn = open_read_conn(&paths.db_path)?;
+            let reader = LibraryReader::new(&conn);
+            let cap = reader
+                .setting("download_storage_cap_bytes")?
+                .and_then(|raw| raw.parse::<u64>().ok())
+                .unwrap_or(DEFAULT_DOWNLOAD_CAP_BYTES);
+            let cleartext = reader
+                .setting("active_cleartext_http")?
+                .map(|v| v == "1")
+                .unwrap_or(false);
+            let quality = reader
+                .setting("playback_quality")?
+                .and_then(|raw| parse_stream_quality_setting(&raw))
+                .unwrap_or(StreamQuality::Original);
+            let rg_mode = reader
+                .setting("replay_gain_mode")?
+                .and_then(|raw| parse_replay_gain_setting(&raw))
+                .unwrap_or(SnapshotReplayGainMode::Album);
             (
                 load_player_queue(&conn)?,
                 load_eq_profiles(&conn)?,
                 load_output_rules(&conn)?,
+                cap,
+                cleartext,
+                quality,
+                rg_mode,
             )
         };
         if !restored_profiles.iter().any(|p| p.id == "flat") {
@@ -684,23 +815,47 @@ impl ResonanceCore {
             })?;
             restored_profiles.insert(0, flat);
         }
+        restored_queue.quality = stream_quality_to_mode(restored_quality);
+        restored_queue.replay_gain_mode = restored_rg_mode;
         if let Some(persisted) = restored {
             restored_queue.state = persisted.state;
+            let conn = open_read_conn(&paths.db_path)?;
+            let reader = LibraryReader::new(&conn);
             for record in persisted.tracks {
-                restored_queue.tracks.insert(
-                    record.track_id.clone(),
-                    LocalTrackInput {
-                        track_id: record.track_id,
-                        title: record.title,
-                        artist: record.artist,
-                        album: record.album,
-                        cover_art_id: record.cover_art_id,
-                        duration_ms: record.duration_ms,
-                        path: record.path,
-                        hint_ext: record.hint_ext,
-                        replay_gain_linear: record.replay_gain_linear,
-                    },
-                );
+                let path = if record.path.trim().is_empty() {
+                    None
+                } else {
+                    Some(record.path)
+                };
+                let mut queued = QueueTrack {
+                    track_id: record.track_id,
+                    server_id: record.server_id,
+                    title: record.title,
+                    artist: record.artist,
+                    album: record.album,
+                    cover_art_id: record.cover_art_id,
+                    duration_ms: record.duration_ms,
+                    path,
+                    hint_ext: record.hint_ext,
+                    replay_gain: empty_replay_gain(),
+                    replay_gain_linear: record.replay_gain_linear,
+                };
+                if let Some(server_id) = queued.server_id.as_deref() {
+                    if let Some(track) = reader.track(server_id, &queued.track_id)? {
+                        queued.replay_gain = track.replay_gain;
+                        if queued.hint_ext.is_none() {
+                            queued.hint_ext = codec_hint_ext(track.codec).map(str::to_owned);
+                        }
+                        queued.replay_gain_linear = select_replay_gain(
+                            replay_gain_mode_to_domain(restored_rg_mode),
+                            &queued.replay_gain,
+                            0.0,
+                            true,
+                        )
+                        .linear_gain;
+                    }
+                }
+                restored_queue.tracks.insert(queued.track_id.clone(), queued);
             }
         }
         let initial_playback = restored_playback_snapshot(&restored_queue);
@@ -719,6 +874,10 @@ impl ResonanceCore {
             playback_version: AtomicU64::new(1),
             library_snap: Mutex::new(LibrarySnapshot {
                 version: 1,
+                cleartext_http: persisted_cleartext,
+                download_storage_cap_bytes: persisted_cap,
+                stream_quality: restored_quality,
+                replay_gain_mode: restored_rg_mode,
                 eq_profiles: initial_eq_profiles,
                 output_rules: initial_output_rules,
                 ..Default::default()
@@ -729,27 +888,36 @@ impl ResonanceCore {
             load_token: AtomicU64::new(0),
         });
 
+        let credentials = Arc::new(Mutex::new(None));
+        let active_stream_control = Arc::new(Mutex::new(None));
+        let active_seek_cap = Arc::new(Mutex::new(SeekCapability::ExactLocal));
+        let pending_preload = Arc::new(Mutex::new(None));
+        let last_play_request = Arc::new(Mutex::new(None));
+
         // Bridge non-RT AudioEvent notifications into immutable Lane 2 snapshots,
         // resolving gapless preload/advance against the live queue.
-        let event_state = Arc::clone(&state);
-        let event_queue = Arc::clone(&queue);
-        let event_audio_tx = audio_tx.clone();
-        let event_writer = Arc::downgrade(&writer);
+        let event_ctx = Arc::new(AudioEventCtx {
+            state: Arc::clone(&state),
+            queue: Arc::clone(&queue),
+            audio_tx: audio_tx.clone(),
+            writer: Arc::downgrade(&writer),
+            client: Arc::clone(&client),
+            credentials: Arc::clone(&credentials),
+            paths: paths.clone(),
+            active_stream_control: Arc::clone(&active_stream_control),
+            active_seek_cap: Arc::clone(&active_seek_cap),
+            pending_preload: Arc::clone(&pending_preload),
+            last_play_request: Arc::clone(&last_play_request),
+        });
         let _ = thread::Builder::new()
             .name("resonance-audio-events".into())
             .spawn(move || {
                 while let Ok(evt) = event_rx.recv() {
-                    handle_audio_event(
-                        evt,
-                        &event_state,
-                        &event_queue,
-                        &event_audio_tx,
-                        &event_writer,
-                    );
+                    handle_audio_event(evt, &event_ctx);
                 }
             });
 
-        let audio_handle = Box::into_raw(Box::new(ResonanceAudioHandle::new(render)));
+        let audio_handle = ResonanceAudioHandle::new(render);
 
         Ok(Self {
             paths,
@@ -757,17 +925,16 @@ impl ResonanceCore {
             client,
             audio_worker,
             state,
-            credentials: Mutex::new(None),
+            credentials,
             queue,
             eq_profiles: Mutex::new(restored_profiles),
             output_rules: Mutex::new(restored_rules),
             active_route: Mutex::new(None),
-            active_seek_cap: Mutex::new(SeekCapability::ExactLocal),
-            active_stream_control: Arc::new(Mutex::new(None)),
+            active_seek_cap,
+            active_stream_control,
             transcode_seek_generation: Arc::new(AtomicU64::new(0)),
-            runtime,
-            last_play_request: Mutex::new(None),
-            download_cap_bytes: Mutex::new(DEFAULT_DOWNLOAD_CAP_BYTES),
+            last_play_request,
+            download_cap_bytes: Mutex::new(persisted_cap),
             audio_handle,
         })
     }
@@ -816,6 +983,7 @@ impl ResonanceCore {
         username: String,
         password: String,
         salt: String,
+        allow_insecure: bool,
     ) -> AppResult<ServerCredentials> {
         if server_url.trim().is_empty() || username.trim().is_empty() || salt.is_empty() {
             return Err(AppError::new(
@@ -831,8 +999,15 @@ impl ResonanceCore {
                 false,
             ));
         }
-        let creds = AuthCredentials::from_password(server_url, username, password.as_str(), salt);
-        let runtime = build_runtime()?;
+        resonance_sync::validate_server_url(&server_url, allow_insecure)?;
+        let creds = AuthCredentials::from_password_with_insecure_policy(
+            server_url,
+            username,
+            password.as_str(),
+            salt,
+            allow_insecure,
+        );
+        let runtime = shared_runtime()?;
         let response = runtime.block_on(self.client.ping(&creds))?;
         let open_subsonic = response
             .get("openSubsonic")
@@ -843,6 +1018,8 @@ impl ResonanceCore {
         let server_id = creds.server_id();
         self.upsert_server_metadata(&creds, open_subsonic, &capabilities, now_ms())?;
         let counts = self.current_counts(&server_id)?;
+        let cleartext = creds.server_url.trim().to_ascii_lowercase().starts_with("http://");
+        self.persist_active_cleartext(cleartext)?;
         set_active_credentials(&self.credentials, creds.clone())?;
         self.state.bump_library(|s| {
             apply_counts(s, counts);
@@ -852,6 +1029,7 @@ impl ResonanceCore {
             s.sync_total = 0;
             s.sync_error = None;
             s.active_server_id = Some(server_id.clone());
+            s.cleartext_http = cleartext;
         });
         self.refresh_downloads(&server_id);
         self.refresh_outbox_snapshot(&server_id);
@@ -883,18 +1061,29 @@ impl ResonanceCore {
                 false,
             ));
         }
+        let server_id = AuthCredentials {
+            server_url: credentials.server_url.clone(),
+            username: credentials.username.clone(),
+            token_hex: credentials.token_hex.clone(),
+            salt: credentials.salt.clone(),
+            allow_insecure: false,
+        }
+        .server_id();
+        let (stored_caps, allow_insecure) = {
+            let conn = open_read_conn(&self.paths.db_path)?;
+            let reader = LibraryReader::new(&conn);
+            (
+                reader.server_capabilities(&server_id)?.unwrap_or_default(),
+                reader.server_allow_insecure(&server_id)?,
+            )
+        };
+        resonance_sync::validate_server_url(&credentials.server_url, allow_insecure)?;
         let creds = AuthCredentials {
             server_url: credentials.server_url,
             username: credentials.username,
             token_hex: credentials.token_hex,
             salt: credentials.salt,
-        };
-        let server_id = creds.server_id();
-        let stored_caps = {
-            let conn = open_read_conn(&self.paths.db_path)?;
-            LibraryReader::new(&conn)
-                .server_capabilities(&server_id)?
-                .unwrap_or_default()
+            allow_insecure,
         };
         self.upsert_server_metadata(
             &creds,
@@ -903,6 +1092,8 @@ impl ResonanceCore {
             now_ms(),
         )?;
         let counts = self.current_counts(&server_id)?;
+        let cleartext = creds.server_url.trim().to_ascii_lowercase().starts_with("http://");
+        self.persist_active_cleartext(cleartext)?;
         set_active_credentials(&self.credentials, creds)?;
         self.state.bump_library(|s| {
             apply_counts(s, counts);
@@ -912,6 +1103,7 @@ impl ResonanceCore {
             s.sync_total = 0;
             s.sync_error = None;
             s.active_server_id = Some(server_id.clone());
+            s.cleartext_http = cleartext;
         });
         self.refresh_downloads(&server_id);
         self.refresh_outbox_snapshot(&server_id);
@@ -950,18 +1142,29 @@ impl ResonanceCore {
                 false,
             ));
         }
+        let server_id = AuthCredentials {
+            server_url: credentials.server_url.clone(),
+            username: credentials.username.clone(),
+            token_hex: credentials.token_hex.clone(),
+            salt: credentials.salt.clone(),
+            allow_insecure: false,
+        }
+        .server_id();
+        let (stored_caps, allow_insecure) = {
+            let conn = open_read_conn(&self.paths.db_path)?;
+            let reader = LibraryReader::new(&conn);
+            (
+                reader.server_capabilities(&server_id)?.unwrap_or_default(),
+                reader.server_allow_insecure(&server_id)?,
+            )
+        };
+        resonance_sync::validate_server_url(&credentials.server_url, allow_insecure)?;
         let creds = AuthCredentials {
             server_url: credentials.server_url,
             username: credentials.username,
             token_hex: credentials.token_hex,
             salt: credentials.salt,
-        };
-        let server_id = creds.server_id();
-        let stored_caps = {
-            let conn = open_read_conn(&self.paths.db_path)?;
-            LibraryReader::new(&conn)
-                .server_capabilities(&server_id)?
-                .unwrap_or_default()
+            allow_insecure,
         };
         self.upsert_server_metadata(
             &creds,
@@ -970,6 +1173,8 @@ impl ResonanceCore {
             now_ms(),
         )?;
         let counts = self.current_counts(&server_id)?;
+        let cleartext = creds.server_url.trim().to_ascii_lowercase().starts_with("http://");
+        self.persist_active_cleartext(cleartext)?;
         set_active_credentials(&self.credentials, creds.clone())?;
         self.state.bump_library(|s| {
             apply_counts(s, counts);
@@ -979,6 +1184,7 @@ impl ResonanceCore {
             s.sync_total = 0;
             s.sync_error = None;
             s.active_server_id = Some(server_id.clone());
+            s.cleartext_http = cleartext;
         });
         self.refresh_downloads(&server_id);
         self.refresh_outbox_snapshot(&server_id);
@@ -1013,23 +1219,112 @@ impl ResonanceCore {
         cover_art_id: String,
         size_px: u32,
     ) -> AppResult<Option<String>> {
+        let Some(path) = self.cover_art_cache_path_inner(cover_art_id, size_px)? else {
+            return Ok(None);
+        };
+        // Cache path is local-only; UI/Coil never receives credentialed server URLs.
+        Ok(Some(format!("file://{}", path.to_string_lossy())))
+    }
+
+    fn cover_art_cache_path_inner(
+        &self,
+        cover_art_id: String,
+        size_px: u32,
+    ) -> AppResult<Option<PathBuf>> {
         if cover_art_id.trim().is_empty() {
             return Ok(None);
         }
-        let creds = match self.credentials.lock() {
-            Ok(guard) => guard.clone(),
-            Err(_) => None,
-        };
+        let creds = lock_unpoison(&self.credentials).clone();
         let Some(creds) = creds else {
             return Ok(None);
         };
-        let size = size_px.clamp(16, 2048).to_string();
+        let size = size_px.clamp(16, 2048);
+        let key = format!("{}\0{}\0{}", creds.server_id(), cover_art_id, size);
+        let cache_path = self
+            .paths
+            .covers_dir
+            .join(format!("{:016x}-{:016x}-{}.img", fnv64(key.as_bytes()), fnv64(cover_art_id.as_bytes()), size));
+        if cache_path.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+            return Ok(Some(cache_path));
+        }
+        let size_str = size.to_string();
         let url = self.client.build_endpoint_url(
             &creds,
             "getCoverArt",
-            &[("id", &cover_art_id), ("size", &size)],
+            &[("id", &cover_art_id), ("size", &size_str)],
         )?;
-        Ok(Some(url.to_string()))
+        let bytes = shared_runtime()?.block_on(async {
+            let _permit = self
+                .client
+                .cover_semaphore()
+                .acquire_owned()
+                .await
+                .map_err(|_| {
+                    AppError::new(ErrorCode::Cancelled, "cover art gate closed", false)
+                })?;
+            let response = self
+                .client
+                .http()
+                .get(url)
+                .send()
+                .await
+                .map_err(|_| AppError::new(ErrorCode::Network, "cover art request failed", true))?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(AppError::new(
+                    ErrorCode::Network,
+                    format!("cover art HTTP {}", status.as_u16()),
+                    status.is_server_error(),
+                ));
+            }
+            if response.content_length().unwrap_or(0) > 16 * 1024 * 1024 {
+                return Err(AppError::new(
+                    ErrorCode::Storage,
+                    "cover art response too large",
+                    false,
+                ));
+            }
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|_| AppError::new(ErrorCode::Network, "cover art body failed", true))?;
+            if bytes.len() > 16 * 1024 * 1024 {
+                return Err(AppError::new(
+                    ErrorCode::Storage,
+                    "cover art response too large",
+                    false,
+                ));
+            }
+            Ok(bytes.to_vec())
+        })?;
+        std::fs::create_dir_all(&self.paths.covers_dir).map_err(|e| {
+            AppError::new(ErrorCode::Storage, format!("cover cache dir: {e}"), false)
+        })?;
+        let tmp = cache_path.with_extension(format!("{}.tmp", std::process::id()));
+        {
+            let mut file = std::fs::File::create(&tmp).map_err(|e| {
+                AppError::new(ErrorCode::Storage, format!("cover cache create: {e}"), false)
+            })?;
+            file.write_all(&bytes).map_err(|e| {
+                AppError::new(ErrorCode::Storage, format!("cover cache write: {e}"), false)
+            })?;
+        }
+        std::fs::rename(&tmp, &cache_path).map_err(|e| {
+            AppError::new(ErrorCode::Storage, format!("cover cache rename: {e}"), false)
+        })?;
+        Ok(Some(cache_path))
+    }
+
+    fn persist_active_cleartext(&self, cleartext: bool) -> AppResult<()> {
+        let key = "active_cleartext_http".to_string();
+        let value = if cleartext { "1" } else { "0" }.to_string();
+        let now = now_ms();
+        write_call(&self.writer, |reply| WriteCommand::SetSetting {
+            key,
+            value,
+            now_ms: now,
+            reply,
+        })
     }
 
     fn upsert_server_metadata(
@@ -1045,6 +1340,7 @@ impl ResonanceCore {
             url: creds.server_url.clone(),
             username: creds.username.clone(),
             open_subsonic,
+            allow_insecure: creds.allow_insecure,
             capabilities_json: serde_json::to_string(capabilities)
                 .unwrap_or_else(|_| "{}".into()),
             last_active_at,
@@ -1086,11 +1382,7 @@ impl ResonanceCore {
     }
 
     fn active_credentials(&self, server_id: &str) -> AppResult<AuthCredentials> {
-        let creds = self
-            .credentials
-            .lock()
-            .ok()
-            .and_then(|g| g.clone())
+        let creds = lock_unpoison(&self.credentials).clone()
             .ok_or_else(|| {
                 AppError::new(
                     ErrorCode::InvalidState,
@@ -1109,11 +1401,7 @@ impl ResonanceCore {
     }
 
     fn retry_playback_inner(&self) -> AppResult<()> {
-        let request = self
-            .last_play_request
-            .lock()
-            .ok()
-            .and_then(|g| g.clone())
+        let request = lock_unpoison(&self.last_play_request).clone()
             .ok_or_else(|| {
                 AppError::new(ErrorCode::InvalidState, "nothing to retry", false)
             })?;
@@ -1143,13 +1431,146 @@ impl ResonanceCore {
                 )
             })?;
         drop(conn);
-        let mode = match replay_gain_mode {
-            SnapshotReplayGainMode::Track => ReplayGainMode::Track,
-            SnapshotReplayGainMode::Album => ReplayGainMode::Album,
-            SnapshotReplayGainMode::Off => ReplayGainMode::Off,
-        };
+        let mode = replay_gain_mode_to_domain(replay_gain_mode);
         let decision = select_replay_gain(mode, &track.replay_gain, 0.0, true);
-        self.play_track_inner(server_id, track_id, quality, decision.linear_gain)
+        self.play_track_inner(server_id, track_id, quality, decision.linear_gain)?;
+        {
+            let mut queue = lock_unpoison(&self.queue);
+            queue.quality = stream_quality_to_mode(quality);
+            queue.replay_gain_mode = replay_gain_mode;
+        }
+        let now = now_ms();
+        for (key, value) in [
+            ("playback_quality".to_string(), format_stream_quality_setting(quality)),
+            ("replay_gain_mode".to_string(), format_replay_gain_setting(replay_gain_mode)),
+        ] {
+            write_call(&self.writer, |reply| WriteCommand::SetSetting {
+                key,
+                value,
+                now_ms: now,
+                reply,
+            })?;
+        }
+        self.state.bump_library(|s| {
+            s.stream_quality = quality;
+            s.replay_gain_mode = replay_gain_mode;
+        });
+        self.state.bump_playback(|s| s.replay_gain_mode = replay_gain_mode);
+        Ok(())
+    }
+
+    fn set_stream_quality_inner(&self, quality: StreamQuality) -> AppResult<()> {
+        lock_unpoison(&self.queue).quality = stream_quality_to_mode(quality);
+        write_call(&self.writer, |reply| WriteCommand::SetSetting {
+            key: "playback_quality".into(),
+            value: format_stream_quality_setting(quality),
+            now_ms: now_ms(),
+            reply,
+        })?;
+        self.state.bump_library(|s| s.stream_quality = quality);
+        Ok(())
+    }
+
+    fn play_tracks_inner(
+        &self,
+        server_id: &str,
+        track_ids: &[String],
+        start_index: usize,
+        quality: StreamQuality,
+        replay_gain_mode: SnapshotReplayGainMode,
+    ) -> AppResult<()> {
+        if track_ids.is_empty() {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "queue cannot be empty",
+                false,
+            ));
+        }
+        if start_index >= track_ids.len() {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "queue start index is out of range",
+                false,
+            ));
+        }
+        let _ = self.active_credentials(server_id)?;
+        let mode = replay_gain_mode_to_domain(replay_gain_mode);
+        let (mut ids, mut by_id) = (Vec::with_capacity(track_ids.len()), HashMap::with_capacity(track_ids.len()));
+        {
+            let conn = open_read_conn(&self.paths.db_path)?;
+            let reader = LibraryReader::new(&conn);
+            for track_id in track_ids {
+                if by_id.contains_key(track_id) {
+                    return Err(AppError::new(
+                        ErrorCode::InvalidState,
+                        "queue contains duplicate track id",
+                        false,
+                    ));
+                }
+                let track = reader.track(server_id, track_id)?.ok_or_else(|| {
+                    AppError::new(
+                        ErrorCode::NotFound,
+                        "queue track metadata is missing from the library store",
+                        false,
+                    )
+                })?;
+                let decision = select_replay_gain(mode, &track.replay_gain, 0.0, true);
+                ids.push(track.id.clone());
+                by_id.insert(
+                    track.id.clone(),
+                    QueueTrack {
+                        track_id: track.id,
+                        server_id: Some(server_id.to_string()),
+                        title: track.title,
+                        artist: track.artist,
+                        album: track.album,
+                        cover_art_id: track.cover_art_id,
+                        duration_ms: track.duration_ms,
+                        path: None,
+                        hint_ext: codec_hint_ext(track.codec).map(str::to_owned),
+                        replay_gain: track.replay_gain,
+                        replay_gain_linear: decision.linear_gain,
+                    },
+                );
+            }
+        }
+        let quality_mode = stream_quality_to_mode(quality);
+        let (state_copy, records) = {
+            let mut queue = lock_unpoison(&self.queue);
+            queue.tracks = by_id;
+            queue.state = QueueState::default();
+            queue.state.set_queue(ids, start_index);
+            queue.quality = quality_mode;
+            queue.replay_gain_mode = replay_gain_mode;
+            queue.audio_loaded = false;
+            (queue.state.clone(), queue.store_records())
+        };
+        save_player_queue(&self.writer, &state_copy, &records)?;
+        let now = now_ms();
+        for (key, value) in [
+            ("playback_quality".to_string(), format_stream_quality_setting(quality)),
+            ("replay_gain_mode".to_string(), format_replay_gain_setting(replay_gain_mode)),
+        ] {
+            write_call(&self.writer, |reply| WriteCommand::SetSetting {
+                key,
+                value,
+                now_ms: now,
+                reply,
+            })?;
+        }
+        self.state.bump_library(|s| {
+            s.stream_quality = quality;
+            s.replay_gain_mode = replay_gain_mode;
+        });
+        self.state.bump_playback(|s| s.replay_gain_mode = replay_gain_mode);
+        if !self.dispatch_current_track()? {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "queue has no current track",
+                false,
+            ));
+        }
+        Ok(())
     }
 
     fn play_track_inner(
@@ -1180,14 +1601,12 @@ impl ResonanceCore {
             });
         }
 
-        if let Ok(mut slot) = self.last_play_request.lock() {
-            *slot = Some(PlayTrackRequest {
-                server_id: server_id.to_string(),
-                track_id: track_id.to_string(),
-                quality,
-                replay_gain_linear,
-            });
-        }
+        *lock_unpoison(&self.last_play_request) = Some(PlayTrackRequest {
+            server_id: server_id.to_string(),
+            track_id: track_id.to_string(),
+            quality,
+            replay_gain_linear,
+        });
 
         let mode = match quality {
             StreamQuality::Original => StreamQualityMode::Original,
@@ -1199,14 +1618,12 @@ impl ResonanceCore {
             match resolve_playback_source(local_path, &self.client, &creds, track_id, mode) {
                 Ok(source) => source,
                 Err(err) => {
-                    self.record_play_failure(
+                    return self.fail_play(
                         &track,
                         source_kind_for_mode(mode),
-                        source_summary_for_track(source_kind_for_mode(mode), track.codec),
                         seek_kind_for_mode(mode),
-                        &err.message,
+                        err,
                     );
-                    return Err(err);
                 }
             };
 
@@ -1215,14 +1632,12 @@ impl ResonanceCore {
                 let source = match LocalFileSource::open(Path::new(&path)) {
                     Ok(source) => source,
                     Err(err) => {
-                        self.record_play_failure(
+                        return self.fail_play(
                             &track,
                             SnapshotSourceKind::LocalDownload,
-                            source_summary_for_track(SnapshotSourceKind::LocalDownload, track.codec),
                             SnapshotSeekKind::ExactLocal,
-                            &err.message,
+                            err,
                         );
-                        return Err(err);
                     }
                 };
                 let hint_ext = Path::new(&path)
@@ -1243,7 +1658,7 @@ impl ResonanceCore {
                 let stream_slots = self.client.stream_semaphore_for(&url);
                 let source = match RangeHttpByteSource::open(
                     self.client.http().clone(),
-                    self.runtime.handle().clone(),
+                    shared_runtime()?.handle().clone(),
                     url,
                     stream_slots,
                 ) {
@@ -1254,14 +1669,12 @@ impl ResonanceCore {
                             format!("remote stream unavailable: {err}"),
                             stream_error_retryable(err.kind()),
                         );
-                        self.record_play_failure(
+                        return self.fail_play(
                             &track,
                             SnapshotSourceKind::RemoteOriginal,
-                            source_summary_for_track(SnapshotSourceKind::RemoteOriginal, track.codec),
                             SnapshotSeekKind::RangeHttp,
-                            &app_err.message,
+                            app_err,
                         );
-                        return Err(app_err);
                     }
                 };
                 let control = source.control();
@@ -1282,7 +1695,7 @@ impl ResonanceCore {
                 let stream_slots = self.client.stream_semaphore_for(&url);
                 let source = match TranscodeHttpByteSource::open(
                     self.client.http().clone(),
-                    self.runtime.handle().clone(),
+                    shared_runtime()?.handle().clone(),
                     url,
                     stream_slots,
                     supports_offset,
@@ -1300,17 +1713,12 @@ impl ResonanceCore {
                         } else {
                             SnapshotSeekKind::BufferedOnly
                         };
-                        self.record_play_failure(
+                        return self.fail_play(
                             &track,
                             SnapshotSourceKind::RemoteTranscode,
-                            source_summary_for_track(
-                                SnapshotSourceKind::RemoteTranscode,
-                                track.codec,
-                            ),
                             seek_kind,
-                            &app_err.message,
+                            app_err,
                         );
-                        return Err(app_err);
                     }
                 };
                 let control = source.control();
@@ -1348,14 +1756,10 @@ impl ResonanceCore {
             _ => track.duration_ms,
         };
         // A directly selected remote/download track replaces any local queue.
-        if let Ok(mut queue) = self.queue.lock() {
-            *queue = PlayerQueue::default();
-        }
+        *lock_unpoison(&self.queue) = PlayerQueue::default();
         self.replace_stream_control(stream_control);
         let token = self.state.load_token.fetch_add(1, Ordering::AcqRel) + 1;
-        if let Ok(mut cap) = self.active_seek_cap.lock() {
-            *cap = seek_cap;
-        }
+        *lock_unpoison(&self.active_seek_cap) = seek_cap;
         if let Err(err) = self.audio_worker.send(AudioCommand::LoadActive {
             source,
             hint_ext,
@@ -1366,14 +1770,7 @@ impl ResonanceCore {
             start_position_ms: 0,
             queue_version: 0,
         }) {
-            self.record_play_failure(
-                track,
-                source_kind,
-                source_summary,
-                seek_kind,
-                &err.message,
-            );
-            return Err(err);
+            return self.fail_play(track, source_kind, seek_kind, err);
         }
         let queue_item = queue_track_snapshot(track);
         self.state.bump_playback(|s| {
@@ -1394,20 +1791,31 @@ impl ResonanceCore {
     }
 
     fn replace_stream_control(&self, control: Option<ActiveStreamControl>) {
-        let previous = match self.active_stream_control.lock() {
-            Ok(mut guard) => std::mem::replace(&mut *guard, control),
-            Err(_) => None,
-        };
+        let previous = std::mem::replace(&mut *lock_unpoison(&self.active_stream_control), control);
         if let Some(previous) = previous {
             previous.cancel();
         }
     }
 
     fn take_stream_control(&self) -> Option<ActiveStreamControl> {
-        self.active_stream_control
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take())
+        lock_unpoison(&self.active_stream_control).take()
+    }
+
+    fn fail_play<T>(
+        &self,
+        track: &Track,
+        source_kind: SnapshotSourceKind,
+        seek_kind: SnapshotSeekKind,
+        err: AppError,
+    ) -> AppResult<T> {
+        self.record_play_failure(
+            track,
+            source_kind,
+            source_summary_for_track(source_kind, track.codec),
+            seek_kind,
+            &err.message,
+        );
+        Err(err)
     }
 
     fn record_play_failure(
@@ -1500,14 +1908,14 @@ impl ResonanceCore {
             part_path: part_path.clone(),
             final_path: final_path.clone(),
             expected_bytes: track.file_size_bytes,
-            expected_sha256: None,
+            expected_sha256: track.checksum_sha256.clone(),
         };
         let state = &self.state;
         let writer = &self.writer;
         let mut last_reported = existing_bytes;
         let mut last_released = Instant::now() - Duration::from_secs(1);
         let outcome = {
-            let runtime = build_runtime()?;
+            let runtime = shared_runtime()?;
             runtime.block_on(DownloadWorker::new(&self.client).download_original_with_progress(
                 &creds,
                 &request,
@@ -1617,17 +2025,18 @@ impl ResonanceCore {
     }
 
     fn set_download_storage_cap_inner(&self, cap_bytes: u64) -> AppResult<()> {
-        match self.download_cap_bytes.lock() {
-            Ok(mut guard) => *guard = cap_bytes,
-            Err(_) => {
-                return Err(AppError::new(
-                    ErrorCode::Storage,
-                    "download storage cap state unavailable",
-                    true,
-                ));
-            }
+        let now = now_ms();
+        write_call(&self.writer, |reply| WriteCommand::SetSetting {
+            key: "download_storage_cap_bytes".into(),
+            value: cap_bytes.to_string(),
+            now_ms: now,
+            reply,
+        })?;
+        {
+            *lock_unpoison(&self.download_cap_bytes) = cap_bytes;
         }
         self.enforce_download_cap()?;
+        self.state.bump_library(|s| s.download_storage_cap_bytes = cap_bytes);
         if let Some(server_id) = self.state.library_snapshot().active_server_id {
             self.refresh_downloads(&server_id);
         }
@@ -1635,11 +2044,7 @@ impl ResonanceCore {
     }
 
     fn enforce_download_cap(&self) -> AppResult<()> {
-        let cap_bytes = self
-            .download_cap_bytes
-            .lock()
-            .map(|guard| *guard)
-            .unwrap_or(DEFAULT_DOWNLOAD_CAP_BYTES);
+        let cap_bytes = *lock_unpoison(&self.download_cap_bytes);
         write_call(&self.writer, |reply| WriteCommand::EvictDownloadsToCap {
             cap_bytes,
             reply,
@@ -1723,7 +2128,7 @@ impl ResonanceCore {
         let creds = self.active_credentials(server_id)?;
         self.state.bump_library(|s| s.outbox_flushing = true);
         let outcome = (|| {
-            let runtime = build_runtime()?;
+            let runtime = shared_runtime()?;
             let engine =
                 OutboxSyncEngine::new(&self.client, &self.writer, &self.paths.db_path);
             runtime.block_on(engine.flush(server_id, &creds, ignore_backoff))
@@ -1814,7 +2219,7 @@ impl ResonanceCore {
             ));
         }
         let mut ids = Vec::with_capacity(tracks.len());
-        let mut by_id = HashMap::with_capacity(tracks.len());
+        let mut by_id: HashMap<String, QueueTrack> = HashMap::with_capacity(tracks.len());
         for track in tracks {
             if track.track_id.trim().is_empty() || track.path.trim().is_empty() {
                 return Err(AppError::new(
@@ -1830,8 +2235,24 @@ impl ResonanceCore {
                     false,
                 ));
             }
-            ids.push(track.track_id.clone());
-            by_id.insert(track.track_id.clone(), track);
+            let id = track.track_id.clone();
+            ids.push(id.clone());
+            by_id.insert(
+                id,
+                QueueTrack {
+                    track_id: track.track_id,
+                    server_id: None,
+                    title: track.title,
+                    artist: track.artist,
+                    album: track.album,
+                    cover_art_id: track.cover_art_id,
+                    duration_ms: track.duration_ms,
+                    path: Some(track.path),
+                    hint_ext: track.hint_ext,
+                    replay_gain: empty_replay_gain(),
+                    replay_gain_linear: track.replay_gain_linear,
+                },
+            );
         }
         let start_id = ids.get(start_index).cloned().ok_or_else(|| {
             AppError::new(ErrorCode::InvalidState, "local queue start index is out of range", false)
@@ -1839,13 +2260,12 @@ impl ResonanceCore {
         let start_track = by_id.get(&start_id).ok_or_else(|| {
             AppError::new(ErrorCode::InvalidState, "local queue start track is missing", false)
         })?;
+        let start_path = start_track.path.clone().unwrap_or_default();
         // Validate the start file before replacing the active queue.
-        let _ = LocalFileSource::open(Path::new(&start_track.path))?;
+        let _ = LocalFileSource::open(Path::new(&start_path))?;
 
         let (state_copy, records) = {
-            let mut queue = self.queue.lock().map_err(|_| {
-                AppError::new(ErrorCode::InvalidState, "player queue lock poisoned", false)
-            })?;
+            let mut queue = lock_unpoison(&self.queue);
             queue.tracks = by_id;
             queue.state = QueueState::default();
             queue.state.set_queue(ids, start_index);
@@ -1864,10 +2284,8 @@ impl ResonanceCore {
     }
 
     fn dispatch_current_track(&self) -> AppResult<bool> {
-        let (track, items, queue_index, shuffle_enabled, repeat_mode, queue_version) = {
-            let queue = self.queue.lock().map_err(|_| {
-                AppError::new(ErrorCode::InvalidState, "player queue lock poisoned", false)
-            })?;
+        let (track, items, queue_index, shuffle_enabled, repeat_mode, queue_version, quality, rg_mode) = {
+            let queue = lock_unpoison(&self.queue);
             let Some(current_id) = queue.state.current_track_id().map(str::to_owned) else {
                 return Ok(false);
             };
@@ -1883,22 +2301,31 @@ impl ResonanceCore {
                 queue.state.shuffle_enabled,
                 queue.repeat_snapshot(),
                 queue.state.version,
+                queue.quality,
+                queue.replay_gain_mode,
             )
         };
-        let source = LocalFileSource::open(Path::new(&track.path))?;
-        let hint_ext = PlayerQueue::hint_ext_for(&track);
-        let source_summary = format!(
-            "Local file · {}",
-            codec_label_from_hint(hint_ext.as_deref())
-        );
-        self.replace_stream_control(None);
-        let token = self.state.load_token.fetch_add(1, Ordering::AcqRel) + 1;
-        if let Ok(mut cap) = self.active_seek_cap.lock() {
-            *cap = SeekCapability::ExactLocal;
+        let opened = open_queue_track_source(
+            &self.client,
+            &self.credentials,
+            &self.paths,
+            &track,
+            quality,
+        )?;
+        if let Some(server_id) = track.server_id.as_deref() {
+            *lock_unpoison(&self.last_play_request) = Some(PlayTrackRequest {
+                server_id: server_id.to_string(),
+                track_id: track.track_id.clone(),
+                quality: mode_to_stream_quality(quality),
+                replay_gain_linear: track.replay_gain_linear,
+            });
         }
+        self.replace_stream_control(opened.stream_control.clone());
+        *lock_unpoison(&self.active_seek_cap) = opened.seek_cap;
+        let token = self.state.load_token.fetch_add(1, Ordering::AcqRel) + 1;
         self.audio_worker.send(AudioCommand::LoadActive {
-            source: Box::new(source),
-            hint_ext,
+            source: opened.source,
+            hint_ext: opened.hint_ext,
             replay_gain_linear: track.replay_gain_linear,
             autoplay: true,
             token,
@@ -1906,9 +2333,11 @@ impl ResonanceCore {
             start_position_ms: 0,
             queue_version,
         })?;
-        if let Ok(mut queue) = self.queue.lock() {
-            queue.audio_loaded = true;
-        }
+        lock_unpoison(&self.queue).audio_loaded = true;
+        let max_seekable_ms = match opened.seek_cap {
+            SeekCapability::BufferedOnly { max_seekable_ms } => max_seekable_ms,
+            _ => track.duration_ms,
+        };
         self.state.bump_playback(|s| {
             s.current_track_id = Some(track.track_id.clone());
             s.title = Some(track.title.clone());
@@ -1916,18 +2345,19 @@ impl ResonanceCore {
             s.album = Some(track.album.clone());
             s.cover_art_id = track.cover_art_id.clone();
             s.duration_ms = track.duration_ms;
-            s.max_seekable_ms = track.duration_ms;
+            s.max_seekable_ms = max_seekable_ms;
             s.is_playing = true;
             s.is_buffering = true;
             s.phase = SnapshotPlaybackPhase::Buffering;
-            s.seek_kind = SnapshotSeekKind::ExactLocal;
+            s.seek_kind = opened.seek_kind;
             s.shuffle_enabled = shuffle_enabled;
             s.repeat_mode = repeat_mode;
             s.queue = items;
             s.queue_index = queue_index;
+            s.replay_gain_mode = rg_mode;
             s.signal_summary = None;
-            s.source_kind = Some(SnapshotSourceKind::LocalFile);
-            s.source_summary = Some(source_summary);
+            s.source_kind = Some(opened.source_kind);
+            s.source_summary = Some(opened.source_summary);
             s.error_message = None;
         });
         Ok(true)
@@ -1938,11 +2368,7 @@ impl ResonanceCore {
         if token == 0 {
             return;
         }
-        let loaded = self
-            .queue
-            .lock()
-            .map(|q| q.audio_loaded)
-            .unwrap_or(false);
+        let loaded = lock_unpoison(&self.queue).audio_loaded;
         if loaded {
             let _ = self
                 .audio_worker
@@ -1969,16 +2395,13 @@ impl ResonanceCore {
     }
 
     fn next_track_inner(&self) {
-        let state_copy = match self.queue.lock() {
-            Ok(mut queue) => {
-                if queue.state.advance_next().is_some() {
-                    Some(queue.state.clone())
-                } else {
-                    None
-                }
-            }
-            Err(_) => None,
+        let mut queue = lock_unpoison(&self.queue);
+        let state_copy = if queue.state.advance_next().is_some() {
+            Some(queue.state.clone())
+        } else {
+            None
         };
+        drop(queue);
         if let Some(state) = state_copy {
             self.persist_queue_state(&state);
             self.dispatch_current_track_or_error();
@@ -1986,16 +2409,13 @@ impl ResonanceCore {
     }
 
     fn previous_track_inner(&self) {
-        let state_copy = match self.queue.lock() {
-            Ok(mut queue) => {
-                if queue.state.step_previous().is_some() {
-                    Some(queue.state.clone())
-                } else {
-                    None
-                }
-            }
-            Err(_) => None,
+        let mut queue = lock_unpoison(&self.queue);
+        let state_copy = if queue.state.step_previous().is_some() {
+            Some(queue.state.clone())
+        } else {
+            None
         };
+        drop(queue);
         if let Some(state) = state_copy {
             self.persist_queue_state(&state);
             self.dispatch_current_track_or_error();
@@ -2004,9 +2424,7 @@ impl ResonanceCore {
 
     fn play_queue_index_inner(&self, index: usize) -> AppResult<()> {
         let state_copy = {
-            let mut queue = self.queue.lock().map_err(|_| {
-                AppError::new(ErrorCode::InvalidState, "player queue lock poisoned", false)
-            })?;
+            let mut queue = lock_unpoison(&self.queue);
             let len = queue.state.effective_order().len();
             if index >= len {
                 return Err(AppError::new(
@@ -2031,21 +2449,18 @@ impl ResonanceCore {
     }
 
     fn play_inner(&self) {
-        let failed = self
-            .state
-            .playback_snap
-            .lock()
-            .map(|s| s.phase == SnapshotPlaybackPhase::Ended && s.error_message.is_some())
-            .unwrap_or(false);
+        let failed = {
+            let s = lock_unpoison(&self.state.playback_snap);
+            s.phase == SnapshotPlaybackPhase::Ended && s.error_message.is_some()
+        };
         if failed {
             // A failed track has no loaded decoder; UI must call retryPlayback explicitly.
             return;
         }
-        let needs_load = self
-            .queue
-            .lock()
-            .map(|q| !q.audio_loaded && q.state.current_track_id().is_some())
-            .unwrap_or(false);
+        let needs_load = {
+            let q = lock_unpoison(&self.queue);
+            !q.audio_loaded && q.state.current_track_id().is_some()
+        };
         if needs_load {
             self.dispatch_current_track_or_error();
             return;
@@ -2075,32 +2490,17 @@ impl ResonanceCore {
 
     /// Plans seek through explicit `SeekCapability` state machine before dispatching.
     fn seek_ms_inner(&self, requested_ms: u64) {
-        let active_control = self
-            .active_stream_control
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone());
-        let mut cap = self
-            .active_seek_cap
-            .lock()
-            .map(|g| *g)
-            .unwrap_or(SeekCapability::ExactLocal);
+        let active_control = lock_unpoison(&self.active_stream_control).clone();
+        let mut cap = *lock_unpoison(&self.active_seek_cap);
         if matches!(cap, SeekCapability::BufferedOnly { .. }) {
             if let Some(ActiveStreamControl::Transcode(control)) = active_control.as_ref() {
                 cap = SeekCapability::BufferedOnly {
                     max_seekable_ms: control.buffered_ms().max(1),
                 };
-                if let Ok(mut stored) = self.active_seek_cap.lock() {
-                    *stored = cap;
-                }
+                *lock_unpoison(&self.active_seek_cap) = cap;
             }
         }
-        let duration_ms = self
-            .state
-            .playback_snap
-            .lock()
-            .map(|s| s.duration_ms)
-            .unwrap_or(0);
+        let duration_ms = lock_unpoison(&self.state.playback_snap).duration_ms;
 
         match cap.plan(requested_ms, duration_ms) {
             SeekAction::ExactSample { target_ms } | SeekAction::RangeRestart { target_ms } => {
@@ -2129,12 +2529,7 @@ impl ResonanceCore {
     }
 
     fn restart_transcode_seek(&self, target_sec: u32) {
-        let Some(request) = self
-            .last_play_request
-            .lock()
-            .ok()
-            .and_then(|guard| guard.clone())
-        else {
+        let Some(request) = lock_unpoison(&self.last_play_request).clone() else {
             return;
         };
         let StreamQuality::Mp3Transcode { max_bitrate_kbps } = request.quality else {
@@ -2173,15 +2568,18 @@ impl ResonanceCore {
         let audio_tx = self.audio_worker.command_sender();
         let http = self.client.http().clone();
         let stream_slots = self.client.stream_semaphore_for(&url);
-        let runtime = self.runtime.handle().clone();
+        let Ok(rt) = shared_runtime() else {
+            return;
+        };
+        let runtime = rt.handle().clone();
         let track_id = request.track_id;
         let replay_gain_linear = request.replay_gain_linear;
-        self.runtime.spawn(async move {
+        rt.spawn(async move {
             tokio::time::sleep(Duration::from_millis(TRANSCODE_SEEK_DEBOUNCE_MS)).await;
             if generation_counter.load(Ordering::Acquire) != generation {
                 return;
             }
-            let open_runtime = runtime.clone();
+            let open_runtime = runtime;
             let open_url = url;
             let opened = tokio::task::spawn_blocking(move || {
                 TranscodeHttpByteSource::open(
@@ -2200,9 +2598,7 @@ impl ResonanceCore {
             match opened {
                 Ok(Ok(source)) => {
                     let control = source.control();
-                    if let Ok(mut guard) = controls.lock() {
-                        *guard = Some(ActiveStreamControl::Transcode(control));
-                    }
+                    *lock_unpoison(&controls) = Some(ActiveStreamControl::Transcode(control));
                     let sent = audio_tx.send(AudioCommand::LoadActive {
                         source: Box::new(source),
                         hint_ext: Some("mp3".into()),
@@ -2247,20 +2643,18 @@ impl ResonanceCore {
     }
 
     fn toggle_shuffle_inner(&self, seed: u64) {
-        let (enabled, items, index, queue_version, state_copy) = match self.queue.lock() {
-            Ok(mut queue) => {
-                queue.state.toggle_shuffle(seed);
-                let items = queue.snapshot_items();
-                let index = queue.snapshot_index(items.len());
-                (
-                    queue.state.shuffle_enabled,
-                    items,
-                    index,
-                    queue.state.version,
-                    queue.state.clone(),
-                )
-            }
-            Err(_) => (false, Vec::new(), 0, 0, QueueState::default()),
+        let (enabled, items, index, queue_version, state_copy) = {
+            let mut queue = lock_unpoison(&self.queue);
+            queue.state.toggle_shuffle(seed);
+            let items = queue.snapshot_items();
+            let index = queue.snapshot_index(items.len());
+            (
+                queue.state.shuffle_enabled,
+                items,
+                index,
+                queue.state.version,
+                queue.state.clone(),
+            )
         };
         self.persist_queue_state(&state_copy);
         self.invalidate_preload(queue_version);
@@ -2272,21 +2666,15 @@ impl ResonanceCore {
     }
 
     fn cycle_repeat_inner(&self) {
-        let (mode, queue_version, state_copy) = match self.queue.lock() {
-            Ok(mut queue) => {
-                queue.state.cycle_repeat();
-                let mode = match queue.state.repeat_mode {
-                    RepeatMode::Off => SnapshotRepeatMode::Off,
-                    RepeatMode::All => SnapshotRepeatMode::All,
-                    RepeatMode::One => SnapshotRepeatMode::One,
-                };
-                (mode, queue.state.version, queue.state.clone())
-            }
-            Err(_) => (
-                SnapshotRepeatMode::Off,
-                0,
-                QueueState::default(),
-            ),
+        let (mode, queue_version, state_copy) = {
+            let mut queue = lock_unpoison(&self.queue);
+            queue.state.cycle_repeat();
+            let mode = match queue.state.repeat_mode {
+                RepeatMode::Off => SnapshotRepeatMode::Off,
+                RepeatMode::All => SnapshotRepeatMode::All,
+                RepeatMode::One => SnapshotRepeatMode::One,
+            };
+            (mode, queue.state.version, queue.state.clone())
         };
         self.persist_queue_state(&state_copy);
         self.invalidate_preload(queue_version);
@@ -2295,9 +2683,7 @@ impl ResonanceCore {
 
     fn remove_queue_index_inner(&self, index: usize) -> AppResult<()> {
         let (current_changed, state_copy, view) = {
-            let mut queue = self.queue.lock().map_err(|_| {
-                AppError::new(ErrorCode::InvalidState, "player queue lock poisoned", false)
-            })?;
+            let mut queue = lock_unpoison(&self.queue);
             let before_current = queue.state.current_track_id().map(ToOwned::to_owned);
             if !queue.state.remove_at(index) {
                 return Err(AppError::new(
@@ -2350,9 +2736,7 @@ impl ResonanceCore {
 
     fn move_queue_item_inner(&self, from_index: usize, to_index: usize) -> AppResult<()> {
         let (state_copy, view) = {
-            let mut queue = self.queue.lock().map_err(|_| {
-                AppError::new(ErrorCode::InvalidState, "player queue lock poisoned", false)
-            })?;
+            let mut queue = lock_unpoison(&self.queue);
             if !queue.state.move_item(from_index, to_index) {
                 return Err(AppError::new(
                     ErrorCode::InvalidState,
@@ -2384,9 +2768,7 @@ impl ResonanceCore {
     fn stop_empty_queue(&self) {
         let token = self.state.load_token.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.audio_worker.send(AudioCommand::Unload { token });
-        if let Ok(mut queue) = self.queue.lock() {
-            queue.audio_loaded = false;
-        }
+        lock_unpoison(&self.queue).audio_loaded = false;
         self.state.bump_playback(|s| {
             s.is_playing = false;
             s.is_buffering = false;
@@ -2406,25 +2788,28 @@ impl ResonanceCore {
 
     /// Evaluates deterministic output-based EQ rule when OS route changes and dispatches live.
     fn update_output_route_inner(&self, route: OutputRouteSignature) {
-        if let Ok(mut guard) = self.active_route.lock() {
-            *guard = Some(route.clone());
-        }
+        *lock_unpoison(&self.active_route) = Some(route.clone());
         self.apply_resolved_eq_profile(Some(output_route_snapshot(&route)));
     }
 
     fn apply_resolved_eq_profile(&self, route_update: Option<OutputRoute>) {
-        let rules = self.output_rules.lock().map(|g| g.clone()).unwrap_or_default();
-        let active_route = self.active_route.lock().ok().and_then(|g| g.clone());
-        let profile_id = active_route
+        let rules = lock_unpoison(&self.output_rules).clone();
+        let active_route = lock_unpoison(&self.active_route).clone();
+        let resolved_rule = active_route
             .as_ref()
-            .and_then(|route| resolve_output_rule(route, &rules))
+            .and_then(|route| resolve_output_rule(route, &rules));
+        let profile_id = resolved_rule
+            .as_ref()
             .map(|r| r.eq_profile_id.clone())
             .unwrap_or_else(|| "flat".into());
-        let profile = self
-            .eq_profiles
-            .lock()
-            .ok()
-            .and_then(|list| list.iter().find(|p| p.id == profile_id).cloned())
+        let rule_rg_mode = resolved_rule
+            .as_ref()
+            .and_then(|r| r.replay_gain_mode)
+            .map(replay_gain_to_snapshot);
+        let profile = lock_unpoison(&self.eq_profiles)
+            .iter()
+            .find(|p| p.id == profile_id)
+            .cloned()
             .unwrap_or_else(EqProfile::flat);
         let _ = self
             .audio_worker
@@ -2435,19 +2820,57 @@ impl ResonanceCore {
                 s.active_output_route = route_update;
             }
         });
+        if let Some(mode) = rule_rg_mode {
+            let _ = self.apply_replay_gain_mode(mode);
+        }
+    }
+
+    /// Applies a ReplayGain mode to the live queue and active stream without reloading.
+    fn apply_replay_gain_mode(&self, mode: SnapshotReplayGainMode) -> AppResult<()> {
+        let mode_domain = replay_gain_mode_to_domain(mode);
+        let (current_linear, has_current) = {
+            let mut queue = lock_unpoison(&self.queue);
+            queue.replay_gain_mode = mode;
+            let current_id = queue.state.current_track_id().map(str::to_owned);
+            for track in queue.tracks.values_mut() {
+                track.replay_gain_linear =
+                    select_replay_gain(mode_domain, &track.replay_gain, 0.0, true).linear_gain;
+            }
+            match current_id.and_then(|id| queue.tracks.get(&id).map(|t| t.replay_gain_linear)) {
+                Some(linear) => (linear, true),
+                None => (1.0, false),
+            }
+        };
+        if has_current {
+            let _ = self
+                .audio_worker
+                .send(AudioCommand::SetReplayGain {
+                    linear_gain: current_linear,
+                });
+        }
+        if let Some(request) = lock_unpoison(&self.last_play_request).as_mut() {
+            request.replay_gain_linear = current_linear;
+        }
+        write_call(&self.writer, |reply| WriteCommand::SetSetting {
+            key: "replay_gain_mode".into(),
+            value: format_replay_gain_setting(mode),
+            now_ms: now_ms(),
+            reply,
+        })?;
+        self.state.bump_library(|s| s.replay_gain_mode = mode);
+        self.state.bump_playback(|s| s.replay_gain_mode = mode);
+        Ok(())
     }
 
     fn refresh_eq_library_snapshot(&self) {
-        let profiles: Vec<EqProfileSnapshot> = self
-            .eq_profiles
-            .lock()
-            .map(|g| g.iter().map(eq_profile_to_snapshot).collect())
-            .unwrap_or_default();
-        let rules: Vec<OutputRuleSnapshot> = self
-            .output_rules
-            .lock()
-            .map(|g| g.iter().map(output_rule_to_snapshot).collect())
-            .unwrap_or_default();
+        let profiles: Vec<EqProfileSnapshot> = lock_unpoison(&self.eq_profiles)
+            .iter()
+            .map(eq_profile_to_snapshot)
+            .collect();
+        let rules: Vec<OutputRuleSnapshot> = lock_unpoison(&self.output_rules)
+            .iter()
+            .map(output_rule_to_snapshot)
+            .collect();
         self.state.bump_library(|snapshot| {
             snapshot.eq_profiles = profiles;
             snapshot.output_rules = rules;
@@ -2461,7 +2884,8 @@ impl ResonanceCore {
             profile: to_save,
             reply,
         })?;
-        if let Ok(mut list) = self.eq_profiles.lock() {
+        {
+            let mut list = lock_unpoison(&self.eq_profiles);
             if let Some(existing) = list.iter_mut().find(|p| p.id == profile.id) {
                 *existing = profile;
             } else {
@@ -2475,11 +2899,9 @@ impl ResonanceCore {
 
     fn save_output_rule_inner(&self, input: OutputRuleSnapshot) -> AppResult<()> {
         let rule = output_rule_from_snapshot(input)?;
-        let profile_exists = self
-            .eq_profiles
-            .lock()
-            .map(|list| list.iter().any(|p| p.id == rule.eq_profile_id))
-            .unwrap_or(false);
+        let profile_exists = lock_unpoison(&self.eq_profiles)
+            .iter()
+            .any(|p| p.id == rule.eq_profile_id);
         if !profile_exists {
             return Err(AppError::new(
                 ErrorCode::InvalidState,
@@ -2492,7 +2914,8 @@ impl ResonanceCore {
             rule: to_save,
             reply,
         })?;
-        if let Ok(mut list) = self.output_rules.lock() {
+        {
+            let mut list = lock_unpoison(&self.output_rules);
             if let Some(existing) = list.iter_mut().find(|r| r.id == rule.id) {
                 *existing = rule;
             } else {
@@ -2502,18 +2925,6 @@ impl ResonanceCore {
         self.refresh_eq_library_snapshot();
         self.apply_resolved_eq_profile(None);
         Ok(())
-    }
-}
-
-impl Drop for ResonanceCore {
-    #[allow(unsafe_code)]
-    fn drop(&mut self) {
-        // Caller must stop OS audio callback before releasing the facade.
-        if !self.audio_handle.is_null() {
-            unsafe {
-                drop(Box::from_raw(self.audio_handle));
-            }
-        }
     }
 }
 
@@ -2588,6 +2999,238 @@ fn stream_error_retryable(kind: std::io::ErrorKind) -> bool {
     )
 }
 
+struct OpenedTrackSource {
+    source: Box<dyn ByteSource>,
+    hint_ext: Option<String>,
+    source_kind: SnapshotSourceKind,
+    source_summary: String,
+    seek_cap: SeekCapability,
+    seek_kind: SnapshotSeekKind,
+    stream_control: Option<ActiveStreamControl>,
+}
+
+fn snapshot_seek_kind(cap: SeekCapability) -> SnapshotSeekKind {
+    match cap {
+        SeekCapability::ExactLocal => SnapshotSeekKind::ExactLocal,
+        SeekCapability::RangeHttp => SnapshotSeekKind::RangeHttp,
+        SeekCapability::TranscodeOffset => SnapshotSeekKind::TranscodeOffset,
+        SeekCapability::BufferedOnly { .. } => SnapshotSeekKind::BufferedOnly,
+    }
+}
+
+fn snapshot_replay_gain_mode_to_domain(mode: SnapshotReplayGainMode) -> ReplayGainMode {
+    match mode {
+        SnapshotReplayGainMode::Track => ReplayGainMode::Track,
+        SnapshotReplayGainMode::Album => ReplayGainMode::Album,
+        SnapshotReplayGainMode::Off => ReplayGainMode::Off,
+    }
+}
+
+fn replay_gain_mode_to_domain(mode: SnapshotReplayGainMode) -> ReplayGainMode {
+    snapshot_replay_gain_mode_to_domain(mode)
+}
+
+fn mode_to_stream_quality(mode: StreamQualityMode) -> StreamQuality {
+    match mode {
+        StreamQualityMode::Original => StreamQuality::Original,
+        StreamQualityMode::Mp3Transcode { max_bitrate_kbps } => {
+            StreamQuality::Mp3Transcode { max_bitrate_kbps }
+        }
+    }
+}
+
+fn stream_quality_to_mode(quality: StreamQuality) -> StreamQualityMode {
+    match quality {
+        StreamQuality::Original => StreamQualityMode::Original,
+        StreamQuality::Mp3Transcode { max_bitrate_kbps } => {
+            StreamQualityMode::Mp3Transcode { max_bitrate_kbps }
+        }
+    }
+}
+
+fn format_stream_quality_setting(quality: StreamQuality) -> String {
+    match quality {
+        StreamQuality::Original => "original".to_string(),
+        StreamQuality::Mp3Transcode { max_bitrate_kbps } => {
+            format!("mp3:{max_bitrate_kbps}")
+        }
+    }
+}
+
+fn parse_stream_quality_setting(raw: &str) -> Option<StreamQuality> {
+    let raw = raw.trim();
+    if raw.eq_ignore_ascii_case("original") {
+        return Some(StreamQuality::Original);
+    }
+    let kbps = raw.strip_prefix("mp3:")?.parse::<u16>().ok()?;
+    Some(StreamQuality::Mp3Transcode {
+        max_bitrate_kbps: kbps.clamp(64, 320),
+    })
+}
+
+fn format_replay_gain_setting(mode: SnapshotReplayGainMode) -> String {
+    match mode {
+        SnapshotReplayGainMode::Track => "track",
+        SnapshotReplayGainMode::Album => "album",
+        SnapshotReplayGainMode::Off => "off",
+    }
+    .to_string()
+}
+
+fn parse_replay_gain_setting(raw: &str) -> Option<SnapshotReplayGainMode> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "track" => Some(SnapshotReplayGainMode::Track),
+        "album" => Some(SnapshotReplayGainMode::Album),
+        "off" => Some(SnapshotReplayGainMode::Off),
+        _ => None,
+    }
+}
+
+fn open_queue_track_source(
+    client: &SubsonicClient,
+    credentials: &Mutex<Option<AuthCredentials>>,
+    paths: &StorePaths,
+    track: &QueueTrack,
+    quality: StreamQualityMode,
+) -> AppResult<OpenedTrackSource> {
+    if let Some(path) = track.path.as_deref() {
+        let source = LocalFileSource::open(Path::new(path))?;
+        let hint_ext = PlayerQueue::hint_ext_for(track);
+        let source_summary = format!(
+            "Local file · {}",
+            codec_label_from_hint(hint_ext.as_deref())
+        );
+        let seek_cap = source.seek_capability();
+        return Ok(OpenedTrackSource {
+            source: Box::new(source),
+            hint_ext,
+            source_kind: SnapshotSourceKind::LocalFile,
+            source_summary,
+            seek_cap,
+            seek_kind: snapshot_seek_kind(seek_cap),
+            stream_control: None,
+        });
+    }
+    let server_id = track.server_id.as_deref().ok_or_else(|| {
+        AppError::new(
+            ErrorCode::InvalidState,
+            "queue track has neither a local path nor a server reference",
+            false,
+        )
+    })?;
+    let creds = lock_unpoison(credentials).clone().ok_or_else(|| {
+        AppError::new(
+            ErrorCode::InvalidState,
+            "no active server session for playback",
+            false,
+        )
+    })?;
+    if creds.server_id() != server_id {
+        return Err(AppError::new(
+            ErrorCode::InvalidState,
+            "server session is no longer active",
+            false,
+        ));
+    }
+    let (local_path, supports_offset) = {
+        let conn = open_read_conn(&paths.db_path)?;
+        let local = DownloadsRepo::new(&conn).completed_local_path(server_id, &track.track_id)?;
+        let caps = LibraryReader::new(&conn)
+            .server_capabilities(server_id)?
+            .unwrap_or_default();
+        (local, caps.transcode_offset)
+    };
+    match resolve_playback_source(local_path, client, &creds, &track.track_id, quality)? {
+        ResolvedPlaybackSource::LocalDownload { path } => {
+            let source = LocalFileSource::open(Path::new(&path))?;
+            let hint_ext = Path::new(&path)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(str::to_owned)
+                .or_else(|| track.hint_ext.clone());
+            let source_summary = format!(
+                "Local download · {}",
+                codec_label_from_hint(hint_ext.as_deref())
+            );
+            let seek_cap = source.seek_capability();
+            Ok(OpenedTrackSource {
+                source: Box::new(source),
+                hint_ext,
+                source_kind: SnapshotSourceKind::LocalDownload,
+                source_summary,
+                seek_cap,
+                seek_kind: snapshot_seek_kind(seek_cap),
+                stream_control: None,
+            })
+        }
+        ResolvedPlaybackSource::RemoteOriginal { url } => {
+            let stream_slots = client.stream_semaphore_for(&url);
+            let source = RangeHttpByteSource::open(
+                client.http().clone(),
+                shared_runtime()?.handle().clone(),
+                url,
+                stream_slots,
+            )
+            .map_err(|err| {
+                AppError::new(
+                    ErrorCode::Network,
+                    format!("remote stream unavailable: {err}"),
+                    stream_error_retryable(err.kind()),
+                )
+            })?;
+            let control = source.control();
+            let seek_cap = source.seek_capability();
+            Ok(OpenedTrackSource {
+                source: Box::new(source),
+                hint_ext: track.hint_ext.clone(),
+                source_kind: SnapshotSourceKind::RemoteOriginal,
+                source_summary: source_summary_for_track(
+                    SnapshotSourceKind::RemoteOriginal,
+                    AudioCodec::Unknown,
+                ),
+                seek_cap,
+                seek_kind: snapshot_seek_kind(seek_cap),
+                stream_control: Some(ActiveStreamControl::Range(control)),
+            })
+        }
+        ResolvedPlaybackSource::RemoteTranscode {
+            url,
+            max_bitrate_kbps,
+        } => {
+            let stream_slots = client.stream_semaphore_for(&url);
+            let source = TranscodeHttpByteSource::open(
+                client.http().clone(),
+                shared_runtime()?.handle().clone(),
+                url,
+                stream_slots,
+                supports_offset,
+                max_bitrate_kbps,
+            )
+            .map_err(|err| {
+                AppError::new(
+                    ErrorCode::Network,
+                    format!("remote transcode unavailable: {err}"),
+                    stream_error_retryable(err.kind()),
+                )
+            })?;
+            let control = source.control();
+            let seek_cap = source.seek_capability();
+            Ok(OpenedTrackSource {
+                source: Box::new(source),
+                hint_ext: Some("mp3".into()),
+                source_kind: SnapshotSourceKind::RemoteTranscode,
+                source_summary: source_summary_for_track(
+                    SnapshotSourceKind::RemoteTranscode,
+                    AudioCodec::Mp3,
+                ),
+                seek_cap,
+                seek_kind: snapshot_seek_kind(seek_cap),
+                stream_control: Some(ActiveStreamControl::Transcode(control)),
+            })
+        }
+    }
+}
+
 fn queue_track_snapshot(track: &Track) -> QueueTrackSnapshot {
     QueueTrackSnapshot {
         id: track.id.clone(),
@@ -2638,6 +3281,7 @@ fn restored_playback_snapshot(queue: &PlayerQueue) -> PlaybackSnapshot {
         repeat_mode: queue.repeat_snapshot(),
         queue: items,
         queue_index,
+        replay_gain_mode: queue.replay_gain_mode,
         active_eq_profile_id: "flat".into(),
         signal_summary: None,
         active_output_route: None,
@@ -2703,13 +3347,8 @@ fn format_signal_summary(signal_path: &SignalPathReport) -> String {
     )
 }
 
-fn handle_audio_event(
-    evt: AudioEvent,
-    state: &SharedState,
-    queue: &Mutex<PlayerQueue>,
-    audio_tx: &mpsc::Sender<AudioCommand>,
-    writer: &Weak<StoreWriter>,
-) {
+fn handle_audio_event(evt: AudioEvent, ctx: &AudioEventCtx) {
+    let state = &ctx.state;
     let is_current_token = |token: u64| state.load_token.load(Ordering::Acquire) == token;
     match evt {
         AudioEvent::TrackStarted {
@@ -2740,30 +3379,52 @@ fn handle_audio_event(
                 return;
             }
             let resolved = {
-                let Ok(queue) = queue.lock() else {
-                    return;
-                };
+                let queue = lock_unpoison(&ctx.queue);
                 let queue_version = queue.state.version;
+                let quality = queue.quality;
                 queue
                     .state
                     .next_track_id_after(&track_id)
                     .and_then(|next_id| queue.tracks.get(next_id).cloned())
-                    .map(|track| (track, queue_version))
+                    .map(|track| (track, queue_version, quality))
             };
-            let Some((track, queue_version)) = resolved else {
+            let Some((track, queue_version, quality)) = resolved else {
                 return;
             };
-            if let Ok(source) = LocalFileSource::open(Path::new(&track.path)) {
-                let hint_ext = PlayerQueue::hint_ext_for(&track);
-                let _ = audio_tx.send(AudioCommand::PreloadNext {
-                    source: Box::new(source),
-                    hint_ext,
-                    replay_gain_linear: track.replay_gain_linear,
-                    token,
-                    track_id: track.track_id,
-                    queue_version,
-                });
-            }
+            let Ok(opened) = open_queue_track_source(
+                &ctx.client,
+                &ctx.credentials,
+                &ctx.paths,
+                &track,
+                quality,
+            ) else {
+                return;
+            };
+            let OpenedTrackSource {
+                source,
+                hint_ext,
+                source_kind,
+                source_summary,
+                seek_cap,
+                seek_kind,
+                stream_control,
+            } = opened;
+            *lock_unpoison(&ctx.pending_preload) = Some(PreloadMeta {
+                track_id: track.track_id.clone(),
+                source_kind,
+                source_summary,
+                seek_cap,
+                seek_kind,
+                stream_control,
+            });
+            let _ = ctx.audio_tx.send(AudioCommand::PreloadNext {
+                source,
+                hint_ext,
+                replay_gain_linear: track.replay_gain_linear,
+                token,
+                track_id: track.track_id,
+                queue_version,
+            });
         }
         AudioEvent::GaplessAdvanced {
             token,
@@ -2774,10 +3435,8 @@ fn handle_audio_event(
             if !is_current_token(token) {
                 return;
             }
-            let (track, items, queue_index, shuffle_enabled, repeat_mode, state_copy) = {
-                let Ok(mut queue) = queue.lock() else {
-                    return;
-                };
+            let (track, items, queue_index, shuffle_enabled, repeat_mode, state_copy, quality, rg_mode) = {
+                let mut queue = lock_unpoison(&ctx.queue);
                 let order = queue.state.effective_order();
                 let Some(pos) = order.iter().position(|&idx| {
                     queue.state.base_ids.get(idx).map(String::as_str) == Some(track_id.as_str())
@@ -2797,10 +3456,54 @@ fn handle_audio_event(
                     queue.state.shuffle_enabled,
                     queue.repeat_snapshot(),
                     queue.state.clone(),
+                    queue.quality,
+                    queue.replay_gain_mode,
                 )
             };
-            save_queue_state_async(writer, &state_copy);
+            save_queue_state_async(&ctx.writer, &state_copy);
+            let meta = lock_unpoison(&ctx.pending_preload).take();
+            let meta = meta.filter(|m| m.track_id == track_id);
+            let (source_kind, source_summary, seek_cap, seek_kind, stream_control) = match meta {
+                Some(m) => (
+                    Some(m.source_kind),
+                    Some(m.source_summary),
+                    m.seek_cap,
+                    m.seek_kind,
+                    m.stream_control,
+                ),
+                None => (
+                    None,
+                    None,
+                    SeekCapability::ExactLocal,
+                    SnapshotSeekKind::ExactLocal,
+                    None,
+                ),
+            };
+            let previous = std::mem::replace(&mut *lock_unpoison(&ctx.active_stream_control), stream_control);
+            if let Some(previous) = previous {
+                previous.cancel();
+            }
+            *lock_unpoison(&ctx.active_seek_cap) = seek_cap;
+            if let Some(track) = &track {
+                if let Some(server_id) = track.server_id.as_deref() {
+                    *lock_unpoison(&ctx.last_play_request) = Some(PlayTrackRequest {
+                        server_id: server_id.to_string(),
+                        track_id: track.track_id.clone(),
+                        quality: mode_to_stream_quality(quality),
+                        replay_gain_linear: track.replay_gain_linear,
+                    });
+                }
+            }
             let summary = format_signal_summary(&signal_path);
+            let resolved_duration = if duration_ms > 0 {
+                duration_ms
+            } else {
+                track.as_ref().map(|t| t.duration_ms).unwrap_or(0)
+            };
+            let max_seekable_ms = match seek_cap {
+                SeekCapability::BufferedOnly { max_seekable_ms } => max_seekable_ms,
+                _ => resolved_duration,
+            };
             state.bump_playback(|s| {
                 s.is_playing = true;
                 s.is_buffering = false;
@@ -2812,19 +3515,17 @@ fn handle_audio_event(
                     s.album = Some(track.album.clone());
                     s.cover_art_id = track.cover_art_id.clone();
                 }
-                let resolved_duration = if duration_ms > 0 {
-                    duration_ms
-                } else {
-                    track.as_ref().map(|t| t.duration_ms).unwrap_or(0)
-                };
                 s.duration_ms = resolved_duration;
-                s.max_seekable_ms = resolved_duration;
-                s.seek_kind = SnapshotSeekKind::ExactLocal;
+                s.max_seekable_ms = max_seekable_ms;
+                s.seek_kind = seek_kind;
                 s.shuffle_enabled = shuffle_enabled;
                 s.repeat_mode = repeat_mode;
                 s.queue = items;
                 s.queue_index = queue_index;
+                s.replay_gain_mode = rg_mode;
                 s.signal_summary = Some(summary);
+                s.source_kind = source_kind;
+                s.source_summary = source_summary;
                 s.error_message = None;
             });
         }
@@ -2880,12 +3581,32 @@ fn handle_audio_event(
     }
 }
 
-fn build_runtime() -> AppResult<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .build()
-        .map_err(|e| AppError::new(ErrorCode::Unknown, format!("async runtime init failed: {e}"), false))
+fn shared_runtime() -> AppResult<&'static tokio::runtime::Runtime> {
+    static RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
+    let result = RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())
+    });
+    match result {
+        Ok(runtime) => Ok(runtime),
+        Err(err) => Err(AppError::new(
+            ErrorCode::Unknown,
+            format!("async runtime init failed: {err}"),
+            false,
+        )),
+    }
+}
+
+fn fnv64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 const DEFAULT_DOWNLOAD_CAP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -3138,17 +3859,8 @@ fn set_active_credentials(
     slot: &Mutex<Option<AuthCredentials>>,
     creds: AuthCredentials,
 ) -> AppResult<()> {
-    match slot.lock() {
-        Ok(mut guard) => {
-            *guard = Some(creds);
-            Ok(())
-        }
-        Err(_) => Err(AppError::new(
-            ErrorCode::Storage,
-            "credential state unavailable",
-            true,
-        )),
-    }
+    *lock_unpoison(slot) = Some(creds);
+    Ok(())
 }
 
 fn apply_counts(snapshot: &mut LibrarySnapshot, counts: LibraryCounts) {
@@ -3195,7 +3907,7 @@ fn run_library_sync(
 ) {
     let progress_state = Arc::clone(state);
     let outcome: AppResult<LibraryCounts> = (|| {
-        let runtime = build_runtime()?;
+        let runtime = shared_runtime()?;
         let engine = DeltaSyncEngine::new(client.as_ref(), writer.as_ref());
         runtime.block_on(engine.sync_library(server_id, creds, |progress| {
             let phase = map_sync_phase(progress.phase);

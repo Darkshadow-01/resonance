@@ -20,6 +20,8 @@ tokio.workspace = true
 
 [dev-dependencies]
 md-5.workspace = true
+sha2.workspace = true
+hex.workspace = true
 
 # C ABI audio render entrypoint requires isolated unsafe pointer conversion.
 [lints.rust]

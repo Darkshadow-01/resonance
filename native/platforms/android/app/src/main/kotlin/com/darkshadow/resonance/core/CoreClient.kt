@@ -81,6 +81,13 @@ class CoreClient(
     private val _meters = MutableStateFlow(FastMetersUi())
     val meters: StateFlow<FastMetersUi> = _meters.asStateFlow()
 
+    private val _credentialError = MutableStateFlow<String?>(null)
+    val credentialError: StateFlow<String?> = _credentialError.asStateFlow()
+
+    fun reportCredentialError(message: String?) {
+        _credentialError.value = message
+    }
+
     fun bootstrap() {
         synchronized(stateLock) {
             check(!closed) { "CoreClient is closed" }
@@ -209,6 +216,34 @@ class CoreClient(
         opened.playTrackWithReplayGain(serverId, trackId, quality, replayGainMode)
     }
 
+    fun playTracks(
+        serverId: String,
+        trackIds: List<String>,
+        startIndex: Int = 0,
+        quality: StreamQuality = StreamQuality.Original,
+        replayGainMode: SnapshotReplayGainMode,
+    ) {
+        val opened = synchronized(stateLock) {
+            check(!closed) { "CoreClient is closed" }
+            checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
+        }
+        opened.playTracks(serverId, trackIds, startIndex.coerceAtLeast(0).toUInt(), quality, replayGainMode)
+    }
+
+    fun setStreamQuality(quality: StreamQuality) {
+        withCore { opened ->
+            opened.setStreamQuality(quality)
+            publishLibrarySnapshot(opened)
+        }
+    }
+
+    fun setReplayGainMode(mode: SnapshotReplayGainMode) {
+        withCore { opened ->
+            opened.setReplayGainMode(mode)
+            publishLibrarySnapshot(opened)
+        }
+    }
+
     fun retryPlayback() {
         val opened = synchronized(stateLock) {
             check(!closed) { "CoreClient is closed" }
@@ -259,12 +294,27 @@ class CoreClient(
 
     fun audioEngineHandlePtr(): Long = withCore { it.audioEngineHandlePtr().toLong() }
 
-    fun connectServer(serverUrl: String, username: String, password: String, salt: String): ServerCredentials {
+    fun connectServer(serverUrl: String, username: String, password: String, salt: String): ServerCredentials =
+        connectServerWithInsecure(serverUrl, username, password, salt, allowInsecure = false)
+
+    fun connectServerWithInsecure(
+        serverUrl: String,
+        username: String,
+        password: String,
+        salt: String,
+        allowInsecure: Boolean,
+    ): ServerCredentials {
         val opened = synchronized(stateLock) {
             check(!closed) { "CoreClient is closed" }
             checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
         }
-        val credentials = opened.connectServer(serverUrl, username, password, salt)
+        val credentials = opened.connectServerWithInsecure(
+            serverUrl,
+            username,
+            password,
+            salt,
+            allowInsecure,
+        )
         publishLibrarySnapshot(opened)
         return credentials
     }
@@ -330,7 +380,10 @@ class CoreClient(
         withCore { it.deleteDownloadEntity(serverId, pinKind, pinEntityId) }
 
     fun setDownloadStorageCapBytes(capBytes: ULong) {
-        withCore { it.setDownloadStorageCapBytes(capBytes) }
+        withCore { opened ->
+            opened.setDownloadStorageCapBytes(capBytes)
+            publishLibrarySnapshot(opened)
+        }
     }
 
     fun downloadStorageUsedBytes(): ULong = withCore { it.downloadStorageUsedBytes() }
@@ -382,7 +435,7 @@ class CoreClient(
             opened.retryFailedMutations(serverId).also { publishLibrarySnapshot(opened) }
         }
 
-    fun flushOutbox(serverId: String, ignoreBackoff: Boolean = true): OutboxFlushSummary {
+    fun flushOutbox(serverId: String, ignoreBackoff: Boolean = false): OutboxFlushSummary {
         val opened = synchronized(stateLock) {
             check(!closed) { "CoreClient is closed" }
             checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }

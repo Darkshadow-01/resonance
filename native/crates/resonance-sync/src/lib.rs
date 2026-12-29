@@ -18,4 +18,4 @@ pub use remote_source::{
     resolve_playback_source, RangeHttpByteSource, RangeStreamControl, ResolvedPlaybackSource,
     TranscodeHttpByteSource, TranscodeStreamControl,
 };
-pub use subsonic::{AuthCredentials, SubsonicClient};
+pub use subsonic::{validate_server_url, AuthCredentials, SubsonicClient};

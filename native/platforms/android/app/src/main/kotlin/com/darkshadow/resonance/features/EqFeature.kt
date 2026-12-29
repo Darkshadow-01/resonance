@@ -20,13 +20,18 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.darkshadow.resonance.core.CoreClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.resonance.EqProfileSnapshot
 import uniffi.resonance.OutputRuleSnapshot
+import uniffi.resonance.SnapshotReplayGainMode
 import java.util.Locale
 
 /**
@@ -40,6 +45,10 @@ fun EqFeatureScreen(core: CoreClient) {
     val profiles = library?.eqProfiles.orEmpty()
     val rules = library?.outputRules.orEmpty()
     val activeId = playback?.activeEqProfileId ?: "flat"
+    val scope = rememberCoroutineScope()
+    fun runCore(block: () -> Unit) {
+        scope.launch { runCatching { withContext(Dispatchers.IO) { block() } } }
+    }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var newProfileName by remember { mutableStateOf("") }
     val selected = profiles.firstOrNull { it.id == (selectedId ?: activeId) }
@@ -122,14 +131,16 @@ fun EqFeatureScreen(core: CoreClient) {
                 onClick = {
                     val name = newProfileName.trim().take(64)
                     val id = uniqueProfileId(name, profiles.map { it.id }.toSet())
-                    core.saveEqProfile(
-                        selected.copy(
-                            id = id,
-                            name = name,
-                            enabled = true,
-                            updatedHlc = System.currentTimeMillis().toULong(),
-                        ),
-                    )
+                    runCore {
+                        core.saveEqProfile(
+                            selected.copy(
+                                id = id,
+                                name = name,
+                                enabled = true,
+                                updatedHlc = System.currentTimeMillis().toULong(),
+                            ),
+                        )
+                    }
                     selectedId = id
                     newProfileName = ""
                 },
@@ -147,12 +158,14 @@ fun EqFeatureScreen(core: CoreClient) {
             Switch(
                 checked = selected.enabled,
                 onCheckedChange = { enabled ->
-                    core.saveEqProfile(
-                        selected.copy(
-                            enabled = enabled,
-                            updatedHlc = System.currentTimeMillis().toULong(),
-                        ),
-                    )
+                    runCore {
+                        core.saveEqProfile(
+                            selected.copy(
+                                enabled = enabled,
+                                updatedHlc = System.currentTimeMillis().toULong(),
+                            ),
+                        )
+                    }
                 },
             )
         }
@@ -165,12 +178,14 @@ fun EqFeatureScreen(core: CoreClient) {
             Switch(
                 checked = selected.autoPreamp,
                 onCheckedChange = { autoPreamp ->
-                    core.saveEqProfile(
-                        selected.copy(
-                            autoPreamp = autoPreamp,
-                            updatedHlc = System.currentTimeMillis().toULong(),
-                        ),
-                    )
+                    runCore {
+                        core.saveEqProfile(
+                            selected.copy(
+                                autoPreamp = autoPreamp,
+                                updatedHlc = System.currentTimeMillis().toULong(),
+                            ),
+                        )
+                    }
                 },
             )
         }
@@ -195,12 +210,14 @@ fun EqFeatureScreen(core: CoreClient) {
                             gainDb = draftGains.getOrElse(bandIndex) { existing.gainDb },
                         )
                     }
-                    core.saveEqProfile(
-                        selected.copy(
-                            bands = updatedBands,
-                            updatedHlc = System.currentTimeMillis().toULong(),
-                        ),
-                    )
+                    runCore {
+                        core.saveEqProfile(
+                            selected.copy(
+                                bands = updatedBands,
+                                updatedHlc = System.currentTimeMillis().toULong(),
+                            ),
+                        )
+                    }
                 },
                 valueRange = -12f..12f,
                 modifier = Modifier.fillMaxWidth(),
@@ -211,16 +228,18 @@ fun EqFeatureScreen(core: CoreClient) {
             Button(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
-                    core.saveOutputRule(
-                        OutputRuleSnapshot(
-                            id = "transport-${route.transport}",
-                            transportPattern = route.transport,
-                            devicePattern = "*",
-                            eqProfileId = selected.id,
-                            replayGainMode = null,
-                            updatedHlc = System.currentTimeMillis().toULong(),
-                        ),
-                    )
+                    runCore {
+                        core.saveOutputRule(
+                            OutputRuleSnapshot(
+                                id = "transport-${route.transport}",
+                                transportPattern = route.transport,
+                                devicePattern = "*",
+                                eqProfileId = selected.id,
+                                replayGainMode = playback?.replayGainMode ?: SnapshotReplayGainMode.ALBUM,
+                                updatedHlc = System.currentTimeMillis().toULong(),
+                            ),
+                        )
+                    }
                     selectedId = selected.id
                 },
             ) {
@@ -233,8 +252,9 @@ fun EqFeatureScreen(core: CoreClient) {
             rules.forEach { rule ->
                 val profileName = profiles.firstOrNull { it.id == rule.eqProfileId }?.name
                     ?: rule.eqProfileId
+                val rgLabel = rule.replayGainMode?.let { " · ReplayGain ${replayGainModeLabel(it)}" } ?: ""
                 Text(
-                    text = "${rule.transportPattern.uppercase(Locale.US)}/${rule.devicePattern} → $profileName",
+                    text = "${rule.transportPattern.uppercase(Locale.US)}/${rule.devicePattern} → $profileName$rgLabel",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

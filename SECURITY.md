@@ -39,6 +39,14 @@ The raw password is **never** stored. Only the MD5 token, salt, username, and se
 - Server-controlled IDs (`track_id`, `album_id`, `playlist_id`, `star` ids, `download` id) are **percent-encoded** when appended to Subsonic query strings so a malicious id cannot inject extra parameters (`&u=…`, `&f=…`).
 - Frontend `buildSubsonicUrl` still exists, but the direct server URLs it mints are **blocked by `media-src`** (see Content Security Policy): the webview cannot load `http(s)://` media at all. The HTML fallback plays the credential-free `stream://` protocol instead; non-Tauri test fallback for cover art still builds a credentialed URL (tests only, outside the webview/CSP).
 
+## Native Rust Core & Android Shell
+
+- The Rust core refuses public plain HTTP; loopback/LAN HTTP requires a per-server `allowInsecure` acknowledgement persisted in SQLite, with a persistent cleartext indicator. Release Android manifests use `cleartextTrafficPermitted="false"`; debug builds override this for local testing.
+- Subsonic requests from Rust enforce max 3 same-host redirects and refuse HTTPS→HTTP downgrade. Cover art is fetched by Rust into a local cache and handed to Kotlin/Coil as credential-free `file://` URIs; Kotlin never holds credentialed Subsonic URLs.
+- Android credentials live in Keystore-backed encrypted storage; read/restore errors are surfaced. Native login lockout allows 3 attempts then backoff 30 s → 60 s → … capped at 15 minutes, persisted durably.
+- Outbox: standard Subsonic has no idempotency key. Explicitly idempotent mutations may retry after transient failures; non-idempotent playlist mutations are marked failed on ambiguous responses rather than blindly retried (protocol limitation).
+- Native downloads are verified against server metadata (size and SHA-256 when advertised) before atomic promotion; the persisted download cap defaults to 2 GiB with pin protection and LRU eviction.
+
 ## Content Security Policy
 
 Source of truth: `src-tauri/tauri.conf.json` (`app.security.csp`), quoted byte-for-byte:

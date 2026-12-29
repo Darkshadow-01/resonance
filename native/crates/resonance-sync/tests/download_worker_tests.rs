@@ -210,7 +210,13 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn creds(server: &DownloadFixture) -> AuthCredentials {
-    AuthCredentials::from_password(server.base_url(), "fixture-user".into(), "pw", "salt".into())
+    AuthCredentials::from_password_with_insecure_policy(
+        server.base_url(),
+        "fixture-user".into(),
+        "pw",
+        "salt".into(),
+        true,
+    )
 }
 
 #[test]

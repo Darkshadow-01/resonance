@@ -1,8 +1,12 @@
 package com.darkshadow.resonance.audio
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
+import android.os.IBinder
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -31,12 +35,14 @@ import uniffi.resonance.SnapshotRepeatMode
 @OptIn(UnstableApi::class)
 class ResonanceMediaService : MediaLibraryService() {
     private var mediaSession: MediaLibrarySession? = null
+    private lateinit var sessionActivity: PendingIntent
 
     override fun onCreate() {
         super.onCreate()
+        ensureNotificationChannel()
         val app = application as ResonanceApplication
         val player = RustEngineMedia3Player(app)
-        val sessionActivity = PendingIntent.getActivity(
+        sessionActivity = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
@@ -47,11 +53,23 @@ class ResonanceMediaService : MediaLibraryService() {
             .build()
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            mediaSession?.player?.pause()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startForeground(NOTIFICATION_ID, buildNotification())
+        return START_STICKY
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         mediaSession
 
     override fun onDestroy() {
-        (application as ResonanceApplication).audioHost.shutdown()
+        (application as ResonanceApplication).audioHost.onMediaServiceDestroyed()
+        stopForeground(STOP_FOREGROUND_REMOVE)
         mediaSession?.run {
             player.release()
             release()
@@ -60,7 +78,58 @@ class ResonanceMediaService : MediaLibraryService() {
         super.onDestroy()
     }
 
-    private class SessionCallback : MediaLibrarySession.Callback
+    private fun ensureNotificationChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Playback",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Resonance playback status"
+            setShowBadge(false)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(): Notification {
+        val stopIntent = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, ResonanceMediaService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("Resonance")
+            .setContentText("Playback active")
+            .setContentIntent(sessionActivity)
+            .setOngoing(true)
+            .setStyle(Notification.MediaStyle())
+            .addAction(
+                Notification.Action.Builder(
+                    null,
+                    "Stop",
+                    stopIntent,
+                ).build(),
+            )
+            .build()
+    }
+
+    private class SessionCallback : MediaLibrarySession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult =
+            MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+    }
+
+    companion object {
+        const val ACTION_START = "com.darkshadow.resonance.action.START_PLAYBACK"
+        const val ACTION_STOP = "com.darkshadow.resonance.action.STOP_PLAYBACK"
+        private const val CHANNEL_ID = "resonance_playback"
+        private const val NOTIFICATION_ID = 1001
+    }
 
     private class RustEngineMedia3Player(
         private val app: ResonanceApplication,
@@ -78,7 +147,9 @@ class ResonanceMediaService : MediaLibraryService() {
         override fun getState(): State {
             val snap = app.coreClient.playback.value
             val hasTrack = snap?.currentTrackId != null && snap.queue.isNotEmpty()
-            ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+            if (hasTrack) {
+                ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+            }
             val positionMs = if (hasTrack) meterLongs[1] else 0L
             val bufferedMs = if (hasTrack) meterLongs[2] else 0L
 

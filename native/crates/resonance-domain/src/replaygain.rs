@@ -39,7 +39,6 @@ pub fn select_replay_gain(
     }
 
     let (raw_gain, peak) = match mode {
-        ReplayGainMode::Off => (0.0, None),
         ReplayGainMode::Track => (
             finite(meta.track_gain_db).unwrap_or(0.0),
             valid_peak(meta.track_peak),
@@ -50,6 +49,7 @@ pub fn select_replay_gain(
                 .unwrap_or(0.0),
             valid_peak(meta.album_peak).or_else(|| valid_peak(meta.track_peak)),
         ),
+        ReplayGainMode::Off => unreachable!("handled above"),
     };
 
     let gain_db = raw_gain + if preamp_db.is_finite() { preamp_db } else { 0.0 };
@@ -57,7 +57,7 @@ pub fn select_replay_gain(
     let mut clipped_prevented = false;
 
     if prevent_clipping {
-        if let Some(p) = peak.filter(|p| p.is_finite() && *p > 0.0) {
+        if let Some(p) = peak {
             if linear * p > 1.0 {
                 linear = 1.0 / p;
                 clipped_prevented = true;

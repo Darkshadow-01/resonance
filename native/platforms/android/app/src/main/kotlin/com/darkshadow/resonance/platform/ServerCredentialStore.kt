@@ -43,12 +43,19 @@ class ServerCredentialStore(context: Context) {
         }
     }
 
+    /**
+     * Returns null only when no credentials are stored. Corrupt, malformed, or
+     * unreadable ciphertext throws so the shell surfaces a restore failure instead
+     * of silently presenting a signed-out state.
+     */
     @Synchronized
     fun load(): ServerCredentials? {
         val blob = prefs.getString(KEY_BLOB, null) ?: return null
-        return try {
+        try {
             val parts = blob.split(":", limit = 2)
-            if (parts.size != 2) return null
+            check(parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                "malformed credential envelope"
+            }
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
             val ciphertext = Base64.decode(parts[1], Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -61,24 +68,23 @@ class ServerCredentialStore(context: Context) {
                 tokenHex = json.getString("tokenHex"),
                 salt = json.getString("salt"),
             )
-            if (
-                credentials.serverUrl.isBlank() ||
-                credentials.username.isBlank() ||
-                credentials.tokenHex.isBlank() ||
-                credentials.salt.isBlank()
-            ) {
-                null
-            } else {
-                credentials
-            }
-        } catch (_: Exception) {
-            null
+            check(
+                credentials.serverId.isNotBlank() &&
+                    credentials.serverUrl.isNotBlank() &&
+                    credentials.username.isNotBlank() &&
+                    credentials.tokenHex.isNotBlank() &&
+                    credentials.salt.isNotBlank(),
+            ) { "incomplete stored credentials" }
+            return credentials
+        } catch (error: Exception) {
+            throw IllegalStateException("Stored server credentials are unreadable", error)
         }
     }
 
     @Synchronized
     fun clear() {
-        prefs.edit().remove(KEY_BLOB).commit()
+        val committed = prefs.edit().remove(KEY_BLOB).commit()
+        check(committed) { "Unable to clear stored server credentials" }
     }
 
     private fun getOrCreateKey(): SecretKey {

@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -52,6 +55,7 @@ import com.darkshadow.resonance.core.AlbumPager
 import com.darkshadow.resonance.core.CoreClient
 import com.darkshadow.resonance.core.safeCoreErrorMessage
 import com.darkshadow.resonance.platform.DownloadScheduler
+import com.darkshadow.resonance.platform.LoginLockoutStore
 import com.darkshadow.resonance.platform.ServerCredentialStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -60,6 +64,7 @@ import kotlinx.coroutines.withContext
 import uniffi.resonance.AlbumCardDto
 import uniffi.resonance.DownloadPinKind
 import uniffi.resonance.SnapshotDownloadState
+import uniffi.resonance.SnapshotReplayGainMode
 import uniffi.resonance.SnapshotSyncPhase
 import uniffi.resonance.StreamQuality
 import uniffi.resonance.TrackDto
@@ -72,52 +77,98 @@ import java.security.SecureRandom
 @Composable
 fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStore) {
     val library by core.library.collectAsState()
+    val credentialError by core.credentialError.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val lockoutStore = remember(context) { LoginLockoutStore(context) }
 
     var showSetup by remember { mutableStateOf(false) }
     var serverUrl by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var allowInsecureAck by remember { mutableStateOf(false) }
+    var lockoutMessage by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var selectedAlbum by remember { mutableStateOf<AlbumCardDto?>(null) }
     var albumTracks by remember { mutableStateOf<List<TrackDto>>(emptyList()) }
     var loadingTracks by remember { mutableStateOf(false) }
     var trackError by remember { mutableStateOf<String?>(null) }
+    var editingCap by remember { mutableStateOf(false) }
+    var capGbInput by remember { mutableStateOf("") }
 
     val activeServerId = library?.activeServerId
     val downloads = library?.downloads.orEmpty()
     val syncing = library?.syncing == true
+    val storageUsedBytes = downloads
+        .filter { it.state == SnapshotDownloadState.COMPLETE }
+        .sumOf { it.downloadedBytes.toLong() }
+        .toULong()
+    val storageCapBytes = library?.downloadStorageCapBytes ?: 0UL
 
     val connectAndSync: () -> Unit = {
         if (!busy) {
             val url = serverUrl.trim()
             val user = username.trim()
             val secret = password
-            if (url.isEmpty() || user.isEmpty() || secret.isEmpty()) {
-                errorMessage = "Enter server URL, username, and password."
-            } else {
-                busy = true
-                errorMessage = null
-                scope.launch {
-                    val outcome = runCatching {
-                        withContext(Dispatchers.IO) {
-                            val credentials = core.connectServer(url, user, secret, randomSalt())
-                            credentialStore.save(credentials)
-                            core.startLibrarySync(credentials)
+            val cleartext = url.startsWith("http://", ignoreCase = true)
+            when {
+                url.isEmpty() || user.isEmpty() || secret.isEmpty() -> {
+                    errorMessage = "Enter server URL, username, and password."
+                }
+                cleartext && !allowInsecureAck -> {
+                    errorMessage = "Confirm cleartext HTTP permission for this local server first."
+                }
+                else -> {
+                    busy = true
+                    errorMessage = null
+                    lockoutMessage = null
+                    scope.launch {
+                        val outcome = runCatching {
+                            withContext(Dispatchers.IO) {
+                                val remaining = lockoutStore.remainingLockoutMs(url)
+                                if (remaining > 0L) {
+                                    throw LoginLockedOutException(remaining)
+                                }
+                                try {
+                                    val credentials = core.connectServerWithInsecure(
+                                        url,
+                                        user,
+                                        secret,
+                                        randomSalt(),
+                                        allowInsecure = cleartext,
+                                    )
+                                    lockoutStore.clear(url)
+                                    core.reportCredentialError(null)
+                                    credentialStore.save(credentials)
+                                    core.startLibrarySync(credentials)
+                                } catch (error: Throwable) {
+                                    lockoutStore.recordFailure(url)
+                                    throw error
+                                }
+                            }
                         }
-                    }
-                    busy = false
-                    outcome.onSuccess {
-                        password = ""
-                        showSetup = false
-                        errorMessage = null
-                    }.onFailure { error ->
-                        errorMessage = safeCoreErrorMessage(
-                            error,
-                            "Unable to connect. Check the server URL and credentials.",
-                        )
+                        busy = false
+                        outcome.onSuccess {
+                            password = ""
+                            allowInsecureAck = false
+                            showSetup = false
+                            errorMessage = null
+                            lockoutMessage = null
+                        }.onFailure { error ->
+                            if (error is LoginLockedOutException) {
+                                errorMessage = "Too many failed attempts. Try again in ${(error.remainingMs + 999L) / 1000L}s."
+                            } else {
+                                errorMessage = safeCoreErrorMessage(
+                                    error,
+                                    "Unable to connect. Check the server URL and credentials.",
+                                )
+                                val remaining = lockoutStore.remainingLockoutMs(url)
+                                if (remaining > 0L) {
+                                    lockoutMessage = "Too many failed attempts. Try again in ${(remaining + 999L) / 1000L}s."
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -138,7 +189,10 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                 }
                 busy = false
                 outcome.onFailure { error ->
-                    errorMessage = safeCoreErrorMessage(error, "Unable to start library sync.")
+                    errorMessage = safeCoreErrorMessage(
+                        error,
+                        "Unable to start library sync. Stored credentials may need to be re-entered.",
+                    )
                 }
             }
         }
@@ -163,14 +217,22 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
         }
     }
 
-    val playTrack: (TrackDto) -> Unit = { track ->
+    val playTrack: (List<TrackDto>, Int) -> Unit = { tracks, startIndex ->
         val serverId = activeServerId
         if (serverId != null) {
+            val quality = library?.streamQuality ?: StreamQuality.Original
+            val replayGainMode = library?.replayGainMode ?: SnapshotReplayGainMode.ALBUM
             trackError = null
             scope.launch {
                 val outcome = runCatching {
                     withContext(Dispatchers.IO) {
-                        core.playTrack(serverId, track.id, StreamQuality.Original, 1.0f)
+                        core.playTracks(
+                            serverId,
+                            tracks.map { it.id },
+                            startIndex,
+                            quality,
+                            replayGainMode,
+                        )
                     }
                 }
                 outcome.onFailure { error ->
@@ -181,6 +243,14 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        credentialError?.let { message ->
+            Text(
+                text = message,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -198,6 +268,13 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (library?.cleartextHttp == true) {
+                    Text(
+                        text = "Cleartext HTTP active for this local server",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
             if (activeServerId != null && !showSetup) {
                 TextButton(
@@ -208,6 +285,75 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                     enabled = !syncing,
                 ) {
                     Text("Server")
+                }
+            }
+        }
+
+        if (activeServerId != null && !showSetup) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Offline storage: ${formatBytes(storageUsedBytes)} / ${formatBytes(storageCapBytes)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = {
+                    trackError = null
+                    capGbInput = "%.1f".format(storageCapBytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
+                    editingCap = !editingCap
+                }) {
+                    Text(if (editingCap) "Cancel" else "Change cap")
+                }
+            }
+            if (editingCap) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = capGbInput,
+                        onValueChange = { capGbInput = it },
+                        label = { Text("Download cap (GB)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = {
+                            val gb = capGbInput.trim().toDoubleOrNull()
+                            if (gb == null || gb <= 0.0 || gb > 1024.0) {
+                                trackError = "Enter a download cap between 0 and 1024 GB."
+                            } else {
+                                val bytes = (gb * 1024.0 * 1024.0 * 1024.0).toULong()
+                                trackError = null
+                                scope.launch {
+                                    val outcome = runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            core.setDownloadStorageCapBytes(bytes)
+                                        }
+                                    }
+                                    outcome.onSuccess {
+                                        editingCap = false
+                                    }.onFailure { error ->
+                                        trackError = safeCoreErrorMessage(
+                                            error,
+                                            "Unable to update download cap.",
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    ) {
+                        Text("Save")
+                    }
                 }
             }
         }
@@ -253,6 +399,35 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (serverUrl.trim().startsWith("http://", ignoreCase = true)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Checkbox(
+                            checked = allowInsecureAck,
+                            onCheckedChange = { allowInsecureAck = it },
+                            enabled = !busy,
+                        )
+                        Text(
+                            text = "Allow cleartext HTTP for this loopback/LAN server (one-time per-server permission)",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text(
+                        text = "Public HTTP servers are refused; use HTTPS for remote servers.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                lockoutMessage?.let { message ->
+                    Text(
+                        text = message,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 errorMessage?.let { message ->
                     Text(
                         text = message,
@@ -331,7 +506,7 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                                         if (outboxFailed > 0UL) {
                                             core.retryFailedMutations(serverId)
                                         }
-                                        core.flushOutbox(serverId, ignoreBackoff = true)
+                                        core.flushOutbox(serverId)
                                     }
                                 }.onFailure { error ->
                                     trackError = safeCoreErrorMessage(error, "Unable to sync changes.")
@@ -401,7 +576,9 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                         Column(modifier = Modifier.weight(1f)) {
                             Text(text = album.name, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "${album.trackCount} tracks · original quality",
+                                text = "${album.trackCount} tracks · ${
+                                    streamQualityLabel(library?.streamQuality ?: StreamQuality.Original)
+                                }",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -482,7 +659,7 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                             modifier = Modifier.fillMaxWidth().weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            items(albumTracks, key = { it.id }) { track ->
+                            itemsIndexed(albumTracks, key = { _, track -> track.id }) { index, track ->
                                 val item = downloads.firstOrNull { it.trackId == track.id }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -492,7 +669,7 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clickable { playTrack(track) }
+                                            .clickable { playTrack(albumTracks, index) }
                                             .padding(vertical = 10.dp),
                                     ) {
                                         Text(
@@ -776,11 +953,16 @@ private fun AlbumCard(core: CoreClient, album: AlbumCardDto, onClick: () -> Unit
         ) {
             if (coverArtId != null) {
                 val sizePx = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
-                val url = remember(coverArtId, sizePx) { core.coverArtUrl(coverArtId, sizePx) }
-                if (url != null) {
-                    val request = remember(url, coverArtId, sizePx) {
+                val url by produceState<String?>(initialValue = null, coverArtId, sizePx) {
+                    value = withContext(Dispatchers.IO) {
+                        runCatching { core.coverArtUrl(coverArtId, sizePx) }.getOrNull()
+                    }
+                }
+                val coverUrl = url
+                if (coverUrl != null) {
+                    val request = remember(coverUrl, coverArtId, sizePx) {
                         ImageRequest.Builder(context)
-                            .data(url)
+                            .data(coverUrl)
                             .size(sizePx, sizePx)
                             .precision(Precision.EXACT)
                             .allowHardware(true)
@@ -827,3 +1009,6 @@ private fun randomSalt(): String {
     SecureRandom().nextBytes(bytes)
     return bytes.joinToString("") { "%02x".format(it) }
 }
+
+
+private class LoginLockedOutException(val remainingMs: Long) : Exception("login locked out")

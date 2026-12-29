@@ -22,7 +22,7 @@ const TRACK_SELECT: &str = "SELECT id, server_id, title, artist, artist_id, albu
         track_number, disc_number, year, genre, duration_ms, cover_art_id,
         codec, bitrate_kbps, sample_rate_hz, bit_depth, channels,
         file_size_bytes, starred_at_ms, rating,
-        rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak
+        rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, checksum_sha256
  FROM tracks";
 
 fn row_to_track(r: &Row<'_>) -> rusqlite::Result<Track> {
@@ -55,6 +55,7 @@ fn row_to_track(r: &Row<'_>) -> rusqlite::Result<Track> {
             album_gain_db: r.get(23)?,
             album_peak: r.get(24)?,
         },
+        checksum_sha256: r.get(25)?,
     })
 }
 
@@ -121,6 +122,30 @@ impl<'a> LibraryReader<'a> {
             .unwrap_or_default();
         caps.open_subsonic = open_subsonic != 0;
         Ok(Some(caps))
+    }
+
+    pub fn server_allow_insecure(&self, server_id: &str) -> AppResult<bool> {
+        let value: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT allow_insecure FROM servers WHERE id = ?1",
+                [server_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(map_db_err)?;
+        Ok(value.unwrap_or(0) != 0)
+    }
+
+    pub fn setting(&self, key: &str) -> AppResult<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = ?1",
+                [key],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(map_db_err)
     }
 
     pub fn track(&self, server_id: &str, track_id: &str) -> AppResult<Option<Track>> {

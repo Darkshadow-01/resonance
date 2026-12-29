@@ -1,5 +1,6 @@
 package com.darkshadow.resonance.features
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -27,8 +29,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.resonance.SnapshotPlaybackPhase
+import uniffi.resonance.SnapshotReplayGainMode
 import uniffi.resonance.SnapshotRepeatMode
 import uniffi.resonance.SnapshotSeekKind
+import uniffi.resonance.StreamQuality
 
 internal fun formatPlaybackTime(ms: Long): String {
     val totalSeconds = (ms.coerceAtLeast(0L)) / 1_000L
@@ -60,11 +64,26 @@ internal fun repeatLabel(mode: SnapshotRepeatMode): String = when (mode) {
     SnapshotRepeatMode.ONE -> "One"
 }
 
+internal fun replayGainModeLabel(mode: SnapshotReplayGainMode): String = when (mode) {
+    SnapshotReplayGainMode.OFF -> "Off"
+    SnapshotReplayGainMode.TRACK -> "Track"
+    SnapshotReplayGainMode.ALBUM -> "Album"
+}
+
+internal fun streamQualityLabel(quality: StreamQuality): String = when (quality) {
+    StreamQuality.Original -> "Original"
+    is StreamQuality.Mp3Transcode -> "MP3 ${quality.maxBitrateKbps} kbps"
+}
+
 @Composable
 fun PlayerFeatureScreen(core: CoreClient) {
     val playbackState by core.playback.collectAsState()
     val meters by core.meters.collectAsState()
+    val library by core.library.collectAsState()
     val scope = rememberCoroutineScope()
+    fun runCore(block: () -> Unit) {
+        scope.launch { runCatching { withContext(Dispatchers.IO) { block() } } }
+    }
     var draggingMs by remember { mutableStateOf<Float?>(null) }
 
     val playback = playbackState
@@ -114,6 +133,13 @@ fun PlayerFeatureScreen(core: CoreClient) {
         playback.signalSummary?.let { summary ->
             Text(text = summary, style = MaterialTheme.typography.labelSmall)
         }
+        if (library?.cleartextHttp == true) {
+            Text(
+                text = "Cleartext HTTP active for this local server",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         playback.errorMessage?.let { error ->
             Text(
                 text = error,
@@ -136,7 +162,7 @@ fun PlayerFeatureScreen(core: CoreClient) {
             value = positionMs.toFloat(),
             onValueChange = { if (hasTrack) draggingMs = it },
             onValueChangeFinished = {
-                draggingMs?.let { core.commitSeek(it.toLong()) }
+                draggingMs?.let { target -> runCore { core.commitSeek(target.toLong()) } }
                 draggingMs = null
             },
             enabled = hasTrack,
@@ -152,29 +178,79 @@ fun PlayerFeatureScreen(core: CoreClient) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Button(onClick = { core.previousTrack() }, enabled = hasTrack) {
+            Button(onClick = { runCore { core.previousTrack() } }, enabled = hasTrack) {
                 Text("Previous")
             }
             Button(
-                onClick = { if (playback.isPlaying) core.pause() else core.play() },
+                onClick = { runCore { if (playback.isPlaying) core.pause() else core.play() } },
                 enabled = hasTrack,
             ) {
                 Text(if (playback.isPlaying) "Pause" else "Play")
             }
-            Button(onClick = { core.nextTrack() }, enabled = hasTrack) {
+            Button(onClick = { runCore { core.nextTrack() } }, enabled = hasTrack) {
                 Text("Next")
             }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Button(
-                onClick = { core.toggleShuffle((System.nanoTime().toULong() or 1uL)) },
+                onClick = { runCore { core.toggleShuffle(System.nanoTime().toULong() or 1uL) } },
                 enabled = playback.queue.size > 1,
             ) {
                 Text(if (playback.shuffleEnabled) "Shuffle On" else "Shuffle Off")
             }
-            Button(onClick = { core.cycleRepeat() }, enabled = hasTrack) {
+            Button(onClick = { runCore { core.cycleRepeat() } }, enabled = hasTrack) {
                 Text("Repeat: ${repeatLabel(playback.repeatMode)}")
+            }
+        }
+
+        val activeReplayGain = playback.replayGainMode
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("ReplayGain", style = MaterialTheme.typography.labelMedium)
+            SnapshotReplayGainMode.entries.forEach { mode ->
+                val selected = mode == activeReplayGain
+                Button(
+                    onClick = { runCore { core.setReplayGainMode(mode) } },
+                ) {
+                    Text(if (selected) "● ${replayGainModeLabel(mode)}" else replayGainModeLabel(mode))
+                }
+            }
+        }
+
+        val activeQuality = library?.streamQuality ?: StreamQuality.Original
+        val qualityOptions = listOf(
+            StreamQuality.Original,
+            StreamQuality.Mp3Transcode(128u),
+            StreamQuality.Mp3Transcode(192u),
+            StreamQuality.Mp3Transcode(320u),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Quality", style = MaterialTheme.typography.labelMedium)
+            qualityOptions.forEach { quality ->
+                val selected = quality == activeQuality
+                Button(
+                    onClick = { runCore { core.setStreamQuality(quality) } },
+                ) {
+                    Text(
+                        if (selected) {
+                            "● ${streamQualityLabel(quality)}"
+                        } else {
+                            streamQualityLabel(quality)
+                        },
+                    )
+                }
             }
         }
 
@@ -203,12 +279,12 @@ fun PlayerFeatureScreen(core: CoreClient) {
                         )
                     }
                     Button(
-                        onClick = { core.moveQueueItem(index.toUInt(), (index - 1).toUInt()) },
+                        onClick = { runCore { core.moveQueueItem(index.toUInt(), (index - 1).toUInt()) } },
                         enabled = index > 0,
                     ) {
                         Text("Up")
                     }
-                    Button(onClick = { core.removeQueueIndex(index.toUInt()) }) {
+                    Button(onClick = { runCore { core.removeQueueIndex(index.toUInt()) } }) {
                         Text("Remove")
                     }
                 }

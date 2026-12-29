@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use md5::{Digest, Md5};
+use sha2::Sha256;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -75,7 +76,6 @@ pub fn expected_token() -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutationRecord {
     pub endpoint: String,
-    pub idempotency_key: String,
     pub params: HashMap<String, String>,
 }
 
@@ -123,7 +123,6 @@ impl FixtureServer {
         let apply_then_fail_once_for_thread = Arc::clone(&apply_then_fail_once);
         let shutdown_for_thread = Arc::clone(&shutdown);
         let handle = thread::spawn(move || {
-            let mut seen = HashMap::new();
             let mut next_playlist = 1usize;
             while !shutdown_for_thread.load(Ordering::Acquire) {
                 match listener.accept() {
@@ -140,7 +139,6 @@ impl FixtureServer {
                             &offline_for_thread,
                             &conflict_for_thread,
                             &apply_then_fail_once_for_thread,
-                            &mut seen,
                             &mut next_playlist,
                         );
                     }
@@ -219,7 +217,6 @@ fn handle_connection(
     offline: &Arc<AtomicBool>,
     conflict: &Arc<AtomicBool>,
     apply_then_fail_once: &Arc<AtomicBool>,
-    seen_mutations: &mut HashMap<String, Value>,
     next_playlist: &mut usize,
 ) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
@@ -266,7 +263,6 @@ fn handle_connection(
             offline,
             conflict,
             apply_then_fail_once,
-            seen_mutations,
             next_playlist,
         );
     }
@@ -336,12 +332,10 @@ fn handle_mutation(
     offline: &Arc<AtomicBool>,
     conflict: &Arc<AtomicBool>,
     apply_then_fail_once: &Arc<AtomicBool>,
-    seen_mutations: &mut HashMap<String, Value>,
     next_playlist: &mut usize,
 ) -> std::io::Result<()> {
     let record = MutationRecord {
         endpoint: path.trim_start_matches("/rest/").to_string(),
-        idempotency_key: params.get("idempotencyKey").cloned().unwrap_or_default(),
         params: params.clone(),
     };
     if let Ok(mut log) = mutation_requests.lock() {
@@ -352,11 +346,6 @@ fn handle_mutation(
     }
     if conflict.load(Ordering::Acquire) {
         return write_json(stream, error_payload(70));
-    }
-    if !record.idempotency_key.is_empty() {
-        if let Some(response) = seen_mutations.get(&record.idempotency_key) {
-            return write_json(stream, response.clone());
-        }
     }
     let response = if record.endpoint == "createPlaylist" {
         let id = format!("pl-remote-{}", *next_playlist);
@@ -380,9 +369,6 @@ fn handle_mutation(
     };
     if let Ok(mut applied) = applied_mutations.lock() {
         applied.push(record.clone());
-    }
-    if !record.idempotency_key.is_empty() {
-        seen_mutations.insert(record.idempotency_key.clone(), response.clone());
     }
     if apply_then_fail_once.swap(false, Ordering::AcqRel) {
         return write_response(stream, 503, "application/json", b"{}", "GET");
@@ -697,6 +683,7 @@ fn album_payload(album_id: &str) -> Value {
         .unwrap_or(1);
     let mut songs = Vec::new();
     let media = original_media(number);
+    let sha256_hex = hex::encode(Sha256::digest(media.bytes));
     for track in 1..=2 {
         songs.push(json!({
             "id": format!("tr-{number:02}-{track}"),
@@ -717,6 +704,7 @@ fn album_payload(album_id: &str) -> Value {
             "bitDepth": 16,
             "channelCount": 2,
             "size": media.bytes.len(),
+            "sha256": sha256_hex,
             "replayGain": {
                 "trackGain": -3.0,
                 "trackPeak": 0.95,

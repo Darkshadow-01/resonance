@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueTrackRecord {
     pub track_id: String,
+    pub server_id: Option<String>,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -44,7 +45,7 @@ pub fn load_player_queue(conn: &Connection) -> AppResult<Option<PersistedQueue>>
     })?;
     let mut stmt = conn
         .prepare_cached(
-            "SELECT track_id, title, artist, album, cover_art_id, duration_ms, path, hint_ext, replay_gain_linear
+            "SELECT track_id, title, artist, album, cover_art_id, duration_ms, path, hint_ext, replay_gain_linear, server_id
              FROM player_queue_tracks",
         )
         .map_err(map_db_err)?;
@@ -60,6 +61,7 @@ pub fn load_player_queue(conn: &Connection) -> AppResult<Option<PersistedQueue>>
                 path: row.get(6)?,
                 hint_ext: row.get(7)?,
                 replay_gain_linear: row.get::<_, f64>(8)? as f32,
+                server_id: row.get(9)?,
             })
         })
         .map_err(map_db_err)?
@@ -88,8 +90,8 @@ pub fn write_player_queue(
         let mut stmt = tx
             .prepare_cached(
                 "INSERT INTO player_queue_tracks
-                 (track_id, title, artist, album, cover_art_id, duration_ms, path, hint_ext, replay_gain_linear)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 (track_id, title, artist, album, cover_art_id, duration_ms, path, hint_ext, replay_gain_linear, server_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             )
             .map_err(map_db_err)?;
         for track in tracks {
@@ -103,6 +105,7 @@ pub fn write_player_queue(
                 track.path,
                 track.hint_ext,
                 f64::from(track.replay_gain_linear),
+                track.server_id,
             ])
             .map_err(map_db_err)?;
         }

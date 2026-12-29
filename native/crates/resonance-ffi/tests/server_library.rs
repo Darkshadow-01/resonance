@@ -52,11 +52,12 @@ fn connect_sync_then_page_two_from_sqlite_and_restore_offline() {
 
     // Wrong password: safe auth error that never echoes secret material.
     let bad = core
-        .connect_server(
+        .connect_server_with_insecure(
             server.base_url.clone(),
             USERNAME.to_string(),
             "wrong-password".to_string(),
             SALT.to_string(),
+            true,
         )
         .expect_err("wrong password must fail");
     match bad {
@@ -84,11 +85,12 @@ fn connect_sync_then_page_two_from_sqlite_and_restore_offline() {
     }
 
     let creds = core
-        .connect_server(
+        .connect_server_with_insecure(
             server.base_url.clone(),
             USERNAME.to_string(),
             PASSWORD.to_string(),
             SALT.to_string(),
+            true,
         )
         .expect("connect server");
     assert_eq!(creds.token_hex, common::expected_token());
@@ -147,13 +149,23 @@ fn connect_sync_then_page_two_from_sqlite_and_restore_offline() {
     assert_eq!(page3.items[0].name, "Album 25");
     assert!(page3.next_cursor.is_none());
 
-    let cover_url = core
+    let cover_uri = core
         .cover_art_url("al-01".to_string(), 256)
-        .expect("cover url")
-        .expect("cover url present");
-    assert!(cover_url.contains("/rest/getCoverArt"));
-    assert!(cover_url.contains("id=al-01"));
-    assert!(cover_url.contains("size=256"));
+        .expect("cover uri")
+        .expect("cover uri present");
+    assert!(cover_uri.starts_with("file://"));
+    assert!(!cover_uri.contains("/rest/getCoverArt"));
+    assert!(!cover_uri.contains("token"));
+    let cover_path = core
+        .cover_art_path("al-01".to_string(), 256)
+        .expect("cover path")
+        .expect("cover path present");
+    assert_eq!(std::fs::read(&cover_path).expect("cached cover bytes").len(), 8);
+    // Second lookup is served from the exact-size cache.
+    assert_eq!(
+        core.cover_art_path("al-01".to_string(), 256).expect("cached"),
+        Some(cover_path)
+    );
 
     // Reopen offline: restored vault credentials and existing SQLite rows page again.
     drop(core);

@@ -12,10 +12,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.darkshadow.resonance.core.CoreClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun MiniPlayerBar(core: CoreClient) {
@@ -23,6 +27,10 @@ fun MiniPlayerBar(core: CoreClient) {
     val meters by core.meters.collectAsState()
     val snap = playback ?: return
     if (snap.currentTrackId == null) return
+    val scope = rememberCoroutineScope()
+    fun runCore(block: () -> Unit) {
+        scope.launch { runCatching { withContext(Dispatchers.IO) { block() } } }
+    }
 
     val durationMs = snap.durationMs.toLong().coerceAtLeast(1L)
     val positionMs = meters.positionMs.coerceIn(0L, durationMs)
@@ -47,11 +55,11 @@ fun MiniPlayerBar(core: CoreClient) {
                     maxLines = 1,
                 )
             }
-            TextButton(onClick = { core.previousTrack() }) { Text("Prev") }
-            TextButton(onClick = { if (snap.isPlaying) core.pause() else core.play() }) {
+            TextButton(onClick = { runCore { core.previousTrack() } }) { Text("Prev") }
+            TextButton(onClick = { runCore { if (snap.isPlaying) core.pause() else core.play() } }) {
                 Text(if (snap.isPlaying) "Pause" else "Play")
             }
-            TextButton(onClick = { core.nextTrack() }) { Text("Next") }
+            TextButton(onClick = { runCore { core.nextTrack() } }) { Text("Next") }
         }
     }
 }

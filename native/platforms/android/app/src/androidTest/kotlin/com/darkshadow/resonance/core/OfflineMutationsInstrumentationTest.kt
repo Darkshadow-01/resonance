@@ -30,11 +30,12 @@ class OfflineMutationsInstrumentationTest {
         val core = openClient()
         try {
             core.bootstrap()
-            val creds = core.connectServer(
+            val creds = core.connectServerWithInsecure(
                 fixture.baseUrl,
                 FixtureSubsonicServer.USERNAME,
                 FixtureSubsonicServer.PASSWORD,
                 FixtureSubsonicServer.SALT,
+                allowInsecure = true,
             )
             core.startLibrarySync(creds)
             waitUntil("library sync complete") {
@@ -79,7 +80,8 @@ class OfflineMutationsInstrumentationTest {
                 assertTrue(restoredTrack.starred)
                 assertEquals(4.toUByte(), restoredTrack.rating)
 
-                // Reconnect with an apply-then-503 once to prove idempotent retry.
+                // Reconnect with an apply-then-503 once on an idempotent star to
+                // prove transient retry is safe under standard Subsonic semantics.
                 fixture.setOffline(false)
                 fixture.setApplyThenFailOnce(true)
                 val first = reopened.flushOutbox(serverId, ignoreBackoff = true)
@@ -95,9 +97,11 @@ class OfflineMutationsInstrumentationTest {
                     it.endpoint == "star" && it.params["id"] == "tr-01-1"
                 }
                 assertEquals(2, starRequests.size)
-                assertEquals(starRequests[0].idempotencyKey, starRequests[1].idempotencyKey)
-                assertEquals(6, fixture.appliedMutations.size)
-                assertEquals(1, fixture.appliedMutations.count { it.endpoint == "star" })
+                assertTrue(
+                    fixture.mutationRequestLog.all { !it.params.containsKey("idempotencyKey") },
+                )
+                assertEquals(7, fixture.appliedMutations.size)
+                assertEquals(2, fixture.appliedMutations.count { it.endpoint == "star" })
                 assertEquals(1, fixture.appliedMutations.count { it.endpoint == "setRating" })
                 assertTrue(fixture.appliedMutations.any { it.endpoint == "scrobble" })
                 val addMutation = fixture.appliedMutations.first { it.params.containsKey("songIdToAdd") }
@@ -137,7 +141,7 @@ class OfflineMutationsInstrumentationTest {
                 val locallyUnstarred = reopened.albumTracks(serverId, "al-01")
                     .first { it.id == "tr-01-1" }
                 assertEquals(false, locallyUnstarred.starred)
-                assertEquals(6, fixture.appliedMutations.size)
+                assertEquals(7, fixture.appliedMutations.size)
 
                 fixture.setConflict(false)
                 assertEquals(1UL, reopened.retryFailedMutations(serverId))
@@ -147,7 +151,7 @@ class OfflineMutationsInstrumentationTest {
                 val recoveredSnap = reopened.library.value!!
                 assertEquals(0UL, recoveredSnap.outboxFailed)
                 assertNull(recoveredSnap.outboxLastError)
-                assertEquals(7, fixture.appliedMutations.size)
+                assertEquals(8, fixture.appliedMutations.size)
             } finally {
                 reopened.close()
             }
@@ -167,11 +171,12 @@ class OfflineMutationsInstrumentationTest {
         val fixture = FixtureSubsonicServer()
         var airplaneEnabled = false
         try {
-            val creds = core.connectServer(
+            val creds = core.connectServerWithInsecure(
                 fixture.baseUrl,
                 FixtureSubsonicServer.USERNAME,
                 FixtureSubsonicServer.PASSWORD,
                 FixtureSubsonicServer.SALT,
+                allowInsecure = true,
             )
             core.startLibrarySync(creds)
             waitUntil("library sync complete") {

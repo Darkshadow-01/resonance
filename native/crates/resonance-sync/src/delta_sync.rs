@@ -330,6 +330,7 @@ impl<'a> DeltaSyncEngine<'a> {
                         .and_then(|v| v.as_u64())
                         .map(|v| v as u8),
                     file_size_bytes: s.get("size").and_then(|v| v.as_u64()),
+                    checksum_sha256: parse_checksum_sha256(s),
                     starred_at_ms: None,
                     rating: s.get("userRating").and_then(|v| v.as_u64()).map(|v| v as u8),
                     replay_gain: ReplayGainMetadata {
@@ -447,4 +448,17 @@ fn recv_writer_reply(reply: mpsc::Receiver<AppResult<()>>) -> AppResult<()> {
             true,
         )),
     }
+}
+
+fn parse_checksum_sha256(song: &serde_json::Value) -> Option<String> {
+    for key in ["sha256", "checksum", "hash"] {
+        let Some(raw) = song.get(key).and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let value = raw.trim().strip_prefix("sha256:").unwrap_or(raw.trim());
+        if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(value.to_ascii_lowercase());
+        }
+    }
+    None
 }

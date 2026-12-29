@@ -3,7 +3,8 @@
 use resonance_audio::ByteSource;
 use resonance_domain::{SeekCapability, StreamQualityMode};
 use resonance_sync::remote_source::{resolve_playback_source, ResolvedPlaybackSource};
-use resonance_sync::{AuthCredentials, RangeHttpByteSource, SubsonicClient};
+use resonance_sync::remote_source::TRANSCODE_MAX_UNREAD_BYTES;
+use resonance_sync::{AuthCredentials, RangeHttpByteSource, SubsonicClient, TranscodeHttpByteSource};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -424,6 +425,7 @@ fn playback_source_resolution_prefers_local_then_original_then_requested_transco
         username: "alice".into(),
         token_hex: "abc123".into(),
         salt: "salt".into(),
+        allow_insecure: false,
     };
 
     let local = resolve_playback_source(
@@ -485,4 +487,74 @@ fn playback_source_resolution_prefers_local_then_original_then_requested_transco
         }
         other => panic!("expected transcode source, got {other:?}"),
     }
+}
+
+
+#[test]
+fn transcode_source_keeps_bounded_unread_window_and_refetches_on_seek() {
+    let data = deterministic_bytes(3 * 1024 * 1024 + 512);
+    let server = RangeFixture::start(Arc::new(data.clone()), true);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let client = reqwest::Client::builder()
+        .use_rustls_tls()
+        .build()
+        .expect("http client");
+    let url = Url::parse(&format!("{}/file?format=mp3", server.base_url())).expect("url");
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(2));
+    let mut source = TranscodeHttpByteSource::open(
+        client,
+        runtime.handle().clone(),
+        url,
+        semaphore,
+        true,
+        192,
+    )
+    .expect("open transcode source");
+    assert_eq!(source.seek_capability(), SeekCapability::TranscodeOffset);
+
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut consumed = 0usize;
+    for _ in 0..40 {
+        source.read_exact(&mut buf).expect("read transcode");
+        assert_eq!(&buf[..], &data[consumed..consumed + buf.len()]);
+        consumed += buf.len();
+        assert!(
+            source.buffered_unread_bytes() <= TRANSCODE_MAX_UNREAD_BYTES,
+            "unread window must stay bounded: {}",
+            source.buffered_unread_bytes()
+        );
+    }
+
+    // Seek backwards outside the compacted window: deterministic range refetch.
+    source.seek(SeekFrom::Start(1_000)).expect("seek refetch");
+    let mut refetched = vec![0u8; 2_048];
+    source.read_exact(&mut refetched).expect("read refetched");
+    assert_eq!(&refetched[..], &data[1_000..3_048]);
+    assert!(
+        server
+            .requests()
+            .iter()
+            .any(|r| r.range.as_deref() == Some("bytes=1000-")),
+        "expected ranged refetch after seek outside window: {:?}",
+        server.requests()
+    );
+}
+
+#[test]
+fn transcode_initial_chunk_is_clamped_to_bounded_window() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let _guard = runtime.enter();
+    let oversized = vec![7u8; TRANSCODE_MAX_UNREAD_BYTES + 65_536];
+    let mut source = TranscodeHttpByteSource::from_initial_chunk(oversized, true);
+    assert_eq!(source.buffered_unread_bytes(), TRANSCODE_MAX_UNREAD_BYTES);
+    let mut byte = [0u8; 1];
+    assert_eq!(source.read(&mut byte).expect("read"), 1);
 }

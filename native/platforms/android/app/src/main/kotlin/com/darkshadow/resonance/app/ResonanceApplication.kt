@@ -39,8 +39,16 @@ class ResonanceApplication : Application() {
         credentialStore = ServerCredentialStore(applicationContext)
 
         coreClient.bootstrap()
-        credentialStore.load()?.let { stored ->
-            runCatching { coreClient.restoreServer(stored) }
+        try {
+            val stored = credentialStore.load()
+            if (stored != null) {
+                coreClient.restoreServer(stored)
+            }
+            coreClient.reportCredentialError(null)
+        } catch (_: Exception) {
+            coreClient.reportCredentialError(
+                "Saved server credentials could not be restored. Sign in to the server again.",
+            )
         }
         audioHost.startObservingRoutes()
         platformServices.startNetworkMonitor(onNetworkAvailable = { requestOutboxFlush() })
@@ -54,17 +62,10 @@ class ResonanceApplication : Application() {
         if (!outboxFlushInFlight.compareAndSet(false, true)) return
         outboxScope.launch {
             try {
-                runCatching { coreClient.flushOutbox(serverId, ignoreBackoff = true) }
+                runCatching { coreClient.flushOutbox(serverId) }
             } finally {
                 outboxFlushInFlight.set(false)
             }
         }
-    }
-
-    override fun onTerminate() {
-        outboxScope.cancel()
-        audioHost.shutdown()
-        coreClient.close()
-        super.onTerminate()
     }
 }

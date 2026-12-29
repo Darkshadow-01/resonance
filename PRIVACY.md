@@ -182,6 +182,10 @@ delivery while it is off.
 Resonance does not independently track, record, or transmit listening activity to any
 third party.
 
+## Native Rust Core & Android Shell
+
+The native Android app shares the same local-only data practices: server URL/username/token/salt are stored in Android Keystore-backed encrypted preferences (rotatable/removable by clearing app data), library/queue/settings/outbox live in the local SQLite database, downloaded audio and cover-art cache live in app-private storage, and preferences (stream quality, ReplayGain mode, download cap, per-server `allowInsecure`) are stored in SQLite/shared preferences rather than sent anywhere. Cover art is fetched by Rust using the server credentials and cached locally; Kotlin receives only local file paths. There is no telemetry or analytics.
+
 ## Telemetry and Analytics
 
 Resonance does not include any telemetry, analytics, crash reporting, or usage tracking.

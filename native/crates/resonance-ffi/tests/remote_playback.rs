@@ -119,11 +119,12 @@ fn fixture_len(name: &str) -> usize {
 
 fn connect_and_sync(core: &ResonanceCore, server: &FixtureServer) -> resonance_ffi::snapshots::ServerCredentials {
     let creds = core
-        .connect_server(
+        .connect_server_with_insecure(
             server.base_url.clone(),
             USERNAME.to_string(),
             PASSWORD.to_string(),
             SALT.to_string(),
+            true,
         )
         .expect("connect server");
     core.start_library_sync(creds.clone()).expect("start sync");

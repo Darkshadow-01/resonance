@@ -1201,6 +1201,7 @@ dependencies = [
 name = "resonance-ffi"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "md-5",
  "resonance-audio",
  "resonance-domain",
@@ -1208,6 +1209,7 @@ dependencies = [
  "resonance-sync",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "uniffi",
 ]

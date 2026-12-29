@@ -16,7 +16,7 @@ pub mod source;
 pub mod worker;
 
 pub use decode::{DecodedStreamInfo, TrackDecoder};
-pub use dsp::{BiquadFilter, DspChain, SignalPathReport};
+pub use dsp::{BiquadFilter, DspChain, SignalPathReport, LIMITER_CEILING};
 pub use engine::{AudioCommand, AudioConfig, AudioEngine, PlaybackPhase};
 pub use metrics::{AudioMetersSnapshot, AtomicAudioMetrics};
 pub use resample::OptionalResampler;

@@ -84,6 +84,8 @@ pub struct Track {
     pub bit_depth: Option<u8>,
     pub channels: Option<u8>,
     pub file_size_bytes: Option<u64>,
+    /// Server-provided SHA-256 when available; verified before a download is promoted.
+    pub checksum_sha256: Option<String>,
     pub starred_at_ms: Option<i64>,
     pub rating: Option<u8>,
     pub replay_gain: ReplayGainMetadata,

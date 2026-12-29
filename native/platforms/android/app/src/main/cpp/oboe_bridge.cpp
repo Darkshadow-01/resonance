@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include "resonance_audio.h"
 
 #ifdef __ANDROID__
@@ -73,14 +74,22 @@ public:
 
 static std::unique_ptr<ResonanceOboeCallback> g_callback;
 static std::shared_ptr<oboe::AudioStream> g_stream;
+// Serializes control-plane start/stop only; the RT callback never locks.
+static std::mutex g_control_mutex;
 
-static bool start_oboe_stream(int32_t sample_rate_hz) {
+static void close_stream_locked() {
     if (g_stream) {
-        g_stream->stop();
+        g_stream->requestStop();
         g_stream->close();
         g_stream.reset();
     }
-    g_callback = std::make_unique<ResonanceOboeCallback>();
+    g_callback.reset();
+}
+
+static bool start_oboe_stream(int32_t sample_rate_hz) {
+    std::lock_guard<std::mutex> lock(g_control_mutex);
+    close_stream_locked();
+    auto callback = std::make_unique<ResonanceOboeCallback>();
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
         ->setPerformanceMode(oboe::PerformanceMode::PowerSaving)
@@ -90,31 +99,31 @@ static bool start_oboe_stream(int32_t sample_rate_hz) {
         ->setSampleRate(sample_rate_hz > 0 ? sample_rate_hz : 48000)
         ->setUsage(oboe::Usage::Media)
         ->setContentType(oboe::ContentType::Music)
-        ->setDataCallback(g_callback.get());
+        ->setDataCallback(callback.get());
 
-    oboe::Result result = builder.openStream(g_stream);
-    if (result != oboe::Result::OK || !g_stream) {
+    std::shared_ptr<oboe::AudioStream> stream;
+    oboe::Result result = builder.openStream(stream);
+    if (result != oboe::Result::OK || !stream) {
         RESONANCE_AUDIO_LOG(ANDROID_LOG_WARN, "openStream failed: %s",
             oboe::convertToText(result));
         return false;
     }
+    g_stream = stream;
+    g_callback = std::move(callback);
     result = g_stream->requestStart();
     if (result != oboe::Result::OK) {
         RESONANCE_AUDIO_LOG(ANDROID_LOG_WARN, "requestStart failed: %s (api=%s)",
             oboe::convertToText(result),
             g_stream->getAudioApi() == oboe::AudioApi::AAudio ? "AAudio" : "OpenSLES");
+        close_stream_locked();
         return false;
     }
     return true;
 }
 
 static void stop_oboe_stream() {
-    if (g_stream) {
-        g_stream->requestStop();
-        g_stream->close();
-        g_stream.reset();
-    }
-    g_callback.reset();
+    std::lock_guard<std::mutex> lock(g_control_mutex);
+    close_stream_locked();
 }
 #endif
 

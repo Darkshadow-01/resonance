@@ -109,11 +109,12 @@ fn core_download_updates_sqlite_pins_and_cap_then_plays_offline() {
     let root = temp_root("core");
     let core = open_core(&root);
     let creds = core
-        .connect_server(
+        .connect_server_with_insecure(
             server.base_url.clone(),
             USERNAME.to_string(),
             PASSWORD.to_string(),
             SALT.to_string(),
+            true,
         )
         .expect("connect server");
     core.start_library_sync(creds.clone()).expect("start sync");

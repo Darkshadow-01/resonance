@@ -42,11 +42,12 @@ class RemoteStreamingInstrumentationTest {
         var oboeStarted = false
         try {
             client.bootstrap()
-            val creds = client.connectServer(
+            val creds = client.connectServerWithInsecure(
                 fixture.baseUrl,
                 FixtureSubsonicServer.USERNAME,
                 FixtureSubsonicServer.PASSWORD,
                 FixtureSubsonicServer.SALT,
+                allowInsecure = true,
             )
             client.startLibrarySync(creds)
             waitUntil("library sync complete") {
@@ -150,11 +151,12 @@ class RemoteStreamingInstrumentationTest {
         var oboeStarted = false
         try {
             client.bootstrap()
-            val creds = client.connectServer(
+            val creds = client.connectServerWithInsecure(
                 fixture.baseUrl,
                 FixtureSubsonicServer.USERNAME,
                 FixtureSubsonicServer.PASSWORD,
                 FixtureSubsonicServer.SALT,
+                allowInsecure = true,
             )
             client.startLibrarySync(creds)
             waitUntil("library sync complete") {
@@ -261,11 +263,12 @@ class RemoteStreamingInstrumentationTest {
         var oboeStarted = false
         try {
             client.bootstrap()
-            val creds = client.connectServer(
+            val creds = client.connectServerWithInsecure(
                 fixture.baseUrl,
                 FixtureSubsonicServer.USERNAME,
                 FixtureSubsonicServer.PASSWORD,
                 FixtureSubsonicServer.SALT,
+                allowInsecure = true,
             )
             client.startLibrarySync(creds)
             waitUntil("library sync complete") {
@@ -367,11 +370,12 @@ class RemoteStreamingInstrumentationTest {
         var oboeStarted = false
         try {
             client.bootstrap()
-            val creds = client.connectServer(
+            val creds = client.connectServerWithInsecure(
                 fixture.baseUrl,
                 FixtureSubsonicServer.USERNAME,
                 FixtureSubsonicServer.PASSWORD,
                 FixtureSubsonicServer.SALT,
+                allowInsecure = true,
             )
             client.startLibrarySync(creds)
             waitUntil("library sync complete") {

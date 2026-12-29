@@ -167,15 +167,15 @@ impl BiquadFilter {
         self.b2 = next.b2;
         self.a1 = next.a1;
         self.a2 = next.a2;
-        self.target_b0 = next.b0;
-        self.target_b1 = next.b1;
-        self.target_b2 = next.b2;
-        self.target_a1 = next.a1;
-        self.target_a2 = next.a2;
+        self.set_target_coeffs(next);
     }
 
     /// Retargets coefficients while the current set ramps toward them per sample.
     pub fn retarget_preserving_state(&mut self, next: &BiquadFilter) {
+        self.set_target_coeffs(next);
+    }
+
+    fn set_target_coeffs(&mut self, next: &BiquadFilter) {
         self.target_b0 = next.b0;
         self.target_b1 = next.b1;
         self.target_b2 = next.b2;
@@ -194,6 +194,8 @@ impl BiquadFilter {
 }
 
 /// Complete decode-thread DSP chain: preamp + ReplayGain (20 ms ramp) + 16-band f64 EQ + soft limiter.
+pub const LIMITER_CEILING: f64 = 0.966_050_878;
+
 pub struct DspChain {
     sample_rate_hz: u32,
     filters: [BiquadFilter; MAX_EQ_BANDS],
@@ -220,7 +222,7 @@ impl DspChain {
             target_gain: 1.0,
             gain_ramp_coeff: coeff_smoothing,
             // -0.3 dBTP soft ceiling prevents inter-sample clipping after EQ boosts.
-            limiter_ceiling: 0.966_050_878,
+            limiter_ceiling: LIMITER_CEILING,
             limiter_engaged_last_block: false,
         }
     }
@@ -278,9 +280,12 @@ impl DspChain {
                 let abs_v = v.abs();
                 if abs_v > self.limiter_ceiling {
                     limited = true;
-                    // Smooth tanh knee above ceiling.
-                    let excess = (abs_v - self.limiter_ceiling).tanh();
-                    v = v.signum() * (self.limiter_ceiling + (1.0 - self.limiter_ceiling) * excess);
+                    // Smooth tanh knee that never exceeds the configured ceiling.
+                    let excess = abs_v - self.limiter_ceiling;
+                    let headroom = 1.0 - self.limiter_ceiling;
+                    let compressed =
+                        self.limiter_ceiling + headroom * (excess / headroom).tanh();
+                    v = v.signum() * compressed.min(self.limiter_ceiling);
                 }
                 let out = v as f32;
                 *sample = out;

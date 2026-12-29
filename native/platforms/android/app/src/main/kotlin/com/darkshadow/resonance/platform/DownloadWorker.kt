@@ -11,9 +11,11 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.darkshadow.resonance.app.ResonanceApplication
 import com.darkshadow.resonance.core.safeCoreErrorMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.resonance.DownloadPinKind
+import uniffi.resonance.SnapshotDownloadState
 
 private const val KEY_SERVER_ID = "server_id"
 private const val KEY_PIN_KIND = "pin_kind"
@@ -57,7 +59,7 @@ object DownloadScheduler {
             )
             .build()
         WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork(workName, ExistingWorkPolicy.REPLACE, request)
+            .enqueueUniqueWork(workName, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
     internal fun serverId(input: androidx.work.Data): String? = input.getString(KEY_SERVER_ID)
@@ -83,31 +85,35 @@ class DownloadWorker(
             ?: return@withContext Result.failure()
         val pinKind = DownloadScheduler.pinKind(inputData)
             ?: return@withContext Result.failure()
-        runCatching {
+        try {
             val core = app.coreClient
             val trackIds = if (pinKind == DownloadPinKind.ALBUM) {
                 core.albumTracks(serverId, entityId).map { it.id }
             } else {
                 listOf(entityId)
             }
+            val completed = app.coreClient.library.value?.downloads.orEmpty()
+                .filter { it.state == SnapshotDownloadState.COMPLETE }
+                .mapTo(HashSet()) { it.trackId }
             trackIds.forEach { trackId ->
+                if (trackId in completed) return@forEach
                 if (pinKind == DownloadPinKind.ALBUM) {
                     core.downloadTrack(serverId, trackId, DownloadPinKind.ALBUM, entityId)
                 } else {
                     core.downloadTrack(serverId, trackId)
                 }
             }
-        }.fold(
-            onSuccess = { Result.success() },
-            onFailure = { error ->
-                if (runAttemptCount < 3) {
-                    Result.retry()
-                } else {
-                    Result.failure(
-                        workDataOf("error" to safeCoreErrorMessage(error, "download failed")),
-                    )
-                }
-            },
-        )
+            Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            if (runAttemptCount < 3) {
+                Result.retry()
+            } else {
+                Result.failure(
+                    workDataOf("error" to safeCoreErrorMessage(error, "download failed")),
+                )
+            }
+        }
     }
 }

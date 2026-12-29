@@ -2,6 +2,7 @@ package com.darkshadow.resonance.audio
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -41,7 +42,7 @@ class AudioHost(
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-            core.pause()
+            scope.launch(Dispatchers.IO) { runCatching { core.pause() } }
             scheduleRouteSync()
         }
     }
@@ -50,12 +51,13 @@ class AudioHost(
         if (released || observingRoutes) return
         observingRoutes = true
         audioManager?.registerAudioDeviceCallback(deviceCallback, handler)
-        pushCurrentRouteSignature()
-        playbackJob = scope.launch {
+        scope.launch(Dispatchers.IO) { pushCurrentRouteSignature() }
+        playbackJob = scope.launch(Dispatchers.IO) {
             core.playback.collect { syncPlaybackHost(it) }
         }
     }
 
+    @Synchronized
     private fun syncPlaybackHost(playback: PlaybackSnapshot?) {
         if (released) return
         val hasTrack = playback?.currentTrackId != null
@@ -71,20 +73,41 @@ class AudioHost(
         } else if (streamStarted) {
             ResonanceAudioNative.stop()
             streamStarted = false
+            stopMediaService()
         }
     }
 
     private fun ensureMediaServiceStarted() {
         if (serviceRequested) return
         runCatching {
-            context.startService(Intent(context, ResonanceMediaService::class.java))
+            val intent = Intent(context, ResonanceMediaService::class.java)
+                .setAction(ResonanceMediaService.ACTION_START)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
             serviceRequested = true
         }.onFailure { error ->
             Log.w(TAG, "Unable to start media playback service", error)
         }
     }
 
+    private fun stopMediaService() {
+        if (!serviceRequested) return
+        serviceRequested = false
+        runCatching {
+            context.stopService(Intent(context, ResonanceMediaService::class.java))
+        }
+    }
+
+    @Synchronized
+    fun onMediaServiceDestroyed() {
+        serviceRequested = false
+    }
+
     /** Stops Oboe and detaches the core render handle before the core is released. */
+    @Synchronized
     fun shutdown() {
         if (released) return
         released = true
@@ -94,15 +117,12 @@ class AudioHost(
         audioManager?.unregisterAudioDeviceCallback(deviceCallback)
         ResonanceAudioNative.stop()
         streamStarted = false
-        if (serviceRequested) {
-            serviceRequested = false
-            runCatching { context.stopService(Intent(context, ResonanceMediaService::class.java)) }
-        }
+        stopMediaService()
     }
 
     private fun scheduleRouteSync() {
         pendingRouteUpdate?.let { handler.removeCallbacks(it) }
-        val task = Runnable { pushCurrentRouteSignature() }
+        val task = Runnable { scope.launch(Dispatchers.IO) { pushCurrentRouteSignature() } }
         pendingRouteUpdate = task
         // Debounce rapid Bluetooth/USB route switches by 150 ms.
         handler.postDelayed(task, 150L)

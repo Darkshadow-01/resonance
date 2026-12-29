@@ -31,8 +31,15 @@ pub enum WriteCommand {
         url: String,
         username: String,
         open_subsonic: bool,
+        allow_insecure: bool,
         capabilities_json: String,
         last_active_at: i64,
+        reply: Sender<AppResult<()>>,
+    },
+    SetSetting {
+        key: String,
+        value: String,
+        now_ms: i64,
         reply: Sender<AppResult<()>>,
     },
     MarkSyncComplete {
@@ -231,18 +238,21 @@ fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
                 url,
                 username,
                 open_subsonic,
+                allow_insecure,
                 capabilities_json,
                 last_active_at,
                 reply,
             } => {
+                // Preserve an existing per-server insecure acknowledgement on metadata refresh.
                 let result = conn
                     .execute(
-                        "INSERT INTO servers (id, url, username, open_subsonic, capabilities_json, last_active_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                        "INSERT INTO servers (id, url, username, open_subsonic, allow_insecure, capabilities_json, last_active_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                          ON CONFLICT(id) DO UPDATE SET
                            url = excluded.url,
                            username = excluded.username,
                            open_subsonic = excluded.open_subsonic,
+                           allow_insecure = MAX(servers.allow_insecure, excluded.allow_insecure),
                            capabilities_json = excluded.capabilities_json,
                            last_active_at = excluded.last_active_at",
                         params![
@@ -250,9 +260,28 @@ fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
                             url,
                             username,
                             i32::from(open_subsonic),
+                            i32::from(allow_insecure),
                             capabilities_json,
                             last_active_at
                         ],
+                    )
+                    .map(|_| ())
+                    .map_err(map_db_err);
+                let _ = reply.send(result);
+            }
+            WriteCommand::SetSetting {
+                key,
+                value,
+                now_ms,
+                reply,
+            } => {
+                let result = conn
+                    .execute(
+                        "INSERT INTO app_settings (key, value, updated_at_ms) VALUES (?1, ?2, ?3)
+                         ON CONFLICT(key) DO UPDATE SET
+                           value = excluded.value,
+                           updated_at_ms = excluded.updated_at_ms",
+                        params![key, value, now_ms],
                     )
                     .map(|_| ())
                     .map_err(map_db_err);
@@ -399,15 +428,15 @@ fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
             } => {
                 let repo = DownloadsRepo::new(&conn);
                 let result = (|| {
-                    if repo.pin_count(&server_id, &track_id)? > 0 {
-                        return Err(AppError::new(
-                            ErrorCode::InvalidState,
-                            "download is pinned by an album or playlist",
-                            false,
-                        ));
-                    }
-                    if let Some(entry) = repo.remove_entry(&server_id, &track_id)? {
-                        remove_download_files(&entry);
+                    if let Some(entry) = repo
+                        .list_for_server(&server_id)?
+                        .into_iter()
+                        .find(|entry| entry.track_id == track_id)
+                    {
+                        entry.ensure_deletable()?;
+                        if let Some(removed) = repo.remove_entry(&server_id, &track_id)? {
+                            remove_download_files(&removed);
+                        }
                     }
                     Ok(())
                 })();
@@ -863,13 +892,15 @@ fn upsert_tracks(conn: &mut Connection, tracks: &[Track]) -> AppResult<()> {
                 "INSERT INTO tracks (
                     id, server_id, title, artist, artist_id, album, album_id, track_number, disc_number,
                     year, genre, duration_ms, cover_art_id, codec, bitrate_kbps, sample_rate_hz, bit_depth,
-                    channels, file_size_bytes, starred_at_ms, rating, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak
-                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)
+                    channels, file_size_bytes, starred_at_ms, rating, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, checksum_sha256
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)
                  ON CONFLICT(server_id, id) DO UPDATE SET
                    title=excluded.title, artist=excluded.artist, album=excluded.album,
                    duration_ms=excluded.duration_ms, codec=excluded.codec,
                    starred_at_ms=excluded.starred_at_ms, rating=excluded.rating,
-                   rg_track_gain=excluded.rg_track_gain, rg_album_gain=excluded.rg_album_gain",
+                   rg_track_gain=excluded.rg_track_gain, rg_track_peak=excluded.rg_track_peak,
+                   rg_album_gain=excluded.rg_album_gain, rg_album_peak=excluded.rg_album_peak,
+                   file_size_bytes=excluded.file_size_bytes, checksum_sha256=excluded.checksum_sha256",
             )
             .map_err(map_db_err)?;
         for t in tracks {
@@ -899,7 +930,8 @@ fn upsert_tracks(conn: &mut Connection, tracks: &[Track]) -> AppResult<()> {
                 t.replay_gain.track_gain_db,
                 t.replay_gain.track_peak,
                 t.replay_gain.album_gain_db,
-                t.replay_gain.album_peak
+                t.replay_gain.album_peak,
+                t.checksum_sha256
             ])
             .map_err(map_db_err)?;
             let sub = format!("{} {}", t.artist, t.album);

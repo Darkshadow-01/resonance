@@ -63,14 +63,16 @@ class AlbumPager(
             }
             val existing = if (reset) emptyList() else _state.value.items
             val seen = existing.mapTo(HashSet()) { it.id }
-            val merged = existing + page.items.filter { seen.add(it.id) }
+            val merged = (existing + page.items.filter { seen.add(it.id) })
+                .take(MAX_ITEMS)
+            val bounded = merged.size >= MAX_ITEMS
             _state.value = _state.value.copy(
                 items = merged,
-                nextCursor = page.nextCursor,
+                nextCursor = if (bounded) null else page.nextCursor,
                 loading = false,
                 initialLoading = false,
-                endReached = page.nextCursor == null,
-                error = null,
+                endReached = bounded || page.nextCursor == null,
+                error = if (bounded) "Showing the first $MAX_ITEMS albums; narrow your library to browse further." else null,
             )
         } catch (error: Throwable) {
             _state.value = _state.value.copy(
@@ -83,5 +85,6 @@ class AlbumPager(
 
     companion object {
         const val DEFAULT_PAGE_SIZE = 12
+        const val MAX_ITEMS = 500
     }
 }

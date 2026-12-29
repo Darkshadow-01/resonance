@@ -68,6 +68,9 @@ pub enum AudioCommand {
     ApplyEq {
         profile: EqProfile,
     },
+    SetReplayGain {
+        linear_gain: f32,
+    },
     Clear,
 }
 

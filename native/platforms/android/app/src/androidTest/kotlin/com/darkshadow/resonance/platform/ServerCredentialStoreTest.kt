@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,5 +55,22 @@ class ServerCredentialStoreTest {
 
         store.clear()
         assertNull(store.load())
+    }
+
+    @Test
+    fun corruptEnvelopeSurfacesRestoreFailureInsteadOfSignedOut() {
+        val prefs = context.getSharedPreferences(
+            ServerCredentialStore.PREFS_NAME,
+            android.content.Context.MODE_PRIVATE,
+        )
+        prefs.edit().putString(ServerCredentialStore.KEY_BLOB, "not-a-valid-envelope").commit()
+        try {
+            store.load()
+            fail("corrupt credentials must not load as null")
+        } catch (expected: IllegalStateException) {
+            assertTrue(expected.message!!.contains("credentials"))
+        } finally {
+            prefs.edit().remove(ServerCredentialStore.KEY_BLOB).commit()
+        }
     }
 }

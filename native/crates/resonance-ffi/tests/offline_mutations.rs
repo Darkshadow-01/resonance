@@ -54,11 +54,12 @@ fn offline_mutations_survive_restart_flush_once_and_surface_conflicts() {
     let root = temp_root("reconnect");
     let core = open_core(&root);
     let creds = core
-        .connect_server(
+        .connect_server_with_insecure(
             server.base_url.clone(),
             USERNAME.to_string(),
             PASSWORD.to_string(),
             SALT.to_string(),
+            true,
         )
         .expect("connect");
     core.start_library_sync(creds.clone()).expect("sync");
@@ -130,8 +131,8 @@ fn offline_mutations_survive_restart_flush_once_and_surface_conflicts() {
         assert_eq!(count, 2);
     }
 
-    // Reconnect: apply-then-503 once proves retry reuses the same idempotency key
-    // and the server only applies the mutation once.
+    // Reconnect: apply-then-503 once on an idempotent star proves transient
+    // retry is safe under standard Subsonic semantics (no nonstandard key).
     server.set_offline(false);
     server.set_apply_then_fail_once(true);
     let first_online = restarted
@@ -153,18 +154,22 @@ fn offline_mutations_survive_restart_flush_once_and_surface_conflicts() {
         .filter(|r| r.params.get("id").map(String::as_str) == Some("tr-01-1") && r.endpoint == "star")
         .collect();
     assert_eq!(star_requests.len(), 3);
-    assert!(star_requests
-        .windows(2)
-        .all(|w| w[0].idempotency_key == w[1].idempotency_key));
+    assert!(
+        requests
+            .iter()
+            .all(|r| !r.params.contains_key("idempotencyKey")),
+        "requests must use standard Subsonic parameters only"
+    );
 
     let applied = server.applied_mutations.lock().unwrap().clone();
-    assert_eq!(applied.len(), 6);
+    assert_eq!(applied.len(), 7);
     assert_eq!(
         applied
             .iter()
             .filter(|r| r.endpoint == "star")
             .count(),
-        1
+        2,
+        "idempotent star is retried safely after ambiguous failure"
     );
     assert_eq!(
         applied
@@ -250,7 +255,7 @@ fn offline_mutations_survive_restart_flush_once_and_surface_conflicts() {
         assert!(failed[0].payload_json.contains("\"starred\":false"));
     }
     let applied_before_retry = server.applied_mutations.lock().unwrap().len();
-    assert_eq!(applied_before_retry, 6, "conflict must not be applied");
+    assert_eq!(applied_before_retry, 7, "conflict must not be applied");
 
     // Explicit recovery retries the failed op without losing its payload.
     server.set_conflict(false);
@@ -265,7 +270,7 @@ fn offline_mutations_survive_restart_flush_once_and_surface_conflicts() {
         .expect("recovered flush");
     assert_eq!(recovered.applied, 1);
     assert_eq!(recovered.failed_total, 0);
-    assert_eq!(server.applied_mutations.lock().unwrap().len(), 7);
+    assert_eq!(server.applied_mutations.lock().unwrap().len(), 8);
     assert_eq!(
         restarted
             .library_snapshot()
@@ -275,6 +280,64 @@ fn offline_mutations_survive_restart_flush_once_and_surface_conflicts() {
     assert_eq!(restarted.library_snapshot().outbox_last_error, None);
 
     drop(restarted);
+    server.stop();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+
+#[test]
+fn ambiguous_playlist_create_after_apply_is_not_blindly_retried() {
+    let mut server = FixtureServer::start();
+    let root = temp_root("ambiguous_playlist");
+    let core = open_core(&root);
+    let creds = core
+        .connect_server_with_insecure(
+            server.base_url.clone(),
+            USERNAME.to_string(),
+            PASSWORD.to_string(),
+            SALT.to_string(),
+            true,
+        )
+        .expect("connect");
+    core.start_library_sync(creds.clone()).expect("sync");
+    wait_for_sync(&core);
+
+    let server_id = creds.server_id.clone();
+    core.create_playlist(server_id.clone(), "Once Only".into(), vec!["tr-01-1".into()])
+        .expect("queue playlist create");
+    assert_eq!(core.library_snapshot().outbox_pending, 1);
+
+    // Server applies createPlaylist then responds 503. Standard Subsonic has no
+    // idempotency key, so the client must not auto-retry and create a duplicate.
+    server.set_apply_then_fail_once(true);
+    let first = core
+        .flush_outbox(server_id.clone(), true)
+        .expect("first flush");
+    assert_eq!(first.applied, 0);
+    assert_eq!(first.failed, 1);
+    assert_eq!(first.retried, 0);
+    assert_eq!(first.pending, 0);
+
+    let second = core
+        .flush_outbox(server_id.clone(), true)
+        .expect("second flush");
+    assert_eq!(second.applied, 0);
+    assert_eq!(second.pending, 0);
+
+    let applied = server.applied_mutations.lock().unwrap().clone();
+    assert_eq!(applied.len(), 1, "apply-then-503 must not duplicate createPlaylist");
+    assert_eq!(applied[0].endpoint, "createPlaylist");
+    let snap = core.library_snapshot();
+    assert_eq!(snap.outbox_failed, 1);
+    assert!(
+        snap.outbox_last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("ambiguous")),
+        "ambiguous failure should be visible: {:?}",
+        snap.outbox_last_error
+    );
+
+    drop(core);
     server.stop();
     let _ = std::fs::remove_dir_all(root);
 }

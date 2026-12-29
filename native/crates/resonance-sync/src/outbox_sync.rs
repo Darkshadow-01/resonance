@@ -146,13 +146,21 @@ fn build_request(op: &OutboxOp) -> AppResult<MutationRequest> {
             ));
         }
     };
-    params.push(("idempotencyKey", op.idempotency_key.clone()));
     Ok(MutationRequest { endpoint, params })
 }
 
 pub fn retry_backoff_ms(attempts: u32) -> i64 {
     let exponent = attempts.saturating_sub(1).min(6);
     (5_000_i64 << exponent).min(300_000)
+}
+
+/// Mutations that are idempotent under standard OpenSubsonic semantics and
+/// therefore safe to retry after an ambiguous network/5xx failure.
+fn is_idempotent(op_kind: &str) -> bool {
+    matches!(
+        op_kind,
+        "set_starred" | "set_rating" | "scrobble"
+    )
 }
 
 fn now_ms() -> i64 {
@@ -272,7 +280,7 @@ impl<'a> OutboxSyncEngine<'a> {
                     })?;
                     summary.applied += 1;
                 }
-                Err(err) if err.retryable => {
+                Err(err) if err.retryable && is_idempotent(&op.op_kind) => {
                     let attempts = op.attempts.saturating_add(1);
                     let next_retry_ms = now_ms().saturating_add(retry_backoff_ms(attempts));
                     self.write_call(|reply| WriteCommand::RescheduleMutation {
@@ -284,6 +292,22 @@ impl<'a> OutboxSyncEngine<'a> {
                     summary.retried += 1;
                     // Connectivity or server availability is likely down; retry later.
                     break;
+                }
+                Err(err) if err.retryable => {
+                    // Standard OpenSubsonic has no idempotency-key contract. A transient
+                    // failure after sending a playlist mutation is ambiguous (the server may
+                    // have applied it), so surface it for explicit recovery instead of
+                    // blindly replaying and risking a duplicate. The op stays in SQLite.
+                    self.write_call(|reply| WriteCommand::FailMutation {
+                        seq: op.seq,
+                        error: format!(
+                            "ambiguous failure after send; not retried to avoid duplicate: {}",
+                            err.message
+                        ),
+                        failed_at_ms: now_ms(),
+                        reply,
+                    })?;
+                    summary.failed += 1;
                 }
                 Err(err) => {
                     self.write_call(|reply| WriteCommand::FailMutation {

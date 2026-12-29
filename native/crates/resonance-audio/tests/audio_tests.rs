@@ -2,7 +2,7 @@
 
 use resonance_audio::{
     AudioConfig, DspChain, LocalFileSource, OptionalResampler, SharedRenderState, SpscPcmRing,
-    TrackDecoder,
+    TrackDecoder, LIMITER_CEILING,
 };
 use resonance_domain::{select_replay_gain, EqProfile, ReplayGainMetadata, ReplayGainMode};
 use std::path::PathBuf;
@@ -40,8 +40,12 @@ fn dsp_limiter_prevents_hard_clipping() {
     let mut buf = vec![0.9_f32; 2048];
     let (pl, pr) = dsp.process_interleaved(&mut buf, 2);
     assert!(dsp.limiter_engaged());
-    assert!(pl <= 1.0 && pr <= 1.0);
-    assert!(buf.iter().all(|s| s.abs() <= 1.0));
+    assert!(pl <= LIMITER_CEILING as f32 + 1e-6 && pr <= LIMITER_CEILING as f32 + 1e-6);
+    assert!(pl < 1.0 && pr < 1.0);
+    assert!(
+        buf.iter().all(|s| s.abs() <= LIMITER_CEILING as f32 + 1e-6),
+        "limiter output must stay at or below configured ceiling {LIMITER_CEILING}"
+    );
 }
 
 #[test]
@@ -51,7 +55,7 @@ fn render_underrun_fades_to_zero_without_popping() {
         channels: 2,
         pcm_ring_samples: 512,
     };
-    let mut state = SharedRenderState::new(&cfg);
+    let state = SharedRenderState::new(&cfg);
     state.metrics.is_playing.store(true, Ordering::Release);
     state.ring.push_slice(&[0.8, 0.8, 0.8, 0.8]);
 

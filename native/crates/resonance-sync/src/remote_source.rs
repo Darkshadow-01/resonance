@@ -354,18 +354,34 @@ impl TranscodeStreamControl {
 }
 
 /// Sequential live HTTP ByteSource for transcoded streams (e.g. MP3 bandwidth-saver mode).
-/// When the server supports `timeOffset`, seeking is executed at the control plane by
-/// cancelling this stream and opening a fresh one at `?timeOffset=<sec>`.
+/// Keeps a bounded sliding window of unread bytes and supports deterministic seek via
+/// range refetch when the server honors `Range`; `timeOffset` restarts remain control-plane.
+struct TranscodeRefetch {
+    http: reqwest::Client,
+    url: Url,
+}
+
 pub struct TranscodeHttpByteSource {
     runtime: Handle,
     response: Option<reqwest::Response>,
+    /// Unread window; consumed bytes are dropped/compacted to keep RSS bounded.
     bytes: Vec<u8>,
-    pos: usize,
+    /// Absolute byte offset at `bytes[0]`.
+    buf_start: u64,
+    /// Index into `bytes` of the current logical read position.
+    start_off: usize,
+    /// Absolute logical position (buf_start + start_off).
+    position: u64,
     eof: bool,
     control: Arc<TranscodeStreamControl>,
     _permit: Option<OwnedSemaphorePermit>,
     capability: SeekCapability,
+    refetch: Option<TranscodeRefetch>,
 }
+
+const TRANSCODE_COMPACT_THRESHOLD: usize = 64 * 1024;
+/// Hard bound on retained unread transcode bytes (2 MB intent).
+pub const TRANSCODE_MAX_UNREAD_BYTES: usize = WINDOW_BYTES;
 
 impl TranscodeHttpByteSource {
     pub fn open(
@@ -377,10 +393,10 @@ impl TranscodeHttpByteSource {
         bitrate_kbps: u16,
     ) -> io::Result<Self> {
         let permit = runtime
-            .block_on(stream_slots.acquire_owned())
+            .block_on(Arc::clone(&stream_slots).acquire_owned())
             .map_err(|_| io::Error::new(io::ErrorKind::ConnectionAborted, "stream gate closed"))?;
         let response = runtime
-            .block_on(http.get(url).send())
+            .block_on(http.get(url.clone()).send())
             .map_err(|_| io::Error::new(io::ErrorKind::ConnectionAborted, "stream request failed"))?;
         let status = response.status();
         if !status.is_success() {
@@ -398,15 +414,22 @@ impl TranscodeHttpByteSource {
             runtime,
             response: Some(response),
             bytes: Vec::new(),
-            pos: 0,
+            buf_start: 0,
+            start_off: 0,
+            position: 0,
             eof: false,
             control: Arc::new(TranscodeStreamControl::new(bitrate_kbps)),
             _permit: Some(permit),
             capability,
+            refetch: Some(TranscodeRefetch { http, url }),
         })
     }
 
-    pub fn from_initial_chunk(bytes: Vec<u8>, supports_time_offset: bool) -> Self {
+    pub fn from_initial_chunk(mut bytes: Vec<u8>, supports_time_offset: bool) -> Self {
+        // Bound retained memory even when a caller supplies an oversized initial chunk.
+        if bytes.len() > TRANSCODE_MAX_UNREAD_BYTES {
+            bytes.truncate(TRANSCODE_MAX_UNREAD_BYTES);
+        }
         let capability = if supports_time_offset {
             SeekCapability::TranscodeOffset
         } else {
@@ -420,33 +443,132 @@ impl TranscodeHttpByteSource {
             runtime: Handle::current(),
             response: None,
             bytes,
-            pos: 0,
+            buf_start: 0,
+            start_off: 0,
+            position: 0,
             eof: true,
             control,
             _permit: None,
             capability,
+            refetch: None,
         }
     }
 
     pub fn control(&self) -> Arc<TranscodeStreamControl> {
         Arc::clone(&self.control)
     }
+
+    /// Unread bytes currently retained in the bounded sliding window.
+    pub fn buffered_unread_bytes(&self) -> usize {
+        self.bytes.len().saturating_sub(self.start_off)
+    }
+
+    fn compact_consumed(&mut self) {
+        if self.start_off == 0 {
+            return;
+        }
+        if self.start_off >= TRANSCODE_COMPACT_THRESHOLD || self.start_off == self.bytes.len() {
+            self.bytes.copy_within(self.start_off.., 0);
+            self.bytes.truncate(self.bytes.len() - self.start_off);
+            self.buf_start = self.position;
+            self.start_off = 0;
+        }
+    }
+
+    fn publish_buffered(&self) {
+        // Report absolute stream frontier (compressed bytes received from start), not the
+        // retained unread window, so seek clamping matches decoder timeline semantics.
+        self.control.buffered_bytes.store(
+            self.buf_start.saturating_add(self.bytes.len() as u64),
+            Ordering::Release,
+        );
+    }
+
+    fn refetch_at(&mut self, target: u64) -> io::Result<()> {
+        let (http, url) = {
+            let Some(refetch) = self.refetch.as_ref() else {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "transcode seek outside buffered window has no network source",
+                ));
+            };
+            (refetch.http.clone(), refetch.url.clone())
+        };
+        self.response = None;
+        self.control.cancel_tx.send_replace(false);
+        let mut request = http.get(url);
+        if target > 0 {
+            request = request.header("Range", format!("bytes={target}-"));
+        }
+        let response = self
+            .runtime
+            .block_on(request.send())
+            .map_err(|_| io::Error::new(io::ErrorKind::ConnectionAborted, "stream request failed"))?;
+        let status = response.status();
+        if target > 0 {
+            if status.as_u16() != 206 {
+                if status.is_success() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "server ignored byte range",
+                    ));
+                }
+                return Err(io::Error::new(
+                    status_error_kind(status.as_u16()),
+                    format!("stream HTTP {}", status.as_u16()),
+                ));
+            }
+            let start = response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("bytes "))
+                .and_then(|v| v.split_once('-'))
+                .and_then(|(start, _)| start.parse::<u64>().ok());
+            if start != Some(target) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "server returned an unexpected byte range",
+                ));
+            }
+        } else if !status.is_success() {
+            return Err(io::Error::new(
+                status_error_kind(status.as_u16()),
+                format!("stream HTTP {}", status.as_u16()),
+            ));
+        }
+        self.bytes.clear();
+        self.buf_start = target;
+        self.start_off = 0;
+        self.position = target;
+        self.eof = false;
+        self.response = Some(response);
+        self.publish_buffered();
+        Ok(())
+    }
 }
 
 impl Read for TranscodeHttpByteSource {
     fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
-        if self.pos < self.bytes.len() {
-            let avail = self.bytes.len() - self.pos;
-            let n = avail.min(dst.len());
-            dst[..n].copy_from_slice(&self.bytes[self.pos..self.pos + n]);
-            self.pos += n;
-            return Ok(n);
-        }
-        if self.eof {
+        if dst.is_empty() {
             return Ok(0);
         }
+        self.compact_consumed();
         let mut cancel = self.control.cancel_tx.subscribe();
         loop {
+            let available = self.bytes.len().saturating_sub(self.start_off);
+            if available > 0 {
+                let n = available.min(dst.len());
+                dst[..n].copy_from_slice(&self.bytes[self.start_off..self.start_off + n]);
+                self.start_off += n;
+                self.position += n as u64;
+                self.compact_consumed();
+                self.publish_buffered();
+                return Ok(n);
+            }
+            if self.eof {
+                return Ok(0);
+            }
             if *cancel.borrow() {
                 return Err(io::Error::new(
                     io::ErrorKind::ConnectionAborted,
@@ -458,10 +580,14 @@ impl Read for TranscodeHttpByteSource {
                 return Ok(0);
             };
             let Some(chunk_result) = self.runtime.block_on(await_or_cancel(response.chunk(), &mut cancel)) else {
-                return Err(io::Error::new(
-                    io::ErrorKind::ConnectionAborted,
-                    "stream cancelled",
-                ));
+                if *cancel.borrow() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        "stream cancelled",
+                    ));
+                }
+                self.control.cancel_tx.send_replace(false);
+                continue;
             };
             let chunk = chunk_result
                 .map_err(|_| io::Error::new(io::ErrorKind::ConnectionAborted, "stream body failed"))?;
@@ -472,15 +598,15 @@ impl Read for TranscodeHttpByteSource {
             if chunk.is_empty() {
                 continue;
             }
+            if self.buffered_unread_bytes() + chunk.len() > TRANSCODE_MAX_UNREAD_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "transcode stream chunk exceeds bounded unread window",
+                ));
+            }
             self.bytes.extend_from_slice(&chunk);
-            self.control
-                .buffered_bytes
-                .store(self.bytes.len() as u64, Ordering::Release);
-            let avail = self.bytes.len() - self.pos;
-            let n = avail.min(dst.len());
-            dst[..n].copy_from_slice(&self.bytes[self.pos..self.pos + n]);
-            self.pos += n;
-            return Ok(n);
+            self.publish_buffered();
+            // Deliver from bounded buffer; chunk-sized overrun (if any) is drained first next read.
         }
     }
 }
@@ -489,17 +615,29 @@ impl Seek for TranscodeHttpByteSource {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
         let target: i128 = match pos {
             SeekFrom::Start(n) => n as i128,
-            SeekFrom::Current(delta) => self.pos as i128 + delta as i128,
-            SeekFrom::End(delta) => self.bytes.len() as i128 + delta as i128,
+            SeekFrom::Current(delta) => self.position as i128 + delta as i128,
+            SeekFrom::End(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "transcode stream length is unknown",
+                ));
+            }
         };
-        if target < 0 || target as usize > self.bytes.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "transcode seek outside buffered window — use timeOffset restart",
-            ));
+        if target < 0 || target > u64::MAX as i128 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "negative seek"));
         }
-        self.pos = target as usize;
-        Ok(self.pos as u64)
+        let target = target as u64;
+        let end = self.buf_start + self.bytes.len() as u64;
+        if target >= self.buf_start && target <= end {
+            self.start_off = (target - self.buf_start) as usize;
+            self.position = target;
+            self.compact_consumed();
+            self.publish_buffered();
+            return Ok(target);
+        }
+        self.refetch_at(target)?;
+        self.publish_buffered();
+        Ok(target)
     }
 }
 
@@ -509,7 +647,7 @@ impl ByteSource for TranscodeHttpByteSource {
     }
 
     fn buffered_frontier_bytes(&self) -> u64 {
-        self.bytes.len() as u64
+        self.buf_start + self.bytes.len() as u64
     }
 
     fn seek_capability(&self) -> SeekCapability {

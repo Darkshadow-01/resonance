@@ -203,17 +203,16 @@ impl QueueState {
             self.cursor = 0;
         } else {
             self.apply_effective_ids(desired);
-            let new_cursor = if effective_index < self.cursor {
-                self.cursor - 1
+            self.cursor = if effective_index < self.cursor {
+                (self.cursor - 1).min(self.base_ids.len() - 1)
             } else {
-                self.cursor
+                self.cursor.min(self.base_ids.len() - 1)
             };
-            self.cursor = new_cursor.min(self.base_ids.len() - 1);
             if let Some(active) = current {
-                let active_pos = self.effective_order().into_iter().position(|idx| {
+                let order = self.effective_order();
+                if let Some(pos) = order.iter().position(|&idx| {
                     self.base_ids.get(idx).map(String::as_str) == Some(active.as_str())
-                });
-                if let Some(pos) = active_pos {
+                }) {
                     self.cursor = pos;
                 }
             }
@@ -239,7 +238,8 @@ impl QueueState {
         desired.insert(to_effective, moved);
         self.apply_effective_ids(desired);
         if let Some(active) = current {
-            if let Some(pos) = self.effective_order().into_iter().position(|idx| {
+            let order = self.effective_order();
+            if let Some(pos) = order.iter().position(|&idx| {
                 self.base_ids.get(idx).map(String::as_str) == Some(active.as_str())
             }) {
                 self.cursor = pos;

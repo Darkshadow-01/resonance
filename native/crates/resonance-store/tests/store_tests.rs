@@ -221,6 +221,7 @@ fn player_queue_state_and_tracks_persist_across_writer_reopen() {
     let tracks = vec![
         QueueTrackRecord {
             track_id: "t1".into(),
+            server_id: None,
             title: "One".into(),
             artist: "Artist".into(),
             album: "Album".into(),
@@ -232,6 +233,7 @@ fn player_queue_state_and_tracks_persist_across_writer_reopen() {
         },
         QueueTrackRecord {
             track_id: "t2".into(),
+            server_id: None,
             title: "Two".into(),
             artist: "Artist".into(),
             album: "Album".into(),
@@ -243,6 +245,7 @@ fn player_queue_state_and_tracks_persist_across_writer_reopen() {
         },
         QueueTrackRecord {
             track_id: "t3".into(),
+            server_id: None,
             title: "Three".into(),
             artist: "Artist".into(),
             album: "Album".into(),
@@ -311,6 +314,7 @@ fn offline_mutations_apply_locally_and_retry_backoff_preserves_conflicts() {
             url: "http://fixture".into(),
             username: "u".into(),
             open_subsonic: true,
+            allow_insecure: false,
             capabilities_json: "{}".into(),
             last_active_at: 1,
             reply,
@@ -338,6 +342,7 @@ fn offline_mutations_apply_locally_and_retry_backoff_preserves_conflicts() {
         bit_depth: None,
         channels: None,
         file_size_bytes: None,
+        checksum_sha256: None,
         starred_at_ms: None,
         rating: None,
         replay_gain: resonance_domain::ReplayGainMetadata {
