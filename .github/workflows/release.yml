@@ -50,9 +50,13 @@ jobs:
           test "$tag" = "$pkg" || { echo "::error::tag $tag != package version $pkg"; exit 1; }
           test "$tag" = "$cargo" || { echo "::error::tag $tag != cargo version $cargo"; exit 1; }
 
+  quality:
+    name: Quality gates
+    uses: ./.github/workflows/ci.yml
+
   build-desktop:
     name: Build (${{ matrix.platform }})
-    needs: verify-tag
+    needs: [verify-tag, quality]
     strategy:
       fail-fast: false
       matrix:

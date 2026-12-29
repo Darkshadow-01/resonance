@@ -1,0 +1,29 @@
+# Optional live Navidrome service for the ignored integration test
+# (`cargo test -p resonance-core --test live_navidrome -- --ignored`).
+#
+# The test expects an admin/admin password of `resonance-test` and a scanned
+# fixture library containing at least one album with two songs. Point
+# NAVIDROME_MUSIC_PATH at a directory of tagged test audio before starting;
+# this service is opt-in and never required for hermetic tests.
+services:
+  navidrome:
+    image: deluan/navidrome:0.54.3
+    ports:
+      - "4533:4533"
+    environment:
+      ND_LOGLEVEL: info
+      ND_SCANSCHEDULE: "1m"
+      ND_DEVAUTOCREATEADMINUSER: admin
+      ND_DEVAUTOCREATEADMINPASSWORD: resonance-test
+    volumes:
+      - "${NAVIDROME_MUSIC_PATH:-./test-vectors/navidrome-music}:/music:ro"
+      - navidrome-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:4533/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  navidrome-data:
