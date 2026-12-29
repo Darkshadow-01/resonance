@@ -18,7 +18,7 @@ pub mod worker;
 pub use decode::{DecodedStreamInfo, TrackDecoder};
 pub use dsp::{BiquadFilter, DspChain, SignalPathReport, LIMITER_CEILING};
 pub use engine::{AudioCommand, AudioConfig, AudioEngine, PlaybackPhase};
-pub use metrics::{AudioMetersSnapshot, AtomicAudioMetrics};
+pub use metrics::{AtomicAudioMetrics, AudioMetersSnapshot};
 pub use resample::OptionalResampler;
 pub use ring_buffer::SpscPcmRing;
 pub use source::{ByteSource, LocalFileSource, SourceDescriptor};

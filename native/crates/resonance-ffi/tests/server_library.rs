@@ -35,7 +35,12 @@ fn wait_for_sync(core: &ResonanceCore) {
     loop {
         let snap = core.library_snapshot();
         if !snap.syncing && snap.sync_phase != SnapshotSyncPhase::Idle {
-            assert_eq!(snap.sync_phase, SnapshotSyncPhase::Complete, "sync error: {:?}", snap.sync_error);
+            assert_eq!(
+                snap.sync_phase,
+                SnapshotSyncPhase::Complete,
+                "sync error: {:?}",
+                snap.sync_error
+            );
             assert_eq!(snap.sync_error, None);
             return;
         }
@@ -94,9 +99,15 @@ fn connect_sync_then_page_two_from_sqlite_and_restore_offline() {
         )
         .expect("connect server");
     assert_eq!(creds.token_hex, common::expected_token());
-    assert_eq!(creds.server_id, format!("{}::{}", server.base_url, USERNAME).to_lowercase());
+    assert_eq!(
+        creds.server_id,
+        format!("{}::{}", server.base_url, USERNAME).to_lowercase()
+    );
     let connected = core.library_snapshot();
-    assert_eq!(connected.active_server_id.as_deref(), Some(creds.server_id.as_str()));
+    assert_eq!(
+        connected.active_server_id.as_deref(),
+        Some(creds.server_id.as_str())
+    );
 
     core.start_library_sync(creds.clone()).expect("start sync");
     wait_for_sync(&core);
@@ -160,10 +171,16 @@ fn connect_sync_then_page_two_from_sqlite_and_restore_offline() {
         .cover_art_path("al-01".to_string(), 256)
         .expect("cover path")
         .expect("cover path present");
-    assert_eq!(std::fs::read(&cover_path).expect("cached cover bytes").len(), 8);
+    assert_eq!(
+        std::fs::read(&cover_path)
+            .expect("cached cover bytes")
+            .len(),
+        8
+    );
     // Second lookup is served from the exact-size cache.
     assert_eq!(
-        core.cover_art_path("al-01".to_string(), 256).expect("cached"),
+        core.cover_art_path("al-01".to_string(), 256)
+            .expect("cached"),
         Some(cover_path)
     );
 
@@ -171,9 +188,14 @@ fn connect_sync_then_page_two_from_sqlite_and_restore_offline() {
     drop(core);
     server.stop();
     let reopened = open_core(&root);
-    reopened.restore_server(creds.clone()).expect("restore server");
+    reopened
+        .restore_server(creds.clone())
+        .expect("restore server");
     let restored = reopened.library_snapshot();
-    assert_eq!(restored.active_server_id.as_deref(), Some(creds.server_id.as_str()));
+    assert_eq!(
+        restored.active_server_id.as_deref(),
+        Some(creds.server_id.as_str())
+    );
     assert_eq!(restored.album_count, ALBUM_COUNT as u64);
     assert_eq!(restored.track_count, (ALBUM_COUNT * 2) as u64);
     assert_eq!(restored.sync_phase, SnapshotSyncPhase::Idle);

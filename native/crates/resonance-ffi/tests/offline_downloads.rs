@@ -5,8 +5,7 @@ mod common;
 
 use common::{FixtureServer, PASSWORD, SALT, USERNAME};
 use resonance_ffi::c_abi::{
-    resonance_audio_read_meters, resonance_audio_render_f32, ResonanceAudioHandle,
-    ResonanceMeters,
+    resonance_audio_read_meters, resonance_audio_render_f32, ResonanceAudioHandle, ResonanceMeters,
 };
 use resonance_ffi::snapshots::{
     DownloadPinKind, SnapshotDownloadState, SnapshotPlaybackPhase, SnapshotSeekKind,
@@ -155,7 +154,10 @@ fn core_download_updates_sqlite_pins_and_cap_then_plays_offline() {
             .expect("completed path")
             .expect("completed row")
     };
-    assert_eq!(std::fs::metadata(&final_path).expect("final file").len(), expected_bytes);
+    assert_eq!(
+        std::fs::metadata(&final_path).expect("final file").len(),
+        expected_bytes
+    );
     assert!(!PathBuf::from(format!("{final_path}.part")).exists());
 
     core.download_track(creds.server_id.clone(), "tr-01-2".into(), None, None)
@@ -202,7 +204,10 @@ fn core_download_updates_sqlite_pins_and_cap_then_plays_offline() {
     )
     .expect("play offline download");
     let selected = core.playback_snapshot();
-    assert_eq!(selected.source_kind, Some(SnapshotSourceKind::LocalDownload));
+    assert_eq!(
+        selected.source_kind,
+        Some(SnapshotSourceKind::LocalDownload)
+    );
     assert_eq!(
         selected.source_summary.as_deref(),
         Some("Local download · FLAC")
@@ -233,7 +238,10 @@ fn core_download_updates_sqlite_pins_and_cap_then_plays_offline() {
         .expect("delete album download entity");
     assert_eq!(removed, 1);
     assert!(core.library_snapshot().downloads.is_empty());
-    assert!(!Path::new(&final_path).exists(), "delete must remove final file");
+    assert!(
+        !Path::new(&final_path).exists(),
+        "delete must remove final file"
+    );
     let conn = open_read_conn(&root.join("resonance.sqlite")).expect("read db");
     assert!(resonance_store::DownloadsRepo::new(&conn)
         .completed_local_path(&creds.server_id, "tr-01-1")

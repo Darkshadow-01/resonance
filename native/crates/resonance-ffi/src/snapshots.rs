@@ -1,9 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Coalesced version counters telling native shells *which* slice changed.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, uniffi::Record,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, uniffi::Record)]
 pub struct StateVersions {
     pub library_version: u64,
     pub playback_version: u64,

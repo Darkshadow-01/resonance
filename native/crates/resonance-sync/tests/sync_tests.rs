@@ -23,14 +23,20 @@ fn continuity_merge_prefers_higher_hlc_per_slice() {
     q_local.set_queue(vec!["a".into(), "b".into()], 0);
     let mut local = ContinuitySnapshot {
         queue: q_local,
-        queue_hlc: HlcTimestamp { physical_ms: 100, logical: 0 },
+        queue_hlc: HlcTimestamp {
+            physical_ms: 100,
+            logical: 0,
+        },
         active_device: Some(DeviceHeartbeat {
             device_id: "android-1".into(),
             device_name: "Pixel".into(),
             is_playing: true,
             current_track_id: Some("a".into()),
             position_ms: 5_000,
-            hlc: HlcTimestamp { physical_ms: 200, logical: 0 },
+            hlc: HlcTimestamp {
+                physical_ms: 200,
+                logical: 0,
+            },
         }),
         eq_profiles: Vec::new(),
         output_rules: Vec::new(),
@@ -40,14 +46,20 @@ fn continuity_merge_prefers_higher_hlc_per_slice() {
     q_remote.set_queue(vec!["x".into(), "y".into()], 1);
     let remote = ContinuitySnapshot {
         queue: q_remote,
-        queue_hlc: HlcTimestamp { physical_ms: 300, logical: 0 }, // Newer queue wins.
+        queue_hlc: HlcTimestamp {
+            physical_ms: 300,
+            logical: 0,
+        }, // Newer queue wins.
         active_device: Some(DeviceHeartbeat {
             device_id: "mac-1".into(),
             device_name: "MacBook".into(),
             is_playing: false,
             current_track_id: Some("x".into()),
             position_ms: 1_000,
-            hlc: HlcTimestamp { physical_ms: 150, logical: 0 }, // Older heartbeat ignored.
+            hlc: HlcTimestamp {
+                physical_ms: 150,
+                logical: 0,
+            }, // Older heartbeat ignored.
         }),
         eq_profiles: Vec::new(),
         output_rules: Vec::new(),

@@ -1,7 +1,6 @@
 use crate::db::map_db_err;
 use resonance_domain::{
-    Album, AppResult, AudioCodec, DetectedCapabilities, Page, PageCursor, ReplayGainMetadata,
-    Track,
+    Album, AppResult, AudioCodec, DetectedCapabilities, Page, PageCursor, ReplayGainMetadata, Track,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
@@ -102,10 +101,7 @@ impl<'a> LibraryReader<'a> {
         })
     }
 
-    pub fn server_capabilities(
-        &self,
-        server_id: &str,
-    ) -> AppResult<Option<DetectedCapabilities>> {
+    pub fn server_capabilities(&self, server_id: &str) -> AppResult<Option<DetectedCapabilities>> {
         let row: Option<(i64, String)> = self
             .conn
             .query_row(
@@ -118,8 +114,8 @@ impl<'a> LibraryReader<'a> {
         let Some((open_subsonic, capabilities_json)) = row else {
             return Ok(None);
         };
-        let mut caps = serde_json::from_str::<DetectedCapabilities>(&capabilities_json)
-            .unwrap_or_default();
+        let mut caps =
+            serde_json::from_str::<DetectedCapabilities>(&capabilities_json).unwrap_or_default();
         caps.open_subsonic = open_subsonic != 0;
         Ok(Some(caps))
     }
@@ -247,7 +243,12 @@ impl<'a> LibraryReader<'a> {
     }
 
     /// FTS5 prefix search across artists, albums, tracks, and playlists.
-    pub fn search_ids(&self, server_id: &str, query: &str, limit: usize) -> AppResult<Vec<(String, String)>> {
+    pub fn search_ids(
+        &self,
+        server_id: &str,
+        query: &str,
+        limit: usize,
+    ) -> AppResult<Vec<(String, String)>> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
             return Ok(Vec::new());
@@ -265,9 +266,10 @@ impl<'a> LibraryReader<'a> {
             )
             .map_err(map_db_err)?;
         let rows = stmt
-            .query_map(params![server_id, fts_query, limit.clamp(1, 100) as i64], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })
+            .query_map(
+                params![server_id, fts_query, limit.clamp(1, 100) as i64],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
             .map_err(map_db_err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(map_db_err)?;

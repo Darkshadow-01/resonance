@@ -5,8 +5,8 @@ pub mod continuity;
 pub mod delta_sync;
 pub mod download_worker;
 pub mod hlc;
-pub mod remote_source;
 pub mod outbox_sync;
+pub mod remote_source;
 pub mod subsonic;
 
 pub use continuity::{ContinuitySnapshot, DeviceHeartbeat, RelayClient};

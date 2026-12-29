@@ -14,16 +14,9 @@ const WINDOW_BYTES: usize = 2 * 1024 * 1024; // 2 MB sliding cache keeps mobile 
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedPlaybackSource {
-    LocalDownload {
-        path: String,
-    },
-    RemoteOriginal {
-        url: Url,
-    },
-    RemoteTranscode {
-        url: Url,
-        max_bitrate_kbps: u16,
-    },
+    LocalDownload { path: String },
+    RemoteOriginal { url: Url },
+    RemoteTranscode { url: Url, max_bitrate_kbps: u16 },
 }
 
 /// Resolves playback for one synced track: completed local download always wins,
@@ -213,11 +206,15 @@ impl RangeHttpByteSource {
 
         let mut window = Vec::with_capacity(expected_len.min(256 * 1024));
         loop {
-            let Some(chunk_result) = self.runtime.block_on(await_or_cancel(resp.chunk(), &mut cancel)) else {
+            let Some(chunk_result) = self
+                .runtime
+                .block_on(await_or_cancel(resp.chunk(), &mut cancel))
+            else {
                 return Ok(false);
             };
-            let chunk = chunk_result
-                .map_err(|_| io::Error::new(io::ErrorKind::ConnectionAborted, "stream body failed"))?;
+            let chunk = chunk_result.map_err(|_| {
+                io::Error::new(io::ErrorKind::ConnectionAborted, "stream body failed")
+            })?;
             let Some(chunk) = chunk else { break };
             if window.len() + chunk.len() > expected_len {
                 return Err(io::Error::new(
@@ -397,7 +394,9 @@ impl TranscodeHttpByteSource {
             .map_err(|_| io::Error::new(io::ErrorKind::ConnectionAborted, "stream gate closed"))?;
         let response = runtime
             .block_on(http.get(url.clone()).send())
-            .map_err(|_| io::Error::new(io::ErrorKind::ConnectionAborted, "stream request failed"))?;
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::ConnectionAborted, "stream request failed")
+            })?;
         let status = response.status();
         if !status.is_success() {
             return Err(io::Error::new(
@@ -500,10 +499,9 @@ impl TranscodeHttpByteSource {
         if target > 0 {
             request = request.header("Range", format!("bytes={target}-"));
         }
-        let response = self
-            .runtime
-            .block_on(request.send())
-            .map_err(|_| io::Error::new(io::ErrorKind::ConnectionAborted, "stream request failed"))?;
+        let response = self.runtime.block_on(request.send()).map_err(|_| {
+            io::Error::new(io::ErrorKind::ConnectionAborted, "stream request failed")
+        })?;
         let status = response.status();
         if target > 0 {
             if status.as_u16() != 206 {
@@ -579,7 +577,10 @@ impl Read for TranscodeHttpByteSource {
                 self.eof = true;
                 return Ok(0);
             };
-            let Some(chunk_result) = self.runtime.block_on(await_or_cancel(response.chunk(), &mut cancel)) else {
+            let Some(chunk_result) = self
+                .runtime
+                .block_on(await_or_cancel(response.chunk(), &mut cancel))
+            else {
                 if *cancel.borrow() {
                     return Err(io::Error::new(
                         io::ErrorKind::ConnectionAborted,
@@ -589,8 +590,9 @@ impl Read for TranscodeHttpByteSource {
                 self.control.cancel_tx.send_replace(false);
                 continue;
             };
-            let chunk = chunk_result
-                .map_err(|_| io::Error::new(io::ErrorKind::ConnectionAborted, "stream body failed"))?;
+            let chunk = chunk_result.map_err(|_| {
+                io::Error::new(io::ErrorKind::ConnectionAborted, "stream body failed")
+            })?;
             let Some(chunk) = chunk else {
                 self.eof = true;
                 return Ok(0);

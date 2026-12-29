@@ -283,8 +283,7 @@ impl DspChain {
                     // Smooth tanh knee that never exceeds the configured ceiling.
                     let excess = abs_v - self.limiter_ceiling;
                     let headroom = 1.0 - self.limiter_ceiling;
-                    let compressed =
-                        self.limiter_ceiling + headroom * (excess / headroom).tanh();
+                    let compressed = self.limiter_ceiling + headroom * (excess / headroom).tanh();
                     v = v.signum() * compressed.min(self.limiter_ceiling);
                 }
                 let out = v as f32;

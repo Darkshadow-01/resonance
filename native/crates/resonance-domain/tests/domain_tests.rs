@@ -4,7 +4,8 @@ use resonance_domain::*;
 
 #[test]
 fn lrc_and_word_tags_binary_search() {
-    let raw = "[00:00.00]<00:00.00>Hello <00:00.50>world\n[00:04.25]Second line\n[00:10.00]Third line\n";
+    let raw =
+        "[00:00.00]<00:00.00>Hello <00:00.50>world\n[00:04.25]Second line\n[00:10.00]Third line\n";
     let doc = LyricDocument::parse_lrc(raw);
     assert!(doc.synced);
     assert_eq!(doc.lines.len(), 3);
@@ -254,10 +255,7 @@ fn queue_shuffle_is_deterministic_and_preserves_active_track() {
 #[test]
 fn queue_remove_and_reorder_use_effective_order_and_keep_current_track() {
     let mut queue = QueueState::default();
-    queue.set_queue(
-        vec!["a".into(), "b".into(), "c".into(), "d".into()],
-        2,
-    );
+    queue.set_queue(vec!["a".into(), "b".into(), "c".into(), "d".into()], 2);
     assert_eq!(queue.current_track_id(), Some("c"));
 
     assert!(!queue.remove_at(99));
@@ -304,10 +302,8 @@ fn queue_edits_on_shuffled_queue_keep_seeded_order_semantics() {
         .expect("non-current item");
     let removed = original[remove_at].clone();
     assert!(queue.remove_at(remove_at));
-    let expected_after_remove: Vec<String> = original
-        .into_iter()
-        .filter(|id| id != &removed)
-        .collect();
+    let expected_after_remove: Vec<String> =
+        original.into_iter().filter(|id| id != &removed).collect();
     assert_eq!(effective_ids(&queue), expected_after_remove);
     assert_eq!(queue.current_track_id(), Some(active.as_str()));
 
@@ -340,7 +336,10 @@ fn seek_capability_plans_all_four_modes() {
         SeekAction::TranscodeRestart { target_sec: 12 }
     );
     assert_eq!(
-        SeekCapability::BufferedOnly { max_seekable_ms: 8_000 }.plan(25_000, 60_000),
+        SeekCapability::BufferedOnly {
+            max_seekable_ms: 8_000
+        }
+        .plan(25_000, 60_000),
         SeekAction::ClampedBuffered { target_ms: 8_000 }
     );
 }

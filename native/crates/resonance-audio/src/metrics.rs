@@ -48,7 +48,8 @@ impl AtomicAudioMetrics {
     #[inline]
     pub fn store_peaks(&self, left: f32, right: f32) {
         self.peak_left_bits.store(left.to_bits(), Ordering::Relaxed);
-        self.peak_right_bits.store(right.to_bits(), Ordering::Relaxed);
+        self.peak_right_bits
+            .store(right.to_bits(), Ordering::Relaxed);
     }
 
     #[inline]

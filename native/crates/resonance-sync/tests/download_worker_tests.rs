@@ -179,11 +179,7 @@ fn handle_connection(
     stream.flush()
 }
 
-fn write_headers_only(
-    stream: &mut TcpStream,
-    status: u16,
-    reason: &str,
-) -> std::io::Result<()> {
+fn write_headers_only(stream: &mut TcpStream, status: u16, reason: &str) -> std::io::Result<()> {
     let header = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n"
     );
@@ -244,11 +240,13 @@ fn resume_continues_part_with_range_and_atomically_promotes_verified_file() {
         .expect("runtime");
     let mut progress = Vec::new();
     let (bytes, digest) = runtime
-        .block_on(DownloadWorker::new(&client).download_original_with_progress(
-            &creds(&fixture),
-            &req,
-            |written| progress.push(written),
-        ))
+        .block_on(
+            DownloadWorker::new(&client).download_original_with_progress(
+                &creds(&fixture),
+                &req,
+                |written| progress.push(written),
+            ),
+        )
         .expect("resumed download");
 
     assert_eq!(bytes, data.len() as u64);
@@ -256,10 +254,17 @@ fn resume_continues_part_with_range_and_atomically_promotes_verified_file() {
     assert_eq!(progress.first().copied(), Some(70_000));
     assert_eq!(progress.last().copied(), Some(data.len() as u64));
     assert_eq!(std::fs::read(&final_path).expect("final file"), *data);
-    assert!(!part_path.exists(), "part must be renamed away on promotion");
+    assert!(
+        !part_path.exists(),
+        "part must be renamed away on promotion"
+    );
 
     let requests = fixture.requests();
-    assert_eq!(requests.len(), 1, "resume must be one ranged GET: {requests:?}");
+    assert_eq!(
+        requests.len(),
+        1,
+        "resume must be one ranged GET: {requests:?}"
+    );
     assert_eq!(requests[0].method, "GET");
     assert_eq!(requests[0].range.as_deref(), Some("bytes=70000-"));
 
@@ -292,7 +297,10 @@ fn short_response_fails_length_check_keeps_part_then_resumes_and_promotes() {
         .block_on(DownloadWorker::new(&client).download_original(&creds(&fixture), &req))
         .expect_err("short response must fail length verification");
     assert_eq!(err.code, ErrorCode::Network);
-    assert!(!final_path.exists(), "incomplete file must never be promoted");
+    assert!(
+        !final_path.exists(),
+        "incomplete file must never be promoted"
+    );
     assert_eq!(
         std::fs::metadata(&part_path).expect("part kept").len(),
         55_000
@@ -307,7 +315,11 @@ fn short_response_fails_length_check_keeps_part_then_resumes_and_promotes() {
     assert!(!part_path.exists());
 
     let requests = fixture.requests();
-    assert_eq!(requests.len(), 2, "expected initial GET then ranged resume: {requests:?}");
+    assert_eq!(
+        requests.len(),
+        2,
+        "expected initial GET then ranged resume: {requests:?}"
+    );
     assert_eq!(requests[0].range, None);
     assert_eq!(requests[1].range.as_deref(), Some("bytes=55000-"));
 
@@ -340,7 +352,10 @@ fn checksum_mismatch_removes_corrupt_part_and_never_promotes_final() {
         .expect_err("bad checksum must fail");
     assert_eq!(err.code, ErrorCode::Storage);
     assert!(!part_path.exists(), "corrupt part must be removed");
-    assert!(!final_path.exists(), "corrupt file must never reach final path");
+    assert!(
+        !final_path.exists(),
+        "corrupt file must never reach final path"
+    );
 
     let _ = std::fs::remove_dir_all(dir);
 }

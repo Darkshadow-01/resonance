@@ -135,9 +135,15 @@ impl AudioEngine {
 
         if read >= ch {
             self.last_sample_l = out[read - ch];
-            self.last_sample_r = if ch > 1 { out[read - ch + 1] } else { self.last_sample_l };
+            self.last_sample_r = if ch > 1 {
+                out[read - ch + 1]
+            } else {
+                self.last_sample_l
+            };
             let frames = (read / ch) as u64;
-            self.metrics.position_frames.fetch_add(frames, Ordering::Relaxed);
+            self.metrics
+                .position_frames
+                .fetch_add(frames, Ordering::Relaxed);
         }
 
         if read < out.len() {
@@ -184,8 +190,9 @@ impl AudioEngine {
             Ok(true) => {
                 if !self.scratch.is_empty() {
                     // TODO: Engage Rubato resampler here when decoder.info.sample_rate_hz != config.output_sample_rate_hz.
-                    let (pl, pr) =
-                        self.dsp.process_interleaved(&mut self.scratch, self.config.channels as usize);
+                    let (pl, pr) = self
+                        .dsp
+                        .process_interleaved(&mut self.scratch, self.config.channels as usize);
                     self.metrics.store_peaks(pl, pr);
                     self.ring.push_slice(&self.scratch);
                 }
@@ -208,7 +215,9 @@ impl AudioEngine {
         self.ring.reset();
         self.dsp.set_sample_rate(self.config.output_sample_rate_hz);
         if let Some(frames) = decoder.info.duration_frames {
-            self.metrics.duration_frames.store(frames, Ordering::Relaxed);
+            self.metrics
+                .duration_frames
+                .store(frames, Ordering::Relaxed);
         }
         self.metrics.position_frames.store(0, Ordering::Relaxed);
         self.active = Some(decoder);

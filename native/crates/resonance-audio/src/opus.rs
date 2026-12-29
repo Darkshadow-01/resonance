@@ -1,5 +1,5 @@
 use opus_decoder::OpusDecoder as InnerOpusDecoder;
-use symphonia::core::audio::{AudioBuffer, AudioBufferRef, AsAudioBufferRef, Signal, SignalSpec};
+use symphonia::core::audio::{AsAudioBufferRef, AudioBuffer, AudioBufferRef, Signal, SignalSpec};
 use symphonia::core::codecs::{
     CodecDescriptor, CodecParameters, Decoder, DecoderOptions, FinalizeResult, CODEC_TYPE_OPUS,
 };
@@ -108,9 +108,6 @@ impl Decoder for OpusDecoder {
     }
 }
 
-fn make_decoder(
-    params: &CodecParameters,
-    options: &DecoderOptions,
-) -> Result<Box<dyn Decoder>> {
+fn make_decoder(params: &CodecParameters, options: &DecoderOptions) -> Result<Box<dyn Decoder>> {
     Ok(Box::new(OpusDecoder::try_new(params, options)?))
 }

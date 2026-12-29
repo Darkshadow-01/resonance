@@ -33,7 +33,8 @@ impl<'a> DownloadWorker<'a> {
         creds: &AuthCredentials,
         req: &DownloadRequest,
     ) -> AppResult<(u64, String)> {
-        self.download_original_with_progress(creds, req, |_| {}).await
+        self.download_original_with_progress(creds, req, |_| {})
+            .await
     }
 
     pub async fn download_original_with_progress<F>(
@@ -45,9 +46,12 @@ impl<'a> DownloadWorker<'a> {
     where
         F: FnMut(u64),
     {
-        let url = self
-            .client
-            .build_stream_url(creds, &req.track_id, StreamQualityMode::Original, None)?;
+        let url = self.client.build_stream_url(
+            creds,
+            &req.track_id,
+            StreamQualityMode::Original,
+            None,
+        )?;
         let _permit = self
             .client
             .stream_semaphore_for(&url)
@@ -156,9 +160,9 @@ impl<'a> DownloadWorker<'a> {
                         break;
                     }
                 };
-                file.write_all(&bytes)
-                    .await
-                    .map_err(|e| AppError::new(ErrorCode::Storage, format!("part write: {e}"), false))?;
+                file.write_all(&bytes).await.map_err(|e| {
+                    AppError::new(ErrorCode::Storage, format!("part write: {e}"), false)
+                })?;
                 written += bytes.len() as u64;
                 on_progress(written);
             }
@@ -176,9 +180,9 @@ impl<'a> DownloadWorker<'a> {
                     true,
                 ));
             }
-            file.flush()
-                .await
-                .map_err(|e| AppError::new(ErrorCode::Storage, format!("part flush: {e}"), false))?;
+            file.flush().await.map_err(|e| {
+                AppError::new(ErrorCode::Storage, format!("part flush: {e}"), false)
+            })?;
             file.sync_all()
                 .await
                 .map_err(|e| AppError::new(ErrorCode::Storage, format!("part sync: {e}"), false))?;
@@ -188,7 +192,9 @@ impl<'a> DownloadWorker<'a> {
             let total_len = fs::metadata(&req.part_path)
                 .await
                 .map(|m| m.len())
-                .map_err(|e| AppError::new(ErrorCode::Storage, format!("verify stat: {e}"), false))?;
+                .map_err(|e| {
+                    AppError::new(ErrorCode::Storage, format!("verify stat: {e}"), false)
+                })?;
             let expected_total = req.expected_bytes.or(server_total);
             if let Some(expected) = expected_total {
                 if total_len < expected {
@@ -224,7 +230,9 @@ impl<'a> DownloadWorker<'a> {
             }
             fs::rename(&req.part_path, &req.final_path)
                 .await
-                .map_err(|e| AppError::new(ErrorCode::Storage, format!("atomic rename: {e}"), false))?;
+                .map_err(|e| {
+                    AppError::new(ErrorCode::Storage, format!("atomic rename: {e}"), false)
+                })?;
 
             return Ok((total_len, digest));
         }

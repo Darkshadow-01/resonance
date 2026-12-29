@@ -105,10 +105,8 @@ impl<'a> DeltaSyncEngine<'a> {
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("Unknown")
                                 .to_string(),
-                            album_count: a
-                                .get("albumCount")
-                                .and_then(|v| v.as_u64())
-                                .unwrap_or(0) as u32,
+                            album_count: a.get("albumCount").and_then(|v| v.as_u64()).unwrap_or(0)
+                                as u32,
                             cover_art_id: a
                                 .get("coverArt")
                                 .and_then(|v| v.as_str())
@@ -207,10 +205,7 @@ impl<'a> DeltaSyncEngine<'a> {
                         .get("genre")
                         .and_then(|v| v.as_str())
                         .map(ToOwned::to_owned),
-                    track_count: al
-                        .get("songCount")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(0) as u32,
+                    track_count: al.get("songCount").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
                     duration_ms: al.get("duration").and_then(|v| v.as_u64()).unwrap_or(0) * 1_000,
                     cover_art_id: al
                         .get("coverArt")
@@ -240,15 +235,8 @@ impl<'a> DeltaSyncEngine<'a> {
         creds: &AuthCredentials,
         album_id: &str,
     ) -> AppResult<u64> {
-        self.sync_album_tracks_with_progress(
-            server_id,
-            creds,
-            album_id,
-            0,
-            0,
-            &mut |_| {},
-        )
-        .await
+        self.sync_album_tracks_with_progress(server_id, creds, album_id, 0, 0, &mut |_| {})
+            .await
     }
 
     async fn sync_album_tracks_with_progress<F: FnMut(SyncProgress)>(
@@ -316,10 +304,7 @@ impl<'a> DeltaSyncEngine<'a> {
                         .and_then(|v| v.as_str())
                         .map(ToOwned::to_owned),
                     codec: AudioCodec::from_suffix(suffix),
-                    bitrate_kbps: s
-                        .get("bitRate")
-                        .and_then(|v| v.as_u64())
-                        .map(|v| v as u32),
+                    bitrate_kbps: s.get("bitRate").and_then(|v| v.as_u64()).map(|v| v as u32),
                     sample_rate_hz: s
                         .get("samplingRate")
                         .and_then(|v| v.as_u64())
@@ -332,7 +317,10 @@ impl<'a> DeltaSyncEngine<'a> {
                     file_size_bytes: s.get("size").and_then(|v| v.as_u64()),
                     checksum_sha256: parse_checksum_sha256(s),
                     starred_at_ms: None,
-                    rating: s.get("userRating").and_then(|v| v.as_u64()).map(|v| v as u8),
+                    rating: s
+                        .get("userRating")
+                        .and_then(|v| v.as_u64())
+                        .map(|v| v as u8),
                     replay_gain: ReplayGainMetadata {
                         track_gain_db: rg_obj
                             .and_then(|r| r.get("trackGain"))

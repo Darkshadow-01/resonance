@@ -1,8 +1,6 @@
 use crate::subsonic::{AuthCredentials, SubsonicClient};
 use resonance_domain::{AppError, AppResult, ErrorCode};
-use resonance_store::{
-    open_read_conn, OutboxOp, OutboxRepo, StoreWriter, WriteCommand,
-};
+use resonance_store::{open_read_conn, OutboxOp, OutboxRepo, StoreWriter, WriteCommand};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::mpsc;
@@ -23,16 +21,13 @@ struct MutationRequest {
 }
 
 fn field_str<'a>(payload: &'a Value, name: &str) -> AppResult<&'a str> {
-    payload
-        .get(name)
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            AppError::new(
-                ErrorCode::Storage,
-                format!("invalid outbox payload: missing {name}"),
-                false,
-            )
-        })
+    payload.get(name).and_then(Value::as_str).ok_or_else(|| {
+        AppError::new(
+            ErrorCode::Storage,
+            format!("invalid outbox payload: missing {name}"),
+            false,
+        )
+    })
 }
 
 fn build_request(op: &OutboxOp) -> AppResult<MutationRequest> {
@@ -64,13 +59,16 @@ fn build_request(op: &OutboxOp) -> AppResult<MutationRequest> {
             }
         }
         "set_rating" => {
-            let rating = payload.get("rating").and_then(Value::as_u64).ok_or_else(|| {
-                AppError::new(
-                    ErrorCode::Storage,
-                    "invalid outbox payload: missing rating",
-                    false,
-                )
-            })?;
+            let rating = payload
+                .get("rating")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| {
+                    AppError::new(
+                        ErrorCode::Storage,
+                        "invalid outbox payload: missing rating",
+                        false,
+                    )
+                })?;
             params.push(("id", field_str(&payload, "track_id")?.to_string()));
             params.push(("rating", rating.to_string()));
             "setRating"
@@ -124,13 +122,16 @@ fn build_request(op: &OutboxOp) -> AppResult<MutationRequest> {
             "updatePlaylist"
         }
         "remove_playlist_track" => {
-            let index = payload.get("index").and_then(Value::as_u64).ok_or_else(|| {
-                AppError::new(
-                    ErrorCode::Storage,
-                    "invalid outbox payload: missing index",
-                    false,
-                )
-            })?;
+            let index = payload
+                .get("index")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| {
+                    AppError::new(
+                        ErrorCode::Storage,
+                        "invalid outbox payload: missing index",
+                        false,
+                    )
+                })?;
             params.push((
                 "playlistId",
                 field_str(&payload, "playlist_id")?.to_string(),
@@ -157,10 +158,7 @@ pub fn retry_backoff_ms(attempts: u32) -> i64 {
 /// Mutations that are idempotent under standard OpenSubsonic semantics and
 /// therefore safe to retry after an ambiguous network/5xx failure.
 fn is_idempotent(op_kind: &str) -> bool {
-    matches!(
-        op_kind,
-        "set_starred" | "set_rating" | "scrobble"
-    )
+    matches!(op_kind, "set_starred" | "set_rating" | "scrobble")
 }
 
 fn now_ms() -> i64 {
@@ -256,14 +254,13 @@ impl<'a> OutboxSyncEngine<'a> {
                             .and_then(|p| p.get("id"))
                             .and_then(Value::as_str)
                         {
-                            let local_id =
-                                serde_json::from_str::<Value>(&op.payload_json)
-                                    .ok()
-                                    .and_then(|v| {
-                                        v.get("playlist_id")
-                                            .and_then(Value::as_str)
-                                            .map(ToOwned::to_owned)
-                                    });
+                            let local_id = serde_json::from_str::<Value>(&op.payload_json)
+                                .ok()
+                                .and_then(|v| {
+                                    v.get("playlist_id")
+                                        .and_then(Value::as_str)
+                                        .map(ToOwned::to_owned)
+                                });
                             if let Some(local_id) = local_id {
                                 self.write_call(|reply| WriteCommand::ResolvePlaylistId {
                                     server_id: server_id.to_string(),
@@ -274,10 +271,7 @@ impl<'a> OutboxSyncEngine<'a> {
                             }
                         }
                     }
-                    self.write_call(|reply| WriteCommand::CompleteMutation {
-                        seq: op.seq,
-                        reply,
-                    })?;
+                    self.write_call(|reply| WriteCommand::CompleteMutation { seq: op.seq, reply })?;
                     summary.applied += 1;
                 }
                 Err(err) if err.retryable && is_idempotent(&op.op_kind) => {

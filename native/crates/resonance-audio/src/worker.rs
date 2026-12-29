@@ -79,8 +79,7 @@ impl SharedRenderState {
 
         if read < out.len() {
             // Terminal drain and intentional flush silence are not underruns.
-            if !self.end_of_stream.load(Ordering::Acquire)
-                && !self.flushing.load(Ordering::Acquire)
+            if !self.end_of_stream.load(Ordering::Acquire) && !self.flushing.load(Ordering::Acquire)
             {
                 self.metrics.underrun_count.fetch_add(1, Ordering::Relaxed);
             }
@@ -167,7 +166,13 @@ impl AudioWorker {
         let handle = thread::Builder::new()
             .name("resonance-audio-decode".into())
             .spawn(move || run_decode_loop(config, render, cmd_rx, event_tx))
-            .map_err(|e| AppError::new(ErrorCode::AudioOutput, format!("spawn decode thread: {e}"), false))?;
+            .map_err(|e| {
+                AppError::new(
+                    ErrorCode::AudioOutput,
+                    format!("spawn decode thread: {e}"),
+                    false,
+                )
+            })?;
 
         Ok(Self {
             cmd_tx,
@@ -285,7 +290,9 @@ fn advance_playback_segments(
                 Some(front) if front.complete => front,
                 _ => return,
             };
-            let boundary = front.start_offset_frames.saturating_add(front.output_frames);
+            let boundary = front
+                .start_offset_frames
+                .saturating_add(front.output_frames);
             if metrics.position_frames.load(Ordering::Acquire) < boundary {
                 return;
             }
@@ -331,7 +338,10 @@ fn process_and_push(
         back.output_frames += (pushed / channels) as u64;
     }
     let buffered = (render.ring.available_read() / channels) as u64;
-    render.metrics.buffered_frames.store(buffered, Ordering::Relaxed);
+    render
+        .metrics
+        .buffered_frames
+        .store(buffered, Ordering::Relaxed);
 }
 
 struct DecodeScratch {
@@ -695,9 +705,9 @@ fn run_decode_loop(
                                 token: active_token,
                             });
                         } else {
-                            let frame =
-                                (target_ms.saturating_mul(u64::from(config.output_sample_rate_hz)))
-                                    / 1_000;
+                            let frame = (target_ms
+                                .saturating_mul(u64::from(config.output_sample_rate_hz)))
+                                / 1_000;
                             render
                                 .metrics
                                 .position_frames
@@ -711,7 +721,10 @@ fn run_decode_loop(
                                 token: active_token,
                             });
                         }
-                        render.metrics.is_playing.store(was_playing, Ordering::Release);
+                        render
+                            .metrics
+                            .is_playing
+                            .store(was_playing, Ordering::Release);
                     }
                 }
                 AudioCommand::ApplyEq { profile } => {

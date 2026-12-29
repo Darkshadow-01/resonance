@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 
 use md5::{Digest, Md5};
-use sha2::Sha256;
 use serde_json::{json, Value};
+use sha2::Sha256;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -171,11 +171,13 @@ impl FixtureServer {
     }
 
     pub fn set_transcode_offset_supported(&self, supported: bool) {
-        self.transcode_offset_supported.store(supported, Ordering::Release);
+        self.transcode_offset_supported
+            .store(supported, Ordering::Release);
     }
 
     pub fn set_stream_chunk_delay_ms(&self, delay_ms: u64) {
-        self.stream_chunk_delay_ms.store(delay_ms, Ordering::Release);
+        self.stream_chunk_delay_ms
+            .store(delay_ms, Ordering::Release);
     }
 
     pub fn set_offline(&self, offline: bool) {
@@ -187,7 +189,8 @@ impl FixtureServer {
     }
 
     pub fn set_apply_then_fail_once(&self, fail_once: bool) {
-        self.apply_then_fail_once.store(fail_once, Ordering::Release);
+        self.apply_then_fail_once
+            .store(fail_once, Ordering::Release);
     }
 
     pub fn stop(&mut self) {
@@ -390,9 +393,7 @@ fn handle_stream(
     let range = headers.get("range").map(String::as_str);
     let id = params.get("id").map(String::as_str).unwrap_or("");
     let format = params.get("format").map(String::as_str).unwrap_or("");
-    let time_offset = params
-        .get("timeOffset")
-        .and_then(|v| v.parse::<u32>().ok());
+    let time_offset = params.get("timeOffset").and_then(|v| v.parse::<u32>().ok());
     let offset_suffix = time_offset
         .map(|v| format!(" timeOffset={v}"))
         .unwrap_or_default();

@@ -151,7 +151,9 @@ fn offline_mutations_survive_restart_flush_once_and_surface_conflicts() {
     let requests = server.mutation_requests.lock().unwrap().clone();
     let star_requests: Vec<_> = requests
         .iter()
-        .filter(|r| r.params.get("id").map(String::as_str) == Some("tr-01-1") && r.endpoint == "star")
+        .filter(|r| {
+            r.params.get("id").map(String::as_str) == Some("tr-01-1") && r.endpoint == "star"
+        })
         .collect();
     assert_eq!(star_requests.len(), 3);
     assert!(
@@ -164,18 +166,12 @@ fn offline_mutations_survive_restart_flush_once_and_surface_conflicts() {
     let applied = server.applied_mutations.lock().unwrap().clone();
     assert_eq!(applied.len(), 7);
     assert_eq!(
-        applied
-            .iter()
-            .filter(|r| r.endpoint == "star")
-            .count(),
+        applied.iter().filter(|r| r.endpoint == "star").count(),
         2,
         "idempotent star is retried safely after ambiguous failure"
     );
     assert_eq!(
-        applied
-            .iter()
-            .filter(|r| r.endpoint == "setRating")
-            .count(),
+        applied.iter().filter(|r| r.endpoint == "setRating").count(),
         1
     );
     assert!(applied.iter().any(|r| r.endpoint == "scrobble"));
@@ -249,7 +245,10 @@ fn offline_mutations_survive_restart_flush_once_and_surface_conflicts() {
             .track(&server_id, "tr-01-1")
             .unwrap()
             .expect("track");
-        assert_eq!(track.starred_at_ms, None, "local optimistic unstar preserved");
+        assert_eq!(
+            track.starred_at_ms, None,
+            "local optimistic unstar preserved"
+        );
         let failed = OutboxRepo::new(&conn).fetch_failed(&server_id).unwrap();
         assert_eq!(failed.len(), 1);
         assert!(failed[0].payload_json.contains("\"starred\":false"));
@@ -271,19 +270,13 @@ fn offline_mutations_survive_restart_flush_once_and_surface_conflicts() {
     assert_eq!(recovered.applied, 1);
     assert_eq!(recovered.failed_total, 0);
     assert_eq!(server.applied_mutations.lock().unwrap().len(), 8);
-    assert_eq!(
-        restarted
-            .library_snapshot()
-            .outbox_failed,
-        0
-    );
+    assert_eq!(restarted.library_snapshot().outbox_failed, 0);
     assert_eq!(restarted.library_snapshot().outbox_last_error, None);
 
     drop(restarted);
     server.stop();
     let _ = std::fs::remove_dir_all(root);
 }
-
 
 #[test]
 fn ambiguous_playlist_create_after_apply_is_not_blindly_retried() {
@@ -303,8 +296,12 @@ fn ambiguous_playlist_create_after_apply_is_not_blindly_retried() {
     wait_for_sync(&core);
 
     let server_id = creds.server_id.clone();
-    core.create_playlist(server_id.clone(), "Once Only".into(), vec!["tr-01-1".into()])
-        .expect("queue playlist create");
+    core.create_playlist(
+        server_id.clone(),
+        "Once Only".into(),
+        vec!["tr-01-1".into()],
+    )
+    .expect("queue playlist create");
     assert_eq!(core.library_snapshot().outbox_pending, 1);
 
     // Server applies createPlaylist then responds 503. Standard Subsonic has no
@@ -325,7 +322,11 @@ fn ambiguous_playlist_create_after_apply_is_not_blindly_retried() {
     assert_eq!(second.pending, 0);
 
     let applied = server.applied_mutations.lock().unwrap().clone();
-    assert_eq!(applied.len(), 1, "apply-then-503 must not duplicate createPlaylist");
+    assert_eq!(
+        applied.len(),
+        1,
+        "apply-then-503 must not duplicate createPlaylist"
+    );
     assert_eq!(applied[0].endpoint, "createPlaylist");
     let snap = core.library_snapshot();
     assert_eq!(snap.outbox_failed, 1);

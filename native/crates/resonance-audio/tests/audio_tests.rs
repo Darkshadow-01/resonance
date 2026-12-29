@@ -1,4 +1,8 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::chunks_exact_to_as_chunks)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::chunks_exact_to_as_chunks
+)]
 
 use resonance_audio::{
     AudioConfig, DspChain, LocalFileSource, OptionalResampler, SharedRenderState, SpscPcmRing,
@@ -77,7 +81,9 @@ fn resampler_bypasses_only_when_rates_match_or_are_unknown() {
         assert!(!resampler.is_active(), "{src} -> {dst} must bypass");
         let input = [0.25_f32, -0.5, 0.75, 0.125, -0.25, 0.5];
         let mut out = Vec::new();
-        resampler.process_interleaved(&input, &mut out).expect("bypass process");
+        resampler
+            .process_interleaved(&input, &mut out)
+            .expect("bypass process");
         resampler.flush_interleaved(&mut out).expect("bypass flush");
         assert_eq!(out, input);
     }
@@ -101,7 +107,9 @@ fn resampler_engages_for_rate_mismatch_and_preserves_stream_tail() {
     resampler
         .process_interleaved(&input, &mut out)
         .expect("resample full stream");
-    resampler.flush_interleaved(&mut out).expect("flush resampler");
+    resampler
+        .flush_interleaved(&mut out)
+        .expect("flush resampler");
 
     assert_eq!(out.len() % 2, 0);
     assert_eq!(out.len() / 2, 48_000);
@@ -124,7 +132,9 @@ fn resampler_packet_chunking_does_not_drop_or_shift_audio() {
     one_shot
         .process_interleaved(&input, &mut expected)
         .expect("one shot");
-    one_shot.flush_interleaved(&mut expected).expect("one flush");
+    one_shot
+        .flush_interleaved(&mut expected)
+        .expect("one flush");
 
     let mut chunked = OptionalResampler::new(44_100, 48_000, 2).expect("resampler");
     let mut actual = Vec::new();
@@ -141,7 +151,9 @@ fn resampler_packet_chunking_does_not_drop_or_shift_audio() {
     chunked
         .process_interleaved(&input[cursor..cursor + tail_frames * 2], &mut actual)
         .expect("tail process");
-    chunked.flush_interleaved(&mut actual).expect("chunked flush");
+    chunked
+        .flush_interleaved(&mut actual)
+        .expect("chunked flush");
 
     assert_eq!(actual.len(), expected.len());
     assert_eq!(actual.len() / 2, (total_frames * 48_000 + 22_050) / 44_100);
@@ -190,7 +202,10 @@ fn eq_profile_changes_smooth_coefficients_without_clicking() {
         .iter()
         .map(|sample| sample.abs())
         .fold(0.0_f32, f32::max);
-    assert!(settled_peak > 0.09, "expected > +5 dB boost, peak {settled_peak}");
+    assert!(
+        settled_peak > 0.09,
+        "expected > +5 dB boost, peak {settled_peak}"
+    );
     assert!(!dsp.limiter_engaged());
 }
 
@@ -214,7 +229,10 @@ fn replay_gain_track_album_modes_drive_dsp_linear_gain_and_clip_protection() {
     let _ = dsp.process_interleaved(&mut buf, 2);
     let settled = buf[buf.len() - 2];
     let expected = 0.5 * track.linear_gain;
-    assert!((settled - expected).abs() < 0.002, "{settled} vs {expected}");
+    assert!(
+        (settled - expected).abs() < 0.002,
+        "{settled} vs {expected}"
+    );
     assert!(!dsp.limiter_engaged());
 
     let mut loud = ReplayGainMetadata {
@@ -242,7 +260,8 @@ fn replay_gain_track_album_modes_drive_dsp_linear_gain_and_clip_protection() {
 fn opus_fixture_decodes_ogg_stream_with_gapless_trim() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tone.opus");
     let source = LocalFileSource::open(&path).expect("open opus fixture");
-    let mut decoder = TrackDecoder::open(Box::new(source), Some("opus")).expect("open opus decoder");
+    let mut decoder =
+        TrackDecoder::open(Box::new(source), Some("opus")).expect("open opus decoder");
     assert_eq!(decoder.info.sample_rate_hz, 48_000);
     assert_eq!(decoder.info.channels, 2);
     assert_eq!(decoder.info.duration_frames, Some(240_000));
@@ -253,7 +272,12 @@ fn opus_fixture_decodes_ogg_stream_with_gapless_trim() {
     while decoder.decode_next(&mut pcm).expect("decode opus packet") {}
     assert_eq!(pcm.len(), 240_000 * 2);
     assert!(pcm.iter().all(|sample| sample.is_finite()));
-    let peak = pcm.iter().map(|sample| sample.abs()).fold(0.0_f32, f32::max);
+    let peak = pcm
+        .iter()
+        .map(|sample| sample.abs())
+        .fold(0.0_f32, f32::max);
     assert!(peak > 0.02 && peak <= 1.0, "unexpected opus peak {peak}");
-    assert!(pcm[..pcm.len() / 4].iter().any(|sample| sample.abs() > 0.01));
+    assert!(pcm[..pcm.len() / 4]
+        .iter()
+        .any(|sample| sample.abs() > 0.01));
 }

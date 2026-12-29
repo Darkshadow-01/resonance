@@ -49,8 +49,14 @@ impl OptionalResampler {
             window: WindowFunction::BlackmanHarris2,
         };
         let chunk_frames = 1024;
-        let resampler = SincFixedIn::<f32>::new(ratio, 1.0, params, chunk_frames, ch)
-            .map_err(|e| AppError::new(ErrorCode::AudioOutput, format!("resampler init: {e}"), false))?;
+        let resampler =
+            SincFixedIn::<f32>::new(ratio, 1.0, params, chunk_frames, ch).map_err(|e| {
+                AppError::new(
+                    ErrorCode::AudioOutput,
+                    format!("resampler init: {e}"),
+                    false,
+                )
+            })?;
 
         let out_frames = resampler.output_frames_max();
         let delay_remaining = resampler.output_delay();
@@ -132,7 +138,13 @@ impl OptionalResampler {
             };
             let (_, out_len) = resampler
                 .process_partial_into_buffer(Some(&self.in_planar), &mut self.out_planar, None)
-                .map_err(|e| AppError::new(ErrorCode::AudioOutput, format!("resample flush err: {e}"), true))?;
+                .map_err(|e| {
+                    AppError::new(
+                        ErrorCode::AudioOutput,
+                        format!("resample flush err: {e}"),
+                        true,
+                    )
+                })?;
             self.append_output(out, out_len, Some(target_frames));
         }
 
@@ -145,7 +157,13 @@ impl OptionalResampler {
             let none_input: Option<&[Vec<f32>]> = None;
             let (_, out_len) = resampler
                 .process_partial_into_buffer(none_input, &mut self.out_planar, None)
-                .map_err(|e| AppError::new(ErrorCode::AudioOutput, format!("resample flush err: {e}"), true))?;
+                .map_err(|e| {
+                    AppError::new(
+                        ErrorCode::AudioOutput,
+                        format!("resample flush err: {e}"),
+                        true,
+                    )
+                })?;
             if out_len == 0 {
                 break;
             }
@@ -174,17 +192,14 @@ impl OptionalResampler {
         };
         let (_, out_len) = resampler
             .process_into_buffer(&self.in_planar, &mut self.out_planar, None)
-            .map_err(|e| AppError::new(ErrorCode::AudioOutput, format!("resample err: {e}"), true))?;
+            .map_err(|e| {
+                AppError::new(ErrorCode::AudioOutput, format!("resample err: {e}"), true)
+            })?;
         self.append_output(out, out_len, frame_limit);
         Ok(())
     }
 
-    fn append_output(
-        &mut self,
-        out: &mut Vec<f32>,
-        out_len: usize,
-        frame_limit: Option<u64>,
-    ) {
+    fn append_output(&mut self, out: &mut Vec<f32>, out_len: usize, frame_limit: Option<u64>) {
         let ch = self.channels;
         let skip = self.delay_remaining.min(out_len);
         self.delay_remaining -= skip;

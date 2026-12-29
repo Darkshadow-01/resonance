@@ -5,12 +5,10 @@ mod common;
 
 use common::{FixtureServer, PASSWORD, SALT, USERNAME};
 use resonance_ffi::c_abi::{
-    resonance_audio_read_meters, resonance_audio_render_f32, ResonanceAudioHandle,
-    ResonanceMeters,
+    resonance_audio_read_meters, resonance_audio_render_f32, ResonanceAudioHandle, ResonanceMeters,
 };
 use resonance_ffi::snapshots::{
-    SnapshotPlaybackPhase, SnapshotSeekKind, SnapshotSourceKind, SnapshotSyncPhase,
-    StreamQuality,
+    SnapshotPlaybackPhase, SnapshotSeekKind, SnapshotSourceKind, SnapshotSyncPhase, StreamQuality,
 };
 use resonance_ffi::{FfiError, ResonanceCore};
 use resonance_store::open_write_conn;
@@ -117,7 +115,10 @@ fn fixture_len(name: &str) -> usize {
     .len() as usize
 }
 
-fn connect_and_sync(core: &ResonanceCore, server: &FixtureServer) -> resonance_ffi::snapshots::ServerCredentials {
+fn connect_and_sync(
+    core: &ResonanceCore,
+    server: &FixtureServer,
+) -> resonance_ffi::snapshots::ServerCredentials {
     let creds = core
         .connect_server_with_insecure(
             server.base_url.clone(),
@@ -153,7 +154,10 @@ fn synced_track_streams_original_quality_range_http_through_core_and_metrics_adv
     assert_eq!(initial.artist.as_deref(), Some("Fixture Artist"));
     assert_eq!(initial.album.as_deref(), Some("Album 01"));
     assert_eq!(initial.seek_kind, SnapshotSeekKind::RangeHttp);
-    assert_eq!(initial.source_kind, Some(SnapshotSourceKind::RemoteOriginal));
+    assert_eq!(
+        initial.source_kind,
+        Some(SnapshotSourceKind::RemoteOriginal)
+    );
     assert_eq!(
         initial.source_summary.as_deref(),
         Some("Remote original · FLAC")
@@ -169,13 +173,19 @@ fn synced_track_streams_original_quality_range_http_through_core_and_metrics_adv
     );
     let playing = core.playback_snapshot();
     assert_eq!(playing.error_message, None);
-    assert_eq!(playing.source_kind, Some(SnapshotSourceKind::RemoteOriginal));
+    assert_eq!(
+        playing.source_kind,
+        Some(SnapshotSourceKind::RemoteOriginal)
+    );
     assert_eq!(
         playing.source_summary.as_deref(),
         Some("Remote original · FLAC")
     );
     let signal = playing.signal_summary.expect("signal summary");
-    assert!(signal.contains("48.0 kHz"), "unexpected signal summary: {signal}");
+    assert!(
+        signal.contains("48.0 kHz"),
+        "unexpected signal summary: {signal}"
+    );
     assert_eq!(playing.duration_ms, 5_000);
 
     let meters = pull_until_position(&core, 250);
@@ -249,7 +259,10 @@ fn original_quality_default_streams_flac_aac_and_mp3_originals_without_transcodi
         assert_eq!(initial.artist.as_deref(), Some("Fixture Artist"));
         assert_eq!(initial.album.as_deref(), Some(album_title));
         assert_eq!(initial.seek_kind, SnapshotSeekKind::RangeHttp);
-        assert_eq!(initial.source_kind, Some(SnapshotSourceKind::RemoteOriginal));
+        assert_eq!(
+            initial.source_kind,
+            Some(SnapshotSourceKind::RemoteOriginal)
+        );
         assert_eq!(
             initial.source_summary.as_deref(),
             Some(format!("Remote original · {codec}").as_str())
@@ -266,7 +279,10 @@ fn original_quality_default_streams_flac_aac_and_mp3_originals_without_transcodi
             "remote original playing",
         );
         let playing = core.playback_snapshot();
-        assert_eq!(playing.source_kind, Some(SnapshotSourceKind::RemoteOriginal));
+        assert_eq!(
+            playing.source_kind,
+            Some(SnapshotSourceKind::RemoteOriginal)
+        );
         assert_eq!(
             playing.source_summary.as_deref(),
             Some(format!("Remote original · {codec}").as_str())
@@ -355,7 +371,10 @@ fn completed_local_download_is_preferred_over_original_remote_stream() {
     .expect("play downloaded track");
 
     let selected = core.playback_snapshot();
-    assert_eq!(selected.source_kind, Some(SnapshotSourceKind::LocalDownload));
+    assert_eq!(
+        selected.source_kind,
+        Some(SnapshotSourceKind::LocalDownload)
+    );
     assert_eq!(
         selected.source_summary.as_deref(),
         Some("Local download · FLAC")
@@ -434,7 +453,10 @@ fn remote_stream_failure_surfaces_error_state_and_retry_plays_without_fake_progr
     );
     let recovered = core.playback_snapshot();
     assert_eq!(recovered.error_message, None);
-    assert_eq!(recovered.source_kind, Some(SnapshotSourceKind::RemoteOriginal));
+    assert_eq!(
+        recovered.source_kind,
+        Some(SnapshotSourceKind::RemoteOriginal)
+    );
     let meters = pull_until_position(&core, 120);
     assert_ne!(meters.is_playing, 0);
 
@@ -504,7 +526,10 @@ fn mp3_transcode_plays_and_seeks_by_restarting_at_time_offset() {
 
     let initial = core.playback_snapshot();
     assert_eq!(initial.current_track_id.as_deref(), Some("tr-01-1"));
-    assert_eq!(initial.source_kind, Some(SnapshotSourceKind::RemoteTranscode));
+    assert_eq!(
+        initial.source_kind,
+        Some(SnapshotSourceKind::RemoteTranscode)
+    );
     assert_eq!(initial.seek_kind, SnapshotSeekKind::TranscodeOffset);
     assert_eq!(initial.phase, SnapshotPlaybackPhase::Buffering);
 
@@ -592,7 +617,10 @@ fn mp3_transcode_without_time_offset_clamps_to_buffered_frontier() {
         1.0,
     )
     .expect("play transcode track");
-    assert_eq!(core.playback_snapshot().seek_kind, SnapshotSeekKind::BufferedOnly);
+    assert_eq!(
+        core.playback_snapshot().seek_kind,
+        SnapshotSeekKind::BufferedOnly
+    );
 
     wait_until(
         || {
@@ -606,8 +634,10 @@ fn mp3_transcode_without_time_offset_clamps_to_buffered_frontier() {
 
     core.seek_ms(4_000);
     wait_until(
-        || core.playback_snapshot().seek_kind == SnapshotSeekKind::BufferedOnly
-            && read_meters(&core).position_ms >= 100,
+        || {
+            core.playback_snapshot().seek_kind == SnapshotSeekKind::BufferedOnly
+                && read_meters(&core).position_ms >= 100
+        },
         "buffered-only seek applied",
     );
     let snap = core.playback_snapshot();

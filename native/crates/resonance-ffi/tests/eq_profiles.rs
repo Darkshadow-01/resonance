@@ -95,9 +95,11 @@ fn eq_profiles_and_rules_persist_reload_and_switch_live_on_route_change() {
     let core = open_core(&root);
 
     let warm = five_band_profile("warm", "Warm");
-    core.save_eq_profile(warm.clone()).expect("save warm profile");
+    core.save_eq_profile(warm.clone())
+        .expect("save warm profile");
     let bright = five_band_profile("bright", "Bright");
-    core.save_eq_profile(bright.clone()).expect("save bright profile");
+    core.save_eq_profile(bright.clone())
+        .expect("save bright profile");
 
     let bt_default = OutputRuleSnapshot {
         id: "bt-default".into(),
@@ -115,8 +117,10 @@ fn eq_profiles_and_rules_persist_reload_and_switch_live_on_route_change() {
         replay_gain_mode: None,
         updated_hlc: 150,
     };
-    core.save_output_rule(bt_default.clone()).expect("save default rule");
-    core.save_output_rule(bt_exact.clone()).expect("save exact rule");
+    core.save_output_rule(bt_default.clone())
+        .expect("save default rule");
+    core.save_output_rule(bt_exact.clone())
+        .expect("save exact rule");
 
     let library = core.library_snapshot();
     assert!(library.eq_profiles.iter().any(|p| p.id == "warm"));
@@ -130,7 +134,10 @@ fn eq_profiles_and_rules_persist_reload_and_switch_live_on_route_change() {
     let resolved = core.playback_snapshot();
     assert_eq!(resolved.active_eq_profile_id, "bright");
     assert_eq!(
-        resolved.active_output_route.as_ref().map(|r| r.device_key.as_str()),
+        resolved
+            .active_output_route
+            .as_ref()
+            .map(|r| r.device_key.as_str()),
         Some("AA:BB:CC")
     );
 
@@ -144,7 +151,10 @@ fn eq_profiles_and_rules_persist_reload_and_switch_live_on_route_change() {
         || {
             let snap = core.playback_snapshot();
             snap.phase == SnapshotPlaybackPhase::Playing
-                && snap.signal_summary.as_deref().is_some_and(|s| s.contains("EQ: warm"))
+                && snap
+                    .signal_summary
+                    .as_deref()
+                    .is_some_and(|s| s.contains("EQ: warm"))
         },
         "warm profile signal summary",
     );

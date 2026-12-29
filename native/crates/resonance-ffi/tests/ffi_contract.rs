@@ -2,12 +2,9 @@
 #![allow(unsafe_code)]
 
 use resonance_ffi::c_abi::{
-    resonance_audio_read_meters, resonance_audio_render_f32, ResonanceAudioHandle,
-    ResonanceMeters,
+    resonance_audio_read_meters, resonance_audio_render_f32, ResonanceAudioHandle, ResonanceMeters,
 };
-use resonance_ffi::snapshots::{
-    LocalTrackInput, SnapshotPlaybackPhase, SnapshotRepeatMode,
-};
+use resonance_ffi::snapshots::{LocalTrackInput, SnapshotPlaybackPhase, SnapshotRepeatMode};
 use resonance_ffi::ResonanceCore;
 use std::path::PathBuf;
 use std::thread;
@@ -265,7 +262,8 @@ fn local_track_stays_playing_until_buffered_pcm_drains_then_ends() {
         hint_ext: Some("flac".into()),
         replay_gain_linear: 1.0,
     };
-    core.load_local_queue(vec![track], 0).expect("load local queue");
+    core.load_local_queue(vec![track], 0)
+        .expect("load local queue");
     wait_until(
         || core.playback_snapshot().phase == SnapshotPlaybackPhase::Playing,
         "track started",
@@ -318,7 +316,10 @@ fn local_queue_rejects_missing_files_and_out_of_range_start() {
         album: "Fixture".into(),
         cover_art_id: None,
         duration_ms: 1_000,
-        path: root.join("does-not-exist.flac").to_string_lossy().into_owned(),
+        path: root
+            .join("does-not-exist.flac")
+            .to_string_lossy()
+            .into_owned(),
         hint_ext: None,
         replay_gain_linear: 1.0,
     };

@@ -2,9 +2,11 @@
 
 use resonance_audio::ByteSource;
 use resonance_domain::{SeekCapability, StreamQualityMode};
-use resonance_sync::remote_source::{resolve_playback_source, ResolvedPlaybackSource};
 use resonance_sync::remote_source::TRANSCODE_MAX_UNREAD_BYTES;
-use resonance_sync::{AuthCredentials, RangeHttpByteSource, SubsonicClient, TranscodeHttpByteSource};
+use resonance_sync::remote_source::{resolve_playback_source, ResolvedPlaybackSource};
+use resonance_sync::{
+    AuthCredentials, RangeHttpByteSource, SubsonicClient, TranscodeHttpByteSource,
+};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -212,7 +214,10 @@ fn handle_connection(
         let end = if end_s.is_empty() {
             data.len() - 1
         } else {
-            end_s.parse::<usize>().unwrap_or(data.len() - 1).min(data.len() - 1)
+            end_s
+                .parse::<usize>()
+                .unwrap_or(data.len() - 1)
+                .min(data.len() - 1)
         };
         if start > end {
             return write_headers_only(&mut stream, 416, "Range Not Satisfiable", &[]);
@@ -272,8 +277,8 @@ fn range_http_source_streams_bounded_windows_and_seeks() {
         .expect("http client");
     let url = Url::parse(&format!("{}/file", server.base_url())).expect("url");
     let semaphore = Arc::new(tokio::sync::Semaphore::new(2));
-    let mut source =
-        RangeHttpByteSource::open(client, runtime.handle().clone(), url, semaphore).expect("open source");
+    let mut source = RangeHttpByteSource::open(client, runtime.handle().clone(), url, semaphore)
+        .expect("open source");
 
     assert_eq!(source.byte_len(), Some(data.len() as u64));
     assert_eq!(source.seek_capability(), SeekCapability::RangeHttp);
@@ -282,7 +287,11 @@ fn range_http_source_streams_bounded_windows_and_seeks() {
     source.read_exact(&mut first).expect("read first window");
     assert_eq!(&first[..], &data[..1024]);
     let requests = server.requests();
-    assert_eq!(requests.len(), 2, "expected HEAD + first range GET: {requests:?}");
+    assert_eq!(
+        requests.len(),
+        2,
+        "expected HEAD + first range GET: {requests:?}"
+    );
     assert_eq!(requests[0].method, "HEAD");
     assert_eq!(requests[1].method, "GET");
     assert_eq!(requests[1].target, "/file");
@@ -295,18 +304,30 @@ fn range_http_source_streams_bounded_windows_and_seeks() {
         requests[1].range
     );
 
-    source.seek(SeekFrom::Start(1_500_000)).expect("seek inside window");
+    source
+        .seek(SeekFrom::Start(1_500_000))
+        .expect("seek inside window");
     let mut cached = vec![0u8; 64];
     source.read_exact(&mut cached).expect("read cached");
     assert_eq!(&cached[..], &data[1_500_000..1_500_064]);
-    assert_eq!(server.requests().len(), 2, "cached seek must not hit network");
+    assert_eq!(
+        server.requests().len(),
+        2,
+        "cached seek must not hit network"
+    );
 
-    source.seek(SeekFrom::Start(2_400_000)).expect("seek outside window");
+    source
+        .seek(SeekFrom::Start(2_400_000))
+        .expect("seek outside window");
     let mut tail = vec![0u8; 100_000];
     source.read_exact(&mut tail).expect("read tail window");
     assert_eq!(&tail[..], &data[2_400_000..]);
     let requests = server.requests();
-    assert_eq!(requests.len(), 3, "expected one new range GET: {requests:?}");
+    assert_eq!(
+        requests.len(),
+        3,
+        "expected one new range GET: {requests:?}"
+    );
     assert_eq!(
         requests[2].range.as_deref(),
         Some(format!("bytes=2400000-{}", data.len() - 1).as_str())
@@ -319,11 +340,7 @@ fn range_http_source_streams_bounded_windows_and_seeks() {
 #[test]
 fn subsonic_client_bounds_stream_concurrency_per_host() {
     let data = Arc::new(deterministic_bytes(128 * 1024));
-    let server = RangeFixture::start_with_delay(
-        Arc::clone(&data),
-        true,
-        Duration::from_millis(15),
-    );
+    let server = RangeFixture::start_with_delay(Arc::clone(&data), true, Duration::from_millis(15));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
@@ -334,8 +351,14 @@ fn subsonic_client_bounds_stream_concurrency_per_host() {
     let same_host_url = Url::parse(&format!("{}/other", server.base_url())).expect("same host url");
     let other_host_url = Url::parse("https://other.example.test/file").expect("other host url");
     let slots = client.stream_semaphore_for(&url);
-    assert!(Arc::ptr_eq(&slots, &client.stream_semaphore_for(&same_host_url)));
-    assert!(!Arc::ptr_eq(&slots, &client.stream_semaphore_for(&other_host_url)));
+    assert!(Arc::ptr_eq(
+        &slots,
+        &client.stream_semaphore_for(&same_host_url)
+    ));
+    assert!(!Arc::ptr_eq(
+        &slots,
+        &client.stream_semaphore_for(&other_host_url)
+    ));
 
     let barrier = Arc::new(Barrier::new(5));
     let mut threads = Vec::new();
@@ -384,11 +407,13 @@ fn range_http_source_rejects_unbounded_response_when_server_ignores_range() {
         .expect("http client");
     let url = Url::parse(&format!("{}/file?t=super-secret-token", server.base_url())).expect("url");
     let semaphore = Arc::new(tokio::sync::Semaphore::new(2));
-    let mut source =
-        RangeHttpByteSource::open(client, runtime.handle().clone(), url, semaphore).expect("open source");
+    let mut source = RangeHttpByteSource::open(client, runtime.handle().clone(), url, semaphore)
+        .expect("open source");
 
     let mut buf = vec![0u8; 1024];
-    let err = source.read(&mut buf).expect_err("oversized full response must be rejected");
+    let err = source
+        .read(&mut buf)
+        .expect_err("oversized full response must be rejected");
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     assert!(
         !err.to_string().contains("super-secret-token"),
@@ -408,7 +433,11 @@ fn range_http_source_open_fails_cleanly_without_leaking_auth_query() {
         .use_rustls_tls()
         .build()
         .expect("http client");
-    let url = Url::parse(&format!("{}/missing?t=super-secret-token", server.base_url())).expect("url");
+    let url = Url::parse(&format!(
+        "{}/missing?t=super-secret-token",
+        server.base_url()
+    ))
+    .expect("url");
     let semaphore = Arc::new(tokio::sync::Semaphore::new(2));
     let err = RangeHttpByteSource::open(client, runtime.handle().clone(), url, semaphore)
         .err()
@@ -448,7 +477,9 @@ fn playback_source_resolution_prefers_local_then_original_then_requested_transco
         &client,
         &creds,
         "tr-1",
-        StreamQualityMode::Mp3Transcode { max_bitrate_kbps: 192 },
+        StreamQualityMode::Mp3Transcode {
+            max_bitrate_kbps: 192,
+        },
     )
     .expect("local resolution over transcode");
     assert_eq!(
@@ -458,13 +489,17 @@ fn playback_source_resolution_prefers_local_then_original_then_requested_transco
         }
     );
 
-    let original = resolve_playback_source(None, &client, &creds, "tr-1", StreamQualityMode::Original)
-        .expect("original resolution");
+    let original =
+        resolve_playback_source(None, &client, &creds, "tr-1", StreamQualityMode::Original)
+            .expect("original resolution");
     let ResolvedPlaybackSource::RemoteOriginal { url } = original else {
         panic!("expected original remote source");
     };
     let original_params: HashMap<_, _> = url.query_pairs().into_owned().collect();
-    assert_eq!(original_params.get("format").map(String::as_str), Some("raw"));
+    assert_eq!(
+        original_params.get("format").map(String::as_str),
+        Some("raw")
+    );
     assert!(!original_params.contains_key("maxBitRate"));
 
     let transcode = resolve_playback_source(
@@ -472,7 +507,9 @@ fn playback_source_resolution_prefers_local_then_original_then_requested_transco
         &client,
         &creds,
         "tr-1",
-        StreamQualityMode::Mp3Transcode { max_bitrate_kbps: 192 },
+        StreamQualityMode::Mp3Transcode {
+            max_bitrate_kbps: 192,
+        },
     )
     .expect("transcode resolution");
     match transcode {
@@ -489,7 +526,6 @@ fn playback_source_resolution_prefers_local_then_original_then_requested_transco
     }
 }
 
-
 #[test]
 fn transcode_source_keeps_bounded_unread_window_and_refetches_on_seek() {
     let data = deterministic_bytes(3 * 1024 * 1024 + 512);
@@ -505,15 +541,9 @@ fn transcode_source_keeps_bounded_unread_window_and_refetches_on_seek() {
         .expect("http client");
     let url = Url::parse(&format!("{}/file?format=mp3", server.base_url())).expect("url");
     let semaphore = Arc::new(tokio::sync::Semaphore::new(2));
-    let mut source = TranscodeHttpByteSource::open(
-        client,
-        runtime.handle().clone(),
-        url,
-        semaphore,
-        true,
-        192,
-    )
-    .expect("open transcode source");
+    let mut source =
+        TranscodeHttpByteSource::open(client, runtime.handle().clone(), url, semaphore, true, 192)
+            .expect("open transcode source");
     assert_eq!(source.seek_capability(), SeekCapability::TranscodeOffset);
 
     let mut buf = vec![0u8; 64 * 1024];

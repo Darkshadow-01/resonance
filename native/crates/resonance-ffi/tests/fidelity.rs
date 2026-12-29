@@ -5,8 +5,7 @@ mod common;
 
 use common::{FixtureServer, PASSWORD, SALT, USERNAME};
 use resonance_ffi::c_abi::{
-    resonance_audio_read_meters, resonance_audio_render_f32, ResonanceAudioHandle,
-    ResonanceMeters,
+    resonance_audio_read_meters, resonance_audio_render_f32, ResonanceAudioHandle, ResonanceMeters,
 };
 use resonance_ffi::snapshots::{
     LocalTrackInput, SnapshotPlaybackPhase, SnapshotReplayGainMode, SnapshotSyncPhase,
@@ -96,7 +95,8 @@ fn pull_until_position(core: &ResonanceCore, target_ms: u64) -> ResonanceMeters 
 fn write_pcm16_wav(path: &Path, sample_rate: u32, channels: u16, frames: usize) {
     let mut data = Vec::with_capacity(frames * usize::from(channels) * 2);
     for frame in 0..frames {
-        let sample = ((frame as f32 * 440.0 * TAU / sample_rate as f32).sin() * 0.45 * 32767.0) as i16;
+        let sample =
+            ((frame as f32 * 440.0 * TAU / sample_rate as f32).sin() * 0.45 * 32767.0) as i16;
         for _ in 0..channels {
             data.extend_from_slice(&sample.to_le_bytes());
         }
@@ -169,9 +169,17 @@ fn rate_mismatched_wav_engages_resampler_and_reports_output_duration() {
         snap.signal_summary.as_deref(),
         Some("44.1 kHz → 48.0 kHz · EQ: flat")
     );
-    assert!((snap.duration_ms as i64 - 1_000).abs() <= 20, "duration {}", snap.duration_ms);
+    assert!(
+        (snap.duration_ms as i64 - 1_000).abs() <= 20,
+        "duration {}",
+        snap.duration_ms
+    );
     let meters = pull_until_position(&core, 200);
-    assert!((meters.duration_ms as i64 - 1_000).abs() <= 20, "meters duration {}", meters.duration_ms);
+    assert!(
+        (meters.duration_ms as i64 - 1_000).abs() <= 20,
+        "meters duration {}",
+        meters.duration_ms
+    );
     assert!(meters.peak_left != 0.0 || meters.peak_right != 0.0);
     drop(core);
     let _ = std::fs::remove_dir_all(root);
@@ -219,7 +227,10 @@ fn synced_replay_gain_track_and_album_modes_reach_signal_summary() {
         || {
             let snap = core.playback_snapshot();
             snap.phase == SnapshotPlaybackPhase::Playing
-                && snap.signal_summary.as_deref().is_some_and(|s| s.contains("RG -3.0 dB"))
+                && snap
+                    .signal_summary
+                    .as_deref()
+                    .is_some_and(|s| s.contains("RG -3.0 dB"))
         },
         "track replay gain summary",
     );
@@ -240,7 +251,10 @@ fn synced_replay_gain_track_and_album_modes_reach_signal_summary() {
         || {
             let snap = core.playback_snapshot();
             snap.phase == SnapshotPlaybackPhase::Playing
-                && snap.signal_summary.as_deref().is_some_and(|s| s.contains("RG -2.5 dB"))
+                && snap
+                    .signal_summary
+                    .as_deref()
+                    .is_some_and(|s| s.contains("RG -2.5 dB"))
         },
         "album replay gain summary",
     );

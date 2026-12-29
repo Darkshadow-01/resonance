@@ -51,12 +51,22 @@ impl TrackDecoder {
                 },
                 &MetadataOptions::default(),
             )
-            .map_err(|e| AppError::new(ErrorCode::UnsupportedCodec, format!("probe failed: {e}"), false))?;
+            .map_err(|e| {
+                AppError::new(
+                    ErrorCode::UnsupportedCodec,
+                    format!("probe failed: {e}"),
+                    false,
+                )
+            })?;
 
         let format = probed.format;
-        let track = format
-            .default_track()
-            .ok_or_else(|| AppError::new(ErrorCode::UnsupportedCodec, "no playable audio track", false))?;
+        let track = format.default_track().ok_or_else(|| {
+            AppError::new(
+                ErrorCode::UnsupportedCodec,
+                "no playable audio track",
+                false,
+            )
+        })?;
 
         let track_id = track.id;
         let params = track.codec_params.clone();
@@ -77,7 +87,13 @@ impl TrackDecoder {
         codecs.register_all::<crate::opus::OpusDecoder>();
         let decoder = codecs
             .make(&params, &DecoderOptions::default())
-            .map_err(|e| AppError::new(ErrorCode::UnsupportedCodec, format!("decoder failed: {e}"), false))?;
+            .map_err(|e| {
+                AppError::new(
+                    ErrorCode::UnsupportedCodec,
+                    format!("decoder failed: {e}"),
+                    false,
+                )
+            })?;
 
         Ok(Self {
             format,
@@ -120,7 +136,11 @@ impl TrackDecoder {
                     continue;
                 }
                 Err(e) => {
-                    return Err(AppError::new(ErrorCode::AudioOutput, format!("demux error: {e}"), true));
+                    return Err(AppError::new(
+                        ErrorCode::AudioOutput,
+                        format!("demux error: {e}"),
+                        true,
+                    ));
                 }
             };
 
@@ -128,10 +148,9 @@ impl TrackDecoder {
                 continue;
             }
 
-            let decoded = self
-                .decoder
-                .decode(&packet)
-                .map_err(|e| AppError::new(ErrorCode::AudioOutput, format!("decode error: {e}"), true))?;
+            let decoded = self.decoder.decode(&packet).map_err(|e| {
+                AppError::new(ErrorCode::AudioOutput, format!("decode error: {e}"), true)
+            })?;
 
             let spec = *decoded.spec();
             let buf = self
@@ -177,7 +196,9 @@ impl TrackDecoder {
                     track_id: Some(self.track_id),
                 },
             )
-            .map_err(|e| AppError::new(ErrorCode::AudioOutput, format!("seek failed: {e}"), true))?;
+            .map_err(|e| {
+                AppError::new(ErrorCode::AudioOutput, format!("seek failed: {e}"), true)
+            })?;
         self.decoder.reset();
         self.start_trim_remaining = 0;
         self.position_frames = (target_ms * self.info.sample_rate_hz as u64) / 1_000;

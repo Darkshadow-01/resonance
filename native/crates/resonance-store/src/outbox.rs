@@ -1,5 +1,5 @@
 use crate::db::map_db_err;
-use resonance_domain::{AppResult, ErrorCode, AppError};
+use resonance_domain::{AppError, AppResult, ErrorCode};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -8,12 +8,30 @@ use uuid::Uuid;
 /// Local mutation applied optimistically and persisted to the outbox atomically.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreMutation {
-    SetStarred { track_id: String, starred: bool },
-    SetRating { track_id: String, rating: u8 },
-    Scrobble { track_id: String, played_at_ms: i64 },
-    CreatePlaylist { name: String, track_ids: Vec<String> },
-    AddPlaylistTrack { playlist_id: String, track_id: String },
-    RemovePlaylistTrack { playlist_id: String, index: u32 },
+    SetStarred {
+        track_id: String,
+        starred: bool,
+    },
+    SetRating {
+        track_id: String,
+        rating: u8,
+    },
+    Scrobble {
+        track_id: String,
+        played_at_ms: i64,
+    },
+    CreatePlaylist {
+        name: String,
+        track_ids: Vec<String>,
+    },
+    AddPlaylistTrack {
+        playlist_id: String,
+        track_id: String,
+    },
+    RemovePlaylistTrack {
+        playlist_id: String,
+        index: u32,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,10 +100,16 @@ impl<'a> OutboxRepo<'a> {
         })
     }
 
-    const SELECT_COLS: &'static str = "SELECT seq, idempotency_key, server_id, op_kind, payload_json,
+    const SELECT_COLS: &'static str =
+        "SELECT seq, idempotency_key, server_id, op_kind, payload_json,
         attempts, next_retry_ms, status, last_error FROM outbox";
 
-    pub fn fetch_due(&self, server_id: &str, now_ms: i64, limit: usize) -> AppResult<Vec<OutboxOp>> {
+    pub fn fetch_due(
+        &self,
+        server_id: &str,
+        now_ms: i64,
+        limit: usize,
+    ) -> AppResult<Vec<OutboxOp>> {
         let sql = format!(
             "{} WHERE server_id = ?1 AND status = 'pending' AND next_retry_ms <= ?2
              ORDER BY seq ASC LIMIT ?3",

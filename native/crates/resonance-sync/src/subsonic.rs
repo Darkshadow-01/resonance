@@ -28,7 +28,12 @@ pub struct AuthCredentials {
 }
 
 impl AuthCredentials {
-    pub fn from_password(server_url: String, username: String, password: &str, salt: String) -> Self {
+    pub fn from_password(
+        server_url: String,
+        username: String,
+        password: &str,
+        salt: String,
+    ) -> Self {
         Self::from_password_with_insecure_policy(server_url, username, password, salt, false)
     }
 
@@ -122,7 +127,10 @@ fn same_host_redirect_policy() -> reqwest::redirect::Policy {
         let Some(initial) = attempt.previous().first() else {
             return attempt.follow();
         };
-        if attempt.previous().iter().any(|prev| prev.scheme() == "https")
+        if attempt
+            .previous()
+            .iter()
+            .any(|prev| prev.scheme() == "https")
             && attempt.url().scheme() == "http"
         {
             return attempt.error("HTTPS to HTTP redirect refused");
@@ -158,7 +166,9 @@ impl SubsonicClient {
             .redirect(same_host_redirect_policy())
             .user_agent("Resonance/0.1")
             .build()
-            .map_err(|e| AppError::new(ErrorCode::Network, format!("http client init: {e}"), false))?;
+            .map_err(|e| {
+                AppError::new(ErrorCode::Network, format!("http client init: {e}"), false)
+            })?;
 
         Ok(Self {
             http,
@@ -232,10 +242,7 @@ impl SubsonicClient {
         if !open_subsonic {
             return caps;
         }
-        let Ok(response) = self
-            .get_json(creds, "getOpenSubsonicExtensions", &[])
-            .await
-        else {
+        let Ok(response) = self.get_json(creds, "getOpenSubsonicExtensions", &[]).await else {
             return caps;
         };
         if let Some(extensions) = response
@@ -415,9 +422,11 @@ impl SubsonicClient {
                 }
             }
         }
-        Arc::clone(slots.entry(host).or_insert_with(|| {
-            Arc::new(Semaphore::new(STREAM_SLOTS_PER_HOST))
-        }))
+        Arc::clone(
+            slots
+                .entry(host)
+                .or_insert_with(|| Arc::new(Semaphore::new(STREAM_SLOTS_PER_HOST))),
+        )
     }
 
     pub fn cover_semaphore(&self) -> Arc<Semaphore> {

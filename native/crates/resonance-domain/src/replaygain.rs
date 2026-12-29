@@ -52,7 +52,12 @@ pub fn select_replay_gain(
         ReplayGainMode::Off => unreachable!("handled above"),
     };
 
-    let gain_db = raw_gain + if preamp_db.is_finite() { preamp_db } else { 0.0 };
+    let gain_db = raw_gain
+        + if preamp_db.is_finite() {
+            preamp_db
+        } else {
+            0.0
+        };
     let mut linear = db_to_linear(gain_db);
     let mut clipped_prevented = false;
 

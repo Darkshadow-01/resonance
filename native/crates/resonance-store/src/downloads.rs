@@ -66,7 +66,11 @@ impl<'a> DownloadsRepo<'a> {
     }
 
     /// Always prefer local completed original over remote streaming.
-    pub fn completed_local_path(&self, server_id: &str, track_id: &str) -> AppResult<Option<String>> {
+    pub fn completed_local_path(
+        &self,
+        server_id: &str,
+        track_id: &str,
+    ) -> AppResult<Option<String>> {
         self.conn
             .query_row(
                 "SELECT final_path FROM downloads
@@ -172,7 +176,12 @@ impl<'a> DownloadsRepo<'a> {
         Ok(())
     }
 
-    pub fn update_progress(&self, server_id: &str, track_id: &str, downloaded_bytes: u64) -> AppResult<()> {
+    pub fn update_progress(
+        &self,
+        server_id: &str,
+        track_id: &str,
+        downloaded_bytes: u64,
+    ) -> AppResult<()> {
         self.conn
             .execute(
                 "UPDATE downloads SET state = 'downloading', downloaded_bytes = ?3
@@ -198,24 +207,32 @@ impl<'a> DownloadsRepo<'a> {
                  SET state = 'complete', final_path = ?3, downloaded_bytes = ?4,
                      sha256_hex = ?5, completed_at_ms = ?6, last_accessed_ms = ?6
                  WHERE server_id = ?1 AND track_id = ?2",
-                params![server_id, track_id, final_path, bytes as i64, sha256_hex, now_ms],
+                params![
+                    server_id,
+                    track_id,
+                    final_path,
+                    bytes as i64,
+                    sha256_hex,
+                    now_ms
+                ],
             )
             .map_err(map_db_err)?;
         Ok(())
     }
 
-    pub fn mark_failed(&self, server_id: &str, track_id: &str, downloaded_bytes: Option<u64>) -> AppResult<()> {
+    pub fn mark_failed(
+        &self,
+        server_id: &str,
+        track_id: &str,
+        downloaded_bytes: Option<u64>,
+    ) -> AppResult<()> {
         self.conn
             .execute(
                 "UPDATE downloads
                  SET state = 'failed',
                      downloaded_bytes = COALESCE(?3, downloaded_bytes)
                  WHERE server_id = ?1 AND track_id = ?2",
-                params![
-                    server_id,
-                    track_id,
-                    downloaded_bytes.map(|v| v as i64)
-                ],
+                params![server_id, track_id, downloaded_bytes.map(|v| v as i64)],
             )
             .map_err(map_db_err)?;
         Ok(())
@@ -267,7 +284,11 @@ impl<'a> DownloadsRepo<'a> {
         Ok(rows)
     }
 
-    pub fn remove_entry(&self, server_id: &str, track_id: &str) -> AppResult<Option<DownloadEntry>> {
+    pub fn remove_entry(
+        &self,
+        server_id: &str,
+        track_id: &str,
+    ) -> AppResult<Option<DownloadEntry>> {
         let entry = self
             .list_for_server(server_id)?
             .into_iter()
@@ -335,7 +356,10 @@ impl<'a> DownloadsRepo<'a> {
     }
 
     /// Returns eviction candidates strictly excluding tracks with any active pin.
-    pub fn unpinned_lru_candidates(&self, limit: usize) -> AppResult<Vec<(String, String, String, u64)>> {
+    pub fn unpinned_lru_candidates(
+        &self,
+        limit: usize,
+    ) -> AppResult<Vec<(String, String, String, u64)>> {
         let mut stmt = self
             .conn
             .prepare_cached(

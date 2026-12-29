@@ -74,7 +74,8 @@ impl SpscPcmRing {
                 *self.buffer[slot].get() = sample;
             }
         }
-        self.write_idx.store(w.wrapping_add(count), Ordering::Release);
+        self.write_idx
+            .store(w.wrapping_add(count), Ordering::Release);
         count
     }
 
@@ -94,7 +95,8 @@ impl SpscPcmRing {
             // Safety: `slot` is published by producer's Release store and read before `read_idx` advances.
             *out = unsafe { *self.buffer[slot].get() };
         }
-        self.read_idx.store(r.wrapping_add(count), Ordering::Release);
+        self.read_idx
+            .store(r.wrapping_add(count), Ordering::Release);
         count
     }
 

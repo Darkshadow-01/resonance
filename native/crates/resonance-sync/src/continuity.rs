@@ -92,7 +92,10 @@ impl RelayClient {
         Ok(())
     }
 
-    pub async fn pull_snapshot(&self, _if_none_match: Option<&str>) -> AppResult<Option<ContinuitySnapshot>> {
+    pub async fn pull_snapshot(
+        &self,
+        _if_none_match: Option<&str>,
+    ) -> AppResult<Option<ContinuitySnapshot>> {
         // TODO: Conditional GET /v1/continuity/snapshot with ETag for zero-cost background polling.
         Ok(None)
     }

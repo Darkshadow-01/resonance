@@ -2,8 +2,7 @@
 #![allow(unsafe_code)]
 
 use resonance_ffi::c_abi::{
-    resonance_audio_read_meters, resonance_audio_render_f32, ResonanceAudioHandle,
-    ResonanceMeters,
+    resonance_audio_read_meters, resonance_audio_render_f32, ResonanceAudioHandle, ResonanceMeters,
 };
 use resonance_ffi::snapshots::{LocalTrackInput, SnapshotPlaybackPhase, SnapshotRepeatMode};
 use resonance_ffi::ResonanceCore;
@@ -127,7 +126,10 @@ fn queue_controls_mutate_effective_order_and_persist_across_reopen() {
 
     core.remove_queue_index(3).expect("remove d");
     assert_eq!(queue_ids(&core), vec!["a", "b", "c"]);
-    assert_eq!(core.playback_snapshot().current_track_id.as_deref(), Some("b"));
+    assert_eq!(
+        core.playback_snapshot().current_track_id.as_deref(),
+        Some("b")
+    );
 
     core.move_queue_item(2, 0).expect("move c to front");
     assert_eq!(queue_ids(&core), vec!["c", "a", "b"]);
@@ -169,7 +171,10 @@ fn queue_controls_mutate_effective_order_and_persist_across_reopen() {
         unsafe {
             resonance_audio_render_f32(handle, pcm.as_mut_ptr(), pcm.len());
         }
-        assert!(Instant::now() < deadline, "restored track position did not advance");
+        assert!(
+            Instant::now() < deadline,
+            "restored track position did not advance"
+        );
         thread::sleep(Duration::from_millis(5));
     }
 
@@ -234,7 +239,10 @@ fn gapless_auto_advances_across_album_boundary_without_underrun_then_ends() {
         },
         "first track playing",
     );
-    wait_until(|| read_meters(&core).buffered_ms >= 4_500, "first track buffered");
+    wait_until(
+        || read_meters(&core).buffered_ms >= 4_500,
+        "first track buffered",
+    );
     assert_eq!(read_meters(&core).underrun_count, 0);
 
     let handle = core.audio_engine_handle_ptr() as *mut ResonanceAudioHandle;
@@ -247,7 +255,10 @@ fn gapless_auto_advances_across_album_boundary_without_underrun_then_ends() {
         let snap = core.playback_snapshot();
         assert_eq!(snap.current_track_id.as_deref(), Some("al1-1"));
         assert_ne!(snap.phase, SnapshotPlaybackPhase::Ended);
-        assert!(Instant::now() < deadline, "timed out crossing album boundary");
+        assert!(
+            Instant::now() < deadline,
+            "timed out crossing album boundary"
+        );
         thread::sleep(Duration::from_millis(2));
     }
     let crossed = core.playback_snapshot();
@@ -310,7 +321,10 @@ fn repeat_one_replays_same_track_and_repeat_all_wraps_queue() {
         || core.playback_snapshot().phase == SnapshotPlaybackPhase::Playing,
         "repeat-one track playing",
     );
-    wait_until(|| read_meters(&core).buffered_ms >= 4_500, "repeat-one buffered");
+    wait_until(
+        || read_meters(&core).buffered_ms >= 4_500,
+        "repeat-one buffered",
+    );
     let before_version = core.playback_snapshot().version;
 
     let handle = core.audio_engine_handle_ptr() as *mut ResonanceAudioHandle;
@@ -347,7 +361,10 @@ fn repeat_one_replays_same_track_and_repeat_all_wraps_queue() {
         || all.playback_snapshot().phase == SnapshotPlaybackPhase::Playing,
         "repeat-all playing",
     );
-    wait_until(|| read_meters(&all).buffered_ms >= 4_500, "repeat-all buffered");
+    wait_until(
+        || read_meters(&all).buffered_ms >= 4_500,
+        "repeat-all buffered",
+    );
     let handle = all.audio_engine_handle_ptr() as *mut ResonanceAudioHandle;
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut saw_w2 = false;
@@ -400,13 +417,14 @@ fn queue_edit_and_skip_while_preload_pending_never_promote_stale_track() {
         || core.playback_snapshot().phase == SnapshotPlaybackPhase::Playing,
         "edit race playing",
     );
-    wait_until(|| read_meters(&core).buffered_ms >= 4_500, "edit race buffered");
+    wait_until(
+        || read_meters(&core).buffered_ms >= 4_500,
+        "edit race buffered",
+    );
     let handle = core.audio_engine_handle_ptr() as *mut ResonanceAudioHandle;
     let mut pcm = [0.0_f32; 960];
     let warm_deadline = Instant::now() + Duration::from_secs(10);
-    while read_meters(&core).position_ms < 4_100
-        || read_meters(&core).buffered_ms < 5_500
-    {
+    while read_meters(&core).position_ms < 4_100 || read_meters(&core).buffered_ms < 5_500 {
         unsafe {
             resonance_audio_render_f32(handle, pcm.as_mut_ptr(), pcm.len());
         }
@@ -458,9 +476,15 @@ fn queue_edit_and_skip_while_preload_pending_never_promote_stale_track() {
         || skip.playback_snapshot().phase == SnapshotPlaybackPhase::Playing,
         "skip race playing",
     );
-    wait_until(|| read_meters(&skip).buffered_ms >= 4_500, "skip race buffered");
+    wait_until(
+        || read_meters(&skip).buffered_ms >= 4_500,
+        "skip race buffered",
+    );
     skip.next_track();
-    assert_eq!(skip.playback_snapshot().current_track_id.as_deref(), Some("s2"));
+    assert_eq!(
+        skip.playback_snapshot().current_track_id.as_deref(),
+        Some("s2")
+    );
     assert_eq!(skip.playback_snapshot().queue_index, 1);
     wait_until(
         || skip.playback_snapshot().phase == SnapshotPlaybackPhase::Playing,

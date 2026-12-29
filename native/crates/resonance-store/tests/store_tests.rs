@@ -67,7 +67,9 @@ fn wal_keyset_pagination_and_pin_protected_lru() {
     assert_eq!(evict[0].1, "t2");
 
     let outbox = OutboxRepo::new(&conn);
-    outbox.enqueue("s1", "star", "{\"id\":\"t1\"}", 100).unwrap();
+    outbox
+        .enqueue("s1", "star", "{\"id\":\"t1\"}", 100)
+        .unwrap();
     let due = outbox.fetch_due("s1", 100, 10).unwrap();
     assert_eq!(due.len(), 1);
     outbox.complete(due[0].seq).unwrap();
@@ -78,7 +80,9 @@ fn wal_keyset_pagination_and_pin_protected_lru() {
     let page1 = reader.albums_page("s1", 3, None).unwrap();
     assert_eq!(page1.items.len(), 3);
     assert!(page1.next_cursor.is_some());
-    let page2 = reader.albums_page("s1", 3, page1.next_cursor.as_ref()).unwrap();
+    let page2 = reader
+        .albums_page("s1", 3, page1.next_cursor.as_ref())
+        .unwrap();
     assert_eq!(page2.items.len(), 2);
     assert!(page2.next_cursor.is_none());
 
@@ -141,7 +145,9 @@ fn lru_eviction_respects_pin_refcounts_and_storage_cap() {
     assert!(files[0].exists() && files[1].exists());
 
     // Removing the last pin for t1 deletes only t1; t2 stays pinned by p2.
-    let removed = dl.release_entity_pins("s1", PinKind::Playlist, "p1").unwrap();
+    let removed = dl
+        .release_entity_pins("s1", PinKind::Playlist, "p1")
+        .unwrap();
     assert_eq!(removed, 1);
     assert!(!files[0].exists());
     assert!(files[1].exists());

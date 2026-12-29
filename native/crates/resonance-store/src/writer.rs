@@ -4,7 +4,8 @@ use crate::eq::{save_eq_profile, save_output_rule};
 use crate::outbox::{MutationReceipt, OutboxRepo, StoreMutation};
 use crate::queue::{write_player_queue, write_player_queue_state, QueueTrackRecord};
 use resonance_domain::{
-    Album, AppError, AppResult, Artist, EqProfile, ErrorCode, OutputRule, PinKind, QueueState, Track,
+    Album, AppError, AppResult, Artist, EqProfile, ErrorCode, OutputRule, PinKind, QueueState,
+    Track,
 };
 use rusqlite::{params, Connection};
 use serde_json::json;
@@ -397,11 +398,8 @@ fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
                 downloaded_bytes,
                 reply,
             } => {
-                let result = DownloadsRepo::new(&conn).mark_failed(
-                    &server_id,
-                    &track_id,
-                    downloaded_bytes,
-                );
+                let result =
+                    DownloadsRepo::new(&conn).mark_failed(&server_id, &track_id, downloaded_bytes);
                 let _ = reply.send(result);
             }
             WriteCommand::AddDownloadPin {
@@ -412,13 +410,8 @@ fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
                 now_ms,
                 reply,
             } => {
-                let result = DownloadsRepo::new(&conn).add_pin(
-                    &server_id,
-                    &track_id,
-                    kind,
-                    &entity_id,
-                    now_ms,
-                );
+                let result = DownloadsRepo::new(&conn)
+                    .add_pin(&server_id, &track_id, kind, &entity_id, now_ms);
                 let _ = reply.send(result);
             }
             WriteCommand::DeleteDownload {
@@ -448,11 +441,8 @@ fn run_writer_loop(mut conn: Connection, rx: Receiver<WriteCommand>) {
                 entity_id,
                 reply,
             } => {
-                let result = DownloadsRepo::new(&conn).release_entity_pins(
-                    &server_id,
-                    kind,
-                    &entity_id,
-                );
+                let result =
+                    DownloadsRepo::new(&conn).release_entity_pins(&server_id, kind, &entity_id);
                 let _ = reply.send(result);
             }
             WriteCommand::EvictDownloadsToCap { cap_bytes, reply } => {
