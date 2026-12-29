@@ -22,11 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.darkshadow.resonance.app.ResonanceApplication
 import com.darkshadow.resonance.audio.FastMeterPoller
-import com.darkshadow.resonance.features.ContinuityFeatureScreen
 import com.darkshadow.resonance.features.EqFeatureScreen
 import com.darkshadow.resonance.features.LibraryFeatureScreen
 import com.darkshadow.resonance.features.MiniPlayerBar
 import com.darkshadow.resonance.features.PlayerFeatureScreen
+import com.darkshadow.resonance.features.SettingsFeatureScreen
 
 class MainActivity : ComponentActivity() {
     override fun onResume() {
@@ -91,8 +91,8 @@ class MainActivity : ComponentActivity() {
                                 NavigationBarItem(
                                     selected = selectedTab == 3,
                                     onClick = { selectedTab = 3 },
-                                    icon = { Text("D") },
-                                    label = { Text("Devices") },
+                                    icon = { Text("S") },
+                                    label = { Text("Settings") },
                                 )
                             }
                         }
@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
                             0 -> LibraryFeatureScreen(app.coreClient, app.credentialStore)
                             1 -> PlayerFeatureScreen(app.coreClient)
                             2 -> EqFeatureScreen(app.coreClient)
-                            else -> ContinuityFeatureScreen()
+                            else -> SettingsFeatureScreen(app.coreClient)
                         }
                     }
                 }

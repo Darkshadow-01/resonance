@@ -546,6 +546,30 @@ impl ResonanceCore {
             .map_err(FfiError::from)
     }
 
+    /// Persists whether Downloads require an unmetered connection (default true).
+    pub fn set_wifi_only_downloads(&self, enabled: bool) -> Result<(), FfiError> {
+        self.set_bool_preference_inner("wifi_only_downloads", enabled, |s, value| {
+            s.wifi_only_downloads = value
+        })
+        .map_err(FfiError::from)
+    }
+
+    /// Persists the public-HTTPS policy (default true).
+    pub fn set_require_https(&self, required: bool) -> Result<(), FfiError> {
+        self.set_bool_preference_inner("require_https", required, |s, value| {
+            s.require_https = value;
+        })
+        .map_err(FfiError::from)
+    }
+
+    /// Persists the explicit scrobbling opt-in (default false).
+    pub fn set_scrobble_enabled(&self, enabled: bool) -> Result<(), FfiError> {
+        self.set_bool_preference_inner("scrobble_enabled", enabled, |s, value| {
+            s.scrobble_enabled = value;
+        })
+        .map_err(FfiError::from)
+    }
+
     pub fn download_storage_used_bytes(&self) -> Result<u64, FfiError> {
         let conn = open_read_conn(&self.paths.db_path)?;
         DownloadsRepo::new(&conn)
@@ -761,12 +785,16 @@ impl ResonanceCore {
             persisted_cleartext,
             restored_quality,
             restored_rg_mode,
+            persisted_wifi_only,
+            persisted_require_https,
+            persisted_scrobble,
         ) = {
             let conn = open_read_conn(&paths.db_path)?;
             let reader = LibraryReader::new(&conn);
             let cap = reader
                 .setting("download_storage_cap_bytes")?
                 .and_then(|raw| raw.parse::<u64>().ok())
+                .filter(|value| *value > 0)
                 .unwrap_or(DEFAULT_DOWNLOAD_CAP_BYTES);
             let cleartext = reader
                 .setting("active_cleartext_http")?
@@ -780,6 +808,18 @@ impl ResonanceCore {
                 .setting("replay_gain_mode")?
                 .and_then(|raw| parse_replay_gain_setting(&raw))
                 .unwrap_or(SnapshotReplayGainMode::Album);
+            let wifi_only = reader
+                .setting("wifi_only_downloads")?
+                .map(|raw| parse_bool_setting(&raw, DEFAULT_WIFI_ONLY_DOWNLOADS))
+                .unwrap_or(DEFAULT_WIFI_ONLY_DOWNLOADS);
+            let require_https = reader
+                .setting("require_https")?
+                .map(|raw| parse_bool_setting(&raw, DEFAULT_REQUIRE_HTTPS))
+                .unwrap_or(DEFAULT_REQUIRE_HTTPS);
+            let scrobble = reader
+                .setting("scrobble_enabled")?
+                .map(|raw| parse_bool_setting(&raw, DEFAULT_SCROBBLE_ENABLED))
+                .unwrap_or(DEFAULT_SCROBBLE_ENABLED);
             (
                 load_player_queue(&conn)?,
                 load_eq_profiles(&conn)?,
@@ -788,6 +828,9 @@ impl ResonanceCore {
                 cleartext,
                 quality,
                 rg_mode,
+                wifi_only,
+                require_https,
+                scrobble,
             )
         };
         if !restored_profiles.iter().any(|p| p.id == "flat") {
@@ -861,6 +904,9 @@ impl ResonanceCore {
                 download_storage_cap_bytes: persisted_cap,
                 stream_quality: restored_quality,
                 replay_gain_mode: restored_rg_mode,
+                wifi_only_downloads: persisted_wifi_only,
+                require_https: persisted_require_https,
+                scrobble_enabled: persisted_scrobble,
                 eq_profiles: initial_eq_profiles,
                 output_rules: initial_output_rules,
                 ..Default::default()
@@ -982,13 +1028,19 @@ impl ResonanceCore {
                 false,
             ));
         }
-        resonance_sync::validate_server_url(&server_url, allow_insecure)?;
-        let creds = AuthCredentials::from_password_with_insecure_policy(
+        let require_https = self.state.library_snapshot().require_https;
+        resonance_sync::validate_server_url_with_policy(
+            &server_url,
+            allow_insecure,
+            require_https,
+        )?;
+        let creds = AuthCredentials::from_password_with_policy(
             server_url,
             username,
             password.as_str(),
             salt,
             allow_insecure,
+            require_https,
         );
         let runtime = shared_runtime()?;
         let response = runtime.block_on(self.client.ping(&creds))?;
@@ -1053,6 +1105,7 @@ impl ResonanceCore {
             token_hex: credentials.token_hex.clone(),
             salt: credentials.salt.clone(),
             allow_insecure: false,
+            require_https: true,
         }
         .server_id();
         let (stored_caps, allow_insecure) = {
@@ -1063,13 +1116,19 @@ impl ResonanceCore {
                 reader.server_allow_insecure(&server_id)?,
             )
         };
-        resonance_sync::validate_server_url(&credentials.server_url, allow_insecure)?;
+        let require_https = self.state.library_snapshot().require_https;
+        resonance_sync::validate_server_url_with_policy(
+            &credentials.server_url,
+            allow_insecure,
+            require_https,
+        )?;
         let creds = AuthCredentials {
             server_url: credentials.server_url,
             username: credentials.username,
             token_hex: credentials.token_hex,
             salt: credentials.salt,
             allow_insecure,
+            require_https,
         };
         self.upsert_server_metadata(&creds, stored_caps.open_subsonic, &stored_caps, now_ms())?;
         let counts = self.current_counts(&server_id)?;
@@ -1133,6 +1192,7 @@ impl ResonanceCore {
             token_hex: credentials.token_hex.clone(),
             salt: credentials.salt.clone(),
             allow_insecure: false,
+            require_https: true,
         }
         .server_id();
         let (stored_caps, allow_insecure) = {
@@ -1143,13 +1203,19 @@ impl ResonanceCore {
                 reader.server_allow_insecure(&server_id)?,
             )
         };
-        resonance_sync::validate_server_url(&credentials.server_url, allow_insecure)?;
+        let require_https = self.state.library_snapshot().require_https;
+        resonance_sync::validate_server_url_with_policy(
+            &credentials.server_url,
+            allow_insecure,
+            require_https,
+        )?;
         let creds = AuthCredentials {
             server_url: credentials.server_url,
             username: credentials.username,
             token_hex: credentials.token_hex,
             salt: credentials.salt,
             allow_insecure,
+            require_https,
         };
         self.upsert_server_metadata(&creds, stored_caps.open_subsonic, &stored_caps, now_ms())?;
         let counts = self.current_counts(&server_id)?;
@@ -2022,7 +2088,30 @@ impl ResonanceCore {
         Ok(removed)
     }
 
+    fn set_bool_preference_inner(
+        &self,
+        key: &str,
+        value: bool,
+        apply: fn(&mut LibrarySnapshot, bool),
+    ) -> AppResult<()> {
+        write_call(&self.writer, |reply| WriteCommand::SetSetting {
+            key: key.into(),
+            value: bool_setting_value(value).into(),
+            now_ms: now_ms(),
+            reply,
+        })?;
+        self.state.bump_library(|s| apply(s, value));
+        Ok(())
+    }
+
     fn set_download_storage_cap_inner(&self, cap_bytes: u64) -> AppResult<()> {
+        if cap_bytes == 0 {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "download storage cap must be positive",
+                false,
+            ));
+        }
         let now = now_ms();
         write_call(&self.writer, |reply| WriteCommand::SetSetting {
             key: "download_storage_cap_bytes".into(),
@@ -3621,7 +3710,26 @@ fn fnv64(bytes: &[u8]) -> u64 {
     hash
 }
 
-const DEFAULT_DOWNLOAD_CAP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const DEFAULT_DOWNLOAD_CAP_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+const DEFAULT_WIFI_ONLY_DOWNLOADS: bool = true;
+const DEFAULT_REQUIRE_HTTPS: bool = true;
+const DEFAULT_SCROBBLE_ENABLED: bool = false;
+
+fn bool_setting_value(value: bool) -> &'static str {
+    if value {
+        "true"
+    } else {
+        "false"
+    }
+}
+
+fn parse_bool_setting(raw: &str, default: bool) -> bool {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" => true,
+        "false" | "0" => false,
+        _ => default,
+    }
+}
 
 fn write_call<T>(
     writer: &StoreWriter,

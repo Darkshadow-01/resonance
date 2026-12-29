@@ -21,7 +21,7 @@ private const val KEY_SERVER_ID = "server_id"
 private const val KEY_PIN_KIND = "pin_kind"
 private const val KEY_ENTITY_ID = "entity_id"
 
-/** Schedules offline downloads on unmetered networks through WorkManager. */
+/** Schedules offline Downloads through WorkManager, honouring Wi-Fi-only (default ON). */
 object DownloadScheduler {
     fun albumWorkName(serverId: String, albumId: String): String =
         "download-album-$serverId-$albumId"
@@ -37,6 +37,9 @@ object DownloadScheduler {
         enqueue(context, trackWorkName(serverId, trackId), serverId, DownloadPinKind.TRACK, trackId)
     }
 
+    internal fun requiredNetworkType(wifiOnly: Boolean): NetworkType =
+        if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+
     private fun enqueue(
         context: Context,
         workName: String,
@@ -44,10 +47,12 @@ object DownloadScheduler {
         pinKind: DownloadPinKind,
         entityId: String,
     ) {
+        val app = context.applicationContext as? ResonanceApplication
+        val wifiOnly = app?.coreClient?.library?.value?.wifiOnlyDownloads ?: true
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setConstraints(
                 Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.UNMETERED)
+                    .setRequiredNetworkType(requiredNetworkType(wifiOnly))
                     .build(),
             )
             .setInputData(

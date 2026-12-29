@@ -25,6 +25,9 @@ pub struct AuthCredentials {
     pub salt: String,
     /// One-time per-server acknowledgement allowing cleartext HTTP on loopback/LAN only.
     pub allow_insecure: bool,
+    /// Require HTTPS for public hosts (default true). Cleartext public HTTP is only
+    /// allowed when this is off and `allow_insecure` is acknowledged.
+    pub require_https: bool,
 }
 
 impl AuthCredentials {
@@ -44,6 +47,17 @@ impl AuthCredentials {
         salt: String,
         allow_insecure: bool,
     ) -> Self {
+        Self::from_password_with_policy(server_url, username, password, salt, allow_insecure, true)
+    }
+
+    pub fn from_password_with_policy(
+        server_url: String,
+        username: String,
+        password: &str,
+        salt: String,
+        allow_insecure: bool,
+        require_https: bool,
+    ) -> Self {
         let mut hasher = Md5::new();
         hasher.update(password.as_bytes());
         hasher.update(salt.as_bytes());
@@ -54,6 +68,7 @@ impl AuthCredentials {
             token_hex,
             salt,
             allow_insecure,
+            require_https,
         }
     }
 
@@ -82,9 +97,21 @@ fn is_loopback_or_lan(host: &str) -> bool {
     }
 }
 
-/// Validates the server base URL against the HTTPS policy.
+/// Validates the server base URL against the default strict HTTPS policy.
 /// Public plain HTTP is always refused; loopback/LAN HTTP requires explicit per-server opt-in.
 pub fn validate_server_url(server_url: &str, allow_insecure: bool) -> AppResult<Url> {
+    validate_server_url_with_policy(server_url, allow_insecure, true)
+}
+
+/// Validates the server base URL against the persisted Require HTTPS setting.
+/// Public plain HTTP is refused while `require_https` is on; turning it off still
+/// requires an explicit per-server acknowledgement. Loopback/LAN HTTP always
+/// requires that acknowledgement.
+pub fn validate_server_url_with_policy(
+    server_url: &str,
+    allow_insecure: bool,
+    require_https: bool,
+) -> AppResult<Url> {
     let base = server_url.trim().trim_end_matches('/');
     let url = Url::parse(base)
         .map_err(|_| AppError::new(ErrorCode::InvalidState, "invalid server URL", false))?;
@@ -101,7 +128,7 @@ pub fn validate_server_url(server_url: &str, allow_insecure: bool) -> AppResult<
     }
     if url.scheme() == "http" {
         let host = url.host_str().unwrap_or_default();
-        if !is_loopback_or_lan(host) {
+        if !is_loopback_or_lan(host) && require_https {
             return Err(AppError::new(
                 ErrorCode::InvalidState,
                 "HTTPS is required for public servers",
@@ -184,7 +211,11 @@ impl SubsonicClient {
         endpoint: &str,
         extra: &[(&str, &str)],
     ) -> AppResult<Url> {
-        let base = validate_server_url(&creds.server_url, creds.allow_insecure)?;
+        let base = validate_server_url_with_policy(
+            &creds.server_url,
+            creds.allow_insecure,
+            creds.require_https,
+        )?;
         let base = base.as_str().trim_end_matches('/');
         let mut url = Url::parse(&format!("{base}/rest/{endpoint}"))
             .map_err(|_| AppError::new(ErrorCode::InvalidState, "invalid server URL", false))?;

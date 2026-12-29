@@ -386,6 +386,27 @@ class CoreClient(
         }
     }
 
+    fun setWifiOnlyDownloads(enabled: Boolean) {
+        withCore { opened ->
+            opened.setWifiOnlyDownloads(enabled)
+            publishLibrarySnapshot(opened)
+        }
+    }
+
+    fun setRequireHttps(required: Boolean) {
+        withCore { opened ->
+            opened.setRequireHttps(required)
+            publishLibrarySnapshot(opened)
+        }
+    }
+
+    fun setScrobbleEnabled(enabled: Boolean) {
+        withCore { opened ->
+            opened.setScrobbleEnabled(enabled)
+            publishLibrarySnapshot(opened)
+        }
+    }
+
     fun downloadStorageUsedBytes(): ULong = withCore { it.downloadStorageUsedBytes() }
 
     fun setTrackStarred(serverId: String, trackId: String, starred: Boolean) {
