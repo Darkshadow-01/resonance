@@ -102,6 +102,8 @@ class PlaybackSettingsInstrumentationTest {
                     client.library.value?.replayGainMode == SnapshotReplayGainMode.OFF
             }
 
+            ResonanceAudioNative.stop()
+            oboeStarted = false
             client.close()
             client = CoreClient(dbFile, downloadsDir, coversDir)
             client.bootstrap()
