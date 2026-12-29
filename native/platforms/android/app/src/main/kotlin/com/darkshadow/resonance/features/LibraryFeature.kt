@@ -117,7 +117,7 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                     errorMessage = "Enter server URL, username, and password."
                 }
                 cleartext && !allowInsecureAck -> {
-                    errorMessage = "Confirm cleartext HTTP permission for this local server first."
+                    errorMessage = "Confirm cleartext HTTP permission for this server first."
                 }
                 else -> {
                     busy = true
@@ -410,13 +410,17 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                             enabled = !busy,
                         )
                         Text(
-                            text = "Allow cleartext HTTP for this loopback/LAN server (one-time per-server permission)",
+                            text = "Allow cleartext HTTP for this server (one-time per-server permission)",
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.weight(1f),
                         )
                     }
                     Text(
-                        text = "Public HTTP servers are refused; use HTTPS for remote servers.",
+                        text = if (library?.requireHttps == false) {
+                            "Public HTTP servers require this acknowledgement while Require HTTPS is off."
+                        } else {
+                            "Public HTTP servers are refused while Require HTTPS is on; use HTTPS for remote servers."
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

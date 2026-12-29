@@ -455,6 +455,7 @@ fn playback_source_resolution_prefers_local_then_original_then_requested_transco
         token_hex: "abc123".into(),
         salt: "salt".into(),
         allow_insecure: false,
+        require_https: true,
     };
 
     let local = resolve_playback_source(

@@ -48,7 +48,7 @@ class PlaybackSettingsInstrumentationTest {
             val defaults = requireNotNull(client.library.value)
             assertEquals(StreamQuality.Original, defaults.streamQuality)
             assertEquals(SnapshotReplayGainMode.ALBUM, defaults.replayGainMode)
-            assertEquals(2UL * 1024UL * 1024UL * 1024UL, defaults.downloadStorageCapBytes)
+            assertEquals(10UL * 1024UL * 1024UL * 1024UL, defaults.downloadStorageCapBytes)
 
             val transcode = StreamQuality.Mp3Transcode(192u)
             client.setStreamQuality(transcode)

@@ -76,7 +76,7 @@ class ServerLibraryFlowTest {
             assertEquals((FixtureSubsonicServer.ALBUM_COUNT * 2).toULong(), synced.trackCount)
 
             assertTrue(synced.cleartextHttp)
-            assertEquals(2UL * 1024UL * 1024UL * 1024UL, synced.downloadStorageCapBytes)
+            assertEquals(10UL * 1024UL * 1024UL * 1024UL, synced.downloadStorageCapBytes)
 
             val coverUrl = client.coverArtUrl("al-01", 256)
             assertNotNull(coverUrl)

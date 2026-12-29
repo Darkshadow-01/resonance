@@ -40,6 +40,12 @@ pub struct LibrarySnapshot {
     pub download_storage_cap_bytes: u64,
     pub stream_quality: StreamQuality,
     pub replay_gain_mode: SnapshotReplayGainMode,
+    /// Keep Downloads off metered/cellular connections. Defaults to true.
+    pub wifi_only_downloads: bool,
+    /// Refuse public plain-HTTP servers. Defaults to true.
+    pub require_https: bool,
+    /// Explicit opt-in to scrobbling plays. Defaults to false.
+    pub scrobble_enabled: bool,
     pub outbox_pending: u64,
     pub outbox_failed: u64,
     pub outbox_flushing: bool,
