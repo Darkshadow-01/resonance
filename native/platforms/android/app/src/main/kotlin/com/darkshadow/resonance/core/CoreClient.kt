@@ -320,6 +320,19 @@ class CoreClient(
         return credentials
     }
 
+    fun connectSavedServer(
+        credentials: ServerCredentials,
+        allowInsecure: Boolean,
+    ): ServerCredentials {
+        val opened = synchronized(stateLock) {
+            check(!closed) { "CoreClient is closed" }
+            checkNotNull(core) { "CoreClient.bootstrap() must run before core commands" }
+        }
+        val result = opened.connectSavedServer(credentials, allowInsecure)
+        publishLibrarySnapshot(opened)
+        return result
+    }
+
     fun restoreServer(credentials: ServerCredentials) {
         val snapshot = withCore {
             it.restoreServer(credentials)
@@ -551,7 +564,4 @@ class CoreClient(
 }
 
 internal fun safeCoreErrorMessage(error: Throwable, fallback: String): String =
-    when (error) {
-        is FfiException.Failure -> error.detail
-        else -> fallback
-    }
+    sanitizeErrorMessage(error, fallback)

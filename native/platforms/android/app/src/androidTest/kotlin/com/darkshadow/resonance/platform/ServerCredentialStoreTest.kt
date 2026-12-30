@@ -58,6 +58,41 @@ class ServerCredentialStoreTest {
     }
 
     @Test
+    fun savedServersListUpsertsMostRecentFirstWithoutExposingCiphertext() {
+        val first = ServerCredentials(
+            serverId = "http://one.test::alice",
+            serverUrl = "http://one.test",
+            username = "alice",
+            tokenHex = "11111111111111111111111111111111",
+            salt = "salt-one",
+        )
+        val second = ServerCredentials(
+            serverId = "https://two.test::bob",
+            serverUrl = "https://two.test",
+            username = "bob",
+            tokenHex = "22222222222222222222222222222222",
+            salt = "salt-two",
+        )
+        val refreshed = first.copy(tokenHex = "33333333333333333333333333333333")
+        store.save(first)
+        store.save(second)
+        assertEquals(listOf(second, first), store.list())
+        assertEquals(second, store.load())
+
+        store.save(refreshed)
+        assertEquals(listOf(refreshed, second), store.list())
+        assertEquals(refreshed, store.load())
+        val raw = context
+            .getSharedPreferences(ServerCredentialStore.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .getString(ServerCredentialStore.KEY_BLOB, null)!!
+        for (secret in listOf("alice", "bob", "one.test", "two.test", refreshed.tokenHex, "salt-one")) {
+            assertFalse(raw.contains(secret))
+        }
+        store.clear()
+        assertTrue(store.list().isEmpty())
+    }
+
+    @Test
     fun corruptEnvelopeSurfacesRestoreFailureInsteadOfSignedOut() {
         val prefs = context.getSharedPreferences(
             ServerCredentialStore.PREFS_NAME,

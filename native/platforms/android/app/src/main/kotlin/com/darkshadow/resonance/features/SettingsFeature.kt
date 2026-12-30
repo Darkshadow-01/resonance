@@ -40,11 +40,11 @@ import kotlinx.coroutines.withContext
 import uniffi.resonance.StreamQuality
 import java.util.Locale
 
-private const val BYTES_PER_GB = 1024.0 * 1024.0 * 1024.0
-private const val MAX_CAP_GB = 1024.0
-private val DEFAULT_CAP_BYTES = (10.0 * BYTES_PER_GB).toULong()
+internal const val BYTES_PER_GB = 1024.0 * 1024.0 * 1024.0
+internal const val MAX_CAP_GB = 1024.0
+internal val DEFAULT_CAP_BYTES = (10.0 * BYTES_PER_GB).toULong()
 
-private val qualityOptions = listOf(
+internal val qualityOptions = listOf(
     StreamQuality.Original,
     StreamQuality.Mp3Transcode(128u),
     StreamQuality.Mp3Transcode(192u),
@@ -52,7 +52,10 @@ private val qualityOptions = listOf(
 )
 
 @Composable
-fun SettingsFeatureScreen(core: CoreClient) {
+fun SettingsFeatureScreen(
+    core: CoreClient,
+    onReplayOnboarding: () -> Unit = {},
+) {
     val library by core.library.collectAsState()
     val scope = rememberCoroutineScope()
 
@@ -228,11 +231,23 @@ fun SettingsFeatureScreen(core: CoreClient) {
                 color = MaterialTheme.colorScheme.error,
             )
         }
+
+        HorizontalDivider()
+
+        Text("Setup walkthrough", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Replay server setup, library sync and the default preferences walkthrough.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(onClick = onReplayOnboarding) {
+            Text("Replay onboarding")
+        }
     }
 }
 
 @Composable
-private fun TogglePreferenceRow(
+internal fun TogglePreferenceRow(
     title: String,
     description: String,
     checked: Boolean,
@@ -263,10 +278,10 @@ private fun TogglePreferenceRow(
     }
 }
 
-private fun formatCapGb(bytes: ULong): String =
+internal fun formatCapGb(bytes: ULong): String =
     formatGbNumber(bytes.toDouble() / BYTES_PER_GB)
 
-private fun formatGbNumber(gb: Double): String =
+internal fun formatGbNumber(gb: Double): String =
     if (gb == gb.toLong().toDouble()) {
         gb.toLong().toString()
     } else {

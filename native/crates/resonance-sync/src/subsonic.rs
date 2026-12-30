@@ -85,7 +85,14 @@ impl AuthCredentials {
 
 fn is_loopback_or_lan(host: &str) -> bool {
     let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
-    if host == "localhost" || host == "::1" || host.ends_with(".local") || host.ends_with(".lan") {
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "::1"
+        || host.ends_with(".local")
+        || host.ends_with(".lan")
+        || host.ends_with(".internal")
+        || host.ends_with(".home.arpa")
+    {
         return true;
     }
     match host.parse::<IpAddr>() {
@@ -462,5 +469,34 @@ impl SubsonicClient {
 
     pub fn cover_semaphore(&self) -> Arc<Semaphore> {
         Arc::clone(&self.cover_slots)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::is_loopback_or_lan;
+
+    #[test]
+    fn lan_classification_matches_desktop_private_suffixes() {
+        for host in [
+            "localhost",
+            "app.localhost",
+            "127.0.0.1",
+            "10.0.0.5",
+            "192.168.1.8",
+            "172.20.0.2",
+            "music.local",
+            "nas.lan",
+            "jellyfin.internal",
+            "home.home.arpa",
+            "[::1]",
+            "fd00::10",
+        ] {
+            assert!(is_loopback_or_lan(host), "{host} should be loopback/LAN");
+        }
+        for host in ["music.example.com", "8.8.8.8", "2001:db8::1"] {
+            assert!(!is_loopback_or_lan(host), "{host} should be public");
+        }
     }
 }

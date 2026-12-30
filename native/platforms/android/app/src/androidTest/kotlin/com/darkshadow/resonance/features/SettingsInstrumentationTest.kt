@@ -54,6 +54,27 @@ class SettingsInstrumentationTest {
     }
 
     @Test
+    fun replayOnboardingButtonInvokesCallback() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "settings-replay-${System.nanoTime()}").apply { mkdirs() }
+        val client = newClient(root)
+        var replayRequested = false
+        try {
+            composeRule.setContent {
+                MaterialTheme {
+                    SettingsFeatureScreen(client, onReplayOnboarding = { replayRequested = true })
+                }
+            }
+            waitForSettings()
+            composeRule.onNodeWithText("Replay onboarding").performScrollTo().performClick()
+            assertEquals(true, replayRequested)
+        } finally {
+            runCatching { client.close() }
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun settingsEditsPersistAcrossRestart() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "settings-edits-${System.nanoTime()}").apply { mkdirs() }

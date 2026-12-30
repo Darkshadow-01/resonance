@@ -50,6 +50,97 @@ fn wait_for_sync(core: &ResonanceCore) {
 }
 
 #[test]
+fn saved_server_reconnect_pings_uses_policy_and_redacts_secrets() {
+    let mut server = FixtureServer::start();
+    let root = temp_root("saved_reconnect");
+    let core = open_core(&root);
+
+    // Public cleartext stays refused while Require HTTPS is on.
+    let public_saved = resonance_ffi::snapshots::ServerCredentials {
+        server_id: "http://music.example.com::listener".into(),
+        server_url: "http://music.example.com".into(),
+        username: "listener".into(),
+        token_hex: "0123456789abcdef0123456789abcdef".into(),
+        salt: "cafe-salt".into(),
+    };
+    let blocked = core
+        .connect_saved_server(public_saved, true)
+        .expect_err("public HTTP must respect Require HTTPS");
+    match blocked {
+        FfiError::Failure { detail, .. } => {
+            assert!(detail.contains("HTTPS is required for public servers"));
+            assert!(!detail.contains("0123456789abcdef0123456789abcdef"));
+            assert!(!detail.contains("cafe-salt"));
+        }
+    }
+
+    let creds = core
+        .connect_server_with_insecure(
+            server.base_url.clone(),
+            USERNAME.to_string(),
+            PASSWORD.to_string(),
+            SALT.to_string(),
+            true,
+        )
+        .expect("connect server");
+    let pings_before = server
+        .request_log
+        .lock()
+        .expect("request log")
+        .iter()
+        .filter(|path| path.as_str() == "/rest/ping")
+        .count();
+
+    // A saved cleartext server still needs explicit per-connection acknowledgement.
+    let no_ack = core
+        .connect_saved_server(creds.clone(), false)
+        .expect_err("cleartext HTTP requires acknowledgement");
+    match no_ack {
+        FfiError::Failure { detail, .. } => {
+            assert!(detail.contains("cleartext HTTP requires explicit permission"));
+        }
+    }
+
+    // Wrong stored token fails safely without echoing token or salt.
+    let mut wrong = creds.clone();
+    wrong.token_hex = "ffffffffffffffffffffffffffffffff".into();
+    let rejected = core
+        .connect_saved_server(wrong, true)
+        .expect_err("wrong token must fail");
+    match rejected {
+        FfiError::Failure { code, detail, .. } => {
+            assert_eq!(code, "Auth");
+            assert!(!detail.contains("ffffffffffffffffffffffffffffffff"));
+            assert!(!detail.contains(SALT));
+        }
+    }
+
+    let reconnected = core
+        .connect_saved_server(creds.clone(), true)
+        .expect("saved server reconnect");
+    assert_eq!(reconnected.server_id, creds.server_id);
+    assert_eq!(reconnected.token_hex, creds.token_hex);
+    let pings_after = server
+        .request_log
+        .lock()
+        .expect("request log")
+        .iter()
+        .filter(|path| path.as_str() == "/rest/ping")
+        .count();
+    assert!(pings_after >= pings_before + 2);
+    let snapshot = core.library_snapshot();
+    assert_eq!(
+        snapshot.active_server_id.as_deref(),
+        Some(creds.server_id.as_str())
+    );
+    assert!(snapshot.cleartext_http);
+
+    drop(core);
+    server.stop();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn connect_sync_then_page_two_from_sqlite_and_restore_offline() {
     let mut server = FixtureServer::start();
     let root = temp_root("library");

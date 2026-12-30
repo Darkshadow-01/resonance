@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.resonance.ServerCredentials
 import java.security.KeyStore
@@ -13,7 +14,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Server URL/username/salt/token envelope encrypted with a non-exportable
+ * Server URL/username/salt/token envelopes encrypted with a non-exportable
  * Android Keystore AES-256-GCM key. Preferences only ever hold ciphertext.
  */
 class ServerCredentialStore(context: Context) {
@@ -23,17 +24,19 @@ class ServerCredentialStore(context: Context) {
 
     @Synchronized
     fun save(credentials: ServerCredentials) {
-        val payload = JSONObject()
-            .put("serverId", credentials.serverId)
-            .put("serverUrl", credentials.serverUrl)
-            .put("username", credentials.username)
-            .put("tokenHex", credentials.tokenHex)
-            .put("salt", credentials.salt)
-            .toString()
-            .toByteArray(Charsets.UTF_8)
+        val existing = try {
+            decodeStored()
+        } catch (error: Exception) {
+            throw IllegalStateException("Stored server credentials are unreadable", error)
+        }
+        val entries = JSONArray()
+        entries.put(credentials.toJson())
+        existing
+            .filterNot { it.serverId == credentials.serverId }
+            .forEach { entries.put(it.toJson()) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val ciphertext = cipher.doFinal(payload)
+        val ciphertext = cipher.doFinal(entries.toString().toByteArray(Charsets.UTF_8))
         val blob = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) +
             ":" +
             Base64.encodeToString(ciphertext, Base64.NO_WRAP)
@@ -44,13 +47,18 @@ class ServerCredentialStore(context: Context) {
     }
 
     /**
-     * Returns null only when no credentials are stored. Corrupt, malformed, or
-     * unreadable ciphertext throws so the shell surfaces a restore failure instead
-     * of silently presenting a signed-out state.
+     * Returns the most recently active credentials, or null only when none are
+     * stored. Corrupt, malformed, or unreadable ciphertext throws so the shell
+     * surfaces a restore failure instead of silently presenting a signed-out state.
      */
     @Synchronized
-    fun load(): ServerCredentials? {
-        val blob = prefs.getString(KEY_BLOB, null) ?: return null
+    fun load(): ServerCredentials? = decodeStored().firstOrNull()
+
+    @Synchronized
+    fun list(): List<ServerCredentials> = decodeStored()
+
+    private fun decodeStored(): List<ServerCredentials> {
+        val blob = prefs.getString(KEY_BLOB, null) ?: return emptyList()
         try {
             val parts = blob.split(":", limit = 2)
             check(parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
@@ -60,22 +68,23 @@ class ServerCredentialStore(context: Context) {
             val ciphertext = Base64.decode(parts[1], Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            val json = JSONObject(String(cipher.doFinal(ciphertext), Charsets.UTF_8))
-            val credentials = ServerCredentials(
-                serverId = json.getString("serverId"),
-                serverUrl = json.getString("serverUrl"),
-                username = json.getString("username"),
-                tokenHex = json.getString("tokenHex"),
-                salt = json.getString("salt"),
-            )
-            check(
-                credentials.serverId.isNotBlank() &&
-                    credentials.serverUrl.isNotBlank() &&
-                    credentials.username.isNotBlank() &&
-                    credentials.tokenHex.isNotBlank() &&
-                    credentials.salt.isNotBlank(),
-            ) { "incomplete stored credentials" }
-            return credentials
+            val raw = String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+            val entries = if (raw.trimStart().startsWith("[")) {
+                val array = JSONArray(raw)
+                List(array.length()) { index -> array.getJSONObject(index).toCredentials() }
+            } else {
+                listOf(JSONObject(raw).toCredentials())
+            }
+            entries.forEach { credentials ->
+                check(
+                    credentials.serverId.isNotBlank() &&
+                        credentials.serverUrl.isNotBlank() &&
+                        credentials.username.isNotBlank() &&
+                        credentials.tokenHex.isNotBlank() &&
+                        credentials.salt.isNotBlank(),
+                ) { "incomplete stored credentials" }
+            }
+            return entries
         } catch (error: Exception) {
             throw IllegalStateException("Stored server credentials are unreadable", error)
         }
@@ -86,6 +95,21 @@ class ServerCredentialStore(context: Context) {
         val committed = prefs.edit().remove(KEY_BLOB).commit()
         check(committed) { "Unable to clear stored server credentials" }
     }
+
+    private fun ServerCredentials.toJson(): JSONObject = JSONObject()
+        .put("serverId", serverId)
+        .put("serverUrl", serverUrl)
+        .put("username", username)
+        .put("tokenHex", tokenHex)
+        .put("salt", salt)
+
+    private fun JSONObject.toCredentials(): ServerCredentials = ServerCredentials(
+        serverId = getString("serverId"),
+        serverUrl = getString("serverUrl"),
+        username = getString("username"),
+        tokenHex = getString("tokenHex"),
+        salt = getString("salt"),
+    )
 
     private fun getOrCreateKey(): SecretKey {
         val existing = keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry

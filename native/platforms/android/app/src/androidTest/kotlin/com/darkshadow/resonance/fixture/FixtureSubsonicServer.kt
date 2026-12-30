@@ -35,6 +35,7 @@ class FixtureSubsonicServer(
     private val transcodeOffsetSupported = AtomicBoolean(true)
     private val streamChunkDelayMs = AtomicLong(0)
     private val offline = AtomicBoolean(false)
+    private val syncFailure = AtomicBoolean(false)
     private val conflict = AtomicBoolean(false)
     private val applyThenFailOnce = AtomicBoolean(false)
     private val corruptStreamOnce = AtomicBoolean(false)
@@ -106,6 +107,10 @@ class FixtureSubsonicServer(
         offline.set(offlineMode)
     }
 
+    fun setSyncFailure(failing: Boolean) {
+        syncFailure.set(failing)
+    }
+
     fun setConflict(conflictMode: Boolean) {
         conflict.set(conflictMode)
     }
@@ -155,15 +160,21 @@ class FixtureSubsonicServer(
             }
         requestLog += path
 
+        // Subsonic clients pick a per-request salt; the server derives the token from it.
+        val requestSalt = params["s"]
         val authed = params["u"] == username &&
-            params["t"] == expectedToken &&
-            params["s"] == salt
+            !requestSalt.isNullOrEmpty() &&
+            params["t"] == md5Hex(password + requestSalt)
         if (!authed) {
             respondJson(client, authErrorJson())
             return
         }
         if (isMutationPath(path)) {
             handleMutation(client, path, params)
+            return
+        }
+        if (syncFailure.get() && path == "/rest/getArtists") {
+            respond(client, 503, "application/json", ByteArray(0))
             return
         }
         when (path) {

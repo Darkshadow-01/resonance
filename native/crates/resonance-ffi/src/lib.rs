@@ -422,6 +422,17 @@ impl ResonanceCore {
             .map_err(FfiError::from)
     }
 
+    /// Reconnects a saved server by pinging with its vaulted token (no password
+    /// re-entry) while still enforcing Require HTTPS and explicit HTTP intent.
+    pub fn connect_saved_server(
+        &self,
+        credentials: ServerCredentials,
+        allow_insecure: bool,
+    ) -> Result<ServerCredentials, FfiError> {
+        self.connect_saved_server_inner(credentials, allow_insecure)
+            .map_err(FfiError::from)
+    }
+
     /// Restores a Keystore-vaulted server session without network IO.
     pub fn restore_server(&self, credentials: ServerCredentials) -> Result<(), FfiError> {
         self.restore_server_inner(credentials)
@@ -1107,8 +1118,64 @@ impl ResonanceCore {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         let capabilities = runtime.block_on(self.client.detect_capabilities(&creds, open_subsonic));
+        self.activate_connected_server(creds, open_subsonic, &capabilities)
+    }
+
+    fn connect_saved_server_inner(
+        &self,
+        credentials: ServerCredentials,
+        allow_insecure: bool,
+    ) -> AppResult<ServerCredentials> {
+        if credentials.server_url.trim().is_empty()
+            || credentials.username.trim().is_empty()
+            || credentials.token_hex.is_empty()
+            || credentials.salt.is_empty()
+        {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "stored server credentials are incomplete",
+                false,
+            ));
+        }
+        if self.state.sync_in_flight.load(Ordering::Acquire) {
+            return Err(AppError::new(
+                ErrorCode::InvalidState,
+                "library sync already in progress",
+                false,
+            ));
+        }
+        let require_https = self.state.library_snapshot().require_https;
+        resonance_sync::validate_server_url_with_policy(
+            &credentials.server_url,
+            allow_insecure,
+            require_https,
+        )?;
+        let creds = AuthCredentials {
+            server_url: credentials.server_url,
+            username: credentials.username,
+            token_hex: credentials.token_hex,
+            salt: credentials.salt,
+            allow_insecure,
+            require_https,
+        };
+        let runtime = shared_runtime()?;
+        let response = runtime.block_on(self.client.ping(&creds))?;
+        let open_subsonic = response
+            .get("openSubsonic")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let capabilities = runtime.block_on(self.client.detect_capabilities(&creds, open_subsonic));
+        self.activate_connected_server(creds, open_subsonic, &capabilities)
+    }
+
+    fn activate_connected_server(
+        &self,
+        creds: AuthCredentials,
+        open_subsonic: bool,
+        capabilities: &DetectedCapabilities,
+    ) -> AppResult<ServerCredentials> {
         let server_id = creds.server_id();
-        self.upsert_server_metadata(&creds, open_subsonic, &capabilities, now_ms())?;
+        self.upsert_server_metadata(&creds, open_subsonic, capabilities, now_ms())?;
         let counts = self.current_counts(&server_id)?;
         let cleartext = creds
             .server_url
