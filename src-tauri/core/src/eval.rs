@@ -2,7 +2,7 @@
 //!
 //! Andrej discipline: build the eval before the feature. These are ordinary
 //! `cargo test` cases (so they cannot rot), and each prints one machine-readable
-//! `EVAL {json}` line that `npm run eval` parses into a baseline file.
+//! `EVAL {json}` line.
 //!
 //! **Implemented here:** library scale (the hot read paths over a 50,000-track
 //! library) and the two device-free audio numbers — stream start and the
@@ -11,7 +11,9 @@
 //! `Diagnostics → Export` (`src/lib/services/metrics.ts`); `docs/eval.md` holds
 //! the full registry.
 //!
-//! Run: `npm run eval` (compare) · `npm run eval:update` (rewrite the baseline).
+//! Run from `src-tauri/`:
+//! `cargo test --release --workspace eval_ -- --nocapture`; compare against the
+//! baseline in `docs/eval.md`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::time::Instant;
