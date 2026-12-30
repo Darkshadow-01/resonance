@@ -1,12 +1,14 @@
 package com.darkshadow.resonance.features
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -35,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -107,7 +110,6 @@ fun OnboardingFeatureScreen(
     var selectedSavedId by remember { mutableStateOf<String?>(null) }
     var savedServers by remember { mutableStateOf<List<ServerCredentials>>(emptyList()) }
     var vaultWarning by remember { mutableStateOf<String?>(null) }
-    var demoMessage by remember { mutableStateOf<String?>(null) }
     var connectionStatus by remember { mutableStateOf(ConnectionStatus.IDLE) }
     var connectionMessage by remember { mutableStateOf("") }
     var connectionLabel by remember { mutableStateOf("") }
@@ -452,13 +454,15 @@ fun OnboardingFeatureScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -475,7 +479,10 @@ fun OnboardingFeatureScreen(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             listOf(
                 OnboardingStep.WELCOME to "Welcome",
                 OnboardingStep.CONNECT to "Connect",
@@ -491,9 +498,20 @@ fun OnboardingFeatureScreen(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    modifier = Modifier.semantics {
+                        contentDescription = when {
+                            active -> "Step ${index + 1} of 3: $label, current"
+                            done -> "Step ${index + 1} of 3: $label, completed"
+                            else -> "Step ${index + 1} of 3: $label"
+                        }
+                    },
                 )
             }
         }
+        LinearProgressIndicator(
+            progress = { (step.ordinal + 1) / 3f },
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         when (step) {
             OnboardingStep.WELCOME -> {
@@ -505,18 +523,19 @@ fun OnboardingFeatureScreen(
                 Text(
                     "Your music, settled in before the first track.",
                     style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    "Connect a Navidrome, Gonic or Subsonic server — or take the built-in demo " +
-                        "library for a spin first. A few quiet defaults, then your music is ready.",
+                    "Connect a Navidrome, Gonic or Subsonic server. A few quiet defaults, then " +
+                        "your music is ready.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 listOf(
                     "Original files" to
                         "No transcode by default — the exact FLAC/ALAC your server stores.",
-                    "Local-first" to
-                        "Albums, tracks and artwork cached locally for instant browsing.",
+                    "Offline-first" to
+                        "Albums, tracks and artwork stay in your Synced catalog for instant browsing, even offline.",
                     "Zero telemetry" to
                         "No analytics, no pings. Scrobbling stays off unless you opt in.",
                 ).forEach { (title, body) ->
@@ -534,36 +553,6 @@ fun OnboardingFeatureScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("Try the demo library", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Poke around immediately with sample albums, playlists and a mock " +
-                                "sync. No server or account needed.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Button(
-                            onClick = {
-                                demoMessage =
-                                    "Demo mode is available in the web preview. Connect your server to continue."
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Open demo library")
-                        }
-                    }
-                }
-                demoMessage?.let { message ->
-                    Text(
-                        message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
                         Text("Connect your server", style = MaterialTheme.typography.titleMedium)
                         Text(
                             "Point Resonance at your own music. HTTPS required by default; saved " +
@@ -574,7 +563,6 @@ fun OnboardingFeatureScreen(
                         Button(
                             onClick = {
                                 path = OnboardingPath.SERVER
-                                demoMessage = null
                                 persist(OnboardingStep.CONNECT, OnboardingPath.SERVER)
                                 step = OnboardingStep.CONNECT
                             },
@@ -595,6 +583,7 @@ fun OnboardingFeatureScreen(
                 Text(
                     "Where does your music live?",
                     style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Text(
                     "Pick a saved server or type a new address. We test the connection before moving on.",
@@ -628,20 +617,25 @@ fun OnboardingFeatureScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
-                                            selectedSavedId = server.serverId
-                                            serverUrl = server.serverUrl
-                                            username = server.username
-                                            password = ""
-                                            resetConnection()
-                                            path = OnboardingPath.SERVER
-                                            persist(
-                                                OnboardingStep.CONNECT,
-                                                OnboardingPath.SERVER,
-                                                server.serverUrl,
-                                                server.username,
-                                            )
-                                        }
+                                        .heightIn(min = 48.dp)
+                                        .selectable(
+                                            selected = selected,
+                                            role = Role.RadioButton,
+                                            onClick = {
+                                                selectedSavedId = server.serverId
+                                                serverUrl = server.serverUrl
+                                                username = server.username
+                                                password = ""
+                                                resetConnection()
+                                                path = OnboardingPath.SERVER
+                                                persist(
+                                                    OnboardingStep.CONNECT,
+                                                    OnboardingPath.SERVER,
+                                                    server.serverUrl,
+                                                    server.username,
+                                                )
+                                            },
+                                        )
                                         .semantics {
                                             contentDescription =
                                                 "Saved server ${server.username} at $hostLabel"
@@ -650,10 +644,7 @@ fun OnboardingFeatureScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(
-                                        if (selected) "●" else "○",
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
+                                    RadioButton(selected = selected, onClick = null)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             server.username,
@@ -911,6 +902,7 @@ fun OnboardingFeatureScreen(
                 Text(
                     "Bringing your library in.",
                     style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.semantics { heading() },
                 )
                 val host = connectionLabel.ifBlank {
                     hostnameOf(serverUrl).ifBlank { "your server" }
@@ -1104,6 +1096,7 @@ fun OnboardingFeatureScreen(
                     }
                 }
             }
+        }
         }
     }
 }

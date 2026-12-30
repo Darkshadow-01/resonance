@@ -293,7 +293,7 @@ class OnboardingInstrumentationTest {
     }
 
     @Test
-    fun welcomeDemoNoticeSkipAndReplayState() {
+    fun welcomeHidesDemoPlaceholderAndSkipRestoresReplayState() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "onboarding-skip-${System.nanoTime()}").apply { mkdirs() }
         val client = newClient(root)
@@ -306,10 +306,7 @@ class OnboardingInstrumentationTest {
                     OnboardingFeatureScreen(client, credentialStore, onboardingStore)
                 }
             }
-            composeRule.onNodeWithText("Open demo library").performScrollTo().performClick()
-            composeRule.onNodeWithText(
-                "Demo mode is available in the web preview. Connect your server to continue.",
-            ).assertExists()
+            composeRule.onNodeWithText("Open demo library").assertDoesNotExist()
             composeRule.onNodeWithText("Skip for now").performClick()
             waitFor("skipped persisted") {
                 OnboardingStore(context, prefsName).get().status == OnboardingStatus.SKIPPED

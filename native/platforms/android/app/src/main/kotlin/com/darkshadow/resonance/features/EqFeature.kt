@@ -2,18 +2,19 @@ package com.darkshadow.resonance.features
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -24,6 +25,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.darkshadow.resonance.core.CoreClient
 import kotlinx.coroutines.Dispatchers
@@ -55,16 +60,19 @@ fun EqFeatureScreen(core: CoreClient) {
         ?: profiles.firstOrNull { it.id == activeId }
         ?: profiles.firstOrNull()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         Text(
             text = "5-Band Graphic EQ",
             style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { heading() },
         )
         val activeName = profiles.firstOrNull { it.id == activeId }?.name ?: activeId
         Text(
@@ -94,10 +102,23 @@ fun EqFeatureScreen(core: CoreClient) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             profiles.forEach { profile ->
-                Button(onClick = { selectedId = profile.id }) {
+                val isEditing = profile.id == selected.id
+                val isActive = profile.id == activeId
+                Button(
+                    onClick = { selectedId = profile.id },
+                    modifier = Modifier.semantics {
+                        this.selected = isEditing
+                        contentDescription = when {
+                            isActive && isEditing -> "${profile.name}, active profile, selected"
+                            isActive -> "${profile.name}, active profile"
+                            isEditing -> "${profile.name}, selected"
+                            else -> profile.name
+                        }
+                    },
+                ) {
                     val marker = when {
-                        profile.id == activeId -> "● "
-                        profile.id == selected.id -> "▸ "
+                        isActive -> "● "
+                        isEditing -> "▸ "
                         else -> ""
                     }
                     Text("$marker${profile.name}")
@@ -124,7 +145,9 @@ fun EqFeatureScreen(core: CoreClient) {
                 onValueChange = { if (it.length <= 64) newProfileName = it },
                 label = { Text("New profile name") },
                 singleLine = true,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { contentDescription = "New profile name" },
             )
             Button(
                 enabled = newProfileName.isNotBlank(),
@@ -149,46 +172,36 @@ fun EqFeatureScreen(core: CoreClient) {
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Enable EQ")
-            Switch(
-                checked = selected.enabled,
-                onCheckedChange = { enabled ->
-                    runCore {
-                        core.saveEqProfile(
-                            selected.copy(
-                                enabled = enabled,
-                                updatedHlc = System.currentTimeMillis().toULong(),
-                            ),
-                        )
-                    }
-                },
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Auto-headroom preamp")
-            Switch(
-                checked = selected.autoPreamp,
-                onCheckedChange = { autoPreamp ->
-                    runCore {
-                        core.saveEqProfile(
-                            selected.copy(
-                                autoPreamp = autoPreamp,
-                                updatedHlc = System.currentTimeMillis().toULong(),
-                            ),
-                        )
-                    }
-                },
-            )
-        }
+        TogglePreferenceRow(
+            title = "Enable EQ",
+            description = "Apply this profile to playback on the active output route.",
+            checked = selected.enabled,
+            onCheckedChange = { enabled ->
+                runCore {
+                    core.saveEqProfile(
+                        selected.copy(
+                            enabled = enabled,
+                            updatedHlc = System.currentTimeMillis().toULong(),
+                        ),
+                    )
+                }
+            },
+        )
+        TogglePreferenceRow(
+            title = "Auto-headroom preamp",
+            description = "Lower gain automatically to prevent clipping when bands are boosted.",
+            checked = selected.autoPreamp,
+            onCheckedChange = { autoPreamp ->
+                runCore {
+                    core.saveEqProfile(
+                        selected.copy(
+                            autoPreamp = autoPreamp,
+                            updatedHlc = System.currentTimeMillis().toULong(),
+                        ),
+                    )
+                }
+            },
+        )
 
         var draftGains by remember(selected.id, selected.updatedHlc) {
             mutableStateOf(selected.bands.map { it.gainDb })
@@ -220,7 +233,11 @@ fun EqFeatureScreen(core: CoreClient) {
                     }
                 },
                 valueRange = -12f..12f,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = "${bandLabel(band.freqHz)} gain"
+                    },
             )
         }
 
@@ -248,7 +265,11 @@ fun EqFeatureScreen(core: CoreClient) {
         }
 
         if (rules.isNotEmpty()) {
-            Text("Route rules", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Route rules",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
+            )
             rules.forEach { rule ->
                 val profileName = profiles.firstOrNull { it.id == rule.eqProfileId }?.name
                     ?: rule.eqProfileId
@@ -258,6 +279,7 @@ fun EqFeatureScreen(core: CoreClient) {
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
+        }
         }
     }
 }

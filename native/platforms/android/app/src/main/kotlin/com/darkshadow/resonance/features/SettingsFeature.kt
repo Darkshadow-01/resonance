@@ -1,11 +1,14 @@
 package com.darkshadow.resonance.features
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -30,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.darkshadow.resonance.core.CoreClient
@@ -91,16 +95,26 @@ fun SettingsFeatureScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall)
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+        Text(
+            "Settings",
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics { heading() },
+        )
 
-        Text("Playback", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Playback",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         Text(
             "Stream quality",
             style = MaterialTheme.typography.titleSmall,
@@ -125,6 +139,7 @@ fun SettingsFeatureScreen(
                             },
                         )
                         .semantics { contentDescription = label }
+                        .heightIn(min = 48.dp)
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -137,7 +152,11 @@ fun SettingsFeatureScreen(
 
         HorizontalDivider()
 
-        Text("Downloads", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Downloads",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         TogglePreferenceRow(
             title = "Wi-Fi-only downloads",
             description = "Keep offline Downloads off cellular/metered connections. On by default; " +
@@ -215,7 +234,11 @@ fun SettingsFeatureScreen(
 
         HorizontalDivider()
 
-        Text("Privacy & security", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Privacy & security",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         TogglePreferenceRow(
             title = "Require HTTPS",
             description = "Refuse logins to public servers over plain HTTP (the default). " +
@@ -240,19 +263,30 @@ fun SettingsFeatureScreen(
 
         HorizontalDivider()
 
-        Text("Setup walkthrough", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Setup walkthrough",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         Text(
             "Replay server setup, library sync and the default preferences walkthrough.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Button(onClick = onReplayOnboarding) {
+        Button(
+            onClick = onReplayOnboarding,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Text("Replay onboarding")
         }
 
         HorizontalDivider()
 
-        Text("Guided tour", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Guided tour",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+        )
         Text(
             "Replay the in-app coachmarks for the library, navigation, player, queue and settings.",
             style = MaterialTheme.typography.bodySmall,
@@ -274,19 +308,21 @@ fun SettingsFeatureScreen(
                 Text("Replay tour")
             }
         }
+        }
     }
 }
 
 @Composable
 internal fun TogglePreferenceRow(
     title: String,
-    description: String,
+    description: String = "",
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .toggleable(
                 value = checked,
                 role = Role.Switch,
@@ -299,11 +335,13 @@ internal fun TogglePreferenceRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (description.isNotBlank()) {
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Switch(checked = checked, onCheckedChange = null)
     }

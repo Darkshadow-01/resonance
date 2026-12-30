@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,9 +21,15 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +51,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +70,7 @@ import com.darkshadow.resonance.core.safeCoreErrorMessage
 import com.darkshadow.resonance.platform.DownloadScheduler
 import com.darkshadow.resonance.platform.LoginLockoutStore
 import com.darkshadow.resonance.platform.ServerCredentialStore
+import com.darkshadow.resonance.ui.icons.ResonanceIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -300,6 +314,7 @@ fun LibraryFeatureScreen(
                 Text(
                     text = "Library",
                     style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Text(
                     text = "${library?.albumCount ?: 0UL} albums · ${library?.trackCount ?: 0UL} tracks · ${library?.downloadCount ?: 0UL} offline",
@@ -406,6 +421,7 @@ fun LibraryFeatureScreen(
                 Text(
                     text = "Connect OpenSubsonic server",
                     style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { heading() },
                 )
                 OutlinedTextField(
                     value = serverUrl,
@@ -475,6 +491,7 @@ fun LibraryFeatureScreen(
                         text = message,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -568,6 +585,21 @@ fun LibraryFeatureScreen(
                         trackError = null
                     },
                     label = { Text("Search synced catalog") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = if (searchQuery.isNotBlank()) {
+                        {
+                            IconButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    trackError = null
+                                },
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -701,6 +733,7 @@ fun LibraryFeatureScreen(
                             text = message,
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                     if (loadingTracks) {
@@ -708,7 +741,11 @@ fun LibraryFeatureScreen(
                             modifier = Modifier.fillMaxWidth(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Loading album tracks"
+                                },
+                            )
                         }
                     } else {
                         LazyColumn(
@@ -727,7 +764,11 @@ fun LibraryFeatureScreen(
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clickable(enabled = !unavailableOffline) {
+                                            .heightIn(min = 48.dp)
+                                            .clickable(
+                                                enabled = !unavailableOffline,
+                                                role = Role.Button,
+                                            ) {
                                                 playTrack(albumTracks, index)
                                             }
                                             .padding(vertical = 10.dp),
@@ -767,10 +808,28 @@ fun LibraryFeatureScreen(
                                                 }
                                             }
                                         },
+                                        modifier = Modifier.semantics {
+                                            contentDescription = if (track.starred) {
+                                                "Unstar ${track.title}"
+                                            } else {
+                                                "Star ${track.title}"
+                                            }
+                                        },
                                     ) {
-                                        Text(if (track.starred) "★" else "☆")
+                                        Icon(
+                                            imageVector = if (track.starred) {
+                                                Icons.Filled.Star
+                                            } else {
+                                                ResonanceIcons.StarBorder
+                                            },
+                                            contentDescription = null,
+                                        )
                                     }
                                     TextButton(
+                                        modifier = Modifier.semantics {
+                                            contentDescription =
+                                                "Rate ${track.title}, current rating ${track.rating} of 5"
+                                        },
                                         onClick = {
                                             val nextRating = if (track.rating.toInt() >= 5) {
                                                 0
@@ -895,7 +954,11 @@ fun LibraryFeatureScreen(
                             .weight(1f),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(
+                            modifier = Modifier.semantics {
+                                contentDescription = "Searching synced catalog"
+                            },
+                        )
                     }
                 } else if (results != null) {
                     if (results.albums.isEmpty() && results.tracks.isEmpty()) {
@@ -917,14 +980,17 @@ fun LibraryFeatureScreen(
                                     Text(
                                         text = "Albums",
                                         style = MaterialTheme.typography.titleSmall,
-                                        modifier = Modifier.padding(vertical = 6.dp),
+                                        modifier = Modifier
+                                            .padding(vertical = 6.dp)
+                                            .semantics { heading() },
                                     )
                                 }
                                 items(results.albums, key = { "s-album-${it.id}" }) { resultAlbum ->
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { openAlbum(resultAlbum) }
+                                            .heightIn(min = 48.dp)
+                                            .clickable(role = Role.Button) { openAlbum(resultAlbum) }
                                             .padding(vertical = 8.dp),
                                     ) {
                                         Text(resultAlbum.name, style = MaterialTheme.typography.bodyLarge)
@@ -941,7 +1007,9 @@ fun LibraryFeatureScreen(
                                     Text(
                                         text = "Tracks",
                                         style = MaterialTheme.typography.titleSmall,
-                                        modifier = Modifier.padding(vertical = 6.dp),
+                                        modifier = Modifier
+                                            .padding(vertical = 6.dp)
+                                            .semantics { heading() },
                                     )
                                 }
                                 items(results.tracks, key = { "s-track-${it.id}" }) { resultTrack ->
@@ -955,7 +1023,11 @@ fun LibraryFeatureScreen(
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .clickable(enabled = !unavailableOffline) {
+                                                .heightIn(min = 48.dp)
+                                                .clickable(
+                                                    enabled = !unavailableOffline,
+                                                    role = Role.Button,
+                                                ) {
                                                     playTrack(listOf(resultTrack), 0)
                                                 }
                                                 .padding(vertical = 8.dp),
@@ -1014,7 +1086,11 @@ fun LibraryFeatureScreen(
                                 .weight(1f),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Loading albums"
+                                },
+                            )
                         }
                     }
                     else -> {
@@ -1047,7 +1123,11 @@ fun LibraryFeatureScreen(
                                             .padding(8.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        CircularProgressIndicator()
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.semantics {
+                                                contentDescription = "Loading more albums"
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -1128,7 +1208,9 @@ private fun AlbumCard(
     val coverArtId = album.coverArtId
     Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick),
     ) {
         BoxWithConstraints(
             modifier = Modifier
