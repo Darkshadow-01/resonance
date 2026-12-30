@@ -169,6 +169,7 @@ class OfflineMutationsInstrumentationTest {
         val app = context.applicationContext as ResonanceApplication
         val core = app.coreClient
         val fixture = FixtureSubsonicServer()
+        val credentialStore = app.credentialStore
         var airplaneEnabled = false
         try {
             val creds = core.connectServerWithInsecure(
@@ -178,6 +179,7 @@ class OfflineMutationsInstrumentationTest {
                 FixtureSubsonicServer.SALT,
                 allowInsecure = true,
             )
+            credentialStore.save(creds)
             core.startLibrarySync(creds)
             waitUntil("library sync complete") {
                 val library = core.library.value
@@ -185,6 +187,8 @@ class OfflineMutationsInstrumentationTest {
                     !library.syncing &&
                     library.syncPhase == SnapshotSyncPhase.COMPLETE
             }
+            val artistsRequestsBeforeReconnect =
+                fixture.requestLog.count { it == "/rest/getArtists" }
 
             // Offline: airplane mode plus fixture rejecting mutations.
             setAirplaneMode(instrumentation, true)
@@ -209,6 +213,18 @@ class OfflineMutationsInstrumentationTest {
                     library.outboxFailed == 0UL &&
                     fixture.appliedMutations.any { it.endpoint == "star" }
             }
+            waitUntil("reconnect sync reconciles catalog", timeoutMs = 15_000, diagnostic = {
+                val library = core.library.value
+                "syncing=${library?.syncing} phase=${library?.syncPhase} " +
+                    "error=${library?.syncError} artists=${fixture.requestLog.count { it == "/rest/getArtists" }}"
+            }) {
+                val library = core.library.value
+                library != null &&
+                    !library.syncing &&
+                    library.syncPhase == SnapshotSyncPhase.COMPLETE &&
+                    fixture.requestLog.count { it == "/rest/getArtists" } >
+                    artistsRequestsBeforeReconnect
+            }
 
             // Foreground path uses the same requestOutboxFlush entrypoint as onResume.
             fixture.setOffline(true)
@@ -230,6 +246,7 @@ class OfflineMutationsInstrumentationTest {
                 runCatching { setAirplaneMode(instrumentation, false) }
             }
             runCatching { fixture.stop() }
+            runCatching { credentialStore.clear() }
         }
     }
 

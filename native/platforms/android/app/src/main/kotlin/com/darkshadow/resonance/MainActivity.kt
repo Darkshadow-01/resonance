@@ -25,6 +25,7 @@ import com.darkshadow.resonance.audio.FastMeterPoller
 import com.darkshadow.resonance.features.EqFeatureScreen
 import com.darkshadow.resonance.features.LibraryFeatureScreen
 import com.darkshadow.resonance.features.MiniPlayerBar
+import com.darkshadow.resonance.features.OfflineBanner
 import com.darkshadow.resonance.features.PlayerFeatureScreen
 import com.darkshadow.resonance.features.SettingsFeatureScreen
 
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
                 var selectedTab by remember { mutableIntStateOf(0) }
                 val playback by app.coreClient.playback.collectAsState()
                 val hasTrack = playback?.currentTrackId != null
+                val isOnline by app.platformServices.isOnline.collectAsState()
 
                 // Poll Lane 3 atomic meters only while player UI (full screen or mini) is visible.
                 LifecycleStartEffect(selectedTab, hasTrack) {
@@ -66,6 +68,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
+                    topBar = { OfflineBanner(isOnline) },
                     bottomBar = {
                         Column {
                             MiniPlayerBar(app.coreClient)
@@ -104,8 +107,8 @@ class MainActivity : ComponentActivity() {
                             .padding(padding),
                     ) {
                         when (selectedTab) {
-                            0 -> LibraryFeatureScreen(app.coreClient, app.credentialStore)
-                            1 -> PlayerFeatureScreen(app.coreClient)
+                            0 -> LibraryFeatureScreen(app.coreClient, app.credentialStore, isOnline)
+                            1 -> PlayerFeatureScreen(app.coreClient, isOnline)
                             2 -> EqFeatureScreen(app.coreClient)
                             else -> SettingsFeatureScreen(app.coreClient)
                         }

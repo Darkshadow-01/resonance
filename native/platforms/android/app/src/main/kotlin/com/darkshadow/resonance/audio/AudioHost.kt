@@ -15,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import uniffi.resonance.PlaybackSnapshot
 
@@ -31,6 +33,7 @@ class AudioHost(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var pendingRouteUpdate: Runnable? = null
     private var playbackJob: Job? = null
+    private var scrobbleJob: Job? = null
     private var streamStarted = false
     private var serviceRequested = false
     private var observingRoutes = false
@@ -61,6 +64,21 @@ class AudioHost(
     private fun syncPlaybackHost(playback: PlaybackSnapshot?) {
         if (released) return
         val hasTrack = playback?.currentTrackId != null
+        val shouldReportPosition = hasTrack && playback?.isPlaying == true
+        if (shouldReportPosition && scrobbleJob == null) {
+            scrobbleJob = scope.launch(Dispatchers.IO) {
+                val meterLongs = LongArray(4)
+                val meterFloats = FloatArray(2)
+                while (isActive) {
+                    ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+                    runCatching { core.reportPlaybackPosition(meterLongs[1]) }
+                    delay(1_000L)
+                }
+            }
+        } else if (!shouldReportPosition) {
+            scrobbleJob?.cancel()
+            scrobbleJob = null
+        }
         if (hasTrack) {
             if (!streamStarted) {
                 val handlePtr = core.audioEngineHandlePtr()
@@ -112,6 +130,8 @@ class AudioHost(
         if (released) return
         released = true
         playbackJob?.cancel()
+        scrobbleJob?.cancel()
+        scrobbleJob = null
         scope.cancel()
         handler.removeCallbacksAndMessages(null)
         audioManager?.unregisterAudioDeviceCallback(deviceCallback)

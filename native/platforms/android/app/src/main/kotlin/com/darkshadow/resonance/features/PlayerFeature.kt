@@ -76,10 +76,14 @@ internal fun streamQualityLabel(quality: StreamQuality): String = when (quality)
 }
 
 @Composable
-fun PlayerFeatureScreen(core: CoreClient) {
+fun PlayerFeatureScreen(core: CoreClient, isOnline: Boolean = true) {
     val playbackState by core.playback.collectAsState()
     val meters by core.meters.collectAsState()
     val library by core.library.collectAsState()
+    val downloadedIds = library?.downloads.orEmpty()
+        .filter { it.state == uniffi.resonance.SnapshotDownloadState.COMPLETE }
+        .map { it.trackId }
+        .toSet()
     val scope = rememberCoroutineScope()
     fun runCore(block: () -> Unit) {
         scope.launch { runCatching { withContext(Dispatchers.IO) { block() } } }
@@ -263,6 +267,7 @@ fun PlayerFeatureScreen(core: CoreClient) {
         ) {
             itemsIndexed(playback.queue) { index, item ->
                 val isCurrent = index == playback.queueIndex.toInt()
+                val unavailableOffline = !isOnline && item.id !in downloadedIds
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -277,6 +282,13 @@ fun PlayerFeatureScreen(core: CoreClient) {
                             text = "${item.artist} · ${item.album}",
                             style = MaterialTheme.typography.labelSmall,
                         )
+                        if (unavailableOffline) {
+                            Text(
+                                text = "Unavailable offline",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     Button(
                         onClick = { runCore { core.moveQueueItem(index.toUInt(), (index - 1).toUInt()) } },

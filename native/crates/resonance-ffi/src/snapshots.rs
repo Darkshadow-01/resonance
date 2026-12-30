@@ -303,6 +303,12 @@ pub struct AlbumPage {
     pub next_cursor: Option<AlbumPageCursor>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, uniffi::Record)]
+pub struct LocalSearchResults {
+    pub albums: Vec<AlbumCardDto>,
+    pub tracks: Vec<TrackDto>,
+}
+
 /// Server credentials returned to the Android Keystore vault after password
 /// exchange. Persisted encrypted by the shell; never written to SQLite.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]

@@ -63,6 +63,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.resonance.AlbumCardDto
 import uniffi.resonance.DownloadPinKind
+import uniffi.resonance.LocalSearchResults
 import uniffi.resonance.SnapshotDownloadState
 import uniffi.resonance.SnapshotReplayGainMode
 import uniffi.resonance.SnapshotSyncPhase
@@ -75,7 +76,11 @@ import java.security.SecureRandom
  * exact-size hardware cover decoding. Never loads full catalog lists into heap.
  */
 @Composable
-fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStore) {
+fun LibraryFeatureScreen(
+    core: CoreClient,
+    credentialStore: ServerCredentialStore,
+    isOnline: Boolean = true,
+) {
     val library by core.library.collectAsState()
     val credentialError by core.credentialError.collectAsState()
     val scope = rememberCoroutineScope()
@@ -96,9 +101,14 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
     var trackError by remember { mutableStateOf<String?>(null) }
     var editingCap by remember { mutableStateOf(false) }
     var capGbInput by remember { mutableStateOf("") }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<LocalSearchResults?>(null) }
+    var searchLoading by remember { mutableStateOf(false) }
 
     val activeServerId = library?.activeServerId
     val downloads = library?.downloads.orEmpty()
+    fun isTrackDownloaded(trackId: String): Boolean =
+        downloads.any { it.trackId == trackId && it.state == SnapshotDownloadState.COMPLETE }
     val syncing = library?.syncing == true
     val storageUsedBytes = downloads
         .filter { it.state == SnapshotDownloadState.COMPLETE }
@@ -220,25 +230,53 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
     val playTrack: (List<TrackDto>, Int) -> Unit = { tracks, startIndex ->
         val serverId = activeServerId
         if (serverId != null) {
-            val quality = library?.streamQuality ?: StreamQuality.Original
-            val replayGainMode = library?.replayGainMode ?: SnapshotReplayGainMode.ALBUM
-            trackError = null
-            scope.launch {
-                val outcome = runCatching {
-                    withContext(Dispatchers.IO) {
-                        core.playTracks(
-                            serverId,
-                            tracks.map { it.id },
-                            startIndex,
-                            quality,
-                            replayGainMode,
-                        )
+            val queue = if (isOnline) tracks else tracks.filter { isTrackDownloaded(it.id) }
+            if (queue.isEmpty()) {
+                trackError = "Unavailable offline — download tracks while online to play."
+            } else {
+                val selectedId = tracks.getOrNull(startIndex)?.id
+                val selectedIndex = queue.indexOfFirst { it.id == selectedId }.let { index ->
+                    if (index >= 0) index else 0
+                }
+                val quality = library?.streamQuality ?: StreamQuality.Original
+                val replayGainMode = library?.replayGainMode ?: SnapshotReplayGainMode.ALBUM
+                trackError = null
+                scope.launch {
+                    val outcome = runCatching {
+                        withContext(Dispatchers.IO) {
+                            core.playTracks(
+                                serverId,
+                                queue.map { it.id },
+                                selectedIndex,
+                                quality,
+                                replayGainMode,
+                            )
+                        }
+                    }
+                    outcome.onFailure { error ->
+                        trackError = safeCoreErrorMessage(error, "Unable to start playback.")
                     }
                 }
-                outcome.onFailure { error ->
-                    trackError = safeCoreErrorMessage(error, "Unable to start remote playback.")
-                }
             }
+        }
+    }
+
+    LaunchedEffect(searchQuery, activeServerId) {
+        val serverId = activeServerId
+        val query = searchQuery.trim()
+        if (serverId == null || query.isEmpty()) {
+            searchResults = null
+            searchLoading = false
+            return@LaunchedEffect
+        }
+        searchLoading = true
+        val outcome = runCatching {
+            withContext(Dispatchers.IO) { core.searchLocal(serverId, query, 50) }
+        }
+        searchLoading = false
+        outcome.onSuccess { searchResults = it }.onFailure { error ->
+            searchResults = null
+            trackError = safeCoreErrorMessage(error, "Unable to search synced catalog.")
         }
     }
 
@@ -522,6 +560,20 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                     }
                 }
             }
+            if (selectedAlbum == null) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = {
+                        searchQuery = it
+                        trackError = null
+                    },
+                    label = { Text("Search synced catalog") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
             val pager = remember(serverId) {
                 AlbumPager(core, serverId, AlbumPager.DEFAULT_PAGE_SIZE)
             }
@@ -601,7 +653,7 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                                     album.id,
                                 )
                             },
-                            enabled = albumTracks.isNotEmpty() && !albumActive,
+                            enabled = albumTracks.isNotEmpty() && !albumActive && isOnline,
                         ) {
                             Text("Download album")
                         }
@@ -665,6 +717,8 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                         ) {
                             itemsIndexed(albumTracks, key = { _, track -> track.id }) { index, track ->
                                 val item = downloads.firstOrNull { it.trackId == track.id }
+                                val downloaded = item?.state == SnapshotDownloadState.COMPLETE
+                                val unavailableOffline = !isOnline && !downloaded
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -673,7 +727,9 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clickable { playTrack(albumTracks, index) }
+                                            .clickable(enabled = !unavailableOffline) {
+                                                playTrack(albumTracks, index)
+                                            }
                                             .padding(vertical = 10.dp),
                                     ) {
                                         Text(
@@ -747,73 +803,193 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                                     ) {
                                         Text("${track.rating}/5")
                                     }
-                                    when {
-                                        item == null || item.state == SnapshotDownloadState.FAILED -> {
-                                            TextButton(
-                                                onClick = {
-                                                    DownloadScheduler.enqueueTrack(
-                                                        context,
-                                                        serverId,
-                                                        track.id,
-                                                    )
-                                                },
-                                            ) {
-                                                Text(if (item == null) "Download" else "Retry")
+                                    if (unavailableOffline) {
+                                        Text(
+                                            text = "Unavailable offline",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    } else {
+                                        when {
+                                            item == null || item.state == SnapshotDownloadState.FAILED -> {
+                                                TextButton(
+                                                    onClick = {
+                                                        DownloadScheduler.enqueueTrack(
+                                                            context,
+                                                            serverId,
+                                                            track.id,
+                                                        )
+                                                    },
+                                                ) {
+                                                    Text(if (item == null) "Download" else "Retry")
+                                                }
+                                            }
+                                            item.state == SnapshotDownloadState.QUEUED -> {
+                                                Text(
+                                                    text = "Queued",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                )
+                                            }
+                                            item.state == SnapshotDownloadState.DOWNLOADING -> {
+                                                val expected = item.expectedBytes
+                                                val label = if (expected != null && expected > 0UL) {
+                                                    "Downloading ${formatBytes(item.downloadedBytes)} / ${formatBytes(expected)}"
+                                                } else {
+                                                    "Downloading ${formatBytes(item.downloadedBytes)}"
+                                                }
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            item.pinned -> {
+                                                Text(
+                                                    text = "Downloaded · pinned",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            else -> {
+                                                Text(
+                                                    text = "Downloaded",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                TextButton(
+                                                    onClick = {
+                                                        trackError = null
+                                                        scope.launch {
+                                                            runCatching {
+                                                                withContext(Dispatchers.IO) {
+                                                                    core.deleteDownload(
+                                                                        serverId,
+                                                                        track.id,
+                                                                    )
+                                                                }
+                                                            }.onFailure { error ->
+                                                                trackError = safeCoreErrorMessage(
+                                                                    error,
+                                                                    "Unable to delete download.",
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                ) {
+                                                    Text("Delete")
+                                                }
                                             }
                                         }
-                                        item.state == SnapshotDownloadState.QUEUED -> {
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (searchQuery.isNotBlank()) {
+                val results = searchResults
+                if (searchLoading && results == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else if (results != null) {
+                    if (results.albums.isEmpty() && results.tracks.isEmpty()) {
+                        Text(
+                            text = "No results in synced catalog.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (results.albums.isNotEmpty()) {
+                                item(key = "search-albums-header") {
+                                    Text(
+                                        text = "Albums",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.padding(vertical = 6.dp),
+                                    )
+                                }
+                                items(results.albums, key = { "s-album-${it.id}" }) { resultAlbum ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { openAlbum(resultAlbum) }
+                                            .padding(vertical = 8.dp),
+                                    ) {
+                                        Text(resultAlbum.name, style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            text = resultAlbum.artist,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                            if (results.tracks.isNotEmpty()) {
+                                item(key = "search-tracks-header") {
+                                    Text(
+                                        text = "Tracks",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.padding(vertical = 6.dp),
+                                    )
+                                }
+                                items(results.tracks, key = { "s-track-${it.id}" }) { resultTrack ->
+                                    val downloaded = isTrackDownloaded(resultTrack.id)
+                                    val unavailableOffline = !isOnline && !downloaded
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable(enabled = !unavailableOffline) {
+                                                    playTrack(listOf(resultTrack), 0)
+                                                }
+                                                .padding(vertical = 8.dp),
+                                        ) {
+                                            Text(resultTrack.title, style = MaterialTheme.typography.bodyLarge)
                                             Text(
-                                                text = "Queued",
-                                                style = MaterialTheme.typography.labelSmall,
-                                            )
-                                        }
-                                        item.state == SnapshotDownloadState.DOWNLOADING -> {
-                                            val expected = item.expectedBytes
-                                            val label = if (expected != null && expected > 0UL) {
-                                                "Downloading ${formatBytes(item.downloadedBytes)} / ${formatBytes(expected)}"
-                                            } else {
-                                                "Downloading ${formatBytes(item.downloadedBytes)}"
-                                            }
-                                            Text(
-                                                text = label,
+                                                text = "${resultTrack.artist} · ${resultTrack.album}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
-                                        item.pinned -> {
+                                        if (unavailableOffline) {
                                             Text(
-                                                text = "Downloaded · pinned",
+                                                text = "Unavailable offline",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
-                                        }
-                                        else -> {
+                                        } else if (downloaded) {
                                             Text(
                                                 text = "Downloaded",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
+                                        } else {
                                             TextButton(
                                                 onClick = {
-                                                    trackError = null
-                                                    scope.launch {
-                                                        runCatching {
-                                                            withContext(Dispatchers.IO) {
-                                                                core.deleteDownload(
-                                                                    serverId,
-                                                                    track.id,
-                                                                )
-                                                            }
-                                                        }.onFailure { error ->
-                                                            trackError = safeCoreErrorMessage(
-                                                                error,
-                                                                "Unable to delete download.",
-                                                            )
-                                                        }
-                                                    }
+                                                    DownloadScheduler.enqueueTrack(
+                                                        context,
+                                                        serverId,
+                                                        resultTrack.id,
+                                                    )
                                                 },
                                             ) {
-                                                Text("Delete")
+                                                Text("Download")
                                             }
                                         }
                                     }
@@ -859,6 +1035,7 @@ fun LibraryFeatureScreen(core: CoreClient, credentialStore: ServerCredentialStor
                                 AlbumCard(
                                     core,
                                     pagerState.items[index],
+                                    isOnline = isOnline,
                                     onClick = { openAlbum(pagerState.items[index]) },
                                 )
                             }
@@ -940,7 +1117,12 @@ private fun SyncFailure(message: String?, busy: Boolean, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun AlbumCard(core: CoreClient, album: AlbumCardDto, onClick: () -> Unit) {
+private fun AlbumCard(
+    core: CoreClient,
+    album: AlbumCardDto,
+    isOnline: Boolean,
+    onClick: () -> Unit,
+) {
     val density = LocalDensity.current
     val context = LocalContext.current
     val coverArtId = album.coverArtId
@@ -957,9 +1139,20 @@ private fun AlbumCard(core: CoreClient, album: AlbumCardDto, onClick: () -> Unit
         ) {
             if (coverArtId != null) {
                 val sizePx = with(density) { maxWidth.roundToPx().coerceAtLeast(1) }
-                val url by produceState<String?>(initialValue = null, coverArtId, sizePx) {
+                val url by produceState<String?>(
+                    initialValue = null,
+                    coverArtId,
+                    sizePx,
+                    isOnline,
+                ) {
                     value = withContext(Dispatchers.IO) {
-                        runCatching { core.coverArtUrl(coverArtId, sizePx) }.getOrNull()
+                        runCatching {
+                            if (isOnline) {
+                                core.coverArtUrl(coverArtId, sizePx)
+                            } else {
+                                core.cachedCoverArtUrl(coverArtId, sizePx)
+                            }
+                        }.getOrNull()
                     }
                 }
                 val coverUrl = url

@@ -12,10 +12,10 @@ use crate::c_abi::ResonanceAudioHandle;
 use crate::snapshots::{
     AlbumCardDto, AlbumPage, AlbumPageCursor, DownloadItemSnapshot, DownloadPinKind,
     EqBandSnapshot, EqFilterKindSnapshot, EqModeSnapshot, EqProfileSnapshot, LibrarySnapshot,
-    LocalTrackInput, OutboxFlushSummary, OutputRoute, OutputRuleSnapshot, PlaybackSnapshot,
-    QueueTrackSnapshot, ServerCredentials, SnapshotDownloadState, SnapshotPlaybackPhase,
-    SnapshotRepeatMode, SnapshotReplayGainMode, SnapshotSeekKind, SnapshotSourceKind,
-    SnapshotSyncPhase, StateVersions, StreamQuality, TrackDto,
+    LocalSearchResults, LocalTrackInput, OutboxFlushSummary, OutputRoute, OutputRuleSnapshot,
+    PlaybackSnapshot, QueueTrackSnapshot, ServerCredentials, SnapshotDownloadState,
+    SnapshotPlaybackPhase, SnapshotRepeatMode, SnapshotReplayGainMode, SnapshotSeekKind,
+    SnapshotSourceKind, SnapshotSyncPhase, StateVersions, StreamQuality, TrackDto,
 };
 use resonance_audio::SignalPathReport;
 use resonance_audio::{
@@ -265,6 +265,7 @@ pub struct ResonanceCore {
     active_stream_control: Arc<Mutex<Option<ActiveStreamControl>>>,
     transcode_seek_generation: Arc<AtomicU64>,
     last_play_request: Arc<Mutex<Option<PlayTrackRequest>>>,
+    scrobble_tracker: Arc<Mutex<ScrobbleTracker>>,
     download_cap_bytes: Mutex<u64>,
     audio_handle: ResonanceAudioHandle,
 }
@@ -292,6 +293,7 @@ struct PlayTrackRequest {
     track_id: String,
     quality: StreamQuality,
     replay_gain_linear: f32,
+    duration_ms: u64,
 }
 
 struct PreloadMeta {
@@ -301,6 +303,25 @@ struct PreloadMeta {
     seek_cap: SeekCapability,
     seek_kind: SnapshotSeekKind,
     stream_control: Option<ActiveStreamControl>,
+}
+
+#[derive(Clone, Default)]
+struct ScrobbleTracker {
+    track_id: Option<String>,
+    started_at_ms: i64,
+    scrobbled: bool,
+}
+
+impl ScrobbleTracker {
+    fn reset(&mut self, track_id: &str, now_ms: i64) {
+        self.track_id = Some(track_id.to_string());
+        self.started_at_ms = now_ms;
+        self.scrobbled = false;
+    }
+}
+
+fn reset_scrobble_tracker(tracker: &Mutex<ScrobbleTracker>, track_id: &str) {
+    lock_unpoison(tracker).reset(track_id, now_ms());
 }
 
 struct AudioEventCtx {
@@ -315,6 +336,7 @@ struct AudioEventCtx {
     active_seek_cap: Arc<Mutex<SeekCapability>>,
     pending_preload: Arc<Mutex<Option<PreloadMeta>>>,
     last_play_request: Arc<Mutex<Option<PlayTrackRequest>>>,
+    scrobble_tracker: Arc<Mutex<ScrobbleTracker>>,
 }
 
 #[uniffi::export]
@@ -358,6 +380,17 @@ impl ResonanceCore {
         after_id: Option<String>,
     ) -> Result<AlbumPage, FfiError> {
         self.albums_page_inner(&server_id, limit as usize, after_sort, after_id)
+            .map_err(FfiError::from)
+    }
+
+    /// Searches the locally synced catalog (SQLite FTS5); works offline.
+    pub fn search_local(
+        &self,
+        server_id: String,
+        query: String,
+        limit: u32,
+    ) -> Result<LocalSearchResults, FfiError> {
+        self.search_local_inner(&server_id, &query, limit as usize)
             .map_err(FfiError::from)
     }
 
@@ -419,8 +452,19 @@ impl ResonanceCore {
         cover_art_id: String,
         size_px: u32,
     ) -> Result<Option<String>, FfiError> {
-        self.cover_art_cache_path_inner(cover_art_id, size_px)
+        self.cover_art_cache_path_inner(cover_art_id, size_px, true)
             .map(|path| path.map(|p| p.to_string_lossy().into_owned()))
+            .map_err(FfiError::from)
+    }
+
+    /// Returns a cached cover URI without any network fetch (offline UI).
+    pub fn cached_cover_art_url(
+        &self,
+        cover_art_id: String,
+        size_px: u32,
+    ) -> Result<Option<String>, FfiError> {
+        self.cover_art_cache_path_inner(cover_art_id, size_px, false)
+            .map(|path| path.map(|p| format!("file://{}", p.to_string_lossy())))
             .map_err(FfiError::from)
     }
 
@@ -692,6 +736,13 @@ impl ResonanceCore {
         .map_err(FfiError::from)
     }
 
+    /// Reports the current playhead to the core scrobble threshold check.
+    /// Returns true only when this call queued the scrobble mutation.
+    pub fn report_playback_position(&self, position_ms: u64) -> Result<bool, FfiError> {
+        self.report_playback_position_inner(position_ms)
+            .map_err(FfiError::from)
+    }
+
     /// Creates a local placeholder playlist and queues the server create.
     pub fn create_playlist(
         &self,
@@ -788,6 +839,7 @@ impl ResonanceCore {
             persisted_wifi_only,
             persisted_require_https,
             persisted_scrobble,
+            persisted_active_server,
         ) = {
             let conn = open_read_conn(&paths.db_path)?;
             let reader = LibraryReader::new(&conn);
@@ -820,6 +872,7 @@ impl ResonanceCore {
                 .setting("scrobble_enabled")?
                 .map(|raw| parse_bool_setting(&raw, DEFAULT_SCROBBLE_ENABLED))
                 .unwrap_or(DEFAULT_SCROBBLE_ENABLED);
+            let active_server = reader.setting("active_server_id")?;
             (
                 load_player_queue(&conn)?,
                 load_eq_profiles(&conn)?,
@@ -831,6 +884,7 @@ impl ResonanceCore {
                 wifi_only,
                 require_https,
                 scrobble,
+                active_server,
             )
         };
         if !restored_profiles.iter().any(|p| p.id == "flat") {
@@ -907,6 +961,7 @@ impl ResonanceCore {
                 wifi_only_downloads: persisted_wifi_only,
                 require_https: persisted_require_https,
                 scrobble_enabled: persisted_scrobble,
+                active_server_id: persisted_active_server,
                 eq_profiles: initial_eq_profiles,
                 output_rules: initial_output_rules,
                 ..Default::default()
@@ -922,6 +977,7 @@ impl ResonanceCore {
         let active_seek_cap = Arc::new(Mutex::new(SeekCapability::ExactLocal));
         let pending_preload = Arc::new(Mutex::new(None));
         let last_play_request = Arc::new(Mutex::new(None));
+        let scrobble_tracker = Arc::new(Mutex::new(ScrobbleTracker::default()));
 
         // Bridge non-RT AudioEvent notifications into immutable Lane 2 snapshots,
         // resolving gapless preload/advance against the live queue.
@@ -937,6 +993,7 @@ impl ResonanceCore {
             active_seek_cap: Arc::clone(&active_seek_cap),
             pending_preload: Arc::clone(&pending_preload),
             last_play_request: Arc::clone(&last_play_request),
+            scrobble_tracker: Arc::clone(&scrobble_tracker),
         });
         let _ = thread::Builder::new()
             .name("resonance-audio-events".into())
@@ -963,6 +1020,7 @@ impl ResonanceCore {
             active_stream_control,
             transcode_seek_generation: Arc::new(AtomicU64::new(0)),
             last_play_request,
+            scrobble_tracker,
             download_cap_bytes: Mutex::new(persisted_cap),
             audio_handle,
         })
@@ -1058,6 +1116,7 @@ impl ResonanceCore {
             .to_ascii_lowercase()
             .starts_with("http://");
         self.persist_active_cleartext(cleartext)?;
+        self.persist_active_server(&server_id)?;
         set_active_credentials(&self.credentials, creds.clone())?;
         self.state.bump_library(|s| {
             apply_counts(s, counts);
@@ -1138,6 +1197,7 @@ impl ResonanceCore {
             .to_ascii_lowercase()
             .starts_with("http://");
         self.persist_active_cleartext(cleartext)?;
+        self.persist_active_server(&server_id)?;
         set_active_credentials(&self.credentials, creds)?;
         self.state.bump_library(|s| {
             apply_counts(s, counts);
@@ -1225,6 +1285,7 @@ impl ResonanceCore {
             .to_ascii_lowercase()
             .starts_with("http://");
         self.persist_active_cleartext(cleartext)?;
+        self.persist_active_server(&server_id)?;
         set_active_credentials(&self.credentials, creds.clone())?;
         self.state.bump_library(|s| {
             apply_counts(s, counts);
@@ -1265,7 +1326,7 @@ impl ResonanceCore {
     }
 
     fn cover_art_url_inner(&self, cover_art_id: String, size_px: u32) -> AppResult<Option<String>> {
-        let Some(path) = self.cover_art_cache_path_inner(cover_art_id, size_px)? else {
+        let Some(path) = self.cover_art_cache_path_inner(cover_art_id, size_px, true)? else {
             return Ok(None);
         };
         // Cache path is local-only; UI/Coil never receives credentialed server URLs.
@@ -1276,16 +1337,21 @@ impl ResonanceCore {
         &self,
         cover_art_id: String,
         size_px: u32,
+        allow_network: bool,
     ) -> AppResult<Option<PathBuf>> {
         if cover_art_id.trim().is_empty() {
             return Ok(None);
         }
         let creds = lock_unpoison(&self.credentials).clone();
-        let Some(creds) = creds else {
+        let server_id = creds
+            .as_ref()
+            .map(AuthCredentials::server_id)
+            .or_else(|| self.state.library_snapshot().active_server_id);
+        let Some(server_id) = server_id else {
             return Ok(None);
         };
         let size = size_px.clamp(16, 2048);
-        let key = format!("{}\0{}\0{}", creds.server_id(), cover_art_id, size);
+        let key = format!("{}\0{}\0{}", server_id, cover_art_id, size);
         let cache_path = self.paths.covers_dir.join(format!(
             "{:016x}-{:016x}-{}.img",
             fnv64(key.as_bytes()),
@@ -1295,6 +1361,12 @@ impl ResonanceCore {
         if cache_path.metadata().map(|m| m.len() > 0).unwrap_or(false) {
             return Ok(Some(cache_path));
         }
+        if !allow_network {
+            return Ok(None);
+        }
+        let Some(creds) = creds else {
+            return Ok(None);
+        };
         let size_str = size.to_string();
         let url = self.client.build_endpoint_url(
             &creds,
@@ -1366,6 +1438,15 @@ impl ResonanceCore {
         Ok(Some(cache_path))
     }
 
+    fn persist_active_server(&self, server_id: &str) -> AppResult<()> {
+        write_call(&self.writer, |reply| WriteCommand::SetSetting {
+            key: "active_server_id".to_string(),
+            value: server_id.to_string(),
+            now_ms: now_ms(),
+            reply,
+        })
+    }
+
     fn persist_active_cleartext(&self, cleartext: bool) -> AppResult<()> {
         let key = "active_cleartext_http".to_string();
         let value = if cleartext { "1" } else { "0" }.to_string();
@@ -1429,6 +1510,53 @@ impl ResonanceCore {
                 rating: t.rating.unwrap_or(0),
             })
             .collect())
+    }
+
+    fn search_local_inner(
+        &self,
+        server_id: &str,
+        query: &str,
+        limit: usize,
+    ) -> AppResult<LocalSearchResults> {
+        let limit = limit.clamp(1, 100);
+        let conn = open_read_conn(&self.paths.db_path)?;
+        let reader = LibraryReader::new(&conn);
+        let hits = reader.search_ids(server_id, query, 100)?;
+        let mut albums = Vec::new();
+        let mut tracks = Vec::new();
+        for (kind, id) in hits {
+            if kind == "album" && albums.len() < limit {
+                if let Some(album) = reader.album(server_id, &id)? {
+                    albums.push(AlbumCardDto {
+                        id: album.id,
+                        name: album.name,
+                        artist: album.artist,
+                        year: album.year.map(|y| y as u32),
+                        cover_art_id: album.cover_art_id,
+                        track_count: album.track_count,
+                    });
+                }
+            } else if kind == "track" && tracks.len() < limit {
+                if let Some(track) = reader.track(server_id, &id)? {
+                    tracks.push(TrackDto {
+                        id: track.id,
+                        title: track.title,
+                        artist: track.artist,
+                        album: track.album,
+                        track_number: track.track_number,
+                        duration_ms: track.duration_ms,
+                        cover_art_id: track.cover_art_id,
+                        codec: codec_label(track.codec).to_string(),
+                        starred: track.starred_at_ms.is_some(),
+                        rating: track.rating.unwrap_or(0),
+                    });
+                }
+            }
+            if albums.len() >= limit && tracks.len() >= limit {
+                break;
+            }
+        }
+        Ok(LocalSearchResults { albums, tracks })
     }
 
     fn active_credentials(&self, server_id: &str) -> AppResult<AuthCredentials> {
@@ -1548,7 +1676,6 @@ impl ResonanceCore {
                 false,
             ));
         }
-        let _ = self.active_credentials(server_id)?;
         let mode = replay_gain_mode_to_domain(replay_gain_mode);
         let (mut ids, mut by_id) = (
             Vec::with_capacity(track_ids.len()),
@@ -1645,7 +1772,6 @@ impl ResonanceCore {
         quality: StreamQuality,
         replay_gain_linear: f32,
     ) -> AppResult<()> {
-        let creds = self.active_credentials(server_id)?;
         let conn = open_read_conn(&self.paths.db_path)?;
         let reader = LibraryReader::new(&conn);
         let track = reader.track(server_id, track_id)?.ok_or_else(|| {
@@ -1671,6 +1797,7 @@ impl ResonanceCore {
             track_id: track_id.to_string(),
             quality,
             replay_gain_linear,
+            duration_ms: track.duration_ms,
         });
 
         let mode = match quality {
@@ -1679,18 +1806,54 @@ impl ResonanceCore {
                 StreamQualityMode::Mp3Transcode { max_bitrate_kbps }
             }
         };
-        let resolved =
-            match resolve_playback_source(local_path, &self.client, &creds, track_id, mode) {
+        if let Some(local_path) = local_path {
+            let source = match LocalFileSource::open(Path::new(&local_path)) {
                 Ok(source) => source,
                 Err(err) => {
                     return self.fail_play(
                         &track,
-                        source_kind_for_mode(mode),
-                        seek_kind_for_mode(mode),
+                        SnapshotSourceKind::LocalDownload,
+                        SnapshotSeekKind::ExactLocal,
                         err,
                     );
                 }
             };
+            let hint_ext = Path::new(&local_path)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(str::to_owned)
+                .or_else(|| codec_hint_ext(track.codec).map(str::to_owned));
+            return self.dispatch_selected_track(
+                &track,
+                Box::new(source),
+                hint_ext,
+                replay_gain_linear,
+                SnapshotSourceKind::LocalDownload,
+                None,
+            );
+        }
+        let creds = match self.active_credentials(server_id) {
+            Ok(creds) => creds,
+            Err(err) => {
+                return self.fail_play(
+                    &track,
+                    source_kind_for_mode(mode),
+                    seek_kind_for_mode(mode),
+                    err,
+                );
+            }
+        };
+        let resolved = match resolve_playback_source(None, &self.client, &creds, track_id, mode) {
+            Ok(source) => source,
+            Err(err) => {
+                return self.fail_play(
+                    &track,
+                    source_kind_for_mode(mode),
+                    seek_kind_for_mode(mode),
+                    err,
+                );
+            }
+        };
 
         match resolved {
             ResolvedPlaybackSource::LocalDownload { path } => {
@@ -1822,6 +1985,7 @@ impl ResonanceCore {
         };
         // A directly selected remote/download track replaces any local queue.
         *lock_unpoison(&self.queue) = PlayerQueue::default();
+        reset_scrobble_tracker(&self.scrobble_tracker, &track.id);
         self.replace_stream_control(stream_control);
         let token = self.state.load_token.fetch_add(1, Ordering::AcqRel) + 1;
         *lock_unpoison(&self.active_seek_cap) = seek_cap;
@@ -2188,6 +2352,72 @@ impl ResonanceCore {
         });
     }
 
+    fn report_playback_position_inner(&self, position_ms: u64) -> AppResult<bool> {
+        if !self.state.library_snapshot().scrobble_enabled {
+            return Ok(false);
+        }
+        let snap = self.state.playback_snapshot();
+        let Some(track_id) = snap.current_track_id.clone() else {
+            return Ok(false);
+        };
+        if matches!(
+            snap.phase,
+            SnapshotPlaybackPhase::Idle | SnapshotPlaybackPhase::Ended
+        ) {
+            return Ok(false);
+        }
+        let playback_meta = {
+            let last = lock_unpoison(&self.last_play_request).clone();
+            last.filter(|request| request.track_id == track_id)
+                .map(|request| (request.server_id, request.duration_ms))
+                .or_else(|| {
+                    let queue = lock_unpoison(&self.queue);
+                    queue
+                        .state
+                        .current_track_id()
+                        .and_then(|id| queue.tracks.get(id))
+                        .and_then(|track| Some((track.server_id.clone()?, track.duration_ms)))
+                })
+        };
+        let Some((server_id, metadata_duration_ms)) = playback_meta else {
+            return Ok(false);
+        };
+        // Threshold uses synced track metadata; decoded duration can lag metadata
+        // while buffering or on gapless transitions.
+        let duration_ms = if metadata_duration_ms > 0 {
+            metadata_duration_ms
+        } else {
+            snap.duration_ms
+        };
+        if duration_ms <= 30_000 {
+            return Ok(false);
+        }
+        let threshold_ms = (duration_ms / 2).min(240_000);
+        if position_ms < threshold_ms {
+            return Ok(false);
+        }
+        let played_at_ms = {
+            let mut tracker = lock_unpoison(&self.scrobble_tracker);
+            if tracker.track_id.as_deref() != Some(track_id.as_str()) {
+                tracker.reset(&track_id, now_ms());
+            }
+            if tracker.scrobbled {
+                return Ok(false);
+            }
+            tracker.scrobbled = true;
+            tracker.started_at_ms
+        };
+        let mutation = StoreMutation::Scrobble {
+            track_id,
+            played_at_ms,
+        };
+        if let Err(err) = self.apply_mutation_inner(&server_id, mutation) {
+            lock_unpoison(&self.scrobble_tracker).scrobbled = false;
+            return Err(err);
+        }
+        Ok(true)
+    }
+
     fn apply_mutation_inner(&self, server_id: &str, mutation: StoreMutation) -> AppResult<()> {
         self.apply_mutation_receipt_inner(server_id, mutation)?;
         Ok(())
@@ -2414,12 +2644,14 @@ impl ResonanceCore {
             &track,
             quality,
         )?;
+        reset_scrobble_tracker(&self.scrobble_tracker, &track.track_id);
         if let Some(server_id) = track.server_id.as_deref() {
             *lock_unpoison(&self.last_play_request) = Some(PlayTrackRequest {
                 server_id: server_id.to_string(),
                 track_id: track.track_id.clone(),
                 quality: mode_to_stream_quality(quality),
                 replay_gain_linear: track.replay_gain_linear,
+                duration_ms: track.duration_ms,
             });
         }
         self.replace_stream_control(opened.stream_control.clone());
@@ -3214,6 +3446,36 @@ fn open_queue_track_source(
             false,
         )
     })?;
+    let (local_path, supports_offset) = {
+        let conn = open_read_conn(&paths.db_path)?;
+        let local = DownloadsRepo::new(&conn).completed_local_path(server_id, &track.track_id)?;
+        let caps = LibraryReader::new(&conn)
+            .server_capabilities(server_id)?
+            .unwrap_or_default();
+        (local, caps.transcode_offset)
+    };
+    if let Some(path) = local_path {
+        let source = LocalFileSource::open(Path::new(&path))?;
+        let hint_ext = Path::new(&path)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(str::to_owned)
+            .or_else(|| track.hint_ext.clone());
+        let source_summary = format!(
+            "Local download · {}",
+            codec_label_from_hint(hint_ext.as_deref())
+        );
+        let seek_cap = source.seek_capability();
+        return Ok(OpenedTrackSource {
+            source: Box::new(source),
+            hint_ext,
+            source_kind: SnapshotSourceKind::LocalDownload,
+            source_summary,
+            seek_cap,
+            seek_kind: snapshot_seek_kind(seek_cap),
+            stream_control: None,
+        });
+    }
     let creds = lock_unpoison(credentials).clone().ok_or_else(|| {
         AppError::new(
             ErrorCode::InvalidState,
@@ -3228,15 +3490,7 @@ fn open_queue_track_source(
             false,
         ));
     }
-    let (local_path, supports_offset) = {
-        let conn = open_read_conn(&paths.db_path)?;
-        let local = DownloadsRepo::new(&conn).completed_local_path(server_id, &track.track_id)?;
-        let caps = LibraryReader::new(&conn)
-            .server_capabilities(server_id)?
-            .unwrap_or_default();
-        (local, caps.transcode_offset)
-    };
-    match resolve_playback_source(local_path, client, &creds, &track.track_id, quality)? {
+    match resolve_playback_source(None, client, &creds, &track.track_id, quality)? {
         ResolvedPlaybackSource::LocalDownload { path } => {
             let source = LocalFileSource::open(Path::new(&path))?;
             let hint_ext = Path::new(&path)
@@ -3527,6 +3781,7 @@ fn handle_audio_event(evt: AudioEvent, ctx: &AudioEventCtx) {
             if !is_current_token(token) {
                 return;
             }
+            reset_scrobble_tracker(&ctx.scrobble_tracker, &track_id);
             let (
                 track,
                 items,
@@ -3595,6 +3850,7 @@ fn handle_audio_event(evt: AudioEvent, ctx: &AudioEventCtx) {
                         track_id: track.track_id.clone(),
                         quality: mode_to_stream_quality(quality),
                         replay_gain_linear: track.replay_gain_linear,
+                        duration_ms: track.duration_ms,
                     });
                 }
             }

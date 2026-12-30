@@ -29,6 +29,7 @@ class ResonanceApplication : Application() {
 
     private val outboxScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val outboxFlushInFlight = AtomicBoolean(false)
+    private val reconcileInFlight = AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -51,11 +52,12 @@ class ResonanceApplication : Application() {
             )
         }
         audioHost.startObservingRoutes()
-        platformServices.startNetworkMonitor(onNetworkAvailable = { requestOutboxFlush() })
+        platformServices.startNetworkMonitor(onReconnect = { requestReconnectReconcile() })
     }
 
-    /** Called on connectivity regain and app foregrounding to drain the durable mutation outbox. */
+    /** Called on app foregrounding to drain the durable mutation outbox. */
     fun requestOutboxFlush() {
+        if (!platformServices.isOnline.value) return
         val snapshot = coreClient.library.value ?: return
         val serverId = snapshot.activeServerId ?: return
         if (snapshot.outboxPending == 0UL) return
@@ -65,6 +67,29 @@ class ResonanceApplication : Application() {
                 runCatching { coreClient.flushOutbox(serverId) }
             } finally {
                 outboxFlushInFlight.set(false)
+            }
+        }
+    }
+
+    /** Reconnect: flush queued mutations first, then reconcile the synced catalog. */
+    fun requestReconnectReconcile() {
+        if (!platformServices.isOnline.value) return
+        if (!reconcileInFlight.compareAndSet(false, true)) return
+        outboxScope.launch {
+            try {
+                val creds = runCatching { credentialStore.load() }.getOrNull()
+                val serverId = coreClient.library.value?.activeServerId ?: creds?.serverId
+                if (serverId != null) {
+                    if (coreClient.library.value?.activeServerId == null && creds != null) {
+                        runCatching { coreClient.restoreServer(creds) }
+                    }
+                    runCatching { coreClient.flushOutbox(serverId, ignoreBackoff = true) }
+                    if (creds != null) {
+                        runCatching { coreClient.startLibrarySync(creds) }
+                    }
+                }
+            } finally {
+                reconcileInFlight.set(false)
             }
         }
     }

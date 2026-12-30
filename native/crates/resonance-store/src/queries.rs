@@ -168,6 +168,36 @@ impl<'a> LibraryReader<'a> {
         Ok(rows)
     }
 
+    pub fn album(&self, server_id: &str, album_id: &str) -> AppResult<Option<Album>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT id, server_id, name, sort_name, artist, artist_id, year, genre,
+                        track_count, duration_ms, cover_art_id, starred_at_ms, created_at_ms
+                 FROM albums WHERE server_id = ?1 AND id = ?2",
+                params![server_id, album_id],
+                |r| {
+                    Ok(Album {
+                        id: r.get(0)?,
+                        server_id: r.get(1)?,
+                        name: r.get(2)?,
+                        artist: r.get(4)?,
+                        artist_id: r.get(5)?,
+                        year: r.get(6)?,
+                        genre: r.get(7)?,
+                        track_count: r.get::<_, i64>(8)? as u32,
+                        duration_ms: r.get::<_, i64>(9)? as u64,
+                        cover_art_id: r.get(10)?,
+                        starred_at_ms: r.get(11)?,
+                        created_at_ms: r.get(12)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(map_db_err)?;
+        Ok(row)
+    }
+
     /// Keyset-paginated albums query. Never loads giant catalogs into memory.
     pub fn albums_page(
         &self,

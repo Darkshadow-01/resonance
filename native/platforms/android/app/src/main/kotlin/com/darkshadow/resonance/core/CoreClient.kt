@@ -13,6 +13,7 @@ import uniffi.resonance.DownloadPinKind
 import uniffi.resonance.EqProfileSnapshot
 import uniffi.resonance.FfiException
 import uniffi.resonance.LibrarySnapshot
+import uniffi.resonance.LocalSearchResults
 import uniffi.resonance.LocalTrackInput
 import uniffi.resonance.OutboxFlushSummary
 import uniffi.resonance.OutputRoute
@@ -345,6 +346,11 @@ class CoreClient(
         }
     }
 
+    fun searchLocal(serverId: String, query: String, limit: Int = 50): LocalSearchResults =
+        withCore {
+            it.searchLocal(serverId, query, limit.coerceIn(1, 100).toUInt())
+        }
+
     fun albumsPage(serverId: String, limit: Int, cursor: AlbumPageCursor?): AlbumPage =
         withCore {
             it.albumsPage(
@@ -358,6 +364,13 @@ class CoreClient(
     fun coverArtUrl(coverArtId: String, sizePx: Int): String? = withCore {
         it.coverArtUrl(coverArtId, sizePx.coerceIn(16, 2048).toUInt())
     }
+
+    fun cachedCoverArtUrl(coverArtId: String, sizePx: Int): String? = withCore {
+        it.cachedCoverArtUrl(coverArtId, sizePx.coerceIn(16, 2048).toUInt())
+    }
+
+    fun reportPlaybackPosition(positionMs: Long): Boolean =
+        withCore { it.reportPlaybackPosition(positionMs.coerceAtLeast(0L).toULong()) }
 
     fun downloadTrack(
         serverId: String,
