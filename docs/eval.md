@@ -173,6 +173,9 @@ in-memory rings only — no storage, upload or telemetry.
 
 ## Guardrails for ticket #23 (Phase 3 perf CI)
 
+Workflow jobs, local commands, and how advisory CI results map to these
+baselines are documented in [`docs/perf-ci.md`](./perf-ci.md).
+
 1. **Deterministic Rust core checks gate:** run `cargo test --release
    --workspace eval_ -- --nocapture`, parse the `EVAL {json}` lines, compare
    against the current baseline above using the old thresholds, and fail on a

@@ -133,6 +133,78 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  perf-core:
+    name: Deterministic core perf
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libasound2-dev
+      - name: Test performance scripts
+        run: node --test scripts/perf/*.test.mjs
+      - name: Run release eval tests and gate against docs/eval.md
+        run: |
+          (cd src-tauri && cargo test --release --workspace eval_ -- --nocapture) | tee eval-output.txt
+          node scripts/perf/check-eval.mjs --baseline docs/eval.md --input eval-output.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload eval output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-eval-output
+          path: eval-output.txt
+          if-no-files-found: ignore
+
+  perf-release-advisory:
+    name: Advisory Linux release perf
+    runs-on: ubuntu-latest
+    # Shared runner + Xvfb numbers are noisy; report them, never fail PRs on them.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Install Linux system dependencies and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libasound2-dev xvfb xauth xdotool
+      - name: Build Linux release binary (no bundle)
+        run: npm run tauri -- build --no-bundle
+      - name: Measure artifact size and advisory cold-start/RAM
+        run: |
+          mkdir -p perf-ci
+          xvfb-run -a node scripts/perf/measure-release.mjs \
+            --binary src-tauri/target/release/resonance \
+            --baseline docs/eval.md \
+            --iterations 3 --idle-seconds 5 \
+            --json perf-ci/release-perf.json | tee perf-ci/summary.md
+          cat perf-ci/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload advisory perf report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-perf-advisory
+          path: |
+            perf-ci/release-perf.json
+            perf-ci/summary.md
+          if-no-files-found: ignore
+
   live-navidrome:
     name: Live Navidrome (optional)
     if: vars.ENABLE_LIVE_NAVIDROME == 'true'
