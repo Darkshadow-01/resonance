@@ -230,7 +230,7 @@
 
   function switchTab(tab: typeof activeTab) {
     const url = tab === 'discover' ? '/' : `/?tab=${tab}`;
-    goto(url, { replaceState: true, noScroll: true });
+    goto(url, { replaceState: true, noScroll: true, keepFocus: true });
   }
 
   $effect(() => {
@@ -568,6 +568,7 @@
         <div class="flex flex-wrap items-center justify-between gap-3">
           <Tabs
             ariaLabel="Home sections"
+            idPrefix="home"
             value={activeTab}
             items={[
               { value: 'discover', label: 'Discover' },
@@ -690,7 +691,12 @@
           <span class="sr-only">{syncProgressText || 'Syncing your library...'}</span>
         </div>
       {:else if activeTab === 'discover'}
-        <div id="tab-panel-discover">
+        <div
+          id="home-panel-discover"
+          role="tabpanel"
+          aria-labelledby="home-tab-discover"
+          tabindex="0"
+        >
           {#if albums.length === 0}
             <EmptyState
               icon={Disc3}
@@ -868,7 +874,12 @@
           {/if}
         </div>
       {:else if activeTab === 'albums'}
-        <div id="tab-panel-albums">
+        <div
+          id="home-panel-albums"
+          role="tabpanel"
+          aria-labelledby="home-tab-albums"
+          tabindex="0"
+        >
           {#if albums.length === 0}
             <EmptyState
               icon={Disc3}
@@ -935,7 +946,12 @@
           {/if}
         </div>
       {:else if activeTab === 'artists'}
-        <div id="tab-panel-artists">
+        <div
+          id="home-panel-artists"
+          role="tabpanel"
+          aria-labelledby="home-tab-artists"
+          tabindex="0"
+        >
           {#if artists.length === 0}
             {#if artistsInitialLoading}
               <div role="status" aria-busy="true" aria-label="Loading artists">
@@ -1057,7 +1073,12 @@
           {/if}
         </div>
       {:else if activeTab === 'starred'}
-        <div id="tab-panel-starred">
+        <div
+          id="home-panel-starred"
+          role="tabpanel"
+          aria-labelledby="home-tab-starred"
+          tabindex="0"
+        >
           {#if starredAlbums.length === 0 && starredArtists.length === 0 && starredTracks.length === 0}
             <EmptyState
               icon={Heart}

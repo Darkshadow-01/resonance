@@ -48,6 +48,7 @@
 
   const ICON_BY_HREF: Record<string, typeof Home> = {
     '/': Home,
+    '/search': Search,
     '/shelf': Disc3,
     '/library': Library,
     '/?tab=albums': Disc3,
@@ -185,6 +186,7 @@
             ? 'nav-library'
             : undefined}
         aria-current={active ? 'page' : undefined}
+        aria-label={collapsed ? item.label : undefined}
         title={collapsed ? item.label : undefined}
         class="group relative flex items-center {collapsed
           ? 'justify-center px-0'
@@ -207,7 +209,7 @@
   <!-- Scrollable Library & Pinned Comforts -->
   <div class="mt-4 flex-1 min-h-0 overflow-y-auto px-2 scrollbar-hide">
     {#if !collapsed && pinned.items.length > 0}
-      <div class="mb-4" aria-label="Pinned comforts">
+      <div class="mb-4" role="group" aria-label="Pinned comforts">
         <p class="px-3 pb-1.5 text-[11px] font-medium text-[var(--text-muted)]">Pinned</p>
         {#each pinned.items as item (`${item.kind}:${item.entity_id}`)}
           {@const href = pinnedHref(item)}
@@ -257,7 +259,7 @@
     {/if}
 
     {#if !collapsed}
-      <p class="px-3 pb-1.5 text-[11px] font-medium text-[var(--text-muted)]">Library</p>
+      <p class="px-3 pb-1.5 text-[11px] font-medium text-[var(--text-muted)]">Your library</p>
     {/if}
     <nav aria-label="Your library" class="space-y-0.5">
       {#each SECONDARY_NAV_ITEMS as item (item.href)}
@@ -267,6 +269,7 @@
           href={item.href}
           data-tour={item.href === '/queue' ? 'nav-queue' : undefined}
           aria-current={active ? 'page' : undefined}
+          aria-label={collapsed ? item.label : undefined}
           title={collapsed ? item.label : undefined}
           class="group relative flex items-center {collapsed
             ? 'justify-center px-0'
@@ -313,6 +316,7 @@
         href="/settings"
         data-tour="nav-settings"
         aria-current={isNavItemActive('/settings', $page.url) ? 'page' : undefined}
+        aria-label={collapsed ? 'Settings' : undefined}
         title={collapsed ? 'Settings' : undefined}
         class="flex items-center {collapsed
           ? 'justify-center w-9'

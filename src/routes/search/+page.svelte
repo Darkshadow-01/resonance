@@ -393,6 +393,7 @@
   <div class="relative mb-4 max-w-lg">
     <Search
       size={16}
+      aria-hidden="true"
       class="absolute left-4 top-1/2 -translate-y-1/2"
       style="color: var(--text-muted);"
     />
@@ -429,7 +430,7 @@
   </div>
 
   <!-- Library-wide facet controls: always visible and queryable even with an empty search box -->
-  <div class="flex flex-wrap items-center gap-2 mb-8" aria-label="Library filters">
+  <div class="flex flex-wrap items-center gap-2 mb-8" role="group" aria-label="Library filters">
     <select
       bind:value={selectedGenre}
       aria-label="Filter by genre"

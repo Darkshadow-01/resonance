@@ -313,7 +313,7 @@
   });
 </script>
 
-<div class="p-6 max-w-5xl mx-auto">
+<div class="px-4 sm:px-8 py-6 max-w-5xl mx-auto">
   <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-8">
     <div>
       <!-- Doc library header: mono eyebrow over the serif heading, with a

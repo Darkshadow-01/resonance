@@ -96,8 +96,8 @@
   }
 </script>
 
-<div class="p-6 max-w-5xl mx-auto">
-  <header class="flex items-center justify-between mb-8">
+<div class="px-4 sm:px-8 py-6 max-w-5xl mx-auto">
+  <header class="flex flex-wrap items-center justify-between gap-4 mb-8">
     <div>
       <h1 class="heading heading-1 heading-serif">Downloads</h1>
       <p class="text-sm mt-1" style="color: var(--text-tertiary);">Offline music library</p>
@@ -164,6 +164,7 @@
               aria-valuenow={percent(download)}
               aria-valuemin={0}
               aria-valuemax={100}
+              aria-valuetext="{percent(download)}% {statusLabel(download)}"
               aria-label="Download progress for {download.title ?? 'Untitled track'}"
             >
               <div
