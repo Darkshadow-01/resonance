@@ -196,3 +196,153 @@ baselines are documented in [`docs/perf-ci.md`](./perf-ci.md).
    before committing; a genuine improvement updates the baseline in the same
    commit with the reason in the commit message; a regression is fixed or
    explicitly accepted with evidence — never silently re-baselined.
+
+## Android emulator baseline (ticket #21)
+
+Measured **2026-12-30** on the documented `openmirror-api34` AVD. This is an
+**emulator baseline, not phone hardware**; absolute timings are advisory and
+real-device tuning is explicitly deferred. Targets from the v1 spec:
+
+- cached cold start: **< 120 ms where measurable**
+- P99 frame time: **<= 8.3 ms at 120 Hz**
+- audio underruns during scroll/sync/playback: **0**
+- keyset paging only; bounded/downsampled image cache
+
+### Reference environment
+
+| | |
+| --- | --- |
+| AVD | `openmirror-api34` (Android 14 / API 34, x86_64), serial `emulator-5554` |
+| Emulator flags | `-no-window -no-boot-anim -no-snapshot -no-snapshot-save -gpu off -port 5554` (headless; software GL, as hardware/SwiftShader modes are unstable in this environment — see #8 baseline) |
+| Display | 1080x2340, 440 dpi, **60 Hz only** (SurfaceFlinger exposes a single 60 Hz mode; no 120 Hz mode) |
+| Host | Shared Fedora Linux desktop; host load average ~8 during the captured runs, ~0.3-1.9 GiB RAM available with swap active |
+| Build | `:app:assembleRelease` (R8 minified + resource shrunk, release `isMinifyEnabled = true`), signed with the local debug keystore only to install on the emulator; APK 21,527,583 bytes |
+| Toolchain | `ANDROID_HOME=$HOME/Android/Sdk`, Gradle wrapper offline, JDK 21, NDK `27.1.12297006` |
+
+All `adb` commands below were pinned with `adb -s emulator-5554`
+(`ANDROID_SERIAL=emulator-5554`). The emulator was left at default animation
+scales. Because the host is shared and memory-pressured, take medians of
+repeated runs; single samples are noisy.
+
+### Cold start
+
+Method: `StartupMetrics` (logcat tag `ResonanceStartup`) records, on the first
+frame draw, `cachedBootstrapMs` (Application `onCreate` start -> cached
+core + credentials ready), with breakdown `coreHydratedMs` (cached SQLite /
+snapshot hydration) and `credentialRestoreMs` (Android Keystore decrypt +
+`restoreServer`), plus `appToFirstFrameMs` and `processToFirstFrameMs`
+(`Process.getStartUptimeMillis()` -> first draw). For each sample:
+`am force-stop com.darkshadow.resonance`, clear logcat,
+`am start -W -n com.darkshadow.resonance/.MainActivity`, read the tag.
+
+| State | n | `cachedBootstrapMs` median (range) | vs < 120 ms |
+| --- | ---: | --- | --- |
+| Fresh/cached onboarding, no saved vault entry (after lazy Keystore fix) | 6 | **114.5 ms** (84-187) | pass (median) |
+| Fresh/cached onboarding, no saved vault entry (before lazy Keystore fix) | 6 | 135 ms (58-164) | noisy near-miss |
+| Returning user, saved credentials + 32-album/64-track synced catalog | 6 | **182.5 ms** (155-259): `coreHydratedMs` median 134.5 ms + `credentialRestoreMs` median 50 ms | **miss** on this emulator |
+
+On the returning-user run `appToFirstFrameMs` was 873-1162 ms (median 990 ms)
+and `processToFirstFrameMs` 1092-1516 ms (median 1300 ms), dominated by
+software-rendered Compose/GL on this headless emulator; those figures are
+recorded as context, not as a hardware cold-start verdict.
+
+Optimisation applied: `ServerCredentialStore` now lazily initialises
+`AndroidKeyStore` instead of loading it in every `Application.onCreate`; when
+no vault blob exists the Keystore is never touched (raised the fresh cached
+median from 135 ms to 114.5 ms and removed an unconditional Keystore load from
+startup). The returning-user path still pays cached SQLite/library hydration
+plus an unavoidable Keystore AES-GCM decrypt on the main thread; on this
+loaded/software-GPU emulator that is a measured miss against 120 ms, with the
+breakdown as evidence. Moving credential restore off the startup path or
+shrinking native hydration is deferred to real-device tuning (explicit v1
+scope deferral); do not re-baseline from this noisy emulator as if it cleared
+the target.
+
+### Frame time
+
+Method: release build, seeded library (32 albums synced via the fixture server,
+then release reinstalled over preserving app data), one warm-up scroll pass,
+then `adb shell dumpsys gfxinfo com.darkshadow.resonance reset`, six up + three
+down `input swipe` gestures over the album grid (120 ms each), and
+`dumpsys gfxinfo com.darkshadow.resonance`.
+
+Measured result: **40 frames rendered, 40 janky (100%)**, 50th/90th/95th/99th
+percentile frame draw times **133 / 200 / 250 / 250 ms**; all 40 frames flagged
+"Slow issue draw commands", GPU histogram reported software-rendering
+placeholder values on 38/40 frames.
+
+This is an environment ceiling, **not** a hardware verdict: the AVD display
+only exposes 60 Hz and runs with `-gpu off` software GL, so neither 120 Hz nor
+an 8.3 ms frame budget can be exercised here. The P99 <= 8.3 ms target remains
+**unverified on this emulator** and is deferred to real 120 Hz device profiling
+(explicitly allowed by the v1 spec). Guardrail: rerun the same `gfxinfo`
+method on 120 Hz hardware; the emulator can only be used for same-host smoke
+comparison, and any performance claim must say whether GPU was software or
+hardware.
+
+### Audio underruns
+
+Method: the raw JNI meter array now exposes `underrun_count` as the fifth
+`Long` (`[isPlaying, positionMs, bufferedMs, durationMs, underrunCount]`);
+Instrumentation assertions require 0 underruns in local playback, remote
+original/transcode/buffered-only streaming, and offline Download playback.
+The Rust FFI engine also prefills a bounded (~170 ms at 48 kHz stereo) ring
+cushion before `is_playing` on load and seek so the first OS audio pull never
+observes an empty ring. Results:
+
+| Check | Result |
+| --- | --- |
+| `cargo test --workspace` (native, incl. new `first_pull_after_load_and_seek_does_not_underrun`, gapless/seek/buffered tests) | pass |
+| `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` | pass |
+| `LocalPlaybackInstrumentationTest` (Oboe on emulator) | OK 1 test, underrun_count 0 |
+| `RemoteStreamingInstrumentationTest` (original FLAC/AAC/MP3, transcode, buffered-only) | OK 4 tests, underrun_count 0 |
+| `OfflineDownloadsInstrumentationTest` (offline downloaded playback) | OK 2 tests, underrun_count 0 |
+| `FidelityInstrumentationTest` | OK 2 tests |
+| Full debug instrumentation suite after `pm clear` | **OK (50 tests)**, 141.7 s on emulator-5554 |
+| `LocalPlaybackInstrumentationTest` while injecting touch swipes over the screen | OK, underrun_count 0 |
+
+Scope note: these runs verify zero underruns across playback, streaming, seek
+and offline-download paths with the UI process active; a combined
+scroll/sync-plus-playback hardware trace on a real device is deferred with the
+120 Hz frame profiling.
+
+### Keyset paging
+
+Implementation: `AlbumPager` calls `CoreClient.albumsPage(serverId, limit,
+cursor)` -> Rust `albums_page` in `resonance-store/src/queries.rs`, which uses
+a keyset `WHERE (sort_name > ?2 OR (sort_name = ?2 AND id > ?3)) ORDER BY
+sort_name, id` query with `LIMIT + 1` lookahead (page size 12, in-memory cap
+500 albums). No offset paging and no whole-catalog load.
+
+Verified by `ServerLibraryFlowTest` on the emulator: 32 synced albums load as
+12 + 12 + 8 items with distinct ids in order, `nextCursor` set on pages 1-2,
+and `endReached = true` / `loading = false` on page 3. Reopen offline keeps the
+same catalog.
+
+### Bounded/downsampled image cache
+
+`CoverArtLoader` configures Coil's singleton with a memory cache bounded to
+15% of the app heap and a 64 MiB disk cache (`cacheDir/cover-art-cache`),
+separate from the 10 GB Download cap. `CoverArtCacheInstrumentationTest`
+asserts on device that memory max size is positive and <= 15% of
+`Runtime.maxMemory()`, disk max size is exactly 64 MiB, and requesting a
+128x128 decode of a 1024x1024 PNG with `Precision.EXACT` returns a 128x128
+bitmap smaller than 4 MiB (verified downsampled). Result: OK 1 test on
+`emulator-5554`.
+
+### Guardrails for future Android tracking
+
+- Android measurements stay **advisory/manual**; Phase 3 CI does not gate on
+  emulator timing (shared runner emulator values are not trustworthy — see
+  [`docs/perf-ci.md`](./perf-ci.md)).
+- Rerun with the release build, pinned serial, and record AVD flags/GPU mode,
+  host load, display refresh modes and sample count alongside numbers. Never
+  compare a software-GL `-gpu off` run to a hardware 120 Hz target as a pass.
+- Re-measure with `StartupMetrics` logcat (`cachedBootstrapMs`),
+  `dumpsys gfxinfo ... framestats`/percentiles, and the underrun meter
+  assertions in `LocalPlaybackInstrumentationTest`,
+  `RemoteStreamingInstrumentationTest` and
+  `OfflineDownloadsInstrumentationTest`. Keep keyset paging and the 15%/64 MiB
+  Coil bounds unless a measured change updates this doc in the same commit.
+- Update this section only from a fresh emulator/hardware run with method and
+  environment recorded; never silently re-baseline a regression.
