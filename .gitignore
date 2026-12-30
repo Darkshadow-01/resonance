@@ -49,7 +49,7 @@ replica/screens/
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
 
-# Eval run artifacts — the committed baseline is scripts/eval/baseline.json.
+# Eval run artifacts (historical; the committed baseline lives in docs/eval.md).
 /scripts/eval/results.json
 
 # Marketing-site screenshots — written by website/scripts/verify.mjs, never
