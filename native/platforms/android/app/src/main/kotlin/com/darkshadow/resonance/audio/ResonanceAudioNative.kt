@@ -3,6 +3,7 @@ package com.darkshadow.resonance.audio
 /**
  * Thin JNI surface to `oboe_bridge.cpp`.
  * Zero per-call allocations for Lane 3 meter polling via reusable primitive arrays.
+ * `outLongs` layout: [isPlaying, positionMs, bufferedMs, durationMs, underrunCount].
  */
 object ResonanceAudioNative {
     private var loaded = false

@@ -432,7 +432,9 @@ fn queue_edit_and_skip_while_preload_pending_never_promote_stale_track() {
             Instant::now() < warm_deadline,
             "timed out waiting for preloaded successor to buffer"
         );
-        thread::sleep(Duration::from_millis(2));
+        // Pull near realtime so the decode thread can keep the ring topped up
+        // without relying on a full pre-start buffer.
+        thread::sleep(Duration::from_millis(10));
     }
 
     // Remove the successor after it has been decoded into the ring but before the boundary.

@@ -408,6 +408,32 @@ fn decode_active_chunk(
     Ok(true)
 }
 
+/// Fills a small initial ring cushion while playback is paused/reset so the
+/// first OS audio callback after start or seek never observes an empty ring
+/// and reports a false underrun. Bounded so startup/seek does not decode the
+/// whole stream synchronously.
+fn prefill_ring(
+    active: &mut Option<TrackDecoder>,
+    resampler: &mut Option<OptionalResampler>,
+    dsp: &mut DspChain,
+    render: &SharedRenderState,
+    segments: &mut VecDeque<Segment>,
+    scratch: &mut DecodeScratch,
+    config: &AudioConfig,
+) -> AppResult<bool> {
+    const PREFILL_SAMPLES: usize = 16 * 1024; // ~170 ms stereo @ 48 kHz
+    while render.ring.available_read() < PREFILL_SAMPLES && render.ring.available_write() >= 8192 {
+        let Some(decoder) = active.as_mut() else {
+            break;
+        };
+        match decode_active_chunk(decoder, resampler, dsp, render, segments, scratch, config)? {
+            true => {}
+            false => return Ok(true),
+        }
+    }
+    Ok(false)
+}
+
 fn run_decode_loop(
     config: AudioConfig,
     render: Arc<SharedRenderState>,
@@ -521,12 +547,32 @@ fn run_decode_loop(
                                 token,
                             });
                             active = Some(dec);
-                            render.metrics.is_playing.store(autoplay, Ordering::Release);
-                            let _ = event_tx.send(AudioEvent::TrackStarted {
-                                signal_path: report,
-                                duration_ms: dur_ms,
-                                token,
-                            });
+                            match prefill_ring(
+                                &mut active,
+                                &mut resampler,
+                                &mut dsp,
+                                &render,
+                                &mut segments,
+                                &mut scratch,
+                                &config,
+                            ) {
+                                Ok(eof) => {
+                                    active_eof = eof;
+                                    if active_eof && next_slot.is_none() {
+                                        render.end_of_stream.store(true, Ordering::Release);
+                                    }
+                                    render.metrics.is_playing.store(autoplay, Ordering::Release);
+                                    let _ = event_tx.send(AudioEvent::TrackStarted {
+                                        signal_path: report,
+                                        duration_ms: dur_ms,
+                                        token,
+                                    });
+                                }
+                                Err(error) => {
+                                    active = None;
+                                    let _ = event_tx.send(AudioEvent::Error { error, token });
+                                }
+                            }
                         }
                         Err(e) => {
                             active = None;
@@ -626,38 +672,34 @@ fn run_decode_loop(
                                         .store(pos_frames, Ordering::Relaxed);
                                     render.metrics.buffered_frames.store(0, Ordering::Relaxed);
                                     // Refill synchronously so the callback never observes the reset ring.
-                                    while render.ring.available_write() >= 8192 {
-                                        let Some(decoder) = active.as_mut() else {
-                                            break;
-                                        };
-                                        match decode_active_chunk(
-                                            decoder,
-                                            &mut resampler,
-                                            &mut dsp,
-                                            &render,
-                                            &mut segments,
-                                            &mut scratch,
-                                            &config,
-                                        ) {
-                                            Ok(true) => {}
-                                            Ok(false) => {
-                                                active_eof = true;
-                                                break;
-                                            }
-                                            Err(error) => {
-                                                let _ = event_tx.send(AudioEvent::Error {
-                                                    error,
-                                                    token: active_token,
-                                                });
-                                                active = None;
-                                                break;
-                                            }
+                                    match prefill_ring(
+                                        &mut active,
+                                        &mut resampler,
+                                        &mut dsp,
+                                        &render,
+                                        &mut segments,
+                                        &mut scratch,
+                                        &config,
+                                    ) {
+                                        Ok(eof) => {
+                                            active_eof = eof;
+                                            render
+                                                .metrics
+                                                .is_playing
+                                                .store(was_playing, Ordering::Release);
+                                        }
+                                        Err(error) => {
+                                            let _ = event_tx.send(AudioEvent::Error {
+                                                error,
+                                                token: active_token,
+                                            });
+                                            active = None;
+                                            render
+                                                .metrics
+                                                .is_playing
+                                                .store(false, Ordering::Release);
                                         }
                                     }
-                                    render
-                                        .metrics
-                                        .is_playing
-                                        .store(was_playing, Ordering::Release);
                                     render.flushing.store(false, Ordering::Release);
                                 }
                             }
@@ -704,6 +746,10 @@ fn run_decode_loop(
                                 error: e,
                                 token: active_token,
                             });
+                            render
+                                .metrics
+                                .is_playing
+                                .store(was_playing, Ordering::Release);
                         } else {
                             let frame = (target_ms
                                 .saturating_mul(u64::from(config.output_sample_rate_hz)))
@@ -717,14 +763,38 @@ fn run_decode_loop(
                                 front.output_frames = 0;
                                 front.complete = false;
                             }
-                            let _ = event_tx.send(AudioEvent::SeekCompleted {
-                                token: active_token,
-                            });
+                            match prefill_ring(
+                                &mut active,
+                                &mut resampler,
+                                &mut dsp,
+                                &render,
+                                &mut segments,
+                                &mut scratch,
+                                &config,
+                            ) {
+                                Ok(eof) => {
+                                    active_eof = eof;
+                                    if active_eof && next_slot.is_none() {
+                                        render.end_of_stream.store(true, Ordering::Release);
+                                    }
+                                    let _ = event_tx.send(AudioEvent::SeekCompleted {
+                                        token: active_token,
+                                    });
+                                    render
+                                        .metrics
+                                        .is_playing
+                                        .store(was_playing, Ordering::Release);
+                                }
+                                Err(error) => {
+                                    let _ = event_tx.send(AudioEvent::Error {
+                                        error,
+                                        token: active_token,
+                                    });
+                                    active = None;
+                                    render.metrics.is_playing.store(false, Ordering::Release);
+                                }
+                            }
                         }
-                        render
-                            .metrics
-                            .is_playing
-                            .store(was_playing, Ordering::Release);
                     }
                 }
                 AudioCommand::ApplyEq { profile } => {

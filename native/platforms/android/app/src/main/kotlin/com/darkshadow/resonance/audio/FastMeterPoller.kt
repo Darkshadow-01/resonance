@@ -9,7 +9,7 @@ import android.view.Choreographer
 class FastMeterPoller(
     private val onMeters: (positionMs: Long, bufferedMs: Long, peakLeft: Float, peakRight: Float) -> Unit,
 ) {
-    private val meterLongs = LongArray(4)
+    private val meterLongs = LongArray(5)
     private val meterFloats = FloatArray(2)
     private val choreographer = Choreographer.getInstance()
     private var running = false

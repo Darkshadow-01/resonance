@@ -67,7 +67,7 @@ class AudioHost(
         val shouldReportPosition = hasTrack && playback?.isPlaying == true
         if (shouldReportPosition && scrobbleJob == null) {
             scrobbleJob = scope.launch(Dispatchers.IO) {
-                val meterLongs = LongArray(4)
+                val meterLongs = LongArray(5)
                 val meterFloats = FloatArray(2)
                 while (isActive) {
                     ResonanceAudioNative.readMeters(meterLongs, meterFloats)
@@ -76,6 +76,11 @@ class AudioHost(
                 }
             }
         } else if (!shouldReportPosition) {
+            if (scrobbleJob != null) {
+                val meterLongs = LongArray(5)
+                ResonanceAudioNative.readMeters(meterLongs, FloatArray(2))
+                Log.i(TAG, "Playback paused underruns=${meterLongs[4]}")
+            }
             scrobbleJob?.cancel()
             scrobbleJob = null
         }

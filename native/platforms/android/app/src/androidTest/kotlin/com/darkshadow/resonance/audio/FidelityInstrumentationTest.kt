@@ -33,7 +33,7 @@ class FidelityInstrumentationTest {
             downloadsDir = File(root, "downloads"),
             coversDir = File(root, "covers"),
         )
-        val meterLongs = LongArray(4)
+        val meterLongs = LongArray(5)
         val meterFloats = FloatArray(2)
         var oboeStarted = false
         try {

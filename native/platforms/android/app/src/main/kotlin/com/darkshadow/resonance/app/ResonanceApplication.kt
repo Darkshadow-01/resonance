@@ -32,6 +32,7 @@ class ResonanceApplication : Application() {
     private val reconcileInFlight = AtomicBoolean(false)
 
     override fun onCreate() {
+        StartupMetrics.onApplicationCreateStart()
         super.onCreate()
         CoverArtLoader.install(this)
         coreClient = CoreClient(applicationContext)
@@ -40,6 +41,7 @@ class ResonanceApplication : Application() {
         credentialStore = ServerCredentialStore(applicationContext)
 
         coreClient.bootstrap()
+        StartupMetrics.onCoreOpened()
         try {
             val stored = credentialStore.load()
             if (stored != null) {
@@ -51,6 +53,7 @@ class ResonanceApplication : Application() {
                 "Saved server credentials could not be restored. Sign in to the server again.",
             )
         }
+        StartupMetrics.onCoreHydrated()
         audioHost.startObservingRoutes()
         platformServices.startNetworkMonitor(onReconnect = { requestReconnectReconcile() })
     }

@@ -135,8 +135,8 @@ class ResonanceMediaService : MediaLibraryService() {
         private val app: ResonanceApplication,
     ) : SimpleBasePlayer(app.mainLooper) {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        private val meterLongs = LongArray(4)
-        private val meterFloats = FloatArray(2)
+        private val meterLongs = LongArray(5)
+        private val meterFloats = FloatArray(2) // [peakL, peakR]
 
         init {
             scope.launch {

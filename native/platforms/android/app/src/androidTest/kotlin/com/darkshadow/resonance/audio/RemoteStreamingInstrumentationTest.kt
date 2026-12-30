@@ -37,7 +37,7 @@ class RemoteStreamingInstrumentationTest {
             downloadsDir = File(root, "downloads"),
             coversDir = File(root, "covers"),
         )
-        val meterLongs = LongArray(4)
+        val meterLongs = LongArray(5)
         val meterFloats = FloatArray(2)
         var oboeStarted = false
         try {
@@ -127,6 +127,7 @@ class RemoteStreamingInstrumentationTest {
                 ResonanceAudioNative.readMeters(meterLongs, meterFloats)
                 meterLongs[1] >= 2_700L
             }
+            assertEquals("remote streaming must not underrun", 0L, meterLongs[4])
         } finally {
             if (oboeStarted) ResonanceAudioNative.stop()
             runCatching { client.close() }
@@ -146,7 +147,7 @@ class RemoteStreamingInstrumentationTest {
             downloadsDir = File(root, "downloads"),
             coversDir = File(root, "covers"),
         )
-        val meterLongs = LongArray(4)
+        val meterLongs = LongArray(5)
         val meterFloats = FloatArray(2)
         var oboeStarted = false
         try {
@@ -220,6 +221,11 @@ class RemoteStreamingInstrumentationTest {
                     "duration should reflect decoded ${case.codec}",
                     meterLongs[3] >= 4_900L,
                 )
+                assertEquals(
+                    "${case.codec} streaming must not underrun",
+                    0L,
+                    meterLongs[4],
+                )
                 val bytes = sizes.getValue(case.trackId)
                 val expectedGet = "GET /rest/stream id=${case.trackId} format=raw range=bytes=0-${bytes - 1}"
                 waitUntil("${case.codec} original raw stream requests") {
@@ -258,7 +264,7 @@ class RemoteStreamingInstrumentationTest {
             downloadsDir = File(root, "downloads"),
             coversDir = File(root, "covers"),
         )
-        val meterLongs = LongArray(4)
+        val meterLongs = LongArray(5)
         val meterFloats = FloatArray(2)
         var oboeStarted = false
         try {
@@ -344,6 +350,7 @@ class RemoteStreamingInstrumentationTest {
                 client.playback.value?.seekKind,
             )
             assertNull(client.playback.value?.errorMessage)
+            assertEquals("transcode playback must not underrun", 0L, meterLongs[4])
         } finally {
             if (oboeStarted) ResonanceAudioNative.stop()
             runCatching { client.close() }
@@ -365,7 +372,7 @@ class RemoteStreamingInstrumentationTest {
             downloadsDir = File(root, "downloads"),
             coversDir = File(root, "covers"),
         )
-        val meterLongs = LongArray(4)
+        val meterLongs = LongArray(5)
         val meterFloats = FloatArray(2)
         var oboeStarted = false
         try {
@@ -434,6 +441,7 @@ class RemoteStreamingInstrumentationTest {
                 "unsupported server must not receive timeOffset: ${fixture.streamRequestLog}",
                 fixture.streamRequestLog.none { it.contains("timeOffset=") },
             )
+            assertEquals("buffered-only playback must not underrun", 0L, meterLongs[4])
         } finally {
             if (oboeStarted) ResonanceAudioNative.stop()
             runCatching { client.close() }

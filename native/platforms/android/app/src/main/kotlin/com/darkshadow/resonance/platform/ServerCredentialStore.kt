@@ -20,7 +20,8 @@ import javax.crypto.spec.GCMParameterSpec
 class ServerCredentialStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    // Loading AndroidKeyStore costs tens of ms on the emulator; skip it entirely when no vault blob exists.
+    private val keyStore by lazy { KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) } }
 
     @Synchronized
     fun save(credentials: ServerCredentials) {

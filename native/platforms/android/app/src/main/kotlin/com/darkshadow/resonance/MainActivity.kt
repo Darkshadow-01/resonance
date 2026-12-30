@@ -1,6 +1,7 @@
 package com.darkshadow.resonance
 
 import android.os.Bundle
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.darkshadow.resonance.app.ResonanceApplication
+import com.darkshadow.resonance.app.StartupMetrics
 import com.darkshadow.resonance.audio.FastMeterPoller
 import com.darkshadow.resonance.features.EqFeatureScreen
 import com.darkshadow.resonance.features.GuidedTourOverlay
@@ -59,6 +61,15 @@ class MainActivity : ComponentActivity() {
         val app = application as ResonanceApplication
         val onboardingStore = OnboardingStore(applicationContext)
         val tourStore = TourStore(applicationContext)
+
+        val decorView = window.decorView
+        val firstDrawListener = object : ViewTreeObserver.OnDrawListener {
+            override fun onDraw() {
+                StartupMetrics.onFirstFrame()
+                decorView.post { decorView.viewTreeObserver.removeOnDrawListener(this) }
+            }
+        }
+        decorView.viewTreeObserver.addOnDrawListener(firstDrawListener)
 
         setContent {
             ResonanceTheme {

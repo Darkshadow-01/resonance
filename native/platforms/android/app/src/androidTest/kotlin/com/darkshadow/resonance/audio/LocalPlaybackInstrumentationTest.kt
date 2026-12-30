@@ -33,7 +33,7 @@ class LocalPlaybackInstrumentationTest {
             fixture.outputStream().use { output -> input.copyTo(output) }
         }
 
-        val meterLongs = LongArray(4)
+        val meterLongs = LongArray(5)
         val meterFloats = FloatArray(2)
         // Core was loaded by Application.onCreate; touching the bridge verifies JNI + UniFFI coexistence.
         ResonanceAudioNative.readMeters(meterLongs, meterFloats)
@@ -289,6 +289,8 @@ class LocalPlaybackInstrumentationTest {
                 "second track did not start promptly",
                 System.currentTimeMillis() - secondStart < 3_000L,
             )
+            ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+            assertEquals("local playback must not underrun", 0L, meterLongs[4])
         } finally {
             if (controller != null) {
                 runCatching { onMain { controller!!.release() } }

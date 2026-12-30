@@ -34,7 +34,7 @@ class OfflineDownloadsInstrumentationTest {
         val core = app.coreClient
         val fixture = FixtureSubsonicServer()
         val assetBytes = instrumentation.context.assets.open("tone.flac").use { it.readBytes() }.size
-        val meterLongs = LongArray(4)
+        val meterLongs = LongArray(5)
         val meterFloats = FloatArray(2)
         var workName: String? = null
         var trackWorkName: String? = null
@@ -144,6 +144,8 @@ class OfflineDownloadsInstrumentationTest {
                 ResonanceAudioNative.readMeters(meterLongs, meterFloats)
                 meterLongs[1] >= 150L && (meterFloats[0] != 0f || meterFloats[1] != 0f)
             }
+            ResonanceAudioNative.readMeters(meterLongs, meterFloats)
+            assertEquals("offline downloaded playback must not underrun", 0L, meterLongs[4])
             core.pause()
 
             // Delete album pin group removes both real downloads and exposes empty state.

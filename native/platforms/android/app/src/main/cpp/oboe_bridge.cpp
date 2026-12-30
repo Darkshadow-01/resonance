@@ -170,15 +170,16 @@ Java_com_darkshadow_resonance_audio_ResonanceAudioNative_nativeReadMeters(
 ) {
     ResonanceMeters m{};
     resonance_android_read_meters(&m);
-    jlong lvals[4] = {
+    jlong lvals[5] = {
         static_cast<jlong>(m.is_playing),
         static_cast<jlong>(m.position_ms),
         static_cast<jlong>(m.buffered_ms),
         static_cast<jlong>(m.duration_ms),
+        static_cast<jlong>(m.underrun_count),
     };
     jfloat fvals[2] = {m.peak_left, m.peak_right};
-    if (out_longs != nullptr && env->GetArrayLength(out_longs) >= 4) {
-        env->SetLongArrayRegion(out_longs, 0, 4, lvals);
+    if (out_longs != nullptr && env->GetArrayLength(out_longs) >= 5) {
+        env->SetLongArrayRegion(out_longs, 0, 5, lvals);
     }
     if (out_floats != nullptr && env->GetArrayLength(out_floats) >= 2) {
         env->SetFloatArrayRegion(out_floats, 0, 2, fvals);

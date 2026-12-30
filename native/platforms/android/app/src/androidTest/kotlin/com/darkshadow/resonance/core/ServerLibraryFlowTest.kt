@@ -105,6 +105,13 @@ class ServerLibraryFlowTest {
             assertEquals("Album 13", page2.items[12].name)
             assertEquals(page2.items.map { it.id }.distinct().size, page2.items.size)
             assertNotNull(page2.nextCursor)
+            pager.loadNextPage()
+            val page3 = pager.state.value
+            assertEquals(FixtureSubsonicServer.ALBUM_COUNT, page3.items.size)
+            assertEquals("Album 25", page3.items[24].name)
+            assertEquals(page3.items.map { it.id }.distinct().size, page3.items.size)
+            assertTrue(page3.endReached)
+            assertFalse(page3.loading)
 
             client.close()
 

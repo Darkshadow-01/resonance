@@ -239,6 +239,74 @@ fn local_queue_plays_through_decoder_worker_and_c_abi_with_coherent_snapshots() 
 }
 
 #[test]
+fn first_pull_after_load_and_seek_does_not_underrun() {
+    let root = temp_root("prefill");
+    let db = root.join("resonance.sqlite");
+    let downloads = root.join("downloads");
+    let covers = root.join("covers");
+    std::fs::create_dir_all(&downloads).expect("downloads dir");
+    std::fs::create_dir_all(&covers).expect("covers dir");
+    let core = ResonanceCore::open(
+        db.to_string_lossy().into_owned(),
+        downloads.to_string_lossy().into_owned(),
+        covers.to_string_lossy().into_owned(),
+    )
+    .expect("open core");
+    let track = LocalTrackInput {
+        track_id: "fixture-1".into(),
+        title: "Fixture Tone".into(),
+        artist: "Resonance Test Fixture".into(),
+        album: "Test Asset".into(),
+        cover_art_id: None,
+        duration_ms: 5_000,
+        path: fixture_path().to_string_lossy().into_owned(),
+        hint_ext: Some("flac".into()),
+        replay_gain_linear: 1.0,
+    };
+    core.load_local_queue(vec![track], 0)
+        .expect("load local queue");
+    wait_until(
+        || {
+            let snap = core.playback_snapshot();
+            snap.phase == SnapshotPlaybackPhase::Playing && !snap.is_buffering
+        },
+        "track started",
+    );
+    let handle = core.audio_engine_handle_ptr() as *mut ResonanceAudioHandle;
+    let mut pcm = [0.0_f32; 1024];
+    unsafe {
+        resonance_audio_render_f32(handle, pcm.as_mut_ptr(), pcm.len());
+    }
+    let first = read_meters(&core);
+    assert_eq!(
+        first.underrun_count, 0,
+        "first pull after load must not underrun"
+    );
+    assert!(first.position_ms > 0);
+
+    core.seek_ms(2_000);
+    wait_until(
+        || {
+            let snap = core.playback_snapshot();
+            snap.phase == SnapshotPlaybackPhase::Playing && !snap.is_buffering
+        },
+        "seek completed",
+    );
+    unsafe {
+        resonance_audio_render_f32(handle, pcm.as_mut_ptr(), pcm.len());
+    }
+    let after_seek = read_meters(&core);
+    assert_eq!(
+        after_seek.underrun_count, 0,
+        "first pull after seek must not underrun"
+    );
+    assert!(after_seek.position_ms >= 2_000);
+
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn local_track_stays_playing_until_buffered_pcm_drains_then_ends() {
     let root = temp_root("drain");
     let downloads = root.join("downloads");
