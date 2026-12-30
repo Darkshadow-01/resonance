@@ -76,7 +76,11 @@ internal fun streamQualityLabel(quality: StreamQuality): String = when (quality)
 }
 
 @Composable
-fun PlayerFeatureScreen(core: CoreClient, isOnline: Boolean = true) {
+fun PlayerFeatureScreen(
+    core: CoreClient,
+    isOnline: Boolean = true,
+    onTourAction: (String) -> Unit = {},
+) {
     val playbackState by core.playback.collectAsState()
     val meters by core.meters.collectAsState()
     val library by core.library.collectAsState()
@@ -186,8 +190,12 @@ fun PlayerFeatureScreen(core: CoreClient, isOnline: Boolean = true) {
                 Text("Previous")
             }
             Button(
-                onClick = { runCore { if (playback.isPlaying) core.pause() else core.play() } },
+                onClick = {
+                    runCore { if (playback.isPlaying) core.pause() else core.play() }
+                    onTourAction("player-play")
+                },
                 enabled = hasTrack,
+                modifier = Modifier.tourTarget("player-play"),
             ) {
                 Text(if (playback.isPlaying) "Pause" else "Play")
             }
@@ -262,7 +270,8 @@ fun PlayerFeatureScreen(core: CoreClient, isOnline: Boolean = true) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .tourTarget("player-queue"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(playback.queue) { index, item ->
@@ -291,12 +300,20 @@ fun PlayerFeatureScreen(core: CoreClient, isOnline: Boolean = true) {
                         }
                     }
                     Button(
-                        onClick = { runCore { core.moveQueueItem(index.toUInt(), (index - 1).toUInt()) } },
+                        onClick = {
+                            runCore { core.moveQueueItem(index.toUInt(), (index - 1).toUInt()) }
+                            onTourAction("player-queue")
+                        },
                         enabled = index > 0,
                     ) {
                         Text("Up")
                     }
-                    Button(onClick = { runCore { core.removeQueueIndex(index.toUInt()) } }) {
+                    Button(
+                        onClick = {
+                            runCore { core.removeQueueIndex(index.toUInt()) }
+                            onTourAction("player-queue")
+                        },
+                    ) {
                         Text("Remove")
                     }
                 }

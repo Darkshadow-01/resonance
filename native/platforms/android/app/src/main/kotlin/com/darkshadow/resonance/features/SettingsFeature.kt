@@ -34,6 +34,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.darkshadow.resonance.core.CoreClient
 import com.darkshadow.resonance.core.safeCoreErrorMessage
+import com.darkshadow.resonance.platform.TOUR_STEPS
+import com.darkshadow.resonance.platform.TourState
+import com.darkshadow.resonance.platform.TourStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,6 +58,9 @@ internal val qualityOptions = listOf(
 fun SettingsFeatureScreen(
     core: CoreClient,
     onReplayOnboarding: () -> Unit = {},
+    tourState: TourState = TourState(),
+    onReplayTour: () -> Unit = {},
+    onResumeTour: () -> Unit = {},
 ) {
     val library by core.library.collectAsState()
     val scope = rememberCoroutineScope()
@@ -242,6 +248,31 @@ fun SettingsFeatureScreen(
         )
         Button(onClick = onReplayOnboarding) {
             Text("Replay onboarding")
+        }
+
+        HorizontalDivider()
+
+        Text("Guided tour", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Replay the in-app coachmarks for the library, navigation, player, queue and settings.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (tourState.status == TourStatus.PAUSED || tourState.status == TourStatus.SKIPPED) {
+                Button(
+                    onClick = onResumeTour,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Resume tour · step ${tourState.stepIndex + 1} of ${TOUR_STEPS.size}")
+                }
+            }
+            Button(
+                onClick = onReplayTour,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Replay tour")
+            }
         }
     }
 }

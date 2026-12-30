@@ -18,6 +18,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.darkshadow.resonance.core.CoreClient
+import com.darkshadow.resonance.platform.TourState
+import com.darkshadow.resonance.platform.TourStatus
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -68,6 +70,44 @@ class SettingsInstrumentationTest {
             waitForSettings()
             composeRule.onNodeWithText("Replay onboarding").performScrollTo().performClick()
             assertEquals(true, replayRequested)
+        } finally {
+            runCatching { client.close() }
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun replayAndResumeTourEntriesWorkWithoutOnboardingState() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "settings-tour-${System.nanoTime()}").apply { mkdirs() }
+        val client = newClient(root)
+        val tourState = mutableStateOf(TourState())
+        var replayRequested = false
+        var resumeRequested = false
+        try {
+            composeRule.setContent {
+                val state by tourState
+                MaterialTheme {
+                    SettingsFeatureScreen(
+                        client,
+                        tourState = state,
+                        onReplayTour = { replayRequested = true },
+                        onResumeTour = { resumeRequested = true },
+                    )
+                }
+            }
+            waitForSettings()
+            composeRule.onNodeWithText("Replay tour").performScrollTo().performClick()
+            assertEquals(true, replayRequested)
+            // With no paused/skipped tour, only Replay is offered.
+            composeRule.onNodeWithText("Resume tour", substring = true).assertDoesNotExist()
+
+            tourState.value = TourState(TourStatus.SKIPPED, 2)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Resume tour · step 3 of 5")
+                .performScrollTo()
+                .performClick()
+            assertEquals(true, resumeRequested)
         } finally {
             runCatching { client.close() }
             root.deleteRecursively()
