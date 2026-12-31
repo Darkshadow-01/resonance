@@ -8,9 +8,6 @@ export interface OnboardingState {
   status: OnboardingStatus;
   step: OnboardingStep;
   path: OnboardingPath;
-  /** Non-secret connection details so a reload resumes on the right step. */
-  serverUrl: string;
-  username: string;
   /** Ticket 15 consumes this flag/event to start the guided tour. */
   tourPending: boolean;
 }
@@ -23,8 +20,6 @@ const DEFAULT_STATE: OnboardingState = {
   status: 'pending',
   step: 'welcome',
   path: null,
-  serverUrl: '',
-  username: '',
   tourPending: false,
 };
 
@@ -39,8 +34,6 @@ function decodeState(raw: string): OnboardingState {
         ? (parsed.step as OnboardingStep)
         : 'welcome',
       path: parsed.path === 'demo' || parsed.path === 'server' ? parsed.path : null,
-      serverUrl: typeof parsed.serverUrl === 'string' ? parsed.serverUrl : '',
-      username: typeof parsed.username === 'string' ? parsed.username : '',
       tourPending: parsed.tourPending === true,
     };
   } catch {
@@ -81,8 +74,6 @@ export function replayOnboarding(): OnboardingState {
     status: 'pending',
     step: 'welcome',
     path: null,
-    serverUrl: '',
-    username: '',
     tourPending: false,
   });
 }

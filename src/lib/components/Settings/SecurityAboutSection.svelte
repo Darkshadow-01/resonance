@@ -110,9 +110,9 @@
       <div class="border-t border-[var(--border-subtle)] pt-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <span class="text-sm font-medium text-[var(--text-primary)]">Setup walkthrough</span>
+            <span class="text-sm font-medium text-[var(--text-primary)]">Onboarding</span>
             <p class="text-xs text-[var(--text-tertiary)]">
-              Replay server setup, library sync and the default preferences walkthrough.
+              Replay server setup, library sync and the default preferences.
             </p>
           </div>
           <button
