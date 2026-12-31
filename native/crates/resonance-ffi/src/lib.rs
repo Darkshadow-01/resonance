@@ -439,6 +439,14 @@ impl ResonanceCore {
             .map_err(FfiError::from)
     }
 
+    /// Returns whether a saved server has a persisted cleartext HTTP acknowledgement.
+    pub fn server_allow_insecure(&self, server_id: String) -> Result<bool, FfiError> {
+        let conn = open_read_conn(&self.paths.db_path)?;
+        LibraryReader::new(&conn)
+            .server_allow_insecure(&server_id)
+            .map_err(FfiError::from)
+    }
+
     /// Starts OpenSubsonic delta sync on a background worker; progress is published
     /// through the Lane 1 library snapshot and wake observer.
     pub fn start_library_sync(&self, credentials: ServerCredentials) -> Result<(), FfiError> {

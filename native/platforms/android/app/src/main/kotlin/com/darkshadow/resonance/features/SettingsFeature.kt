@@ -48,7 +48,7 @@ import uniffi.resonance.StreamQuality
 import java.util.Locale
 
 internal const val BYTES_PER_GB = 1024.0 * 1024.0 * 1024.0
-internal const val MAX_CAP_GB = 1024.0
+internal const val MAX_CAP_GB = 100.0
 internal val DEFAULT_CAP_BYTES = (10.0 * BYTES_PER_GB).toULong()
 
 internal val qualityOptions = listOf(
@@ -196,8 +196,8 @@ fun SettingsFeatureScreen(
             Button(
                 onClick = {
                     val gb = capInput.trim().toDoubleOrNull()
-                    if (gb == null || !gb.isFinite() || gb <= 0.0 || gb > MAX_CAP_GB) {
-                        capError = "Enter a cache cap greater than 0 and at most 1024 GB."
+                    if (gb == null || !gb.isFinite() || gb < 1.0 || gb > MAX_CAP_GB) {
+                        capError = "Enter a cache cap between 1 and 100 GB."
                     } else {
                         capError = null
                         capMessage = null
@@ -264,12 +264,12 @@ fun SettingsFeatureScreen(
         HorizontalDivider()
 
         Text(
-            "Setup walkthrough",
+            "Onboarding",
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() },
         )
         Text(
-            "Replay server setup, library sync and the default preferences walkthrough.",
+            "Replay server setup, library sync and the default preferences.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

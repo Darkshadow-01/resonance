@@ -382,8 +382,8 @@ fun LibraryFeatureScreen(
                     Button(
                         onClick = {
                             val gb = capGbInput.trim().toDoubleOrNull()
-                            if (gb == null || gb <= 0.0 || gb > 1024.0) {
-                                trackError = "Enter a download cap between 0 and 1024 GB."
+                            if (gb == null || !gb.isFinite() || gb < 1.0 || gb > MAX_CAP_GB) {
+                                trackError = "Enter a download cap between 1 and 100 GB."
                             } else {
                                 val bytes = (gb * 1024.0 * 1024.0 * 1024.0).toULong()
                                 trackError = null

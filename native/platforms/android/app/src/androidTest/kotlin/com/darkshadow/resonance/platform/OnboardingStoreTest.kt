@@ -23,25 +23,20 @@ class OnboardingStoreTest {
             assertEquals(OnboardingStatus.PENDING, defaults.status)
             assertEquals(OnboardingStep.WELCOME, defaults.step)
             assertNull(defaults.path)
-            assertEquals("", defaults.serverUrl)
-            assertEquals("", defaults.username)
             assertFalse(defaults.tourPending)
 
             store.update {
-                it.copy(
-                    step = OnboardingStep.CONNECT,
-                    path = OnboardingPath.SERVER,
-                    serverUrl = "https://music.example.com",
-                    username = "alice",
-                )
+                it.copy(step = OnboardingStep.CONNECT, path = OnboardingPath.SERVER)
             }
             val resumed = OnboardingStore(context, prefsName).get()
             assertEquals(OnboardingStatus.PENDING, resumed.status)
             assertEquals(OnboardingStep.CONNECT, resumed.step)
             assertEquals(OnboardingPath.SERVER, resumed.path)
-            assertEquals("https://music.example.com", resumed.serverUrl)
-            assertEquals("alice", resumed.username)
             assertFalse(resumed.tourPending)
+            val rawPrefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+                .all.values.joinToString()
+            assertFalse(rawPrefs.contains("https://"))
+            assertFalse(rawPrefs.contains("alice"))
 
             store.skip()
             assertEquals(OnboardingStatus.SKIPPED, OnboardingStore(context, prefsName).get().status)
@@ -51,8 +46,6 @@ class OnboardingStoreTest {
             assertEquals(OnboardingStatus.PENDING, replayed.status)
             assertEquals(OnboardingStep.WELCOME, replayed.step)
             assertNull(replayed.path)
-            assertEquals("", replayed.serverUrl)
-            assertEquals("", replayed.username)
 
             store.complete()
             val completed = OnboardingStore(context, prefsName)

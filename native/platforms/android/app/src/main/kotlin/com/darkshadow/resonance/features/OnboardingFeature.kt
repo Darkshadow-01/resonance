@@ -57,6 +57,7 @@ import com.darkshadow.resonance.platform.OnboardingStep
 import com.darkshadow.resonance.platform.OnboardingStore
 import com.darkshadow.resonance.platform.ServerCredentialStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.resonance.FfiException
@@ -104,8 +105,8 @@ fun OnboardingFeatureScreen(
 
     var step by remember { mutableStateOf(initialStep) }
     var path by remember { mutableStateOf(initialPath) }
-    var serverUrl by remember { mutableStateOf(savedState.serverUrl) }
-    var username by remember { mutableStateOf(savedState.username) }
+    var serverUrl by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var selectedSavedId by remember { mutableStateOf<String?>(null) }
     var savedServers by remember { mutableStateOf<List<ServerCredentials>>(emptyList()) }
@@ -120,6 +121,7 @@ fun OnboardingFeatureScreen(
     var syncLaunchError by remember { mutableStateOf<String?>(null) }
     var syncStarting by remember { mutableStateOf(false) }
     var autoStartHandled by remember { mutableStateOf(false) }
+    var demoReady by remember { mutableStateOf(false) }
     var prefError by remember { mutableStateOf<String?>(null) }
     var capInput by remember {
         mutableStateOf(formatCapGb(library?.downloadStorageCapBytes ?: DEFAULT_CAP_BYTES))
@@ -137,16 +139,12 @@ fun OnboardingFeatureScreen(
     fun persist(
         nextStep: OnboardingStep,
         nextPath: OnboardingPath?,
-        server: String = serverUrl,
-        user: String = username,
     ) {
         onboardingStore.update {
             it.copy(
                 status = OnboardingStatus.PENDING,
                 step = nextStep,
                 path = nextPath,
-                serverUrl = server.trim(),
-                username = user.trim(),
             )
         }
     }
@@ -199,7 +197,7 @@ fun OnboardingFeatureScreen(
     }
 
     fun startSync(credentials: ServerCredentials? = null) {
-        if (syncStarting) return
+        if (syncStarting || path == OnboardingPath.DEMO) return
         syncLaunchError = null
         if (!isOnline) {
             syncLaunchError = "You are offline. Reconnect and retry the sync."
@@ -238,6 +236,13 @@ fun OnboardingFeatureScreen(
             val outcome = runCatching { credentialStore.list() }
             outcome.onSuccess { loaded ->
                 savedServers = loaded
+                if (serverUrl.isBlank() && username.isBlank()) {
+                    loaded.firstOrNull()?.let { first ->
+                        serverUrl = first.serverUrl
+                        username = first.username
+                        selectedSavedId = first.serverId
+                    }
+                }
                 if (selectedSavedId == null) {
                     selectedSavedId = loaded.firstOrNull {
                         it.serverUrl.trim().trimEnd('/') == serverUrl.trim().trimEnd('/') &&
@@ -251,7 +256,7 @@ fun OnboardingFeatureScreen(
     }
 
     LaunchedEffect(step) {
-        if (step == OnboardingStep.SYNC && !autoStartHandled) {
+        if (step == OnboardingStep.SYNC && path != OnboardingPath.DEMO && !autoStartHandled) {
             autoStartHandled = true
             val snapshot = core.library.value
             if (snapshot?.syncing != true &&
@@ -259,6 +264,16 @@ fun OnboardingFeatureScreen(
             ) {
                 startSync(connectedCredentials)
             }
+        }
+    }
+
+    LaunchedEffect(step, path) {
+        if (step == OnboardingStep.SYNC && path == OnboardingPath.DEMO) {
+            demoReady = false
+            delay(350)
+            demoReady = true
+        } else {
+            demoReady = false
         }
     }
 
@@ -315,7 +330,7 @@ fun OnboardingFeatureScreen(
                     "Connected to $host."
                 }
                 path = OnboardingPath.SERVER
-                persist(OnboardingStep.CONNECT, OnboardingPath.SERVER, url, user)
+                persist(OnboardingStep.CONNECT, OnboardingPath.SERVER)
                 selectedSavedId = credentials.serverId
                 runCatching { credentialStore.list() }.onSuccess { savedServers = it }
             }.onFailure { error ->
@@ -382,10 +397,23 @@ fun OnboardingFeatureScreen(
             HttpLoginPolicy.ACKNOWLEDGE -> {
                 connectionStatus = ConnectionStatus.IDLE
                 connectionMessage = ""
-                httpGate = if (classifyHost(serverUrl) == HostClass.PUBLIC) {
-                    HttpGate.TYPED_PUBLIC
+                httpGate = HttpGate.NONE
+                if (classifyHost(serverUrl) == HostClass.PUBLIC) {
+                    httpGate = HttpGate.TYPED_PUBLIC
                 } else {
-                    HttpGate.CONFIRM_PRIVATE
+                    val serverId = selectedSavedId
+                        ?: "${serverUrl.trim().removeSuffix("/")}::${username.trim()}"
+                            .lowercase(Locale.US)
+                    scope.launch {
+                        val acked = runCatching {
+                            withContext(Dispatchers.IO) { core.serverAllowInsecure(serverId) }
+                        }.getOrDefault(false)
+                        if (acked) {
+                            proceedConnectionTest(allowInsecure = true)
+                        } else {
+                            httpGate = HttpGate.CONFIRM_PRIVATE
+                        }
+                    }
                 }
             }
         }
@@ -399,10 +427,17 @@ fun OnboardingFeatureScreen(
         startSync(connectedCredentials)
     }
 
+    fun chooseDemo() {
+        resetConnection()
+        path = OnboardingPath.DEMO
+        persist(OnboardingStep.SYNC, OnboardingPath.DEMO)
+        step = OnboardingStep.SYNC
+    }
+
     fun saveCap(andThen: (() -> Unit)? = null) {
         val gb = capInput.trim().toDoubleOrNull()
-        if (gb == null || !gb.isFinite() || gb <= 0.0 || gb > MAX_CAP_GB) {
-            capError = "Enter a cache cap greater than 0 and at most 1024 GB."
+        if (gb == null || !gb.isFinite() || gb < 1.0 || gb > MAX_CAP_GB) {
+            capError = "Enter a cache cap between 1 and 100 GB."
             return
         }
         capError = null
@@ -424,16 +459,26 @@ fun OnboardingFeatureScreen(
         }
     }
 
-    val syncing = library?.syncing == true
+    val isDemoPath = path == OnboardingPath.DEMO
+    val syncing = !isDemoPath && library?.syncing == true
     val syncPhase = library?.syncPhase ?: SnapshotSyncPhase.IDLE
-    val syncSuccess = !syncing && syncPhase == SnapshotSyncPhase.COMPLETE
-    val coreSyncFailed = !syncing && syncPhase == SnapshotSyncPhase.FAILED
-    val syncFailed = coreSyncFailed || syncLaunchError != null
+    val syncSuccess = if (isDemoPath) {
+        demoReady
+    } else {
+        !syncing && syncPhase == SnapshotSyncPhase.COMPLETE
+    }
+    val coreSyncFailed = !isDemoPath && !syncing && syncPhase == SnapshotSyncPhase.FAILED
+    val syncFailed = !isDemoPath && (coreSyncFailed || syncLaunchError != null)
     val syncErrorText = syncLaunchError
         ?: library?.syncError?.let { redactAuthInText(it) }
         ?: "Sync failed."
-    val syncCompleted = library?.syncCompleted ?: 0UL
-    val syncTotal = library?.syncTotal ?: 0UL
+    val demoTotal = 18UL
+    val syncCompleted = if (isDemoPath) {
+        if (demoReady) demoTotal else 8UL
+    } else {
+        library?.syncCompleted ?: 0UL
+    }
+    val syncTotal = if (isDemoPath) demoTotal else library?.syncTotal ?: 0UL
     val syncPercent = if (syncSuccess) {
         100
     } else if (syncTotal > 0UL) {
@@ -444,6 +489,7 @@ fun OnboardingFeatureScreen(
     val syncLabel = when {
         syncSuccess -> "Sync complete — library is ready"
         syncFailed -> "Sync paused"
+        isDemoPath -> "Preparing demo library"
         else -> when (syncPhase) {
             SnapshotSyncPhase.CONNECTING -> "Connecting"
             SnapshotSyncPhase.ARTISTS -> "Indexing artists"
@@ -526,8 +572,8 @@ fun OnboardingFeatureScreen(
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    "Connect a Navidrome, Gonic or Subsonic server. A few quiet defaults, then " +
-                        "your music is ready.",
+                    "Connect a Navidrome, Gonic or Subsonic server — or try the built-in demo " +
+                        "library first. A few quiet defaults, then your music is ready.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -546,6 +592,26 @@ fun OnboardingFeatureScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Try the demo library", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Sample albums, a mock sync and local demo tracks you can play " +
+                                "offline. No server or account needed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            onClick = { chooseDemo() },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Open demo library")
+                        }
                     }
                 }
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -631,8 +697,6 @@ fun OnboardingFeatureScreen(
                                                 persist(
                                                     OnboardingStep.CONNECT,
                                                     OnboardingPath.SERVER,
-                                                    server.serverUrl,
-                                                    server.username,
                                                 )
                                             },
                                         )
@@ -908,7 +972,11 @@ fun OnboardingFeatureScreen(
                     hostnameOf(serverUrl).ifBlank { "your server" }
                 }
                 Text(
-                    "Indexing from $host while you tune the defaults below.",
+                    if (isDemoPath) {
+                        "Indexing the demo library while you tune the defaults below."
+                    } else {
+                        "Indexing from $host while you tune the defaults below."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1074,8 +1142,14 @@ fun OnboardingFeatureScreen(
                     TextButton(
                         onClick = {
                             resetConnection()
-                            persist(OnboardingStep.CONNECT, path ?: OnboardingPath.SERVER)
-                            step = OnboardingStep.CONNECT
+                            if (isDemoPath) {
+                                path = null
+                                persist(OnboardingStep.WELCOME, null)
+                                step = OnboardingStep.WELCOME
+                            } else {
+                                persist(OnboardingStep.CONNECT, path ?: OnboardingPath.SERVER)
+                                step = OnboardingStep.CONNECT
+                            }
                         },
                         enabled = !syncing && !syncStarting,
                     ) {
