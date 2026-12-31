@@ -408,11 +408,16 @@ test('demo library works in the shipped Tauri shell path and exits cleanly', asy
   await page.getByRole('alertdialog').getByRole('button', { name: 'Sign Out' }).click();
   await expect(page).toHaveURL('/login');
   await expect
-    .poll(() =>
-      page.evaluate(() => ({
-        demoFlag: localStorage.getItem('resonance.demo_mode'),
-        shim: '__RESONANCE_WEB_SHIM__' in window,
-      })),
-    )
+    .poll(async () => {
+      try {
+        return await page.evaluate(() => ({
+          demoFlag: localStorage.getItem('resonance.demo_mode'),
+          shim: '__RESONANCE_WEB_SHIM__' in window,
+        }));
+      } catch {
+        // The demo exit reloads once to restore the real Tauri internals.
+        return null;
+      }
+    })
     .toEqual({ demoFlag: null, shim: false });
 });

@@ -1099,16 +1099,19 @@ export class PlayerStore {
     await this.playTrack(first, queue);
   }
 
+  private filterPlayableOffline<T extends { id: string }>(track: T, queue: T[]): T[] {
+    if (connectivity.online) return queue;
+    const filtered = (queue.length > 0 ? queue : [track]).filter((t) => this.canPlayOffline(t.id));
+    if (!filtered.some((t) => t.id === track.id)) filtered.unshift(track);
+    return filtered;
+  }
+
   async playTrack(track: TrackRow, queue: TrackRow[] = []) {
     if (!this.canPlayOffline(track.id)) {
       this.toastUnavailableOffline(track.title);
       return;
     }
-    if (!connectivity.online) {
-      queue = (queue.length > 0 ? queue : [track]).filter((t) => this.canPlayOffline(t.id));
-      if (!queue.some((t) => t.id === track.id)) queue = [track, ...queue];
-    }
-    await this.output.playTrack(track, queue);
+    await this.output.playTrack(track, this.filterPlayableOffline(track, queue));
   }
 
   private async localPlayTrack(track: TrackRow, queue: TrackRow[]) {
@@ -1210,10 +1213,7 @@ export class PlayerStore {
       return;
     }
     if (!this.audio) return;
-    if (!connectivity.online) {
-      queue = (queue.length > 0 ? queue : [track]).filter((t) => this.canPlayOffline(t.id));
-      if (!queue.some((t) => t.id === track.id)) queue = [track, ...queue];
-    }
+    queue = this.filterPlayableOffline(track, queue);
     this._pendingResumePosition = null;
     this._seekAfterLoad = null;
     this.hasResumablePosition = false;
