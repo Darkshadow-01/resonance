@@ -24,7 +24,8 @@ device or are transmitted only to the user's own Navidrome server:
   volume, playback speed, and related preferences.
 - **User preferences:** Volume, playback speed, bitrate cap, crossfade, ReplayGain mode,
   scrobble toggle (off by default), queue-restore setting, Require-HTTPS toggle
-  (on by default).
+  (on by default), Wi-Fi-only downloads, and non-sensitive onboarding/tour progress
+  flags (step, path, status, replay state).
 - **Downloaded media:** Audio files cached locally for offline playback.
 
 ## Credentials and Authentication
@@ -138,7 +139,12 @@ Resonance uses the following local storage mechanisms:
   server URL) and the optional `allowInsecure` flag for confirmed HTTP servers.
 - **localStorage** (webview): Non-sensitive playback and security preferences only
   (volume, playback speed, bitrate, crossfade, ReplayGain, scrobble, restore-queue,
-  require-HTTPS). No credentials.
+  require-HTTPS, Wi-Fi-only downloads) plus non-sensitive onboarding/tour/demo flags
+  (`resonance.onboarding`, `resonance.tour`, `resonance.demo_mode`: step, path,
+  status, replay state, demo-active flag). No server URL, username, or credentials.
+  The built-in demo library uses fixed public fixtures and keeps its demo credentials
+  virtual/in-memory, so they are never written to localStorage or the OS keychain;
+  leaving demo mode (sign-out, server removal, or **Delete All Data**) clears the flag.
 - **Filesystem** (OS cache directory by default, or a user-chosen downloads folder): Downloaded audio files and cover-art cache.
   Owner-only directory/file permissions on Unix.
 
@@ -147,7 +153,7 @@ Resonance uses the following local storage mechanisms:
 Downloaded audio files are stored in the OS cache directory by default (e.g.,
 `~/.cache/resonance/downloads/` on Linux); Settings → Storage lets the user
 choose a different downloads folder. Files are managed by a global LRU
-eviction policy with a maximum cache size that defaults to 5 GB, shared across
+eviction policy with a maximum cache size that defaults to 10 GB, shared across
 every saved server (each file and its database record are still tracked per
 server). The cap is enforced after every completed download: if the total size
 of the downloaded files exceeds the limit, the least recently used files are
@@ -184,7 +190,7 @@ third party.
 
 ## Native Rust Core & Android Shell
 
-The native Android app shares the same local-only data practices: server URL/username/token/salt are stored in Android Keystore-backed encrypted preferences (rotatable/removable by clearing app data), library/queue/settings/outbox live in the local SQLite database, downloaded audio and cover-art cache live in app-private storage, and preferences (stream quality, ReplayGain mode, download cap, per-server `allowInsecure`) are stored in SQLite/shared preferences rather than sent anywhere. Cover art is fetched by Rust using the server credentials and cached locally; Kotlin receives only local file paths. There is no telemetry or analytics.
+The native Android app shares the same local-only data practices: server URL/username/token/salt are stored in Android Keystore-backed encrypted preferences (rotatable/removable by clearing app data), library/queue/settings/outbox live in the local SQLite database, downloaded audio and cover-art cache live in app-private storage, and preferences (stream quality, ReplayGain mode, download cap, Wi-Fi-only downloads, per-server `allowInsecure`) are stored in SQLite rather than sent anywhere. Non-sensitive onboarding and tour progress flags (step, path, status, replay state) live in app-private SharedPreferences (`resonance_onboarding`, `resonance_tour`); they contain no server URL or username. The built-in Android demo library stores no server credentials: it generates small local WAV demo tracks in app-private storage (`resonance_demo`) and removes them when you exit demo mode. Cover art is fetched by Rust using the server credentials and cached locally; Kotlin receives only local file paths. There is no telemetry or analytics.
 
 ## Telemetry and Analytics
 
@@ -211,8 +217,10 @@ no remote backup, and no server-side data storage by Resonance.
   successfully, are discarded (server conflict, permanent rejection, retry budget
   exhausted), or are cleared by sign-out, server switch/removal, or **Delete All Data**.
 - Downloaded files persist until deleted by the user or evicted by the cache policy.
-- Preferences persist in localStorage until the user clears browser/webview data or uses
-  **Delete All Data**.
+- Preferences, onboarding/demo progress and tour state persist in localStorage
+  (desktop) or app-private SharedPreferences (Android) until the user clears app data
+  or uses **Delete All Data** on desktop. Generated Android demo audio persists only
+  while demo mode is active and is removed on exit.
 
 ## Deletion and User Controls
 
@@ -220,15 +228,18 @@ Users can control their data through the following actions:
 
 - **Sign out:** Clears credentials for the active server from the OS keychain, resets
   authentication state, and discards that server's queued offline mutations. Other
-  saved servers remain. Does not automatically delete library metadata or downloaded
-  files.
+  saved servers remain. Does not automatically delete library metadata, downloaded
+  files, or non-sensitive onboarding/tour progress flags.
 - **Remove server:** Deletes one saved server from the keychain. If it was the active
-  server, its queued offline mutations are discarded too.
+  server, its queued offline mutations are discarded too. Non-sensitive onboarding/tour
+  progress flags are not server credentials and remain until **Delete All Data** or
+  app-data clearing.
 - **Clear cache:** Deletes all downloaded audio files and their database records —
   across every saved server (storage usage and eviction are global by design).
 - **Delete all data:** Settings → Storage → "Delete All Data" wipes the local library
   database, queue, pending scrobbles, queued offline mutations, downloads, cover cache,
-  saved servers (keychain), and localStorage preferences, then signs you out. This is
+  saved servers (keychain), localStorage preferences, and onboarding/tour progress
+  flags, then signs you out. This is
   the complete local wipe button. It wipes data for **all** saved servers, not only the
   active one.
 - **Uninstall:** Removes the application. Android builds set `allowBackup="false"` so

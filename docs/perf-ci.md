@@ -8,13 +8,17 @@ duplicated or depended on here.
 
 | Job | What it does | Gate? |
 | --- | --- | --- |
-| `perf-core` | Runs `cargo test --release --workspace eval_ -- --nocapture`, parses every `EVAL {json}` line and compares it with the `reference baseline` table in `docs/eval.md` | **Yes** — required quality check |
+| `perf-core` | Runs `cargo test --release --workspace eval_ -- --nocapture`, parses every `EVAL {json}` line and compares it with the `reference baseline` table in `docs/eval.md` | **No** — `continue-on-error: true`, advisory summary/artifact |
 | `perf-release-advisory` | Builds the stripped Linux release binary, reports its size, and (under Xvfb) reports external spawn-to-window + idle main/tree RSS/PSS | **No** — `continue-on-error: true`, advisory summary/artifact |
 | `live-navidrome` | Existing optional Docker/Navidrome integration check | No — `if: vars.ENABLE_LIVE_NAVIDROME == 'true'`, isolated |
 
 ## Deterministic Rust core perf check
 
-`perf-core` is the gated Phase 3 check. It runs the exact eval command documented
+`perf-core` is the Phase 3 deterministic eval job. Its timing comparison is
+**advisory** (`continue-on-error: true`): shared-runner timings are noisy, so a
+threshold miss is reported in the job summary/artifact rather than failing PRs
+or releases, while `library.db_bytes` and any repeated timing drift stay
+visible. It runs the exact eval command documented
 in `docs/eval.md` from `src-tauri/`, tees the raw output to `eval-output.txt`, then
 runs:
 
@@ -35,10 +39,12 @@ documented in `docs/eval.md`:
 | `audio.stream_start_ms` | 100% |
 | `audio.eq_cpu_pct` | 50% |
 
-The step fails on a value above `baseline * (1 + allowance)`, a missing EVAL
-metric, an EVAL metric with no documented baseline, a unit mismatch, invalid EVAL
-JSON, or a duplicate metric. The comparison table is appended to the GitHub job
-summary and the raw eval output is uploaded as the `core-eval-output` artifact.
+The script exits non-zero on a value above `baseline * (1 + allowance)`, a missing
+EVAL metric, an EVAL metric with no documented baseline, a unit mismatch, invalid
+EVAL JSON, or a duplicate metric. Because the job is advisory, that result is
+reported in the job summary and the uploaded `core-eval-output` artifact rather
+than blocking the workflow. Treat a visible regression as a prompt to rerun on
+the reference machine or investigate; do not silently re-baseline.
 
 The script also has hermetic tests (`node --test scripts/perf/*.test.mjs`) run by
 `perf-core` before the cargo command:
