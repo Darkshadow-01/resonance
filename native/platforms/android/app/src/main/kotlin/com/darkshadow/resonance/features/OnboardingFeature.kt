@@ -57,7 +57,6 @@ import com.darkshadow.resonance.platform.OnboardingStep
 import com.darkshadow.resonance.platform.OnboardingStore
 import com.darkshadow.resonance.platform.ServerCredentialStore
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.resonance.FfiException
@@ -121,7 +120,6 @@ fun OnboardingFeatureScreen(
     var syncLaunchError by remember { mutableStateOf<String?>(null) }
     var syncStarting by remember { mutableStateOf(false) }
     var autoStartHandled by remember { mutableStateOf(false) }
-    var demoReady by remember { mutableStateOf(false) }
     var prefError by remember { mutableStateOf<String?>(null) }
     var capInput by remember {
         mutableStateOf(formatCapGb(library?.downloadStorageCapBytes ?: DEFAULT_CAP_BYTES))
@@ -264,16 +262,6 @@ fun OnboardingFeatureScreen(
             ) {
                 startSync(connectedCredentials)
             }
-        }
-    }
-
-    LaunchedEffect(step, path) {
-        if (step == OnboardingStep.SYNC && path == OnboardingPath.DEMO) {
-            demoReady = false
-            delay(350)
-            demoReady = true
-        } else {
-            demoReady = false
         }
     }
 
@@ -463,7 +451,7 @@ fun OnboardingFeatureScreen(
     val syncing = !isDemoPath && library?.syncing == true
     val syncPhase = library?.syncPhase ?: SnapshotSyncPhase.IDLE
     val syncSuccess = if (isDemoPath) {
-        demoReady
+        true
     } else {
         !syncing && syncPhase == SnapshotSyncPhase.COMPLETE
     }
@@ -474,7 +462,7 @@ fun OnboardingFeatureScreen(
         ?: "Sync failed."
     val demoTotal = 18UL
     val syncCompleted = if (isDemoPath) {
-        if (demoReady) demoTotal else 8UL
+        demoTotal
     } else {
         library?.syncCompleted ?: 0UL
     }
@@ -489,7 +477,6 @@ fun OnboardingFeatureScreen(
     val syncLabel = when {
         syncSuccess -> "Sync complete — library is ready"
         syncFailed -> "Sync paused"
-        isDemoPath -> "Preparing demo library"
         else -> when (syncPhase) {
             SnapshotSyncPhase.CONNECTING -> "Connecting"
             SnapshotSyncPhase.ARTISTS -> "Indexing artists"

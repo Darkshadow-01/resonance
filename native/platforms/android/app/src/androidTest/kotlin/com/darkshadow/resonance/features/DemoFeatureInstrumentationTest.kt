@@ -2,12 +2,14 @@ package com.darkshadow.resonance.features
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.darkshadow.resonance.core.CoreClient
+import uniffi.resonance.SnapshotPlaybackPhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -36,11 +38,18 @@ class DemoFeatureInstrumentationTest {
                 }
             }
             composeRule.onNodeWithText("Demo library").assertExists()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithContentDescription("Play Tidal Rooms")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithContentDescription("Play Tidal Rooms")
                 .assertExists()
                 .performClick()
             val deadline = System.currentTimeMillis() + 10_000
-            while (client.playback.value?.title != "Tidal Rooms") {
+            while (run {
+                    val snap = client.playback.value
+                    snap?.title != "Tidal Rooms" || snap.phase != SnapshotPlaybackPhase.PLAYING
+                }) {
                 if (System.currentTimeMillis() >= deadline) {
                     throw AssertionError("timed out waiting for demo playback: ${client.playback.value}")
                 }
@@ -51,6 +60,7 @@ class DemoFeatureInstrumentationTest {
             assertTrue(files.all { (_, file) -> file.exists() && file.length() > 44L })
             composeRule.onNodeWithText("Pause").assertExists()
             composeRule.onNodeWithText("Exit demo").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) { exited }
             assertTrue(exited)
         } finally {
             runCatching { client.close() }
