@@ -346,6 +346,9 @@ class CoreClient(
         }
     }
 
+    fun serverAllowInsecure(serverId: String): Boolean =
+        withCore { it.serverAllowInsecure(serverId) }
+
     fun startLibrarySync(credentials: ServerCredentials) {
         val snapshot = withCore {
             it.startLibrarySync(credentials)

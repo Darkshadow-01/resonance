@@ -113,14 +113,16 @@ export function classifyHost(input: string): HostClass {
  *   http:// public, require off   → acknowledge (typed-hostname confirm)
  */
 export function httpLoginPolicy(url: string, requireHttps: boolean): HttpLoginPolicy {
-  let protocol: string;
+  let parsed: URL;
   try {
-    protocol = new URL(url.trim()).protocol;
+    parsed = new URL(url.trim());
   } catch {
     // Unparseable input is not this function's to accept — fail closed.
     return 'block';
   }
-  if (protocol !== 'http:') return 'allow';
+  const protocol = parsed.protocol.toLowerCase();
+  if ((protocol !== 'http:' && protocol !== 'https:') || !parsed.hostname) return 'block';
+  if (protocol === 'https:') return 'allow';
   if (classifyHost(url) === 'public') return requireHttps ? 'block' : 'acknowledge';
   return 'acknowledge';
 }

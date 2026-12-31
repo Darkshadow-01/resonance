@@ -224,8 +224,6 @@ class OnboardingInstrumentationTest {
                 it.copy(
                     step = OnboardingStep.CONNECT,
                     path = OnboardingPath.SERVER,
-                    serverUrl = saved.serverUrl,
-                    username = saved.username,
                 )
             }
             composeRule.setContent {
@@ -293,7 +291,7 @@ class OnboardingInstrumentationTest {
     }
 
     @Test
-    fun welcomeHidesDemoPlaceholderAndSkipRestoresReplayState() {
+    fun welcomeOffersDemoLibraryAndSkipRestoresReplayState() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "onboarding-skip-${System.nanoTime()}").apply { mkdirs() }
         val client = newClient(root)
@@ -306,7 +304,7 @@ class OnboardingInstrumentationTest {
                     OnboardingFeatureScreen(client, credentialStore, onboardingStore)
                 }
             }
-            composeRule.onNodeWithText("Open demo library").assertDoesNotExist()
+            composeRule.onNodeWithText("Open demo library").performScrollTo().assertExists()
             composeRule.onNodeWithText("Skip for now").performClick()
             waitFor("skipped persisted") {
                 OnboardingStore(context, prefsName).get().status == OnboardingStatus.SKIPPED
@@ -317,6 +315,87 @@ class OnboardingInstrumentationTest {
             assertEquals(OnboardingStep.WELCOME, replayed.step)
         } finally {
             runCatching { client.close() }
+            credentialStore.clear()
+            context.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun demoLibraryEntersReadySyncAndPersistsCompletedDemoPath() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(context.cacheDir, "onboarding-demo-${System.nanoTime()}").apply { mkdirs() }
+        val client = newClient(root)
+        val credentialStore = ServerCredentialStore(context).apply { clear() }
+        val prefsName = "onboarding-demo-${System.nanoTime()}"
+        val onboardingStore = OnboardingStore(context, prefsName)
+        try {
+            composeRule.setContent {
+                MaterialTheme {
+                    OnboardingFeatureScreen(client, credentialStore, onboardingStore)
+                }
+            }
+            composeRule.onNodeWithText("Open demo library").performScrollTo().performClick()
+            waitForText("Sync complete — library is ready")
+            composeRule.onNodeWithText("Finish setup").performScrollTo().assertIsEnabled().performClick()
+            waitFor("onboarding completed") {
+                onboardingStore.state.value.status == OnboardingStatus.COMPLETED
+            }
+            val persisted = OnboardingStore(context, prefsName).get()
+            assertEquals(OnboardingStatus.COMPLETED, persisted.status)
+            assertEquals(OnboardingPath.DEMO, persisted.path)
+            assertEquals(OnboardingStep.SYNC, persisted.step)
+            assertTrue(credentialStore.list().isEmpty())
+            // App restart keeps the demo path selected.
+            assertEquals(OnboardingPath.DEMO, OnboardingStore(context, prefsName).get().path)
+        } finally {
+            runCatching { client.close() }
+            credentialStore.clear()
+            context.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun persistedPrivateHttpAckSkipsWarningOnSavedServerReconnect() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fixture = FixtureSubsonicServer()
+        val root = File(context.cacheDir, "onboarding-ack-${System.nanoTime()}").apply { mkdirs() }
+        val client = newClient(root)
+        val credentialStore = ServerCredentialStore(context).apply { clear() }
+        val prefsName = "onboarding-ack-${System.nanoTime()}"
+        val onboardingStore = OnboardingStore(context, prefsName)
+        try {
+            val acked = client.connectServerWithInsecure(
+                fixture.baseUrl,
+                FixtureSubsonicServer.USERNAME,
+                FixtureSubsonicServer.PASSWORD,
+                "acktestsalt12345",
+                true,
+            )
+            assertTrue(client.serverAllowInsecure(acked.serverId))
+            credentialStore.save(acked)
+            onboardingStore.update {
+                it.copy(step = OnboardingStep.CONNECT, path = OnboardingPath.SERVER)
+            }
+            composeRule.setContent {
+                MaterialTheme {
+                    OnboardingFeatureScreen(client, credentialStore, onboardingStore)
+                }
+            }
+            composeRule.onNodeWithContentDescription(
+                "Saved server ${acked.username} at ${acked.serverUrl}",
+            ).performScrollTo().performClick()
+            fixture.requestLog.clear()
+            composeRule.onNodeWithText("Test connection").performScrollTo().performClick()
+            waitForText("Connected to 127.0.0.1 over HTTP (unencrypted).")
+            assertFalse(hasText("Insecure Connection Warning"))
+            assertTrue(fixture.requestLog.any { it == "/rest/ping" })
+        } finally {
+            runCatching { client.close() }
+            runCatching { fixture.stop() }
             credentialStore.clear()
             context.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
                 .edit().clear().commit()

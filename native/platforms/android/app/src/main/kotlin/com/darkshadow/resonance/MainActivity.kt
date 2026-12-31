@@ -28,6 +28,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import com.darkshadow.resonance.app.ResonanceApplication
 import com.darkshadow.resonance.app.StartupMetrics
 import com.darkshadow.resonance.audio.FastMeterPoller
+import com.darkshadow.resonance.features.DemoFeatureScreen
 import com.darkshadow.resonance.features.EqFeatureScreen
 import com.darkshadow.resonance.features.GuidedTourOverlay
 import com.darkshadow.resonance.features.LibraryFeatureScreen
@@ -41,6 +42,7 @@ import com.darkshadow.resonance.features.OnboardingFeatureScreen
 import com.darkshadow.resonance.features.PlayerFeatureScreen
 import com.darkshadow.resonance.features.SettingsFeatureScreen
 import com.darkshadow.resonance.features.TourTargets
+import com.darkshadow.resonance.platform.OnboardingPath
 import com.darkshadow.resonance.platform.OnboardingStatus
 import com.darkshadow.resonance.platform.OnboardingStep
 import com.darkshadow.resonance.platform.OnboardingStore
@@ -88,6 +90,9 @@ class MainActivity : ComponentActivity() {
                         onboarding.path != null
                 val showOnboarding = onboarding.status == OnboardingStatus.PENDING &&
                     (library?.activeServerId == null || onboardingInProgress)
+                val showDemo = !showOnboarding &&
+                    onboarding.status == OnboardingStatus.COMPLETED &&
+                    onboarding.path == OnboardingPath.DEMO && library?.activeServerId == null
                 val onTourAction: (String) -> Unit = { key ->
                     val current = tourStore.get()
                     val step = TOUR_STEPS.getOrNull(current.stepIndex)
@@ -102,6 +107,14 @@ class MainActivity : ComponentActivity() {
                         credentialStore = app.credentialStore,
                         onboardingStore = onboardingStore,
                         isOnline = isOnline,
+                    )
+                } else if (showDemo) {
+                    DemoFeatureScreen(
+                        core = app.coreClient,
+                        onExitDemo = {
+                            onboardingStore.replay()
+                            tourStore.clear()
+                        },
                     )
                 } else {
                     val meterPoller = remember {

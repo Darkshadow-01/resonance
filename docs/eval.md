@@ -129,10 +129,10 @@ one invocation):
 The reference measurements were captured while the shared reference machine
 was loaded (Android emulator and other build jobs active), so absolute times
 are noisy and pessimistic; `library.db_bytes` is deterministic (identical in
-all 5 runs, +1.2% from the historical baseline). For ticket #23, pin the
-baseline to the same CI runner (or compare against a same-runner baseline) and
-record machine context: these 2026-12-30 timings are not portable absolute
-gates across differently loaded hosts.
+all 5 runs, +1.2% from the historical baseline). For ticket #23, the
+CI comparison against these 2026-12-30 timings is advisory only (shared-runner
+timings are noisy and not portable absolute gates across differently loaded
+hosts); pin a same-runner baseline if timing is ever made blocking.
 
 The tests also assert loose hang/catastrophe ceilings (`albums`/`artists`/
 `search` < 1000 ms, `stream_start` < 2000 ms, `eq_cpu_pct` finite and
@@ -176,11 +176,14 @@ in-memory rings only — no storage, upload or telemetry.
 Workflow jobs, local commands, and how advisory CI results map to these
 baselines are documented in [`docs/perf-ci.md`](./perf-ci.md).
 
-1. **Deterministic Rust core checks gate:** run `cargo test --release
-   --workspace eval_ -- --nocapture`, parse the `EVAL {json}` lines, compare
-   against the current baseline above using the old thresholds, and fail on a
-   regression beyond threshold. New metrics arrive as new `eval_*` cases in
-   `eval.rs`, never as placeholders.
+1. **Deterministic Rust core checks run and report (advisory gate):** run
+   `cargo test --release --workspace eval_ -- --nocapture`, parse the
+   `EVAL {json}` lines, compare against the current baseline above using the old
+   thresholds, and report any regression beyond threshold in the job summary and
+   artifact. The `perf-core` job is `continue-on-error: true` so shared-runner
+   noise does not block PRs or releases; keep the eval visible and investigate
+   failures rather than ignoring them. New metrics arrive as new `eval_*` cases
+   in `eval.rs`, never as placeholders.
 2. **Desktop release measurements are advisory:** record Linux release
    cold-start (`coldStartMs`), first paint (`firstPaintMs`) and main-process
    RSS (`rssMb`) from repeated launches against the reference targets

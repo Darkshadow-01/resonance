@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite dev --host 0.0.0.0 --port 3000",
     "build": "vite build && rm -rf dist && cp -r build dist",
+    "build:e2e": "RESONANCE_E2E=1 vite build && rm -rf dist && cp -r build dist",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "test:e2e": "npm run build && playwright test",
+    "test:e2e": "npm run build:e2e && playwright test",
     "tauri": "tauri"
   },
   "license": "MIT",

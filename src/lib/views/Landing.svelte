@@ -32,6 +32,14 @@
   } from '$lib/services/auth';
   import { auth } from '$lib/stores/auth.svelte';
   import { toast } from '$lib/stores/toast.svelte';
+  import {
+    DEMO_PASSWORD,
+    DEMO_SERVER_URL,
+    DEMO_USERNAME,
+    setDemoMode,
+  } from '$lib/services/demoMode';
+  import { installWebTauriShim } from '$lib/tauri-web-shim';
+  import { getOnboardingState, saveOnboardingState } from '$lib/services/onboarding';
 
   import covTidal from '../../assets/images/album_tidal_rooms_1798263710871.jpg';
   import covGlass from '../../assets/images/album_glass_hours_1798263711161.jpg';
@@ -133,7 +141,7 @@
   const features = [
     {
       icon: HardDrive,
-      title: 'Local-first library cache',
+      title: 'Offline-first library cache',
       body: 'Artists, albums, tracks, and playlists sit in SQLite on your machine so browsing and search return without waiting on a spinner.',
     },
     {
@@ -198,7 +206,6 @@
   let menuOpen = $state(false);
   let launchingDemo = $state(false);
 
-  const isWebPreview = typeof window !== 'undefined' && '__RESONANCE_WEB_SHIM__' in window;
   const activeAlbum = $derived(deckAlbums[activeIndex] ?? FIRST_ALBUM);
 
   function stepDeck(delta: number) {
@@ -206,32 +213,30 @@
   }
 
   async function launchDemoPlayer() {
-    if (!isWebPreview) {
-      await goto('/login');
-      return;
-    }
     launchingDemo = true;
     try {
-      const serverUrl = 'https://demo.resonance.local';
-      const username = 'demo';
+      setDemoMode(true);
+      installWebTauriShim();
+      const serverUrl = DEMO_SERVER_URL;
+      const username = DEMO_USERNAME;
       const salt = generateSalt();
       const { token } = await invoke<TokenDerivation>('derive_subsonic_token', {
-        password: 'demo',
+        password: DEMO_PASSWORD,
         salt,
       });
-      try {
-        await saveCredentials(serverUrl, username, token, salt, false);
-      } catch {
-        // In-memory session still works if storage is restricted
-      }
+      await saveCredentials(serverUrl, username, token, salt, false);
       auth.serverUrl = serverUrl;
       auth.username = username;
       auth.token = token;
       auth.salt = salt;
       auth.allowInsecure = false;
       await updateAuth(serverUrl, username, token, salt);
+      if (getOnboardingState().status === 'pending') {
+        saveOnboardingState({ status: 'completed', step: 'sync', path: 'demo' });
+      }
       await goto('/shelf');
     } catch {
+      setDemoMode(false);
       toast.showToast({
         type: 'error',
         title: 'Could not launch demo',
@@ -328,7 +333,7 @@
           disabled={launchingDemo}
           class="hidden sm:inline-flex"
         >
-          {isWebPreview ? 'Open player' : 'Connect server'}
+          Open demo
         </Button>
         <Button
           variant="ghost"
@@ -372,7 +377,7 @@
             launchDemoPlayer();
           }}
         >
-          {isWebPreview ? 'Open demo player' : 'Connect server'}
+          Open demo player
         </Button>
       </nav>
     {/if}
@@ -402,13 +407,13 @@
           <p
             class="mt-6 max-w-[44ch] text-base leading-relaxed text-[var(--text-secondary)] animate-fade-in stagger-3"
           >
-            Resonance connects to Navidrome, Gonic, or any Subsonic server with local-first speed,
+            Resonance connects to Navidrome, Gonic, or any Subsonic server with offline-first speed,
             hi-res original streams, and a tactile CD deck inspired by physical listening.
           </p>
 
           <div class="mt-8 flex flex-wrap items-center gap-3 animate-fade-in stagger-4">
             <Button size="lg" onclick={launchDemoPlayer} disabled={launchingDemo}>
-              {isWebPreview ? 'Open demo player' : 'Connect server'}
+              Open demo player
               <ArrowRight size={16} />
             </Button>
             <Button variant="glass" size="lg" href="/login">
@@ -705,7 +710,7 @@
         </p>
         <div class="mt-8 flex flex-wrap justify-center gap-3">
           <Button size="lg" onclick={launchDemoPlayer} disabled={launchingDemo}>
-            {isWebPreview ? 'Open demo player' : 'Connect server'}
+            Open demo player
             <ArrowRight size={16} />
           </Button>
           <Button variant="glass" size="lg" href="/login">
@@ -729,7 +734,7 @@
           </span>
         </a>
         <p class="text-xs text-[var(--text-tertiary)]">
-          Local-first client for self-hosted music · MIT licensed
+          Offline-first client for self-hosted music · MIT licensed
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-6 text-sm">

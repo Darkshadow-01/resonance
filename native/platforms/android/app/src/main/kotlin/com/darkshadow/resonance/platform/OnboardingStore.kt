@@ -16,22 +16,27 @@ data class OnboardingState(
     val status: OnboardingStatus = OnboardingStatus.PENDING,
     val step: OnboardingStep = OnboardingStep.WELCOME,
     val path: OnboardingPath? = null,
-    val serverUrl: String = "",
-    val username: String = "",
     val tourPending: Boolean = false,
 )
 
 /**
  * Persisted Onboarding progress in SharedPreferences (mirrors desktop shell
- * state). Defaults are owned by the core's app_settings preferences.
+ * state). No server URL or username is stored here; connection details live
+ * in secure storage. Defaults are owned by the core's app_settings preferences.
  */
 class OnboardingStore(
     context: Context,
     prefsName: String = PREFS_NAME,
 ) {
-    private val prefs = context.applicationContext
-        .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(decode(prefs.getString(KEY_STATE, null)))
+    private val persistence = PrefsState(
+        context = context,
+        prefsName = prefsName,
+        key = KEY_STATE,
+        label = "onboarding state",
+        encode = ::encode,
+        decode = ::decode,
+    )
+    private val _state = MutableStateFlow(persistence.load())
     val state: StateFlow<OnboardingState> = _state.asStateFlow()
 
     fun get(): OnboardingState = _state.value
@@ -39,8 +44,7 @@ class OnboardingStore(
     @Synchronized
     fun update(mutate: (OnboardingState) -> OnboardingState): OnboardingState {
         val next = mutate(_state.value)
-        val committed = prefs.edit().putString(KEY_STATE, encode(next).toString()).commit()
-        check(committed) { "Unable to persist onboarding state" }
+        persistence.save(next)
         _state.value = next
         return next
     }
@@ -62,7 +66,7 @@ class OnboardingStore(
 
     @Synchronized
     fun clear() {
-        prefs.edit().remove(KEY_STATE).commit()
+        persistence.clear()
         _state.value = OnboardingState()
     }
 
@@ -70,8 +74,6 @@ class OnboardingStore(
         .put("status", state.status.name.lowercase())
         .put("step", state.step.name.lowercase())
         .put("path", state.path?.name?.lowercase() ?: JSONObject.NULL)
-        .put("serverUrl", state.serverUrl)
-        .put("username", state.username)
         .put("tourPending", state.tourPending)
 
     private fun decode(raw: String?): OnboardingState {
@@ -83,18 +85,11 @@ class OnboardingStore(
                     ?: OnboardingStatus.PENDING,
                 step = enumOrNull<OnboardingStep>(json.optString("step")) ?: OnboardingStep.WELCOME,
                 path = enumOrNull<OnboardingPath>(json.optString("path")),
-                serverUrl = json.optString("serverUrl"),
-                username = json.optString("username"),
                 tourPending = json.optBoolean("tourPending", false),
             )
         } catch (_: Exception) {
             OnboardingState()
         }
-    }
-
-    private inline fun <reified T : Enum<T>> enumOrNull(value: String?): T? {
-        if (value.isNullOrBlank()) return null
-        return enumValues<T>().firstOrNull { it.name.equals(value, ignoreCase = true) }
     }
 
     companion object {

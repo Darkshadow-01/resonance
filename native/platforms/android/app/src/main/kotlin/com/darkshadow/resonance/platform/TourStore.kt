@@ -77,9 +77,15 @@ class TourStore(
     context: Context,
     prefsName: String = PREFS_NAME,
 ) {
-    private val prefs = context.applicationContext
-        .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(decode(prefs.getString(KEY_STATE, null)))
+    private val persistence = PrefsState(
+        context = context,
+        prefsName = prefsName,
+        key = KEY_STATE,
+        label = "tour state",
+        encode = ::encode,
+        decode = ::decode,
+    )
+    private val _state = MutableStateFlow(persistence.load())
     val state: StateFlow<TourState> = _state.asStateFlow()
 
     fun get(): TourState = _state.value
@@ -87,8 +93,7 @@ class TourStore(
     @Synchronized
     fun update(mutate: (TourState) -> TourState): TourState {
         val next = mutate(_state.value)
-        val committed = prefs.edit().putString(KEY_STATE, encode(next).toString()).commit()
-        check(committed) { "Unable to persist tour state" }
+        persistence.save(next)
         _state.value = next
         return next
     }
@@ -129,7 +134,7 @@ class TourStore(
 
     @Synchronized
     fun clear() {
-        prefs.edit().remove(KEY_STATE).commit()
+        persistence.clear()
         _state.value = TourState()
     }
 
@@ -150,11 +155,6 @@ class TourStore(
         } catch (_: Exception) {
             TourState()
         }
-    }
-
-    private inline fun <reified T : Enum<T>> enumOrNull(value: String?): T? {
-        if (value.isNullOrBlank()) return null
-        return enumValues<T>().firstOrNull { it.name.equals(value, ignoreCase = true) }
     }
 
     companion object {

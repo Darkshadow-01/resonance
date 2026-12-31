@@ -153,7 +153,9 @@ async function runFlush(): Promise<FlushReport | null> {
 }
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('online', () => void flushOfflineMutations());
+  // Reconnect is owned by the root layout so it can flush outbox + scrobbles
+  // and reconcile the synced catalog in one pass; only resuming the page
+  // needs its own trigger.
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && connectivity.online) void flushOfflineMutations();
   });

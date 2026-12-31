@@ -83,6 +83,12 @@ fn saved_server_reconnect_pings_uses_policy_and_redacts_secrets() {
             true,
         )
         .expect("connect server");
+    assert!(core
+        .server_allow_insecure(creds.server_id.clone())
+        .expect("read allow_insecure"));
+    assert!(!core
+        .server_allow_insecure("https://unknown.example::nobody".into())
+        .expect("unknown server defaults to false"));
     let pings_before = server
         .request_log
         .lock()

@@ -56,6 +56,12 @@ function safeSvelteKitFetcherPlugin() {
 export default defineConfig(async () => ({
   plugins: [safeSvelteKitFetcherPlugin(), sveltekit(), tailwindcss()],
 
+  // E2E-only hooks in the web shim (Playwright mocks). Normal builds leave this
+  // false so the hook branches are dropped from the bundle.
+  define: {
+    __RESONANCE_E2E__: JSON.stringify(process.env.RESONANCE_E2E === '1'),
+  },
+
   resolve: {
     alias: [
       { find: /^svelte$/, replacement: path.resolve('node_modules/svelte/src/index-client.js') },
