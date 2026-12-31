@@ -72,6 +72,8 @@ jobs:
           workspaces: native
           key: android
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install Android SDK packages
         working-directory: .
         run: |
@@ -107,6 +109,8 @@ jobs:
           workspaces: native
           key: android-instrumentation
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install Android SDK packages and API 34 system image
         working-directory: .
         run: |

@@ -208,11 +208,8 @@ impl OptionalResampler {
             let remaining = limit.saturating_sub(self.emitted_frames) as usize;
             frames = frames.min(remaining);
         }
-        for f in skip..skip + frames {
-            for c in 0..ch {
-                out.push(self.out_planar[c][f]);
-            }
-        }
+        let planes = &self.out_planar[..ch];
+        out.extend((skip..skip + frames).flat_map(|f| planes.iter().map(move |plane| plane[f])));
         self.emitted_frames += frames as u64;
     }
 

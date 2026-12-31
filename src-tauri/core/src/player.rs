@@ -141,7 +141,7 @@ pub fn adopt_queue_state(
     if let Some(server) = server.filter(|server| !server.tracks.is_empty()) {
         let index = server.index.unwrap_or(0);
         let (shuffle, repeat) = controls(&local);
-        let resume_seconds = (server.position_ms > 0).then(|| server.position_ms as f64 / 1000.0);
+        let resume_seconds = (server.position_ms > 0).then_some(server.position_ms as f64 / 1000.0);
         let resume_track_id = resume_seconds.and_then(|_| {
             usize::try_from(index)
                 .ok()
