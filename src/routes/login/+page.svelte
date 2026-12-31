@@ -11,6 +11,13 @@
   } from '$lib/services/auth';
   import { pingServer } from '$lib/services/subsonic';
   import { getRequireHttps } from '$lib/services/prefs';
+  import {
+    DEMO_PASSWORD,
+    DEMO_SERVER_URL,
+    DEMO_USERNAME,
+    setDemoMode,
+  } from '$lib/services/demoMode';
+  import { installWebTauriShim } from '$lib/tauri-web-shim';
   import { classifyHost, hostnameOf, httpLoginPolicy } from '$lib/utils/hostClass';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
   import { goto } from '$app/navigation';
@@ -33,12 +40,13 @@
    * and never carried across a failed attempt.
    */
   let allowInsecure = false;
-  const isWebPreview = typeof window !== 'undefined' && '__RESONANCE_WEB_SHIM__' in window;
 
   async function openDemoLibrary() {
-    serverUrl = 'https://demo.resonance.local';
-    username = 'demo';
-    password = 'demo';
+    setDemoMode(true);
+    installWebTauriShim();
+    serverUrl = DEMO_SERVER_URL;
+    username = DEMO_USERNAME;
+    password = DEMO_PASSWORD;
     allowInsecure = false;
     await attemptLogin();
   }
@@ -466,16 +474,14 @@
           {/if}
         </Button>
 
-        {#if isWebPreview}
-          <Button
-            variant="glass"
-            onclick={openDemoLibrary}
-            disabled={isLoading}
-            class="w-full h-11"
-          >
-            Open demo library
-          </Button>
-        {/if}
+        <Button
+          variant="glass"
+          onclick={openDemoLibrary}
+          disabled={isLoading}
+          class="w-full h-11"
+        >
+          Open demo library
+        </Button>
       </form>
     {/if}
   </Card>

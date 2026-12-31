@@ -37,7 +37,13 @@
   } from '$lib/services/onboarding';
   import { classifyHost, hostnameOf, httpLoginPolicy } from '$lib/utils/hostClass';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
-  import { toast } from '$lib/stores/toast.svelte';
+  import {
+    DEMO_PASSWORD,
+    DEMO_SERVER_URL,
+    DEMO_USERNAME,
+    setDemoMode,
+  } from '$lib/services/demoMode';
+  import { installWebTauriShim } from '$lib/tauri-web-shim';
   import BrandMark from '$lib/components/Common/BrandMark.svelte';
   import { Button, Card, Input } from '$lib/components/ui';
   import {
@@ -55,7 +61,6 @@
   } from '@lucide/svelte';
 
   const BYTES_PER_GB = 1024 * 1024 * 1024;
-  const isWebPreview = typeof window !== 'undefined' && '__RESONANCE_WEB_SHIM__' in window;
 
   const STEPS: readonly { id: OnboardingStep; n: string; label: string }[] = [
     { id: 'welcome', n: '01', label: 'Welcome' },
@@ -78,7 +83,7 @@
     },
     {
       icon: Sparkles,
-      title: 'Local-first',
+      title: 'Offline-first',
       body: 'Albums, tracks and artwork cached locally for instant browsing.',
     },
     {
@@ -98,8 +103,8 @@
   let isDemoLoading = $state(false);
 
   // Connect
-  let serverUrl = $state(saved.serverUrl);
-  let username = $state(saved.username);
+  let serverUrl = $state('');
+  let username = $state('');
   let password = $state('');
   let selectedServerId = $state<string | null>(null);
   let connectionStatus = $state<'idle' | 'testing' | 'success' | 'failed' | 'blocked'>('idle');
@@ -168,34 +173,21 @@
   async function chooseDemo() {
     errorMessage = '';
     storageWarning = '';
-    if (!isWebPreview) {
-      toast.showToast({
-        type: 'info',
-        title: 'Demo library',
-        message: 'Demo mode is available in the web preview. Connect your server to continue.',
-      });
-      await goto('/login');
-      return;
-    }
     isDemoLoading = true;
     try {
-      const demoUrl = 'https://demo.resonance.local';
-      const demoUser = 'demo';
-      const demoPassword = 'demo';
+      // The Tauri shell routes to the built-in demo backend only while this
+      // non-sensitive flag is set; no server URL or credentials are persisted.
+      setDemoMode(true);
+      installWebTauriShim();
+      const demoUrl = DEMO_SERVER_URL;
+      const demoUser = DEMO_USERNAME;
       const salt = generateSalt();
       const { token } = await invoke<TokenDerivation>('derive_subsonic_token', {
-        password: demoPassword,
+        password: DEMO_PASSWORD,
         salt,
       });
       await pingServer(demoUrl, demoUser, token, salt);
-      try {
-        await saveCredentials(demoUrl, demoUser, token, salt, false);
-      } catch (e) {
-        storageWarning = sanitizeErrorMessage(
-          e,
-          'Secure keychain unavailable — credentials are only kept in memory and will be lost when you quit.',
-        );
-      }
+      await saveCredentials(demoUrl, demoUser, token, salt, false);
       auth.serverUrl = demoUrl;
       auth.username = demoUser;
       auth.token = token;
@@ -206,10 +198,11 @@
       pathChoice = 'demo';
       serverUrl = demoUrl;
       username = demoUser;
-      saveOnboardingState({ path: 'demo', serverUrl: demoUrl, username: demoUser });
+      saveOnboardingState({ path: 'demo' });
       persistStep('sync');
       void startSync();
     } catch (e) {
+      setDemoMode(false);
       errorMessage = sanitizeErrorMessage(e, 'Could not open the demo library.');
     } finally {
       isDemoLoading = false;
@@ -253,7 +246,7 @@
     errorMessage = '';
     resetConnection();
     pathChoice = 'server';
-    saveOnboardingState({ path: 'server', serverUrl, username });
+    saveOnboardingState({ path: 'server' });
   }
 
   function toggleRequireHttps(value: boolean) {
@@ -394,7 +387,7 @@
         ? `Connected to ${host} over HTTP (unencrypted).`
         : `Connected to ${host}.`;
       pathChoice = 'server';
-      saveOnboardingState({ path: 'server', serverUrl, username, step: 'connect' });
+      saveOnboardingState({ path: 'server', step: 'connect' });
     } catch (e) {
       connectionStatus = 'failed';
       connectionMessage = sanitizeErrorMessage(e, 'Could not connect to the server.');
@@ -411,7 +404,11 @@
     void startSync();
   }
 
-  function backToConnect() {
+  function backFromSync() {
+    if (pathChoice === 'demo') {
+      persistStep('welcome');
+      return;
+    }
     pathChoice = 'server';
     persistStep('connect');
   }
@@ -425,7 +422,7 @@
     }
     syncState = 'running';
     syncError = '';
-    if (!connectivity.online) {
+    if (!connectivity.online && pathChoice !== 'demo') {
       syncState = 'error';
       syncError = 'You are offline. Reconnect and retry the sync.';
       return;
@@ -752,15 +749,13 @@
                     {/each}
                   </div>
                 {/if}
-                {#if isWebPreview}
-                  <button
-                    type="button"
-                    class="mt-3 cursor-pointer text-xs text-[var(--text-secondary)] underline-offset-4 hover:underline"
-                    onclick={chooseDemo}
-                  >
-                    Skip and try the demo library instead
-                  </button>
-                {/if}
+                <button
+                  type="button"
+                  class="mt-3 cursor-pointer text-xs text-[var(--text-secondary)] underline-offset-4 hover:underline"
+                  onclick={chooseDemo}
+                >
+                  Skip and try the demo library instead
+                </button>
               </div>
 
               <form
@@ -1207,7 +1202,7 @@
               <Button
                 variant="ghost"
                 disabled={syncState === 'running'}
-                onclick={backToConnect}
+                onclick={backFromSync}
               >
                 <ArrowLeft size={15} />
                 Back

@@ -351,3 +351,68 @@ test('HTTP policy blocks public hosts by default and confirms LAN hosts explicit
     )
     .toBe(1);
 });
+
+
+test('demo library works in the shipped Tauri shell path and exits cleanly', async ({ page }) => {
+  await page.addInitScript(() => {
+    const win = window as unknown as {
+      __TAURI_INTERNALS__?: { invoke: (cmd: string, args?: unknown) => Promise<unknown> };
+      __TAURI_SHELL_CALLS__?: number;
+    };
+    win.__TAURI_SHELL_CALLS__ = 0;
+    // Mimic the real Tauri shell: invoke exists before the app boots.
+    win.__TAURI_INTERNALS__ = {
+      invoke: async () => {
+        win.__TAURI_SHELL_CALLS__ = (win.__TAURI_SHELL_CALLS__ ?? 0) + 1;
+        throw new Error('real Tauri backend should not be used for demo mode');
+      },
+    };
+  });
+
+  await freshLaunch(page);
+  const before = await page.evaluate(() => ({
+    shim: '__RESONANCE_WEB_SHIM__' in window,
+    demoFlag: localStorage.getItem('resonance.demo_mode'),
+  }));
+  expect(before).toEqual({ shim: false, demoFlag: null });
+
+  await page.getByRole('button', { name: 'Open demo library' }).click();
+  await expect(page.getByText('Sync complete — library is ready')).toBeVisible();
+  await page.getByRole('button', { name: 'Finish setup' }).click();
+  await expect(page).toHaveURL('/');
+  await expect(page.locator('main a[href="/album/al-tidal"]').first()).toBeVisible();
+
+  const active = await page.evaluate(() => {
+    const storage = { ...localStorage };
+    const secureKeys = Object.keys(storage).filter((key) => key.startsWith('resonance_sec_'));
+    return {
+      shim: '__RESONANCE_WEB_SHIM__' in window,
+      demoFlag: storage['resonance.demo_mode'],
+      secureKeys,
+      serverUrlLeaked: Object.values(storage).some((value) => value.includes('demo.resonance.local')),
+    };
+  });
+  expect(active.shim).toBe(true);
+  expect(active.demoFlag).toBe('1');
+  expect(active.secureKeys).toEqual([]);
+  expect(active.serverUrlLeaked).toBe(false);
+
+  // Reload resumes the demo library through the shim, still virtualizing credentials.
+  await page.reload();
+  await expect(page).toHaveURL('/');
+  await expect(page.locator('main a[href="/album/al-tidal"]').first()).toBeVisible();
+
+  // Signing out clears the demo flag so the real Tauri backend is used again.
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Sign Out' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Sign Out' }).click();
+  await expect(page).toHaveURL('/login');
+  await expect
+    .poll(() =>
+      page.evaluate(() => ({
+        demoFlag: localStorage.getItem('resonance.demo_mode'),
+        shim: '__RESONANCE_WEB_SHIM__' in window,
+      })),
+    )
+    .toEqual({ demoFlag: null, shim: false });
+});

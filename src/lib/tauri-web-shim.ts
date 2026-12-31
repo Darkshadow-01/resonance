@@ -15,6 +15,12 @@ import { computeLocalMixes } from './services/localMixes';
 import { browseFacets } from './services/libraryFacets';
 import { adoptQueueState } from './services/queueAdoption';
 import { createDemoQueue, type QueueTrack, type RepeatMode } from './services/demoQueue';
+import {
+  DEMO_PASSWORD,
+  DEMO_SERVER_URL,
+  DEMO_USERNAME,
+  isDemoMode,
+} from './services/demoMode';
 import coverTidal from '../assets/images/album_tidal_rooms_1798263710871.jpg';
 import coverGlass from '../assets/images/album_glass_hours_1798263711161.jpg';
 import coverHarbor from '../assets/images/album_harbor_lights_1798263711603.jpg';
@@ -37,7 +43,7 @@ const GENERATED_COVERS: Record<string, string> = {
 type Args = Record<string, unknown> | undefined;
 type Handler = (args: Args) => unknown | Promise<unknown>;
 
-const DEMO_HOST_URL = 'https://demo.resonance.local';
+const DEMO_HOST_URL = DEMO_SERVER_URL;
 
 function isDemoHost(url: string): boolean {
   if (!url) return false;
@@ -593,16 +599,56 @@ async function fetchSubsonic(
 // ---------------------------------------------------------------------------
 export function installWebTauriShim(options?: { force?: boolean }): void {
   if (typeof window === 'undefined') return;
-  if ('__TAURI_INTERNALS__' in window) return;
+  if ('__RESONANCE_WEB_SHIM__' in window) return;
+  // In the shipped Tauri shell the shim only takes over for demo mode.
+  // E2E builds may inject a sentinel __TAURI_INTERNALS__ to mimic that shell;
+  // the test wrapper still needs the shim to install.
+  const e2eSentinel =
+    __RESONANCE_E2E__ && '__RESONANCE_TEST_WRAPPER__' in window;
+  if ('__TAURI_INTERNALS__' in window && !isDemoMode() && !e2eSentinel) return;
   if (!options?.force && import.meta.env?.VITEST) return;
 
   const win = window as unknown as Record<string, unknown>;
   const lib = createDemoData();
 
-  // Persistent secure-storage backed by localStorage (in-memory fallback)
+  // Persistent secure-storage backed by localStorage (in-memory fallback).
+  // Demo credentials are public fixtures and stay virtual/in-memory so they
+  // never land in localStorage next to the shipped shell's real keychain.
   const memStore = new Map<string, string>();
   const SEC_PREFIX = 'resonance_sec_';
+  const DEMO_SERVER_ID = `${DEMO_HOST_URL}::${DEMO_USERNAME}`;
+  const DEMO_SALT = 'demoresonance000';
+  const DEMO_TOKEN = md5Hex(DEMO_PASSWORD + DEMO_SALT);
+  const DEMO_SERVER_ENTRY = JSON.stringify([
+    {
+      id: DEMO_SERVER_ID,
+      serverUrl: DEMO_HOST_URL,
+      username: DEMO_USERNAME,
+      token: DEMO_TOKEN,
+      salt: DEMO_SALT,
+      allowInsecure: false,
+    },
+  ]);
+  const AUTH_STORAGE_PREFIX = 'tauri-storage_';
+  const AUTH_KEYS = new Set([
+    'servers',
+    'active_server_id',
+    'allowInsecure',
+    'serverUrl',
+    'username',
+    'token',
+    'salt',
+  ]);
+  const authKey = (k: string): string =>
+    k.startsWith(AUTH_STORAGE_PREFIX) ? k.slice(AUTH_STORAGE_PREFIX.length) : k;
   const readSec = (k: string): string | null => {
+    const auth = authKey(k);
+    if (isDemoMode() && AUTH_KEYS.has(auth)) {
+      if (auth === 'servers') return DEMO_SERVER_ENTRY;
+      if (auth === 'active_server_id') return DEMO_SERVER_ID;
+      if (auth === 'allowInsecure') return '0';
+      return null;
+    }
     try {
       return window.localStorage.getItem(SEC_PREFIX + k);
     } catch {
@@ -610,6 +656,7 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
     }
   };
   const writeSec = (k: string, v: string): void => {
+    if (isDemoMode() && AUTH_KEYS.has(authKey(k))) return;
     memStore.set(k, v);
     try {
       window.localStorage.setItem(SEC_PREFIX + k, v);
@@ -618,6 +665,7 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
     }
   };
   const removeSec = (k: string): void => {
+    if (isDemoMode() && AUTH_KEYS.has(authKey(k))) return;
     memStore.delete(k);
     try {
       window.localStorage.removeItem(SEC_PREFIX + k);
@@ -2102,11 +2150,13 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
   async function invoke(cmd: string, args?: Args): Promise<unknown> {
     // Optional E2E wrapper observes/overrides while delegating to the default
     // handler, so demo data, audio and covers keep working.
-    const testWrapper = win.__RESONANCE_TEST_WRAPPER__ as
-      | ((cmd: string, args: Args | undefined, next: () => Promise<unknown>) => unknown)
-      | undefined;
-    if (typeof testWrapper === 'function') {
-      return await testWrapper(cmd, args, () => invokeDefault(cmd, args));
+    if (__RESONANCE_E2E__) {
+      const testWrapper = win.__RESONANCE_TEST_WRAPPER__ as
+        | ((cmd: string, args: Args | undefined, next: () => Promise<unknown>) => unknown)
+        | undefined;
+      if (typeof testWrapper === 'function') {
+        return await testWrapper(cmd, args, () => invokeDefault(cmd, args));
+      }
     }
     return await invokeDefault(cmd, args);
   }
@@ -2114,11 +2164,13 @@ export function installWebTauriShim(options?: { force?: boolean }): void {
   async function invokeDefault(cmd: string, args?: Args): Promise<unknown> {
     // E2E hook: tests can register per-command mocks via addInitScript before
     // app modules install the shim; absent by default in normal preview.
-    const testHandlers = win.__RESONANCE_TEST_HANDLERS__ as
-      | Record<string, Handler>
-      | undefined;
-    if (testHandlers && Object.prototype.hasOwnProperty.call(testHandlers, cmd)) {
-      return await testHandlers[cmd]!(args);
+    if (__RESONANCE_E2E__) {
+      const testHandlers = win.__RESONANCE_TEST_HANDLERS__ as
+        | Record<string, Handler>
+        | undefined;
+      if (testHandlers && Object.prototype.hasOwnProperty.call(testHandlers, cmd)) {
+        return await testHandlers[cmd]!(args);
+      }
     }
     if (cmd.startsWith('plugin:')) {
       const [plugin, command] = cmd.slice('plugin:'.length).split('|');

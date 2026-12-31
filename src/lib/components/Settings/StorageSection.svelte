@@ -21,6 +21,7 @@
   import { getWifiOnlyDownloads, setWifiOnlyDownloads } from '$lib/services/prefs';
   import { formatBytes } from '$lib/utils/format';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
+  import { isDemoMode } from '$lib/services/demoMode';
   import InlineError from '$lib/components/Common/InlineError.svelte';
   import { HardDrive, Trash2 } from '@lucide/svelte';
 
@@ -148,6 +149,7 @@
   async function wipeEverything() {
     isWiping = true;
     wipeError = '';
+    const demo = isDemoMode();
     try {
       await wipeAllData();
       await clearAllServers();
@@ -158,6 +160,7 @@
       await auth.logout();
       showWipeConfirm = false;
       await goto('/login');
+      if (demo) window.location.reload();
     } catch (e) {
       wipeError = sanitizeErrorMessage(e, 'Wipe failed.');
       showWipeConfirm = false;

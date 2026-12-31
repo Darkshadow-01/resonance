@@ -11,6 +11,7 @@
   } from '$lib/services/offline-outbox';
   import { getMusicFolders, setMusicFolder, type MusicFolder } from '$lib/services/music-folders';
   import { sanitizeErrorMessage } from '$lib/utils/redact';
+  import { isDemoMode, setDemoMode } from '$lib/services/demoMode';
   import { toast } from '$lib/stores/toast.svelte';
   import InlineError from '$lib/components/Common/InlineError.svelte';
   import {
@@ -73,12 +74,18 @@
     switchError = '';
     const wasActive = isActiveServer(id);
     const outgoing = wasActive ? currentOutgoingServerId() : '';
+    const demo = wasActive && isDemoMode();
     try {
       await auth.removeServer(id);
       if (wasActive) {
         player.clearQueue();
         clearPlaylistSnapshots();
         await clearOfflineMutations(outgoing);
+      }
+      if (demo) {
+        setDemoMode(false);
+        await goto('/login');
+        window.location.reload();
       }
     } catch (e) {
       switchError = sanitizeErrorMessage(e, 'Could not remove server.');
@@ -290,11 +297,18 @@
         <button
           onclick={async () => {
             const outgoing = currentOutgoingServerId();
+            const demo = isDemoMode();
             player.clearQueue();
             clearPlaylistSnapshots();
             await clearOfflineMutations(outgoing);
             await auth.logout();
-            void goto('/login');
+            if (demo) {
+              setDemoMode(false);
+              await goto('/login');
+              window.location.reload();
+            } else {
+              void goto('/login');
+            }
           }}
           class="btn btn-danger px-4 py-2 text-sm font-medium rounded-full hover:scale-[1.02] active:scale-[0.98] touch-44"
         >
