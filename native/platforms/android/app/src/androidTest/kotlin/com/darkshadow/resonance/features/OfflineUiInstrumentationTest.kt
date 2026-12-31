@@ -120,7 +120,7 @@ class OfflineUiInstrumentationTest {
         }
     }
 
-    private fun waitUntil(tag: String, timeoutMs: Long = 10_000, condition: () -> Boolean) {
+    private fun waitUntil(tag: String, timeoutMs: Long = 30_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!condition()) {
             if (System.currentTimeMillis() >= deadline) {

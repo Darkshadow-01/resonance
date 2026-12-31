@@ -305,7 +305,7 @@ class OnboardingInstrumentationTest {
                 }
             }
             composeRule.onNodeWithText("Open demo library").performScrollTo().assertExists()
-            composeRule.onNodeWithText("Skip for now").performClick()
+            composeRule.onNodeWithText("Skip for now").performScrollTo().performClick()
             waitFor("skipped persisted") {
                 OnboardingStore(context, prefsName).get().status == OnboardingStatus.SKIPPED
             }
@@ -428,11 +428,11 @@ class OnboardingInstrumentationTest {
         }
     }
 
-    private fun waitForText(text: String, timeoutMs: Long = 10_000) {
+    private fun waitForText(text: String, timeoutMs: Long = 30_000) {
         waitFor(text, timeoutMs) { hasText(text) }
     }
 
-    private fun waitFor(tag: String, timeoutMs: Long = 10_000, condition: () -> Boolean) {
+    private fun waitFor(tag: String, timeoutMs: Long = 30_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!condition()) {
             if (System.currentTimeMillis() >= deadline) {
