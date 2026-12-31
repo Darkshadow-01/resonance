@@ -2,11 +2,14 @@ package com.darkshadow.resonance.features
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -90,12 +93,19 @@ class OfflineUiInstrumentationTest {
                 composeRule.onAllNodesWithText("Album 01").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText("Album 01").performClick()
+            waitUntil("album detail opened") {
+                composeRule.onAllNodesWithText("Back").fetchSemanticsNodes().isNotEmpty()
+            }
             waitUntil("offline album tracks rendered") {
+                composeRule.onAllNodesWithText("Track 1").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Downloaded").assertExists()
+            composeRule.onNodeWithText("Delete").assertExists()
+            composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Track 2"))
+            waitUntil("unavailable offline track rendered") {
                 composeRule.onAllNodesWithText("Track 2").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText("Unavailable offline").assertExists()
-            composeRule.onNodeWithText("Downloaded").assertExists()
-            composeRule.onNodeWithText("Delete").assertExists()
 
             composeRule.onNodeWithText("Back").performClick()
             waitUntil("search field rendered") {
